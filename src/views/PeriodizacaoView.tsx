@@ -725,6 +725,29 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
     }
   };
 
+  const handleFinishWorkoutTab = (weekIndex: number, tabLabel: string) => {
+    updateStudent((st) => {
+      const w = st.weeks[weekIndex];
+      if (!w) return;
+      w.completedTabs = w.completedTabs || [];
+      const idx = w.completedTabs.indexOf(tabLabel);
+      if (idx >= 0) {
+        w.completedTabs.splice(idx, 1);
+        w.fin = null;
+      } else {
+        w.completedTabs.push(tabLabel);
+        const allDone = w.tr.every((t) => w.completedTabs?.includes(t));
+        if (allDone) {
+          w.fin = iso(new Date());
+          const nextUnfinishedIdx = st.weeks.findIndex((wk, i) => i > weekIndex && !wk.fin);
+          if (nextUnfinishedIdx !== -1) {
+            setActiveWeekIndex(nextUnfinishedIdx);
+          }
+        }
+      }
+    });
+  };
+
   // Competition handlers
   const handleAddCompetition = (e: React.FormEvent) => {
     e.preventDefault();
@@ -3180,56 +3203,79 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                 )
               ) : (
                 <>
-                  {/* Workout Tabs A B C D E */}
-                  <div className="flex gap-2 overflow-x-auto no-scrollbar pb-2 border-b border-[#3b1b18]">
-                    {'ABCDE'.split('').map((L) => {
-                      const exists = activeWeek.tr.includes(L);
-                      const isActive = activeTab === L;
-                      if (exists) {
-                        return (
-                          <button
-                            key={L}
-                            onClick={() => {
-                              setSlideDirection(null);
-                              setSwipeOffsetX(0);
-                              setIsSwiping(false);
-                              setActiveTab(L);
-                              setCurrentExIndex(0);
-                            }}
-                            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex-none ${
-                              isActive
-                                ? 'bg-gradient-to-r from-[#c0261c] to-[#8f1a12] text-white border border-[#d9ac3c] shadow-md'
-                                : 'bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c]'
-                            }`}
-                          >
-                            Treino {L}
-                          </button>
-                        );
-                      }
-                      if (!readOnly) {
-                        return (
-                          <button
-                            key={L}
-                            onClick={() => {
-                              updateStudent((st) => {
-                                const w = st.weeks[activeWeekIndex];
-                                w.tr.push(L);
-                                w.tr.sort();
-                              });
-                              setSlideDirection(null);
-                              setSwipeOffsetX(0);
-                              setIsSwiping(false);
-                              setActiveTab(L);
-                              setCurrentExIndex(0);
-                            }}
-                            className="px-3 py-2 rounded-xl text-xs font-semibold border border-dashed border-[#3b1b18] text-[#d9ac3c] hover:border-[#d9ac3c] flex-none"
-                          >
-                            + {L}
-                          </button>
-                        );
-                      }
-                      return null;
-                    })}
+                  {/* Workout Tabs A B C D E & Completion Status */}
+                  <div className="flex flex-wrap items-center justify-between gap-3 pb-2 border-b border-[#3b1b18]">
+                    <div className="flex gap-2 overflow-x-auto no-scrollbar">
+                      {'ABCDE'.split('').map((L) => {
+                        const exists = activeWeek.tr.includes(L);
+                        const isActive = activeTab === L;
+                        const isTabDone = Boolean(activeWeek.completedTabs?.includes(L));
+                        if (exists) {
+                          return (
+                            <button
+                              key={L}
+                              onClick={() => {
+                                setSlideDirection(null);
+                                setSwipeOffsetX(0);
+                                setIsSwiping(false);
+                                setActiveTab(L);
+                                setCurrentExIndex(0);
+                              }}
+                              className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex-none flex items-center gap-1.5 ${
+                                isActive
+                                  ? 'bg-gradient-to-r from-[#c0261c] to-[#8f1a12] text-white border border-[#d9ac3c] shadow-md'
+                                  : isTabDone
+                                  ? 'bg-[#2a2008] border border-[#d9ac3c]/50 text-[#d9ac3c]'
+                                  : 'bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c]'
+                              }`}
+                            >
+                              <span>Treino {L}</span>
+                              {isTabDone && <span className="text-[10px]">✔</span>}
+                            </button>
+                          );
+                        }
+                        if (!readOnly) {
+                          return (
+                            <button
+                              key={L}
+                              onClick={() => {
+                                updateStudent((st) => {
+                                  const w = st.weeks[activeWeekIndex];
+                                  w.tr.push(L);
+                                  w.tr.sort();
+                                });
+                                setSlideDirection(null);
+                                setSwipeOffsetX(0);
+                                setIsSwiping(false);
+                                setActiveTab(L);
+                                setCurrentExIndex(0);
+                              }}
+                              className="px-3 py-2 rounded-xl text-xs font-semibold border border-dashed border-[#3b1b18] text-[#d9ac3c] hover:border-[#d9ac3c] flex-none"
+                            >
+                              + {L}
+                            </button>
+                          );
+                        }
+                        return null;
+                      })}
+                    </div>
+
+                    {/* Finish Current Workout Tab Button */}
+                    <button
+                      type="button"
+                      onClick={() => activeWeekIndex !== null && handleFinishWorkoutTab(activeWeekIndex, activeTab)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer shadow-sm flex-none ${
+                        activeWeek.completedTabs?.includes(activeTab)
+                          ? 'bg-[#211312] border border-[#3b1b18] text-[#d9ac3c]'
+                          : 'bg-[#d9ac3c] text-black hover:brightness-110'
+                      }`}
+                    >
+                      {activeWeek.completedTabs?.includes(activeTab) ? (
+                        <><span>↺ Reabrir Treino {activeTab}</span></>
+                      ) : (
+                        <><span>✔ Concluir Treino {activeTab}</span></>
+                      )}
+                    </button>
                   </div>
 
                   {/* Attached Per-Session Quick Note */}

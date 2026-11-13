@@ -89,6 +89,7 @@ export interface WeekPeriod {
   division?: PowerliftingDivision; // Powerlifting division used for this week ('raw_joelheira' | 'raw_faixa' | 'equipado')
   fin?: string | null; // ISO date completed
   pub?: string | null; // ISO date published
+  completedTabs?: string[]; // Completed workout tabs e.g. ['A', 'B']
 }
 
 export interface LogEntry {
