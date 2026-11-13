@@ -29,12 +29,21 @@ async function startServer() {
           '.mkv': 'video/x-matroska',
           '.avi': 'video/x-msvideo',
           '.3gp': 'video/3gpp',
+          '.3g2': 'video/3gpp2',
           '.ogv': 'video/ogg',
+          '.mpeg': 'video/mpeg',
+          '.mpg': 'video/mpeg',
+          '.ts': 'video/mp2t',
+          '.mts': 'video/mp2t',
+          '.m2ts': 'video/mp2t',
+          '.flv': 'video/x-flv',
+          '.wmv': 'video/x-ms-wmv',
         };
         if (customMime[ext]) {
           res.setHeader('Content-Type', customMime[ext]);
         }
         res.setHeader('Accept-Ranges', 'bytes');
+        res.setHeader('Cache-Control', 'public, max-age=604800');
       },
     })
   );
@@ -102,34 +111,61 @@ async function startServer() {
     }
 
     const safeExt =
-      extFromName && extFromName.length >= 2 && extFromName.length <= 8 && (VIDEO_EXTS.has(extFromName) || IMAGE_EXTS.has(extFromName) || AUDIO_EXTS.has(extFromName))
+      extFromName &&
+      extFromName.length >= 2 &&
+      extFromName.length <= 8 &&
+      (VIDEO_EXTS.has(extFromName) || IMAGE_EXTS.has(extFromName) || AUDIO_EXTS.has(extFromName))
         ? extFromName
         : defaultExt;
 
     return { mediaType, ext: safeExt };
   };
 
-  // In-memory registry of active chunked uploads + cleanup of stale temp files
-  const activeUploads = new Map<
-    string,
-    {
-      tempPath: string;
-      rawName: string;
-      contentType: string;
-      mediaHint: string;
-      totalSize: number;
-      receivedBytes: number;
-      nextIndex: number;
-      createdAt: number;
+  interface UploadSession {
+    tempPath: string;
+    metaPath: string;
+    rawName: string;
+    contentType: string;
+    mediaHint: string;
+    totalSize: number;
+    receivedBytes: number;
+    createdAt: number;
+  }
+
+  const activeUploads = new Map<string, UploadSession>();
+
+  const loadUploadSession = (uploadId: string): UploadSession | null => {
+    const cached = activeUploads.get(uploadId);
+    if (cached && fs.existsSync(cached.tempPath)) return cached;
+    const metaPath = path.join(CHAT_UPLOADS_DIR, `.meta_${uploadId}.json`);
+    const tempPath = path.join(CHAT_UPLOADS_DIR, `.tmp_${uploadId}`);
+    if (fs.existsSync(metaPath) && fs.existsSync(tempPath)) {
+      try {
+        const parsed = JSON.parse(fs.readFileSync(metaPath, 'utf8')) as UploadSession;
+        parsed.tempPath = tempPath;
+        parsed.metaPath = metaPath;
+        activeUploads.set(uploadId, parsed);
+        return parsed;
+      } catch {
+        return null;
+      }
     }
-  >();
+    return null;
+  };
+
+  const saveUploadSession = (uploadId: string, session: UploadSession) => {
+    activeUploads.set(uploadId, session);
+    try {
+      fs.writeFileSync(session.metaPath, JSON.stringify(session));
+    } catch {}
+  };
 
   try {
     for (const entry of fs.readdirSync(CHAT_UPLOADS_DIR)) {
-      if (entry.startsWith('.tmp_')) {
+      if (entry.startsWith('.tmp_') || entry.startsWith('.meta_')) {
         const p = path.join(CHAT_UPLOADS_DIR, entry);
         const st = fs.statSync(p);
-        if (Date.now() - st.mtimeMs > 2 * 60 * 60 * 1000) {
+        if (Date.now() - st.mtimeMs > 4 * 60 * 60 * 1000) {
           fs.unlinkSync(p);
         }
       }
@@ -179,8 +215,12 @@ async function startServer() {
   // Chunked upload endpoints (supports videos > 60 MB up to 500 MB across mobile/Cloud Run proxies)
   app.post('/api/chat/upload/init', (req, res) => {
     try {
-      const { fileName = 'video.mp4', contentType = 'application/octet-stream', totalSize = 0, mediaHint = 'video' } =
-        req.body || {};
+      const {
+        fileName = 'video.mp4',
+        contentType = 'application/octet-stream',
+        totalSize = 0,
+        mediaHint = 'video',
+      } = req.body || {};
 
       const numericSize = Number(totalSize) || 0;
       if (numericSize <= 0) {
@@ -192,18 +232,20 @@ async function startServer() {
 
       const uploadId = crypto.randomBytes(12).toString('hex');
       const tempPath = path.join(CHAT_UPLOADS_DIR, `.tmp_${uploadId}`);
+      const metaPath = path.join(CHAT_UPLOADS_DIR, `.meta_${uploadId}.json`);
       fs.writeFileSync(tempPath, Buffer.alloc(0));
 
-      activeUploads.set(uploadId, {
+      const session: UploadSession = {
         tempPath,
+        metaPath,
         rawName: String(fileName || 'midia'),
         contentType: String(contentType || 'application/octet-stream'),
         mediaHint: String(mediaHint || 'video'),
         totalSize: numericSize,
         receivedBytes: 0,
-        nextIndex: 0,
         createdAt: Date.now(),
-      });
+      };
+      saveUploadSession(uploadId, session);
 
       res.json({ uploadId, maxBytes: MAX_CHAT_MEDIA_BYTES });
     } catch (err: any) {
@@ -218,14 +260,13 @@ async function startServer() {
     (req, res) => {
       try {
         const uploadId = String(req.query.uploadId || '');
-        const chunkIndex = Number(req.query.index);
-
         if (!/^[a-f0-9]{24}$/.test(uploadId)) {
           return res.status(400).json({ error: 'Sessão de upload inválida.' });
         }
-        const session = activeUploads.get(uploadId);
+
+        const session = loadUploadSession(uploadId);
         if (!session) {
-          return res.status(404).json({ error: 'Sessão de upload expirada ou não encontrada.' });
+          return res.status(404).json({ error: 'Sessão de upload expirada. Tente enviar novamente.' });
         }
 
         const chunk = req.body as Buffer;
@@ -233,26 +274,35 @@ async function startServer() {
           return res.status(400).json({ error: 'Parte do arquivo vazia.' });
         }
 
-        // Idempotent retry if the exact previous chunk was resent
-        if (chunkIndex === session.nextIndex - 1) {
-          return res.json({ receivedBytes: session.receivedBytes, nextIndex: session.nextIndex });
-        }
-        if (chunkIndex !== session.nextIndex) {
-          return res.status(409).json({
-            error: `Ordem de envio inválida (esperado ${session.nextIndex}, recebido ${chunkIndex}).`,
-          });
-        }
-        if (session.receivedBytes + chunk.length > MAX_CHAT_MEDIA_BYTES) {
+        const rawOffset = req.query.offset;
+        const offset =
+          rawOffset !== undefined && rawOffset !== '' && Number.isFinite(Number(rawOffset))
+            ? Math.max(0, Number(rawOffset))
+            : session.receivedBytes;
+
+        if (offset + chunk.length > MAX_CHAT_MEDIA_BYTES) {
           activeUploads.delete(uploadId);
           try { fs.unlinkSync(session.tempPath); } catch {}
+          try { fs.unlinkSync(session.metaPath); } catch {}
           return res.status(413).json({ error: 'O arquivo excede o limite de 500 MB.' });
         }
 
-        fs.appendFileSync(session.tempPath, chunk);
-        session.receivedBytes += chunk.length;
-        session.nextIndex += 1;
+        const fd = fs.openSync(session.tempPath, 'a+');
+        try {
+          fs.closeSync(fd);
+        } catch {}
 
-        res.json({ receivedBytes: session.receivedBytes, nextIndex: session.nextIndex });
+        const writeFd = fs.openSync(session.tempPath, 'r+');
+        try {
+          fs.writeSync(writeFd, chunk, 0, chunk.length, offset);
+        } finally {
+          fs.closeSync(writeFd);
+        }
+
+        session.receivedBytes = Math.max(session.receivedBytes, offset + chunk.length);
+        saveUploadSession(uploadId, session);
+
+        res.json({ receivedBytes: session.receivedBytes });
       } catch (err: any) {
         console.error('Error in /api/chat/upload/chunk:', err);
         res.status(500).json({ error: err?.message || 'Falha ao gravar parte do vídeo.' });
@@ -266,7 +316,7 @@ async function startServer() {
       if (typeof uploadId !== 'string' || !/^[a-f0-9]{24}$/.test(uploadId)) {
         return res.status(400).json({ error: 'Sessão de upload inválida.' });
       }
-      const session = activeUploads.get(uploadId);
+      const session = loadUploadSession(uploadId);
       if (!session) {
         return res.status(404).json({ error: 'Sessão de upload não encontrada.' });
       }
@@ -280,13 +330,16 @@ async function startServer() {
       const finalPath = path.join(CHAT_UPLOADS_DIR, finalName);
 
       fs.renameSync(session.tempPath, finalPath);
+      try { fs.unlinkSync(session.metaPath); } catch {}
       activeUploads.delete(uploadId);
+
+      const finalSize = fs.statSync(finalPath).size;
 
       res.json({
         url: `/api/chat/media/${finalName}`,
         mediaType,
         name: path.basename(session.rawName).slice(0, 200),
-        size: session.receivedBytes,
+        size: finalSize,
       });
     } catch (err: any) {
       console.error('Error in /api/chat/upload/complete:', err);

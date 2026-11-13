@@ -831,12 +831,12 @@ export const subscribeToChatMessages = (onUpdate: (messages: ChatMessage[]) => v
 
 export const sendChatMessage = async (msg: ChatMessage): Promise<void> => {
   const cleanPayload: ChatMessage = {
-    id: msg.id,
-    studentId: msg.studentId,
-    senderRole: msg.senderRole,
-    senderName: msg.senderName.slice(0, 120),
-    text: msg.text.slice(0, 4000),
-    createdAt: msg.createdAt,
+    id: (msg.id || uid()).slice(0, 128),
+    studentId: (msg.studentId || 'default').slice(0, 128),
+    senderRole: msg.senderRole === 'c' ? 'c' : 'a',
+    senderName: (msg.senderName || '').trim().slice(0, 120) || 'Atleta',
+    text: (msg.text || '').slice(0, 4000),
+    createdAt: (msg.createdAt || new Date().toISOString()).slice(0, 64),
     readByCoach: Boolean(msg.readByCoach),
     readByStudent: Boolean(msg.readByStudent),
     ...(msg.mediaType ? { mediaType: msg.mediaType } : {}),
@@ -896,10 +896,14 @@ export const uploadChatMedia = async (
     onProgress?: (percent: number) => void;
   }
 ): Promise<{ url: string; mediaType: 'video' | 'image' | 'audio'; name: string; size: number }> => {
+  if (!file || file.size === 0) {
+    throw new Error('O arquivo selecionado está vazio (0 bytes).');
+  }
+
   const safeName = fileName || 'midia';
   const contentType = file.type || 'application/octet-stream';
   const mediaHint = options?.mediaHint;
-  const CHUNK_SIZE = 5 * 1024 * 1024; // 5 MB per request (safe through mobile & Cloud Run)
+  const CHUNK_SIZE = 1024 * 1024; // 1 MB per request (safe on mobile 4G, iOS/Android & all proxies)
 
   const parseJsonResponse = async (res: Response, fallbackMsg: string) => {
     const rawText = await res.text();
@@ -908,17 +912,18 @@ export const uploadChatMedia = async (
       data = JSON.parse(rawText);
     } catch {}
     if (!res.ok) {
-      throw new Error(data.error || `${fallbackMsg} (${res.status}).`);
+      throw new Error(data.error || `${fallbackMsg} (HTTP ${res.status}).`);
     }
     return data;
   };
 
-  // Small files (< 5 MB): single fast request
+  // Small files (<= 1 MB): single fast request using materialized ArrayBuffer
   if (file.size <= CHUNK_SIZE) {
-    options?.onProgress?.(25);
+    options?.onProgress?.(30);
     const params = new URLSearchParams({ name: safeName });
     if (mediaHint) params.set('kind', mediaHint);
 
+    const buffer = await file.arrayBuffer();
     const res = await fetch(`/api/chat/upload?${params.toString()}`, {
       method: 'POST',
       headers: {
@@ -926,14 +931,14 @@ export const uploadChatMedia = async (
         'X-File-Name': encodeURIComponent(safeName),
         ...(mediaHint ? { 'X-Media-Kind': mediaHint } : {}),
       },
-      body: file,
+      body: buffer,
     });
     const data = await parseJsonResponse(res, 'Falha ao enviar arquivo');
     options?.onProgress?.(100);
     return data;
   }
 
-  // Larger files (> 5 MB, up to 500 MB): chunked streaming upload with retry & progress
+  // Larger files (> 1 MB, up to 500 MB): 1 MB chunked upload with ArrayBuffer + offset + retry
   const initRes = await fetch('/api/chat/upload/init', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -952,17 +957,18 @@ export const uploadChatMedia = async (
   for (let index = 0; index < totalChunks; index++) {
     const start = index * CHUNK_SIZE;
     const end = Math.min(file.size, start + CHUNK_SIZE);
-    const chunk = file.slice(start, end);
+    const chunkBlob = file.slice(start, end);
+    const chunkBuffer = await chunkBlob.arrayBuffer();
 
     let attempt = 0;
     while (true) {
       try {
         const chunkRes = await fetch(
-          `/api/chat/upload/chunk?uploadId=${encodeURIComponent(uploadId)}&index=${index}`,
+          `/api/chat/upload/chunk?uploadId=${encodeURIComponent(uploadId)}&offset=${start}&index=${index}`,
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/octet-stream' },
-            body: chunk,
+            body: chunkBuffer,
           }
         );
         await parseJsonResponse(chunkRes, 'Falha ao enviar parte do vídeo');
@@ -970,7 +976,7 @@ export const uploadChatMedia = async (
       } catch (err) {
         attempt += 1;
         if (attempt >= 3) throw err;
-        await new Promise((r) => setTimeout(r, 700 * attempt));
+        await new Promise((r) => setTimeout(r, 800 * attempt));
       }
     }
 

@@ -118,6 +118,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const [sending, setSending] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [failedVideoIds, setFailedVideoIds] = useState<Record<string, boolean>>({});
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   // Lightbox for zoomed image
   const [zoomImageUrl, setZoomImageUrl] = useState<string | null>(null);
@@ -216,6 +218,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const handlePickFile = (file: File | undefined, type: 'video' | 'image') => {
     if (!file) return;
     setErrorMsg(null);
+    if (file.size === 0) {
+      setErrorMsg('O arquivo selecionado está vazio (0 bytes). Escolha outro arquivo.');
+      return;
+    }
     const maxBytes = type === 'video' ? 500 * 1024 * 1024 : 25 * 1024 * 1024;
     if (file.size > maxBytes) {
       setErrorMsg(
@@ -352,7 +358,12 @@ export const ChatView: React.FC<ChatViewProps> = ({
       }
       setStagedFile(null);
     } catch (err: any) {
-      setErrorMsg(err?.message || 'Não foi possível enviar a mensagem.');
+      let friendly = err?.message || 'Não foi possível enviar a mensagem.';
+      try {
+        const parsed = JSON.parse(friendly);
+        if (parsed?.error) friendly = `Erro ao salvar no banco: ${parsed.error}`;
+      } catch {}
+      setErrorMsg(friendly);
     } finally {
       setSending(false);
       setUploadProgress(null);
@@ -360,9 +371,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
   };
 
   const handleDeleteMessage = async (msgId: string) => {
-    if (!confirm('Excluir esta mensagem do chat?')) return;
     try {
       await deleteChatMessage(msgId);
+      setConfirmDeleteId(null);
     } catch (err: any) {
       setErrorMsg(err?.message || 'Erro ao excluir mensagem.');
     }
@@ -590,16 +601,34 @@ export const ChatView: React.FC<ChatViewProps> = ({
                             ? 'Treinador'
                             : msg.senderName}
                         </span>
-                        {(isMine || viewerRole === 'c') && (
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteMessage(msg.id)}
-                            className="opacity-0 group-hover:opacity-100 focus:opacity-100 text-[#ab9a86] hover:text-[#c0261c] transition-opacity cursor-pointer"
-                            title="Excluir mensagem"
-                          >
-                            <Trash2 className="w-3 h-3" />
-                          </button>
-                        )}
+                        {(isMine || viewerRole === 'c') &&
+                          (confirmDeleteId === msg.id ? (
+                            <div className="flex items-center gap-1 text-[10px]">
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteMessage(msg.id)}
+                                className="px-1.5 py-0.5 rounded bg-[#c0261c] text-white font-bold cursor-pointer"
+                              >
+                                Excluir
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(null)}
+                                className="px-1.5 py-0.5 rounded bg-[#211312] text-[#ab9a86] cursor-pointer"
+                              >
+                                Não
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(msg.id)}
+                              className="opacity-70 sm:opacity-0 group-hover:opacity-100 focus:opacity-100 text-[#ab9a86] hover:text-[#c0261c] transition-opacity cursor-pointer"
+                              title="Excluir mensagem"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          ))}
                       </div>
 
                       {msg.exerciseRef && (
@@ -612,13 +641,33 @@ export const ChatView: React.FC<ChatViewProps> = ({
                       {/* Video Attachment */}
                       {msg.mediaType === 'video' && msg.mediaUrl && (
                         <div className="rounded-xl overflow-hidden bg-black border border-[#3b1b18]">
-                          <video
-                            src={msg.mediaUrl}
-                            controls
-                            playsInline
-                            preload="metadata"
-                            className="w-full max-h-72 object-contain"
-                          />
+                          {failedVideoIds[msg.id] ? (
+                            <div className="p-4 text-center space-y-2 bg-[#150c0c]">
+                              <p className="text-xs text-[#ab9a86]">
+                                Este formato de vídeo não pode ser reproduzido diretamente neste navegador.
+                              </p>
+                              <a
+                                href={msg.mediaUrl}
+                                download={msg.mediaName || 'video'}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#d9ac3c] text-black text-xs font-bold"
+                              >
+                                Abrir / Baixar Vídeo
+                              </a>
+                            </div>
+                          ) : (
+                            <video
+                              src={msg.mediaUrl}
+                              controls
+                              playsInline
+                              preload="metadata"
+                              onError={() =>
+                                setFailedVideoIds((prev) => ({ ...prev, [msg.id]: true }))
+                              }
+                              className="w-full max-h-72 object-contain"
+                            />
+                          )}
                           <div className="px-2.5 py-1.5 bg-[#120a09] flex items-center justify-between gap-2 text-[10px] text-[#ab9a86]">
                             <span className="truncate">🎥 {msg.mediaName || 'Vídeo enviado'}</span>
                             <a
@@ -832,6 +881,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
               {stagedFile.mediaType === 'video' && (
                 <video
                   src={stagedFile.previewUrl}
+                  playsInline
+                  muted
+                  preload="metadata"
                   className="w-20 h-14 rounded-lg object-cover bg-black flex-none"
                 />
               )}
@@ -852,7 +904,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 <span className="text-[10px] text-[#d9ac3c]">
                   {uploadProgress !== null
                     ? `Enviando vídeo... ${uploadProgress}%`
-                    : `${(stagedFile.blob.size / (1024 * 1024)).toFixed(1)} MB · Pronto para enviar`}
+                    : `${(stagedFile.blob.size / (1024 * 1024)).toFixed(1)} MB · Clique em Enviar`}
                 </span>
                 {uploadProgress !== null && (
                   <div className="w-full h-1.5 bg-[#120a09] rounded-full overflow-hidden mt-1">
@@ -880,45 +932,46 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
           {/* Input Row */}
           <form onSubmit={handleSendMessage} className="flex items-end gap-2">
-            <input
-              ref={videoInputRef}
-              type="file"
-              accept="video/*,.mp4,.mov,.m4v,.webm,.mkv,.avi,.3gp,.3g2,.mts,.m2ts,.ts,.flv,.wmv,.mpeg,.mpg,.ogv"
-              className="hidden"
-              onChange={(e) => {
-                handlePickFile(e.target.files?.[0], 'video');
-                e.target.value = '';
-              }}
-            />
-            <input
-              ref={imageInputRef}
-              type="file"
-              accept="image/*,.jpg,.jpeg,.png,.webp,.gif,.heic,.heif,.avif,.bmp"
-              className="hidden"
-              onChange={(e) => {
-                handlePickFile(e.target.files?.[0], 'image');
-                e.target.value = '';
-              }}
-            />
-
             <div className="flex items-center gap-1 flex-none">
-              <button
-                type="button"
-                onClick={() => videoInputRef.current?.click()}
-                className="p-2.5 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#d9ac3c] cursor-pointer transition-colors"
+              <label
+                className={`p-2.5 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#d9ac3c] cursor-pointer transition-colors flex items-center justify-center ${
+                  sending ? 'opacity-50 pointer-events-none' : ''
+                }`}
                 title="Enviar vídeo da galeria ou câmera (todos os formatos, até 500 MB)"
               >
                 <Video className="w-4 h-4" />
-              </button>
+                <input
+                  ref={videoInputRef}
+                  type="file"
+                  accept="video/*,.mp4,.mov,.m4v,.webm,.mkv,.avi,.3gp,.3g2,.mts,.m2ts,.ts,.flv,.wmv,.mpeg,.mpg,.ogv"
+                  className="sr-only"
+                  disabled={sending}
+                  onChange={(e) => {
+                    handlePickFile(e.target.files?.[0], 'video');
+                    e.target.value = '';
+                  }}
+                />
+              </label>
 
-              <button
-                type="button"
-                onClick={() => imageInputRef.current?.click()}
-                className="p-2.5 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#f2e8d2] cursor-pointer transition-colors"
+              <label
+                className={`p-2.5 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#f2e8d2] cursor-pointer transition-colors flex items-center justify-center ${
+                  sending ? 'opacity-50 pointer-events-none' : ''
+                }`}
                 title="Enviar foto"
               >
                 <ImageIcon className="w-4 h-4" />
-              </button>
+                <input
+                  ref={imageInputRef}
+                  type="file"
+                  accept="image/*,.jpg,.jpeg,.png,.webp,.gif,.heic,.heif,.avif,.bmp"
+                  className="sr-only"
+                  disabled={sending}
+                  onChange={(e) => {
+                    handlePickFile(e.target.files?.[0], 'image');
+                    e.target.value = '';
+                  }}
+                />
+              </label>
 
               <button
                 type="button"

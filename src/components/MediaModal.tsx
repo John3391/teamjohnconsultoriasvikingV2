@@ -1,8 +1,7 @@
 import React, { useState } from 'react';
-import { X, Play, Upload, ExternalLink, Trash2 } from 'lucide-react';
+import { X, Upload, ExternalLink, Trash2, Loader2 } from 'lucide-react';
 import { ExerciseLibraryItem } from '../types';
-import { saveVideoBlob, removeVideoBlob, getVideoBlob } from '../utils/storage';
-import { uid } from '../utils/calc';
+import { removeVideoBlob, getVideoBlob, uploadChatMedia } from '../utils/storage';
 
 interface MediaModalProps {
   type: 'zoom' | 'video_player' | 'video_edit' | null;
@@ -19,22 +18,28 @@ export const MediaModal: React.FC<MediaModalProps> = ({
 }) => {
   const [videoUrlInput, setVideoUrlInput] = useState(exercise?.v || '');
   const [localVideoSrc, setLocalVideoSrc] = useState<string | null>(null);
-  const [loadingVideo, setLoadingVideo] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
+  const [uploadError, setUploadError] = useState<string | null>(null);
 
   React.useEffect(() => {
     setVideoUrlInput(exercise?.v || '');
+    setUploadError(null);
+    setUploadProgress(null);
+    let createdObjUrl: string | null = null;
     if (type === 'video_player' && exercise?.vf) {
-      setLoadingVideo(true);
-      getVideoBlob(exercise.vf)
-        .then((blob) => {
-          if (blob) {
-            setLocalVideoSrc(URL.createObjectURL(blob));
-          }
-        })
-        .finally(() => setLoadingVideo(false));
+      getVideoBlob(exercise.vf).then((blob) => {
+        if (blob) {
+          createdObjUrl = URL.createObjectURL(blob);
+          setLocalVideoSrc(createdObjUrl);
+        }
+      });
     } else {
       setLocalVideoSrc(null);
     }
+    return () => {
+      if (createdObjUrl) URL.revokeObjectURL(createdObjUrl);
+    };
   }, [type, exercise]);
 
   if (!type || !exercise) return null;
@@ -48,19 +53,30 @@ export const MediaModal: React.FC<MediaModalProps> = ({
 
   const handleFileUpload = async (file: File) => {
     if (!file) return;
-    if (file.size > 500 * 1024 * 1024) {
-      alert('Vídeo acima de 500 MB. Escolha um arquivo menor.');
+    setUploadError(null);
+    if (file.size === 0) {
+      setUploadError('O arquivo selecionado está vazio.');
       return;
     }
+    if (file.size > 500 * 1024 * 1024) {
+      setUploadError('Vídeo acima de 500 MB. Escolha um arquivo menor.');
+      return;
+    }
+    setUploading(true);
+    setUploadProgress(0);
     try {
-      const blobKey = 'v_' + uid();
-      await saveVideoBlob(blobKey, file);
-      const updated = { ...exercise, vf: blobKey };
+      const uploaded = await uploadChatMedia(file, file.name, {
+        mediaHint: 'video',
+        onProgress: (pct) => setUploadProgress(pct),
+      });
+      const updated = { ...exercise, v: uploaded.url, vf: null };
       onUpdateExercise(updated);
-      alert('Vídeo salvo com sucesso neste dispositivo!');
       onClose();
-    } catch (err) {
-      alert('Não foi possível salvar o vídeo no navegador.');
+    } catch (err: any) {
+      setUploadError(err?.message || 'Não foi possível enviar o vídeo.');
+    } finally {
+      setUploading(false);
+      setUploadProgress(null);
     }
   };
 
@@ -73,7 +89,7 @@ export const MediaModal: React.FC<MediaModalProps> = ({
     onClose();
   };
 
-  // Helper to extract embed src for YouTube / Vimeo
+  // Helper to extract embed src for YouTube / Vimeo / Direct / Uploaded videos
   const getEmbedInfo = (url?: string | null) => {
     if (!url) return null;
     const ytMatch = url.match(/(?:youtu\.be\/|v=|shorts\/)([\w-]{11})/);
@@ -82,7 +98,12 @@ export const MediaModal: React.FC<MediaModalProps> = ({
     const vimeoMatch = url.match(/vimeo\.com\/(\d+)/);
     if (vimeoMatch) return { type: 'vimeo', src: `https://player.vimeo.com/video/${vimeoMatch[1]}` };
 
-    if (/\.(mp4|webm|mov)(\?|$)/i.test(url)) return { type: 'direct', src: url };
+    if (
+      url.startsWith('/api/chat/media/') ||
+      /\.(mp4|mov|m4v|webm|mkv|avi|3gp|3g2|ogv|mpeg|mpg|ts|mts)(\?|$)/i.test(url)
+    ) {
+      return { type: 'direct', src: url };
+    }
 
     return null;
   };
@@ -92,7 +113,7 @@ export const MediaModal: React.FC<MediaModalProps> = ({
   return (
     <div
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget && !uploading) onClose();
       }}
       className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4"
     >
@@ -104,7 +125,8 @@ export const MediaModal: React.FC<MediaModalProps> = ({
           </h2>
           <button
             onClick={onClose}
-            className="p-1.5 rounded-lg text-[#ab9a86] hover:text-[#f2e8d2] hover:bg-[#3b1b18]"
+            disabled={uploading}
+            className="p-1.5 rounded-lg text-[#ab9a86] hover:text-[#f2e8d2] hover:bg-[#3b1b18] disabled:opacity-40"
           >
             <X className="w-5 h-5" />
           </button>
@@ -171,7 +193,7 @@ export const MediaModal: React.FC<MediaModalProps> = ({
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#211312] border border-[#3b1b18] text-[#d9ac3c] hover:border-[#d9ac3c] text-sm font-semibold transition-colors"
                   >
-                    <span>Abrir link original do vídeo</span>
+                    <span>Abrir / Baixar vídeo original</span>
                     <ExternalLink className="w-4 h-4" />
                   </a>
                 </div>
@@ -195,27 +217,56 @@ export const MediaModal: React.FC<MediaModalProps> = ({
                 />
               </div>
 
-              <div className="pt-2 border-t border-[#3b1b18]">
-                <label className="block text-xs text-[#ab9a86] uppercase tracking-wider mb-2 font-medium">
-                  ou Enviar arquivo de vídeo local (todos os formatos, até 500 MB)
+              <div className="pt-2 border-t border-[#3b1b18] space-y-2">
+                <label className="block text-xs text-[#ab9a86] uppercase tracking-wider font-medium">
+                  ou Enviar arquivo de vídeo (todos os formatos, até 500 MB)
                 </label>
-                <label className="flex items-center justify-center gap-2 w-full p-4 border-2 border-dashed border-[#3b1b18] hover:border-[#d9ac3c] rounded-xl cursor-pointer bg-[#211312] text-[#f2e8d2] text-sm font-semibold transition-colors">
-                  <Upload className="w-5 h-5 text-[#d9ac3c]" />
-                  <span>Escolher arquivo de vídeo</span>
+                <label
+                  className={`flex items-center justify-center gap-2 w-full p-4 border-2 border-dashed border-[#3b1b18] hover:border-[#d9ac3c] rounded-xl cursor-pointer bg-[#211312] text-[#f2e8d2] text-sm font-semibold transition-colors ${
+                    uploading ? 'opacity-60 pointer-events-none' : ''
+                  }`}
+                >
+                  {uploading ? (
+                    <>
+                      <Loader2 className="w-5 h-5 text-[#d9ac3c] animate-spin" />
+                      <span>Enviando vídeo... {uploadProgress ?? 0}%</span>
+                    </>
+                  ) : (
+                    <>
+                      <Upload className="w-5 h-5 text-[#d9ac3c]" />
+                      <span>Escolher arquivo de vídeo</span>
+                    </>
+                  )}
                   <input
                     type="file"
                     accept="video/*,.mp4,.mov,.m4v,.webm,.mkv,.avi,.3gp,.3g2,.mts,.m2ts,.ts,.flv,.wmv,.mpeg,.mpg,.ogv"
-                    hidden
+                    className="sr-only"
+                    disabled={uploading}
                     onChange={(e) => {
                       if (e.target.files?.[0]) {
                         handleFileUpload(e.target.files[0]);
+                        e.target.value = '';
                       }
                     }}
                   />
                 </label>
-                {exercise.vf && (
-                  <p className="text-xs text-[#d9ac3c] mt-2">
-                    ✓ Existe um arquivo de vídeo armazenado localmente neste navegador.
+
+                {uploadProgress !== null && (
+                  <div className="w-full h-1.5 bg-[#211312] rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-gradient-to-r from-[#e8c056] to-[#b88a22] transition-all duration-200"
+                      style={{ width: `${uploadProgress}%` }}
+                    />
+                  </div>
+                )}
+
+                {uploadError && (
+                  <p className="text-xs text-[#c0261c] font-semibold">{uploadError}</p>
+                )}
+
+                {(exercise.vf || exercise.v?.startsWith('/api/chat/media/')) && (
+                  <p className="text-xs text-[#d9ac3c]">
+                    ✓ Existe um arquivo de vídeo vinculado a este exercício.
                   </p>
                 )}
               </div>
@@ -223,8 +274,9 @@ export const MediaModal: React.FC<MediaModalProps> = ({
               <div className="flex items-center justify-between pt-4 border-t border-[#3b1b18]">
                 <button
                   type="button"
+                  disabled={uploading}
                   onClick={handleRemoveVideo}
-                  className="px-4 py-2 rounded-xl bg-[#c0261c]/20 border border-[#c0261c] text-[#c0261c] hover:bg-[#c0261c] hover:text-white text-xs font-semibold flex items-center gap-1.5 transition-colors"
+                  className="px-4 py-2 rounded-xl bg-[#c0261c]/20 border border-[#c0261c] text-[#c0261c] hover:bg-[#c0261c] hover:text-white text-xs font-semibold flex items-center gap-1.5 transition-colors disabled:opacity-40"
                 >
                   <Trash2 className="w-4 h-4" />
                   <span>Remover vídeo</span>
@@ -233,14 +285,16 @@ export const MediaModal: React.FC<MediaModalProps> = ({
                 <div className="flex gap-2">
                   <button
                     type="button"
+                    disabled={uploading}
                     onClick={onClose}
-                    className="px-4 py-2 rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] text-xs font-semibold hover:border-[#d9ac3c]"
+                    className="px-4 py-2 rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] text-xs font-semibold hover:border-[#d9ac3c] disabled:opacity-40"
                   >
                     Cancelar
                   </button>
                   <button
                     type="submit"
-                    className="px-5 py-2 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] text-xs font-bold hover:brightness-110"
+                    disabled={uploading}
+                    className="px-5 py-2 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] text-xs font-bold hover:brightness-110 disabled:opacity-40"
                   >
                     Salvar
                   </button>
