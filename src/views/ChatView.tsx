@@ -660,67 +660,75 @@ export const ChatView: React.FC<ChatViewProps> = ({
                       )}
 
                       {/* Video Attachment */}
-                      {msg.mediaType === 'video' && msg.mediaUrl && (
-                        <div className="rounded-xl overflow-hidden bg-black border border-[#3b1b18]">
-                          {failedVideoIds[msg.id] ? (
-                            <div className="p-4 text-center space-y-2 bg-[#150c0c]">
-                              <p className="text-xs text-[#ab9a86]">
-                                Este formato de vídeo não pode ser reproduzido diretamente neste navegador.
-                              </p>
+                      {(msg.mediaType === 'video' ||
+                        (msg.mediaUrl &&
+                          /\.(mp4|mov|webm|m4v|mkv|avi|3gp)(\?|$)/i.test(msg.mediaUrl))) &&
+                        msg.mediaUrl && (
+                          <div className="rounded-2xl overflow-hidden bg-[#120a09] border border-[#d9ac3c]/40 shadow-lg space-y-1">
+                            {failedVideoIds[msg.id] ? (
+                              <div className="p-4 text-center space-y-2 bg-[#150c0c]">
+                                <p className="text-xs text-[#ab9a86]">
+                                  Este formato de vídeo não pode ser reproduzido diretamente neste navegador.
+                                </p>
+                                <a
+                                  href={msg.mediaUrl}
+                                  download={msg.mediaName || 'video.mp4'}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#d9ac3c] text-black text-xs font-bold"
+                                >
+                                  Abrir / Baixar Vídeo
+                                </a>
+                              </div>
+                            ) : (
+                              <div className="relative bg-black">
+                                <video
+                                  ref={(el) => {
+                                    videoRefs.current[msg.id] = el;
+                                  }}
+                                  src={msg.mediaUrl}
+                                  controls
+                                  playsInline
+                                  preload="metadata"
+                                  onError={() =>
+                                    setFailedVideoIds((prev) => ({ ...prev, [msg.id]: true }))
+                                  }
+                                  className="w-full max-h-80 object-contain mx-auto"
+                                />
+                              </div>
+                            )}
+                            <div className="px-3 py-2 bg-[#180e0d] flex items-center justify-between gap-2 text-[11px] text-[#ab9a86] border-t border-[#3b1b18]">
+                              <span className="truncate flex items-center gap-1.5 font-medium text-[#f2e8d2]">
+                                <span>🎥</span>
+                                <span className="truncate">{msg.mediaName || 'Vídeo de Execução'}</span>
+                              </span>
                               <a
                                 href={msg.mediaUrl}
-                                download={msg.mediaName || 'video'}
+                                download={msg.mediaName || 'video.mp4'}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#d9ac3c] text-black text-xs font-bold"
+                                className="px-2.5 py-1 rounded-lg bg-[#211312] border border-[#d9ac3c]/50 text-[#d9ac3c] hover:bg-[#d9ac3c] hover:text-black transition-colors flex-none font-bold text-[10px]"
                               >
-                                Abrir / Baixar Vídeo
+                                Baixar Vídeo
                               </a>
                             </div>
-                          ) : (
-                            <video
-                              ref={(el) => {
-                                videoRefs.current[msg.id] = el;
-                              }}
-                              src={msg.mediaUrl}
-                              controls
-                              playsInline
-                              preload="metadata"
-                              onError={() =>
-                                setFailedVideoIds((prev) => ({ ...prev, [msg.id]: true }))
-                              }
-                              className="w-full max-h-72 object-contain"
-                            />
-                          )}
-                          <div className="px-2.5 py-1.5 bg-[#120a09] flex items-center justify-between gap-2 text-[10px] text-[#ab9a86]">
-                            <span className="truncate">🎥 {msg.mediaName || 'Vídeo enviado'}</span>
-                            <a
-                              href={msg.mediaUrl}
-                              download={msg.mediaName || 'video'}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="text-[#d9ac3c] hover:underline flex-none font-semibold"
-                            >
-                              Baixar
-                            </a>
+                            <div className="px-2 pb-2 bg-[#180e0d]">
+                              <VideoTechniqueFeedbackPanel
+                                lib={store.lib}
+                                student={student}
+                                initialHint={msg.exerciseRef}
+                                athleteMessage={msg.text}
+                                getVideoElement={() => videoRefs.current[msg.id] || null}
+                                onUseInChat={(summaryText, exerciseName) => {
+                                  setText(summaryText);
+                                  if (!exerciseRef.trim()) {
+                                    setExerciseRef(msg.exerciseRef || exerciseName);
+                                  }
+                                }}
+                              />
+                            </div>
                           </div>
-                          <div className="px-2 pb-2 bg-[#120a09]">
-                            <VideoTechniqueFeedbackPanel
-                              lib={store.lib}
-                              student={student}
-                              initialHint={msg.exerciseRef}
-                              athleteMessage={msg.text}
-                              getVideoElement={() => videoRefs.current[msg.id] || null}
-                              onUseInChat={(summaryText, exerciseName) => {
-                                setText(summaryText);
-                                if (!exerciseRef.trim()) {
-                                  setExerciseRef(msg.exerciseRef || exerciseName);
-                                }
-                              }}
-                            />
-                          </div>
-                        </div>
-                      )}
+                        )}
 
                       {/* Image Attachment */}
                       {msg.mediaType === 'image' && msg.mediaUrl && (
