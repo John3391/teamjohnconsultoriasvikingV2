@@ -178,6 +178,7 @@ export interface Student {
   macroGoal?: StudentMacroGoal; // Saved daily macro targets from macro calculator
   checkInDates?: string[]; // YYYY-MM-DD scheduled check-in dates
   checkInDayOfWeek?: number; // 0 (Sun) to 6 (Sat) for weekly check-in
+  scheduledWorkouts?: Record<string, { weekIndex: number; workoutLabel: string; notes?: string }>; // YYYY-MM-DD -> scheduled workout mapping
   ps?: string; // Plan start date YYYY-MM-DD
   comps?: Competition[];
   pay?: StudentPayment;

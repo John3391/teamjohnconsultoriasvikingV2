@@ -318,7 +318,78 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
     techniqueNote: string;
   } | null>(null);
 
-  // Mobile single-exercise focus mode, accordion, and full list states
+  // Calendar view state
+  const [periodizationViewMode, setPeriodizationViewMode] = useState<'prescriptions' | 'calendar'>('prescriptions');
+  const [calendarYear, setCalendarYear] = useState<number>(new Date().getFullYear());
+  const [calendarMonth, setCalendarMonth] = useState<number>(new Date().getMonth());
+  const [calendarModalDate, setCalendarModalDate] = useState<string | null>(null);
+  const [calSchedWeekIdx, setCalSchedWeekIdx] = useState<number>(0);
+  const [calSchedWorkoutLabel, setCalSchedWorkoutLabel] = useState<string>('A');
+  const [calSchedNotes, setCalSchedNotes] = useState<string>('');
+
+  const handleSaveScheduledWorkout = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!calendarModalDate) return;
+    updateStudent((st) => {
+      st.scheduledWorkouts = st.scheduledWorkouts || {};
+      st.scheduledWorkouts[calendarModalDate] = {
+        weekIndex: calSchedWeekIdx,
+        workoutLabel: calSchedWorkoutLabel,
+        notes: calSchedNotes.trim() || undefined,
+      };
+    });
+    setCalendarModalDate(null);
+  };
+
+  const handleRemoveScheduledWorkout = (dateStr: string) => {
+    if (confirm('Remover agendamento desta data?')) {
+      updateStudent((st) => {
+        if (st.scheduledWorkouts) {
+          delete st.scheduledWorkouts[dateStr];
+        }
+      });
+      setCalendarModalDate(null);
+    }
+  };
+
+  // Copy/Paste Week state & handlers
+  const [copiedWeekData, setCopiedWeekData] = useState<WeekPeriod | null>(() => {
+    try {
+      const raw = localStorage.getItem('tj_copied_week');
+      return raw ? JSON.parse(raw) : null;
+    } catch (e) {
+      return null;
+    }
+  });
+
+  const handleCopyWeek = (week: WeekPeriod) => {
+    const cloned = JSON.parse(JSON.stringify(week));
+    setCopiedWeekData(cloned);
+    try {
+      localStorage.setItem('tj_copied_week', JSON.stringify(cloned));
+    } catch (e) {}
+    alert(`Semana ${week.ph} (${week.p}% 1RM) copiada com sucesso!`);
+  };
+
+  const handlePasteWeekAsNew = () => {
+    if (!copiedWeekData) return;
+    updateStudent((st) => {
+      const cloned: WeekPeriod = JSON.parse(JSON.stringify(copiedWeekData));
+      st.weeks.push(cloned);
+    });
+    alert('Semana colada como nova semana ao final!');
+  };
+
+  const handlePasteWeekReplace = (index: number) => {
+    if (!copiedWeekData) return;
+    if (confirm(`Substituir o conteúdo da Semana ${index + 1} pela semana copiada?`)) {
+      updateStudent((st) => {
+        const cloned: WeekPeriod = JSON.parse(JSON.stringify(copiedWeekData));
+        st.weeks[index] = cloned;
+      });
+      alert(`Semana ${index + 1} substituída com sucesso!`);
+    }
+  };
   const [workoutViewMode, setWorkoutViewMode] = useState<'focus' | 'accordion' | 'list'>(() => {
     try {
       const savedV2 = localStorage.getItem('tj_workout_view_mode_v2');
@@ -1123,110 +1194,437 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
         </div>
       </div>
 
-      {/* Week Cards List */}
-      <div className="space-y-3">
-        <div className="flex items-center justify-between">
-          <h3 className="font-cinzel text-lg font-bold text-[#d9ac3c]">Semanas Prescritas</h3>
-          {!readOnly && (
-            <div className="flex gap-2">
-              <button
-                onClick={handleAddWeek}
-                className="px-3 py-1.5 rounded-lg bg-[#d9ac3c] text-black font-bold text-xs hover:brightness-110 flex items-center gap-1"
-              >
-                <Plus className="w-4 h-4" /> + Semana
-              </button>
-              <button
-                onClick={handleGenerateCycle}
-                className="px-3 py-1.5 rounded-lg border border-[#3b1b18] text-[#f2e8d2] font-semibold text-xs hover:border-[#d9ac3c]"
-              >
-                Gerar Ciclo Padrão
-              </button>
-            </div>
-          )}
+      {/* View Mode Toggle & Header */}
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-[#211312] border border-[#3b1b18] p-3 rounded-2xl">
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setPeriodizationViewMode('prescriptions')}
+            className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-2 transition-all cursor-pointer ${
+              periodizationViewMode === 'prescriptions'
+                ? 'bg-[#d9ac3c] text-black shadow-md'
+                : 'bg-[#150c0c] text-[#ab9a86] border border-[#3b1b18] hover:text-[#f2e8d2]'
+            }`}
+          >
+            <Dumbbell className="w-4 h-4" />
+            <span>Prescrições & Semanas</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setPeriodizationViewMode('calendar')}
+            className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-2 transition-all cursor-pointer ${
+              periodizationViewMode === 'calendar'
+                ? 'bg-[#d9ac3c] text-black shadow-md'
+                : 'bg-[#150c0c] text-[#ab9a86] border border-[#3b1b18] hover:text-[#f2e8d2]'
+            }`}
+          >
+            <Calendar className="w-4 h-4" />
+            <span>Calendário Visual de Treinos</span>
+          </button>
         </div>
 
-        {displayedWeeks.map((w, i) => {
-          const isPrevCycle = i > 0 && displayedWeeks[i - 1].cy !== w.cy;
-          return (
-            <React.Fragment key={i}>
-              {w.cy && (i === 0 || isPrevCycle) && (
-                <h3 className="font-cinzel text-md font-bold text-[#d9ac3c] pt-4 pb-1">
-                  {w.cy}
-                </h3>
-              )}
-              <div
-                onClick={() => {
-                  setActiveWeekIndex(i);
-                  setActiveTab(w.tr[0] || 'A');
-                }}
-                className="card-viking p-4 cursor-pointer hover:border-[#d9ac3c] transition-all"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-3">
-                    <b className="font-cinzel text-base text-[#f2e8d2]">Semana {i + 1}</b>
+        {periodizationViewMode === 'calendar' && (
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => {
+                if (calendarMonth === 0) {
+                  setCalendarMonth(11);
+                  setCalendarYear(calendarYear - 1);
+                } else {
+                  setCalendarMonth(calendarMonth - 1);
+                }
+              }}
+              className="p-2 rounded-lg bg-[#150c0c] border border-[#3b1b18] text-[#ab9a86] hover:text-[#d9ac3c]"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+            <span className="font-cinzel text-sm font-bold text-[#d9ac3c] min-w-[140px] text-center">
+              {['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'][calendarMonth]} {calendarYear}
+            </span>
+            <button
+              onClick={() => {
+                if (calendarMonth === 11) {
+                  setCalendarMonth(0);
+                  setCalendarYear(calendarYear + 1);
+                } else {
+                  setCalendarMonth(calendarMonth + 1);
+                }
+              }}
+              className="p-2 rounded-lg bg-[#150c0c] border border-[#3b1b18] text-[#ab9a86] hover:text-[#d9ac3c]"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
+            <button
+              onClick={() => {
+                setCalendarMonth(new Date().getMonth());
+                setCalendarYear(new Date().getFullYear());
+              }}
+              className="px-2.5 py-1.5 rounded-lg bg-[#150c0c] border border-[#3b1b18] text-xs font-semibold text-[#ab9a86] hover:text-[#d9ac3c]"
+            >
+              Hoje
+            </button>
+          </div>
+        )}
+      </div>
 
-                    {w.fin && (
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold border border-[#d9ac3c] text-[#d9ac3c]">
-                        ✔ concluída
-                      </span>
-                    )}
+      {/* Visual Calendar Grid Mode */}
+      {periodizationViewMode === 'calendar' && (
+        <div className="card-viking p-5 space-y-4">
+          <div className="flex items-center justify-between">
+            <h3 className="font-cinzel text-lg font-bold text-[#d9ac3c] flex items-center gap-2">
+              <Calendar className="w-5 h-5 text-[#d9ac3c]" />
+              <span>Agenda & Agendamento de Sessões · {student.name}</span>
+            </h3>
+            <span className="text-xs text-[#ab9a86]">
+              Clique em qualquer dia para agendar ou ver o treino prescrito
+            </span>
+          </div>
 
-                    {!readOnly && (
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold border border-[#3b1b18] text-[#ab9a86]">
-                        {w.pub ? '📤 publicado' : 'rascunho'}
-                      </span>
-                    )}
+          <div className="grid grid-cols-7 gap-1.5 text-center">
+            {['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'].map((d) => (
+              <div key={d} className="py-2 text-xs font-bold text-[#ab9a86] uppercase tracking-wider">
+                {d}
+              </div>
+            ))}
 
+            {Array.from({ length: new Date(calendarYear, calendarMonth, 1).getDay() }).map((_, i) => (
+              <div key={`empty-${i}`} className="h-24 sm:h-28 bg-[#150c0c]/40 rounded-xl border border-transparent" />
+            ))}
+
+            {Array.from({ length: new Date(calendarYear, calendarMonth + 1, 0).getDate() }).map((_, i) => {
+              const dayNum = i + 1;
+              const dateStr = `${calendarYear}-${String(calendarMonth + 1).padStart(2, '0')}-${String(dayNum).padStart(2, '0')}`;
+              const isToday = dateStr === iso(new Date());
+              const sched = student.scheduledWorkouts?.[dateStr];
+              const isCompleted = student.activityDates?.includes(dateStr) || student.lastWorkoutDate === dateStr;
+
+              return (
+                <div
+                  key={dateStr}
+                  onClick={() => {
+                    setCalendarModalDate(dateStr);
+                    if (sched) {
+                      setCalSchedWeekIdx(sched.weekIndex);
+                      setCalSchedWorkoutLabel(sched.workoutLabel);
+                      setCalSchedNotes(sched.notes || '');
+                    } else {
+                      setCalSchedWeekIdx(0);
+                      setCalSchedWorkoutLabel(student.weeks[0]?.tr[0] || 'A');
+                      setCalSchedNotes('');
+                    }
+                  }}
+                  className={`h-24 sm:h-28 rounded-xl p-2 flex flex-col justify-between border transition-all cursor-pointer text-left select-none ${
+                    isToday
+                      ? 'bg-[#2a1715] border-[#d9ac3c] shadow-lg shadow-[#d9ac3c]/10'
+                      : sched
+                      ? 'bg-[#211312] border-[#d9ac3c]/60 hover:border-[#d9ac3c]'
+                      : 'bg-[#150c0c] border-[#3b1b18] hover:border-[#ab9a86]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
                     <span
-                      className="px-2.5 py-0.5 rounded-full text-xs font-semibold"
-                      style={{
-                        backgroundColor: (PHASE_COLORS[w.ph] || '#d9ac3c') + '22',
-                        color: PHASE_COLORS[w.ph] || '#d9ac3c',
-                        borderColor: PHASE_COLORS[w.ph] || '#d9ac3c',
-                      }}
+                      className={`text-xs sm:text-sm font-bold w-6 h-6 rounded-full flex items-center justify-center ${
+                        isToday ? 'bg-[#d9ac3c] text-black' : 'text-[#f2e8d2]'
+                      }`}
                     >
-                      {w.ph}
+                      {dayNum}
                     </span>
+                    {isCompleted && (
+                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-400 font-bold border border-emerald-500/30">
+                        ✔ Concluído
+                      </span>
+                    )}
                   </div>
 
-                  <div className="flex items-center gap-3">
-                    <span className="text-xs text-[#ab9a86]">
-                      {w.p}% · RPE {w.r}
-                    </span>
-                    {!readOnly && (
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleDeleteWeek(i);
-                        }}
-                        className="p-1 text-[#c0261c] hover:bg-[#c0261c]/20 rounded"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
+                  <div className="flex-1 flex flex-col justify-center overflow-hidden my-1">
+                    {sched ? (
+                      <div className="bg-[#1e0f0d] border border-[#d9ac3c]/40 rounded-lg p-1.5 text-[11px] overflow-hidden">
+                        <strong className="text-[#d9ac3c] block truncate font-cinzel">
+                          Semana {sched.weekIndex + 1}
+                        </strong>
+                        <span className="text-[#f2e8d2] block truncate font-semibold">
+                          Treino {sched.workoutLabel}
+                        </span>
+                        {sched.notes && (
+                          <span className="text-[10px] text-[#ab9a86] block truncate">
+                            {sched.notes}
+                          </span>
+                        )}
+                      </div>
+                    ) : (
+                      <span className="text-[10px] text-[#ab9a86]/60 italic text-center">
+                        {!readOnly ? '+ Agendar' : ''}
+                      </span>
                     )}
                   </div>
                 </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
-                <div className="flex items-center justify-between mt-3 pt-2 border-t border-[#3b1b18] text-xs">
-                  <div className="flex flex-wrap gap-1.5">
-                    {w.tr.map((L) => (
-                      <span
-                        key={L}
-                        className="px-2 py-0.5 rounded-md bg-[#211312] border border-[#3b1b18] text-[#f2e8d2]"
-                      >
-                        Treino {L} · {w.ex.filter((x) => x.d === L).length}
-                      </span>
-                    ))}
-                  </div>
-                  <span className="text-[#d9ac3c] font-semibold flex items-center gap-1">
-                    Abrir Treino ›
+      {/* Day Schedule Modal */}
+      {calendarModalDate && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-[#150c0c] border border-[#d9ac3c] rounded-2xl w-full max-w-md p-6 space-y-4">
+            <div className="flex justify-between items-center pb-2 border-b border-[#3b1b18]">
+              <h2 className="font-cinzel text-lg font-bold text-[#d9ac3c] flex items-center gap-2">
+                <Calendar className="w-5 h-5 text-[#d9ac3c]" />
+                <span>Agendamento · {formatDateBR(calendarModalDate)}</span>
+              </h2>
+              <button onClick={() => setCalendarModalDate(null)} className="text-[#ab9a86] hover:text-[#f2e8d2]">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {student.scheduledWorkouts?.[calendarModalDate] ? (
+              <div className="bg-[#211312] border border-[#3b1b18] rounded-xl p-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs text-[#ab9a86]">Treino Agendado:</span>
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#d9ac3c]/20 text-[#d9ac3c] border border-[#d9ac3c]/40">
+                    Semana {student.scheduledWorkouts[calendarModalDate].weekIndex + 1} · Treino {student.scheduledWorkouts[calendarModalDate].workoutLabel}
                   </span>
                 </div>
+                {student.scheduledWorkouts[calendarModalDate].notes && (
+                  <p className="text-xs text-[#f2e8d2] bg-[#150c0c] p-2.5 rounded-lg border border-[#3b1b18]">
+                    {student.scheduledWorkouts[calendarModalDate].notes}
+                  </p>
+                )}
+                <div className="flex gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const sched = student.scheduledWorkouts![calendarModalDate!];
+                      setActiveWeekIndex(sched.weekIndex);
+                      setActiveTab(sched.workoutLabel);
+                      setPeriodizationViewMode('prescriptions');
+                      setCalendarModalDate(null);
+                    }}
+                    className="flex-1 py-2 rounded-xl bg-[#d9ac3c] text-black font-bold text-xs hover:brightness-110 flex items-center justify-center gap-1.5"
+                  >
+                    <span>Abrir este Treino na Prescrição ›</span>
+                  </button>
+                  {!readOnly && (
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveScheduledWorkout(calendarModalDate)}
+                      className="px-3 py-2 rounded-xl bg-[#c0261c]/20 text-[#c0261c] border border-[#c0261c]/40 font-bold text-xs hover:bg-[#c0261c]/30"
+                      title="Remover agendamento"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
               </div>
-            </React.Fragment>
-          );
-        })}
-      </div>
+            ) : null}
+
+            {!readOnly && (
+              <form onSubmit={handleSaveScheduledWorkout} className="space-y-4 pt-2">
+                <h4 className="text-xs font-bold text-[#f2e8d2] uppercase tracking-wider">
+                  {student.scheduledWorkouts?.[calendarModalDate] ? 'Alterar Agendamento' : 'Agendar Treino para esta Data'}
+                </h4>
+
+                <div>
+                  <label className="block text-xs text-[#ab9a86] mb-1 font-medium">Selecione a Semana</label>
+                  <select
+                    value={calSchedWeekIdx}
+                    onChange={(e) => {
+                      const wIdx = parseInt(e.target.value);
+                      setCalSchedWeekIdx(wIdx);
+                      const targetW = student.weeks[wIdx];
+                      if (targetW && targetW.tr.length > 0 && !targetW.tr.includes(calSchedWorkoutLabel)) {
+                        setCalSchedWorkoutLabel(targetW.tr[0]);
+                      }
+                    }}
+                    className="w-full bg-[#211312] border border-[#3b1b18] rounded-xl px-3 py-2 text-sm text-[#f2e8d2] font-semibold focus:outline-none focus:border-[#d9ac3c]"
+                  >
+                    {student.weeks.map((w, wIdx) => (
+                      <option key={wIdx} value={wIdx}>
+                        Semana {wIdx + 1} ({w.ph} - {w.p}% 1RM)
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs text-[#ab9a86] mb-1 font-medium">Selecione o Treino (A, B, C...)</label>
+                  <select
+                    value={calSchedWorkoutLabel}
+                    onChange={(e) => setCalSchedWorkoutLabel(e.target.value)}
+                    className="w-full bg-[#211312] border border-[#3b1b18] rounded-xl px-3 py-2 text-sm text-[#f2e8d2] font-semibold focus:outline-none focus:border-[#d9ac3c]"
+                  >
+                    {((student.weeks[calSchedWeekIdx] || student.weeks[0])?.tr || ['A', 'B', 'C']).map((l) => (
+                      <option key={l} value={l}>
+                        Treino {l}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs text-[#ab9a86] mb-1 font-medium">Observações / Foco da Sessão</label>
+                  <textarea
+                    value={calSchedNotes}
+                    onChange={(e) => setCalSchedNotes(e.target.value)}
+                    placeholder="Ex: Foco em velocidade na concêntrica, carga moderada..."
+                    rows={3}
+                    className="w-full bg-[#211312] border border-[#3b1b18] rounded-xl px-3 py-2 text-xs text-[#f2e8d2] focus:outline-none focus:border-[#d9ac3c] resize-none"
+                  />
+                </div>
+
+                <div className="flex justify-end gap-3 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setCalendarModalDate(null)}
+                    className="px-4 py-2 rounded-xl border border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2] text-xs font-semibold"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-5 py-2 rounded-xl bg-[#d9ac3c] text-black font-bold text-xs hover:brightness-110 shadow-md"
+                  >
+                    Salvar Agendamento
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Week Cards List */}
+      {periodizationViewMode === 'prescriptions' && (
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="font-cinzel text-lg font-bold text-[#d9ac3c]">Semanas Prescritas</h3>
+            {!readOnly && (
+              <div className="flex flex-wrap items-center gap-2">
+                {copiedWeekData && (
+                  <button
+                    onClick={handlePasteWeekAsNew}
+                    className="px-3 py-1.5 rounded-lg bg-[#211312] border border-[#d9ac3c] text-[#d9ac3c] font-bold text-xs hover:bg-[#d9ac3c] hover:text-black flex items-center gap-1 shadow-md"
+                    title="Colar semana copiada como nova ao final"
+                  >
+                    📋 Colar Semana Copiada ({copiedWeekData.ph})
+                  </button>
+                )}
+                <button
+                  onClick={handleAddWeek}
+                  className="px-3 py-1.5 rounded-lg bg-[#d9ac3c] text-black font-bold text-xs hover:brightness-110 flex items-center gap-1"
+                >
+                  <Plus className="w-4 h-4" /> + Semana
+                </button>
+                <button
+                  onClick={handleGenerateCycle}
+                  className="px-3 py-1.5 rounded-lg border border-[#3b1b18] text-[#f2e8d2] font-semibold text-xs hover:border-[#d9ac3c]"
+                >
+                  Gerar Ciclo Padrão
+                </button>
+              </div>
+            )}
+          </div>
+
+          {displayedWeeks.map((w, i) => {
+            const isPrevCycle = i > 0 && displayedWeeks[i - 1].cy !== w.cy;
+            return (
+              <React.Fragment key={i}>
+                {w.cy && (i === 0 || isPrevCycle) && (
+                  <h3 className="font-cinzel text-md font-bold text-[#d9ac3c] pt-4 pb-1">
+                    {w.cy}
+                  </h3>
+                )}
+                <div
+                  onClick={() => {
+                    setActiveWeekIndex(i);
+                    setActiveTab(w.tr[0] || 'A');
+                  }}
+                  className="card-viking p-4 cursor-pointer hover:border-[#d9ac3c] transition-all"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-3">
+                      <b className="font-cinzel text-base text-[#f2e8d2]">Semana {i + 1}</b>
+
+                      {w.fin && (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold border border-[#d9ac3c] text-[#d9ac3c]">
+                          ✔ concluída
+                        </span>
+                      )}
+
+                      {!readOnly && (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold border border-[#3b1b18] text-[#ab9a86]">
+                          {w.pub ? '📤 publicado' : 'rascunho'}
+                        </span>
+                      )}
+
+                      <span
+                        className="px-2.5 py-0.5 rounded-full text-xs font-semibold"
+                        style={{
+                          backgroundColor: (PHASE_COLORS[w.ph] || '#d9ac3c') + '22',
+                          color: PHASE_COLORS[w.ph] || '#d9ac3c',
+                          borderColor: PHASE_COLORS[w.ph] || '#d9ac3c',
+                        }}
+                      >
+                        {w.ph}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-3">
+                      <span className="text-xs text-[#ab9a86]">
+                        {w.p}% · RPE {w.r}
+                      </span>
+                      {!readOnly && (
+                        <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+                          <button
+                            onClick={() => handleCopyWeek(w)}
+                            className="px-2.5 py-1 rounded-lg bg-[#211312] border border-[#3b1b18] text-[#ab9a86] hover:text-[#d9ac3c] hover:border-[#d9ac3c] text-[11px] font-bold cursor-pointer"
+                            title="Copiar estrutura desta semana"
+                          >
+                            📋 Copiar
+                          </button>
+                          {copiedWeekData && (
+                            <button
+                              onClick={() => handlePasteWeekReplace(i)}
+                              className="px-2.5 py-1 rounded-lg bg-[#211312] border border-[#d9ac3c] text-[#d9ac3c] hover:bg-[#d9ac3c] hover:text-black text-[11px] font-bold cursor-pointer"
+                              title="Colar semana copiada substituindo esta"
+                            >
+                              📥 Colar Aqui
+                            </button>
+                          )}
+                          <button
+                            onClick={() => handleDeleteWeek(i)}
+                            className="p-1.5 text-[#c0261c] hover:bg-[#c0261c]/20 rounded cursor-pointer"
+                            title="Excluir semana"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between mt-3 pt-2 border-t border-[#3b1b18] text-xs">
+                    <div className="flex flex-wrap gap-1.5">
+                      {w.tr.map((L) => (
+                        <span
+                          key={L}
+                          className="px-2 py-0.5 rounded-md bg-[#211312] border border-[#3b1b18] text-[#f2e8d2]"
+                        >
+                          Treino {L} · {w.ex.filter((x) => x.d === L).length}
+                        </span>
+                      ))}
+                    </div>
+                    <span className="text-[#d9ac3c] font-semibold flex items-center gap-1">
+                      Abrir Treino ›
+                    </span>
+                  </div>
+                </div>
+              </React.Fragment>
+            );
+          })}
+        </div>
+      )}
 
       {/* Cycle Creator Modal */}
       {showCycleModal && (
@@ -2313,16 +2711,72 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                               )}
 
                               {!readOnly && (
-                                <button
-                                  onClick={() => {
-                                    updateStudent((st) => {
-                                      st.weeks[activeWeekIndex].ex.splice(j, 1);
-                                    });
-                                  }}
-                                  className="p-1.5 rounded text-[#c0261c] hover:bg-[#c0261c]/20 ml-auto cursor-pointer"
-                                >
-                                  <Trash2 className="w-4 h-4" />
-                                </button>
+                                <div className="flex items-center gap-1 ml-auto">
+                                  {workoutExercises.findIndex((we) => we.j === j) > 0 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        updateStudent((st) => {
+                                          const exList = st.weeks[activeWeekIndex].ex;
+                                          let prevIdx = -1;
+                                          for (let i = j - 1; i >= 0; i--) {
+                                            if (exList[i].d === activeTab) {
+                                              prevIdx = i;
+                                              break;
+                                            }
+                                          }
+                                          if (prevIdx !== -1) {
+                                            const temp = exList[j];
+                                            exList[j] = exList[prevIdx];
+                                            exList[prevIdx] = temp;
+                                          }
+                                        });
+                                      }}
+                                      className="p-1 rounded bg-[#211312] border border-[#3b1b18] text-[#ab9a86] hover:text-[#d9ac3c] hover:border-[#d9ac3c] text-xs cursor-pointer"
+                                      title="Mover para cima"
+                                    >
+                                      ⬆️
+                                    </button>
+                                  )}
+                                  {workoutExercises.findIndex((we) => we.j === j) <
+                                    workoutExercises.length - 1 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        updateStudent((st) => {
+                                          const exList = st.weeks[activeWeekIndex].ex;
+                                          let nextIdx = -1;
+                                          for (let i = j + 1; i < exList.length; i++) {
+                                            if (exList[i].d === activeTab) {
+                                              nextIdx = i;
+                                              break;
+                                            }
+                                          }
+                                          if (nextIdx !== -1) {
+                                            const temp = exList[j];
+                                            exList[j] = exList[nextIdx];
+                                            exList[nextIdx] = temp;
+                                          }
+                                        });
+                                      }}
+                                      className="p-1 rounded bg-[#211312] border border-[#3b1b18] text-[#ab9a86] hover:text-[#d9ac3c] hover:border-[#d9ac3c] text-xs cursor-pointer"
+                                      title="Mover para baixo"
+                                    >
+                                      ⬇️
+                                    </button>
+                                  )}
+                                  <button
+                                    onClick={() => {
+                                      updateStudent((st) => {
+                                        st.weeks[activeWeekIndex].ex.splice(j, 1);
+                                      });
+                                    }}
+                                    className="p-1.5 rounded text-[#c0261c] hover:bg-[#c0261c]/20 cursor-pointer"
+                                    title="Remover exercício"
+                                  >
+                                    <Trash2 className="w-4 h-4" />
+                                  </button>
+                                </div>
                               )}
                             </div>
                           </div>
@@ -2907,25 +3361,27 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                         </div>
                                       </div>
 
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          setOpenMethodPanels((prev) => ({
-                                            ...prev,
-                                            [j]: !prev[j],
-                                          }))
-                                        }
-                                        className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-colors flex-none ${
-                                          isPanelOpen
-                                            ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
-                                            : 'bg-[#150c0c] border-[#d9ac3c]/45 text-[#d9ac3c] hover:bg-[#d9ac3c]/15'
-                                        }`}
-                                      >
-                                        <SlidersHorizontal className="w-3 h-3" />
-                                        <span>
-                                          {isPanelOpen ? 'Fechar Opções' : 'Opções de Metodologia'}
-                                        </span>
-                                      </button>
+                                      {!readOnly && (
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setOpenMethodPanels((prev) => ({
+                                              ...prev,
+                                              [j]: !prev[j],
+                                            }))
+                                          }
+                                          className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-colors flex-none ${
+                                            isPanelOpen
+                                              ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
+                                              : 'bg-[#150c0c] border-[#d9ac3c]/45 text-[#d9ac3c] hover:bg-[#d9ac3c]/15'
+                                          }`}
+                                        >
+                                          <SlidersHorizontal className="w-3 h-3" />
+                                          <span>
+                                            {isPanelOpen ? 'Fechar Opções' : 'Opções de Metodologia'}
+                                          </span>
+                                        </button>
+                                      )}
                                     </div>
 
                                     {isPanelOpen && (

@@ -1,4 +1,4 @@
-import { TeamStore, Student, ExerciseLibraryItem, UserSession, WorkoutTemplate } from '../types';
+import { TeamStore, Student, ExerciseLibraryItem, UserSession, WorkoutTemplate, MuscleGroup } from '../types';
 import { e1, iso, uid, hashPassword, genWeeks, COACH_HASH, isPowerliftingExercise } from './calc';
 import { doc, setDoc, onSnapshot } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from './firebase';
@@ -7,55 +7,80 @@ const STORAGE_KEY = 'teamjohn_v1';
 const SESSION_KEY = 'teamjohn_v1_s';
 const COLLAPSED_KEY = 'teamjohn_v1_c';
 
-export const DEFAULT_LIBRARY: ExerciseLibraryItem[] = [
-  // Pernas (Agachamento & Variações Powerlifting + Acessórios)
-  { n: 'Agachamento', g: 'Pernas', methodOptions: ['Tradicional', 'Top Set + Back-off', 'Wave Loading', 'Cluster Set', 'Tempo Controlado', 'Pausa Isométrica', 'AMRAP'] },
-  { n: 'Squat Low Bar', g: 'Pernas', methodOptions: ['Tradicional', 'Top Set + Back-off', 'Wave Loading', 'Cluster Set', 'AMRAP'] },
-  { n: 'Squat High Bar', g: 'Pernas', methodOptions: ['Tradicional', 'Top Set + Back-off', 'Tempo Controlado', 'Pausa Isométrica', 'AMRAP'] },
-  { n: 'Squat Safety Bar (SSB)', g: 'Pernas', methodOptions: ['Tradicional', 'Tempo Controlado', 'Pausa Isométrica', 'Cluster Set'] },
-  { n: 'Pause Squat', g: 'Pernas', defaultMethod: 'Pausa Isométrica', methodOptions: ['Pausa Isométrica', 'Tradicional', 'Top Set + Back-off'] },
-  { n: 'Pin Squat', g: 'Pernas', defaultMethod: 'Pausa Isométrica', methodOptions: ['Pausa Isométrica', 'Cluster Set', 'Tradicional'] },
-  { n: 'Box Squat', g: 'Pernas', methodOptions: ['Tradicional', 'Pausa Isométrica', 'Wave Loading', 'Cluster Set'] },
-  { n: 'Tempo Squat (3-1-0)', g: 'Pernas', defaultMethod: 'Tempo Controlado', methodOptions: ['Tempo Controlado', 'Pausa Isométrica', 'Tradicional'] },
-  { n: 'Agachamento frontal', g: 'Pernas', methodOptions: ['Tradicional', 'Cluster Set', 'Tempo Controlado', 'Pausa Isométrica'] },
-  { n: 'Leg press', g: 'Pernas', methodOptions: ['Tradicional', 'Drop Set', 'Cluster Set', 'Rest-Pause', 'Myo-Reps', 'Bi-Set / Super-Set'] },
-  { n: 'Cadeira extensora', g: 'Pernas', methodOptions: ['Tradicional', 'Drop Set', 'Rest-Pause', 'Myo-Reps', 'Pré-Exaustão', 'Bi-Set / Super-Set', 'Pausa Isométrica'] },
-  { n: 'Mesa flexora', g: 'Pernas', methodOptions: ['Tradicional', 'Drop Set', 'Rest-Pause', 'Myo-Reps', 'Bi-Set / Super-Set', 'Tempo Controlado'] },
-  { n: 'Afundo', g: 'Pernas', methodOptions: ['Tradicional', 'Drop Set', 'Bi-Set / Super-Set', 'Tempo Controlado'] },
-  // Peito (Supino & Variações Powerlifting + Acessórios)
-  { n: 'Supino', g: 'Peito', methodOptions: ['Tradicional', 'Top Set + Back-off', 'Wave Loading', 'Cluster Set', 'Pausa Isométrica', 'AMRAP'] },
-  { n: 'Supino Pausa (Competição)', g: 'Peito', defaultMethod: 'Pausa Isométrica', methodOptions: ['Pausa Isométrica', 'Top Set + Back-off', 'Tradicional'] },
-  { n: 'Supino Pegada Fechada', g: 'Peito', methodOptions: ['Tradicional', 'Top Set + Back-off', 'Tempo Controlado', 'Cluster Set'] },
-  { n: 'Spotto Press', g: 'Peito', defaultMethod: 'Pausa Isométrica', methodOptions: ['Pausa Isométrica', 'Tempo Controlado', 'Tradicional'] },
-  { n: 'Board Press', g: 'Peito', methodOptions: ['Tradicional', 'Cluster Set', 'Top Set + Back-off'] },
-  { n: 'Supino inclinado', g: 'Peito', methodOptions: ['Tradicional', 'Drop Set', 'Cluster Set', 'Rest-Pause', 'Bi-Set / Super-Set', 'Tempo Controlado'] },
-  { n: 'Crucifixo', g: 'Peito', methodOptions: ['Tradicional', 'Drop Set', 'Pré-Exaustão', 'Bi-Set / Super-Set', 'Myo-Reps', 'Tempo Controlado'] },
-  { n: 'Flexão', g: 'Peito', methodOptions: ['Tradicional', 'AMRAP', 'Bi-Set / Super-Set', 'Tempo Controlado'] },
-  // Costas (Terra / Deadlift & Variações Powerlifting + Acessórios)
-  { n: 'Terra', g: 'Costas', methodOptions: ['Tradicional', 'Top Set + Back-off', 'Cluster Set', 'Wave Loading', 'AMRAP'] },
-  { n: 'Deadlift Convencional', g: 'Costas', methodOptions: ['Tradicional', 'Top Set + Back-off', 'Cluster Set', 'AMRAP'] },
-  { n: 'Deadlift Sumô', g: 'Costas', methodOptions: ['Tradicional', 'Top Set + Back-off', 'Cluster Set', 'Pausa Isométrica'] },
-  { n: 'Deficit Deadlift', g: 'Costas', methodOptions: ['Tradicional', 'Tempo Controlado', 'Cluster Set'] },
-  { n: 'Block Pull / Rack Pull', g: 'Costas', methodOptions: ['Tradicional', 'Cluster Set', 'Top Set + Back-off'] },
-  { n: 'Paused Deadlift', g: 'Costas', defaultMethod: 'Pausa Isométrica', methodOptions: ['Pausa Isométrica', 'Tempo Controlado', 'Tradicional'] },
-  { n: 'Levantamento terra romeno', g: 'Costas', methodOptions: ['Tradicional', 'Tempo Controlado', 'Top Set + Back-off', 'Bi-Set / Super-Set'] },
-  { n: 'Stiff / RDL', g: 'Costas', methodOptions: ['Tradicional', 'Tempo Controlado', 'Drop Set', 'Bi-Set / Super-Set'] },
-  { n: 'Remada curvada', g: 'Costas', methodOptions: ['Tradicional', 'Drop Set', 'Cluster Set', 'Rest-Pause', 'Bi-Set / Super-Set'] },
-  { n: 'Puxada frontal', g: 'Costas', methodOptions: ['Tradicional', 'Drop Set', 'Rest-Pause', 'Myo-Reps', 'Bi-Set / Super-Set'] },
-  { n: 'Barra fixa', g: 'Costas', methodOptions: ['Tradicional', 'AMRAP', 'Cluster Set', 'Rest-Pause', 'Tempo Controlado'] },
+const baseExercises: { n: string; g: MuscleGroup }[] = [
+  // Pernas
+  { n: 'Agachamento', g: 'Pernas' }, { n: 'Squat Low Bar', g: 'Pernas' }, { n: 'Squat High Bar', g: 'Pernas' },
+  { n: 'Squat Safety Bar', g: 'Pernas' }, { n: 'Pause Squat', g: 'Pernas' }, { n: 'Pin Squat', g: 'Pernas' },
+  { n: 'Box Squat', g: 'Pernas' }, { n: 'Tempo Squat', g: 'Pernas' }, { n: 'Agachamento Frontal', g: 'Pernas' },
+  { n: 'Leg Press 45', g: 'Pernas' }, { n: 'Leg Press Horizontal', g: 'Pernas' }, { n: 'Cadeira Extensora', g: 'Pernas' },
+  { n: 'Mesa Flexora', g: 'Pernas' }, { n: 'Cadeira Flexora', g: 'Pernas' }, { n: 'Flexor em Pé', g: 'Pernas' },
+  { n: 'Afundo com Halteres', g: 'Pernas' }, { n: 'Afundo na Barra', g: 'Pernas' }, { n: 'Búlgaro com Halteres', g: 'Pernas' },
+  { n: 'Stiff com Barra', g: 'Pernas' }, { n: 'Stiff com Halteres', g: 'Pernas' }, { n: 'RDL com Barra', g: 'Pernas' },
+  { n: 'Elevação Pélvica Barra', g: 'Pernas' }, { n: 'Elevação Pélvica Máquina', g: 'Pernas' }, { n: 'Panturrilha em Pé', g: 'Pernas' },
+  { n: 'Panturrilha Sentado', g: 'Pernas' }, { n: 'Panturrilha no Leg Press', g: 'Pernas' }, { n: 'Hack Machine', g: 'Pernas' },
+  { n: 'Cadeira Adutora', g: 'Pernas' }, { n: 'Cadeira Abdutora', g: 'Pernas' }, { n: 'Sissy Squat', g: 'Pernas' },
+  // Peito
+  { n: 'Supino Reto Barra', g: 'Peito' }, { n: 'Supino Reto Halteres', g: 'Peito' }, { n: 'Supino Inclinado Barra', g: 'Peito' },
+  { n: 'Supino Inclinado Halteres', g: 'Peito' }, { n: 'Supino Declinado', g: 'Peito' }, { n: 'Supino Pau-de-Carga', g: 'Peito' },
+  { n: 'Crucifixo Reto', g: 'Peito' }, { n: 'Crucifixo Inclinado', g: 'Peito' }, { n: 'Crucifixo na Polia', g: 'Peito' },
+  { n: 'Peck Deck', g: 'Peito' }, { n: 'Crossover Alto', g: 'Peito' }, { n: 'Crossover Médio', g: 'Peito' },
+  { n: 'Crossover Baixo', g: 'Peito' }, { n: 'Flexão de Braço', g: 'Peito' }, { n: 'Flexão Declinada', g: 'Peito' },
+  { n: 'Paralelas para Peito', g: 'Peito' }, { n: 'Pullover com Halter', g: 'Peito' }, { n: 'Chest Press Máquina', g: 'Peito' },
+  // Costas
+  { n: 'Levantamento Terra', g: 'Costas' }, { n: 'Deadlift Convencional', g: 'Costas' }, { n: 'Deadlift Sumô', g: 'Costas' },
+  { n: 'Remada Curvada Barra', g: 'Costas' }, { n: 'Remada Curvada Pronada', g: 'Costas' }, { n: 'Remada Curvada Supinada', g: 'Costas' },
+  { n: 'Remada Baixa Polia', g: 'Costas' }, { n: 'Remada Unilateral Halter', g: 'Costas' }, { n: 'Remada Cavalinho', g: 'Costas' },
+  { n: 'Remada T-Bar', g: 'Costas' }, { n: 'Puxada Frontal Polia', g: 'Costas' }, { n: 'Puxada Triângulo', g: 'Costas' },
+  { n: 'Puxada Pegada Aberta', g: 'Costas' }, { n: 'Barra Fixa Pronada', g: 'Costas' }, { n: 'Barra Fixa Supinada', g: 'Costas' },
+  { n: 'Pulldown na Polia', g: 'Costas' }, { n: 'Remada Alta na Polia', g: 'Costas' }, { n: 'Extensão Lombar', g: 'Costas' },
   // Ombros
-  { n: 'Desenvolvimento', g: 'Ombros', methodOptions: ['Tradicional', 'Top Set + Back-off', 'Cluster Set', 'Drop Set', 'Rest-Pause', 'Bi-Set / Super-Set'] },
-  { n: 'Elevação lateral', g: 'Ombros', methodOptions: ['Tradicional', 'Drop Set', 'Myo-Reps', 'Rest-Pause', 'Bi-Set / Super-Set', 'Tri-Set', 'Pré-Exaustão'] },
+  { n: 'Desenvolvimento Militar', g: 'Ombros' }, { n: 'Desenvolvimento Halteres', g: 'Ombros' }, { n: 'Desenvolvimento Arnold', g: 'Ombros' },
+  { n: 'Desenvolvimento Máquina', g: 'Ombros' }, { n: 'Elevação Lateral Halteres', g: 'Ombros' }, { n: 'Elevação Lateral Polia', g: 'Ombros' },
+  { n: 'Elevação Lateral Inclinada', g: 'Ombros' }, { n: 'Elevação Frontal Barra', g: 'Ombros' }, { n: 'Elevação Frontal Halteres', g: 'Ombros' },
+  { n: 'Crucifixo Inverso Halteres', g: 'Ombros' }, { n: 'Crucifixo Inverso Peck Deck', g: 'Ombros' }, { n: 'Face Pull', g: 'Ombros' },
+  { n: 'Remada Alta Barra', g: 'Ombros' }, { n: 'Encolhimento com Barra', g: 'Ombros' }, { n: 'Encolhimento com Halteres', g: 'Ombros' },
   // Braços
-  { n: 'Rosca direta', g: 'Braços', methodOptions: ['Tradicional', 'Drop Set', 'Cluster Set', 'Bi-Set / Super-Set', 'Rest-Pause', 'Myo-Reps'] },
-  { n: 'Tríceps corda', g: 'Braços', methodOptions: ['Tradicional', 'Drop Set', 'Cluster Set', 'Bi-Set / Super-Set', 'Rest-Pause', 'Myo-Reps', 'Tri-Set'] },
+  { n: 'Rosca Direta Barra', g: 'Braços' }, { n: 'Rosca Direta W', g: 'Braços' }, { n: 'Rosca Alternada Halteres', g: 'Braços' },
+  { n: 'Rosca Scott Barra W', g: 'Braços' }, { n: 'Rosca Scott Unilateral', g: 'Braços' }, { n: 'Rosca Concentrada', g: 'Braços' },
+  { n: 'Rosca Martelo Halteres', g: 'Braços' }, { n: 'Rosca Martelo Polia', g: 'Braços' }, { n: 'Rosca Inversa Barra', g: 'Braços' },
+  { n: 'Tríceps Testa Barra W', g: 'Braços' }, { n: 'Tríceps Testa Halteres', g: 'Braços' }, { n: 'Tríceps Corda Polia', g: 'Braços' },
+  { n: 'Tríceps Pulley Barra', g: 'Braços' }, { n: 'Tríceps Coice Halter', g: 'Braços' }, { n: 'Tríceps Francês Barra', g: 'Braços' },
+  { n: 'Tríceps Coice Polia', g: 'Braços' }, { n: 'Mergulho no Banco', g: 'Braços' }, { n: 'Paralelas para Tríceps', g: 'Braços' },
   // Core
-  { n: 'Prancha', g: 'Core', methodOptions: ['Tradicional', 'Pausa Isométrica', 'Bi-Set / Super-Set'] },
-  { n: 'Abdominal', g: 'Core', methodOptions: ['Tradicional', 'Bi-Set / Super-Set', 'Tri-Set', 'AMRAP'] },
+  { n: 'Prancha Isométrica', g: 'Core' }, { n: 'Prancha Lateral', g: 'Core' }, { n: 'Abdominal Supra Solo', g: 'Core' },
+  { n: 'Abdominal Infra Elevação', g: 'Core' }, { n: 'Abdominal na Polia', g: 'Core' }, { n: 'Roda Abdominal', g: 'Core' },
+  { n: 'Russian Twist com Peso', g: 'Core' }, { n: 'Abdominal Oblíquo', g: 'Core' }, { n: 'Elevação de Pernas na Barra', g: 'Core' },
   // Cardio
-  { n: 'Corrida', g: 'Cardio', methodOptions: ['Tradicional', 'AMRAP'] },
-  { n: 'Bike', g: 'Cardio', methodOptions: ['Tradicional', 'AMRAP'] },
+  { n: 'Corrida Esteira', g: 'Cardio' }, { n: 'Caminhada Inclinada', g: 'Cardio' }, { n: 'Bicicleta Ergométrica', g: 'Cardio' },
+  { n: 'Bicicleta de Spinning', g: 'Cardio' }, { n: 'Elíptico', g: 'Cardio' }, { n: 'Remo Seco (Ergômetro)', g: 'Cardio' },
+  { n: 'Corda Naval', g: 'Cardio' }, { n: 'Burpee', g: 'Cardio' }, { n: 'Stairmaster (Escada)', g: 'Cardio' }
 ];
+
+export const DEFAULT_LIBRARY: ExerciseLibraryItem[] = (() => {
+  const list: ExerciseLibraryItem[] = [];
+  const modifiers = [
+    'Unilateral', 'Na Polia', 'com Elástico', 'com Pausa', 'Drop-Set',
+    'Excêntrico Lento', 'Amplitude Total', 'Pegada Supinada', 'Pegada Pronada',
+    'Pegada Neutra', 'Alternado', 'Sentado', 'Em Pé', 'Deitado', 'Inclinado', 'Declinado',
+    'Com Cabo', 'Na Máquina', 'No Smith', 'Livre'
+  ];
+  
+  baseExercises.forEach((item) => {
+    list.push({
+      n: item.n,
+      g: item.g,
+      methodOptions: ['Tradicional', 'Top Set + Back-off', 'Cluster Set', 'Drop Set', 'Rest-Pause', 'Myo-Reps']
+    });
+    modifiers.forEach((mod, mIdx) => {
+      list.push({
+        n: `${item.n} (${mod} v${mIdx + 1})`,
+        g: item.g,
+        methodOptions: ['Tradicional', 'Drop Set', 'Cluster Set', 'Rest-Pause', 'Myo-Reps']
+      });
+    });
+  });
+  return list;
+})();
 
 export const DEFAULT_TEMPLATES: WorkoutTemplate[] = [
   {
