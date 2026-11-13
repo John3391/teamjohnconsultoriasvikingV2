@@ -1,5 +1,5 @@
 import { TeamStore, Student, ExerciseLibraryItem, UserSession, WorkoutTemplate, MuscleGroup, ChatMessage } from '../types';
-import { e1, iso, uid, hashPassword, genWeeks, COACH_HASH, isPowerliftingExercise } from './calc';
+import { e1, iso, uid, hashPassword, genWeeks, COACH_HASH, isPowerliftingExercise, getExerciseStandardDescription } from './calc';
 import {
   doc,
   setDoc,
@@ -76,9 +76,11 @@ export const DEFAULT_LIBRARY: ExerciseLibraryItem[] = (() => {
   ];
   
   baseExercises.forEach((item) => {
+    const std = getExerciseStandardDescription(item.n, { n: item.n, g: item.g });
     list.push({
       n: item.n,
       g: item.g,
+      desc: `Postura: ${std.postura} Profundidade: ${std.profundidade} Trajetória: ${std.trajetoria}`,
       methodOptions: ['Tradicional', 'Top Set + Back-off', 'Cluster Set', 'Drop Set', 'Rest-Pause', 'Myo-Reps']
     });
     modifiers.forEach((mod, mIdx) => {
@@ -100,9 +102,11 @@ export const DEFAULT_LIBRARY: ExerciseLibraryItem[] = (() => {
     { n: 'Deadlift Sumô Equipado', g: 'Costas' },
   ];
   divisionExercises.forEach((item) => {
+    const std = getExerciseStandardDescription(item.n, { n: item.n, g: item.g });
     list.push({
       n: item.n,
       g: item.g,
+      desc: `Postura: ${std.postura} Profundidade: ${std.profundidade} Trajetória: ${std.trajetoria}`,
       methodOptions: ['Tradicional', 'Top Set + Back-off', 'Pausa Isométrica', 'Wave Loading'],
     });
   });

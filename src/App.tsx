@@ -539,6 +539,7 @@ export default function App() {
       <MediaModal
         type={mediaType}
         exercise={selectedMediaExercise}
+        student={currentStudent}
         onClose={() => {
           setMediaType(null);
           setSelectedMediaExercise(null);

@@ -217,9 +217,19 @@ export interface ExerciseLibraryItem {
   im?: string | null; // Image Data URL
   v?: string | null; // Video URL (YouTube, Vimeo, mp4)
   vf?: string | null; // Video IndexedDB Key
+  desc?: string; // Standard technical description (postura, profundidade, trajetória)
   defaultMethod?: TrainingMethodology; // Default methodology when adding this exercise
   defaultMethodDetail?: string; // Default protocol instruction
   methodOptions?: TrainingMethodology[]; // Recommended/enabled methodologies inside this exercise
+}
+
+export interface VideoFeedbackResult {
+  postura: string;
+  profundidade: string;
+  trajetoria: string;
+  checklist: string[];
+  resumoChat: string;
+  usedFrame?: boolean;
 }
 
 export interface WorkoutTemplate {

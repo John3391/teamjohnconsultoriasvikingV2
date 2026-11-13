@@ -10,6 +10,8 @@ import {
   WorkoutTemplate,
   PowerliftingDivision,
   ExerciseEquipmentTag,
+  ExerciseLibraryItem,
+  MuscleGroup,
 } from '../types';
 
 export const LIFTS = ['Agachamento', 'Supino', 'Terra'] as const;
@@ -2051,6 +2053,210 @@ export const instantiateTemplateWeeks = (
     ...(w.notes ? { notes: { ...w.notes } } : {}),
   }));
 };
+
+export interface ExerciseTechnicalStandard {
+  postura: string;
+  profundidade: string;
+  trajetoria: string;
+  summary: string;
+}
+
+const MUSCLE_GROUP_STANDARDS: Record<MuscleGroup, Omit<ExerciseTechnicalStandard, 'summary'>> = {
+  Pernas: {
+    postura:
+      'Pés estáveis com pressão distribuída em tripé, joelhos alinhados à ponta dos pés, coluna neutra e bracing abdominal firme antes da descida.',
+    profundidade:
+      'Amplitude completa controlada até o alongamento máximo sem retroversão pélvica excessiva (butt wink) ou perda de tensão.',
+    trajetoria:
+      'Deslocamento estável no plano vertical sobre o médio-pé, evitando valgo dinâmico de joelhos ou inclinação súbita do tronco.',
+  },
+  Peito: {
+    postura:
+      'Escápulas retraídas e deprimidas contra o banco/apoio, peito aberto, punhos neutros alinhados ao antebraço e pés firmes no solo.',
+    profundidade:
+      'Descida controlada até o limite seguro de alongamento peitoral (barra tocando o esterno ou amplitude plena com halteres/polia) sem perder o arco torácico.',
+    trajetoria:
+      'Linha firme alinhando cotovelos a cerca de 45–60° do tronco, empurrando de volta ao ponto inicial sem abrir excessivamente os cotovelos.',
+  },
+  Costas: {
+    postura:
+      'Coluna neutra preservada, peito projetado para frente e ombros afastados das orelhas antes de iniciar a tração.',
+    profundidade:
+      'Amplitude plena do alongamento dorsal na fase excêntrica até contração escapular completa no pico da concêntrica.',
+    trajetoria:
+      'Puxada conduzida pelos cotovelos próximos ao tronco/quadril, evitando balanço excessivo de lombar ou compensação cervical.',
+  },
+  Ombros: {
+    postura:
+      'Core travado, glúteos contraídos para evitar hiperextensão lombar e escápulas estabilizadas no plano escapular.',
+    profundidade:
+      'Amplitude limpa até a linha do queixo/ombro nos desenvolvimentos ou alinhamento horizontal nas elevações, mantendo tensão contínua.',
+    trajetoria:
+      'Trajetória vertical/diagonal controlada sem encolher o trapézio superior nem usar impulso excessivo de pernas ou tronco.',
+  },
+  Braços: {
+    postura:
+      'Tronco estabilizado, ombros encaixados para trás e úmero fixo como ponto de pivô durante toda a série.',
+    profundidade:
+      'Extensão quase completa sem hiperestender a articulação e flexão máxima sem perder a posição fixa do cotovelo.',
+    trajetoria:
+      'Arco limpo de flexão/extensão do cotovelo sem jogar o tronco para trás ou adiantar o ombro na subida.',
+  },
+  Core: {
+    postura:
+      'Costelas abaixadas em direção à pelve, glúteos ativos e alinhamento cervical neutro sem tensionar o pescoço.',
+    profundidade:
+      'Flexão ou sustentação isométrica dentro do controle pélvico, sem deixar a lombar arquear ou colapsar.',
+    trajetoria:
+      'Movimento cadenciado guiado pelo abdômen (sem impulso de flexores de quadril), mantendo respiração sob tensão.',
+  },
+  Cardio: {
+    postura:
+      'Tronco ereto, olhar à frente, ombros relaxados e alinhamento simétrico de joelhos e tornozelos a cada passada/ciclo.',
+    profundidade:
+      'Amplitude natural de passada ou remada sem encurtar o ciclo mecânico por fadiga precoce.',
+    trajetoria:
+      'Cadência rítmica e eficiente, minimizando oscilações laterais de quadril e impactos desnecessários.',
+  },
+};
+
+const EXERCISE_SPECIFIC_STANDARDS: {
+  match: RegExp;
+  std: Omit<ExerciseTechnicalStandard, 'summary'>;
+}[] = [
+  {
+    match: /agachamento|squat|macaquinho/i,
+    std: {
+      postura:
+        'Barra encaixada firme nos trapézios/deltoide posterior, cotovelos apontando para baixo/alinhados ao tronco, bracing abdominal 360° e pés fixos em tripé.',
+      profundidade:
+        'Quebrar a paralela com segurança (dobra do quadril abaixo da linha superior do joelho), mantendo lombar neutra e joelhos seguindo a linha dos pés.',
+      trajetoria:
+        'Trajetória vertical retilínea da barra sobre o médio-pé na descida e na subida, subindo quadril e peito simultaneamente sem perder o tronco para frente.',
+    },
+  },
+  {
+    match: /supino|bench|spotto|board/i,
+    std: {
+      postura:
+        'Escápulas aduzidas e deprimidas no banco, glúteos em contato contínuo com o assento, leg drive ativo nos pés e punhos alinhados sobre os cotovelos.',
+      profundidade:
+        'Descida controlada até o toque firme na região inferior do esterno (ou altura da tábua no Board / pausa 2–3cm acima no Spotto) sem quicar a barra.',
+      trajetoria:
+        'Arco leve em "J" invertido: barra desce para o ponto de toque baixo com cotovelos em ~45–60° e sobe em direção à linha dos ombros.',
+    },
+  },
+  {
+    match: /terra|deadlift|sum[oô]|deficit|block pull|rack pull|stiff|rdl/i,
+    std: {
+      postura:
+        'Barra colada às canelas sobre o médio-pé, latíssimo travado ("proteger as axilas"), coluna neutra e folga da barra retirada (slack pull) antes de sair do chão.',
+      profundidade:
+        'Posição inicial de quadril equilibrada (nem agachado demais, nem pernas esticadas no convencional; quadril aberto no sumô) e bloqueio final estendendo quadril e joelhos sem hiperestender a lombar.',
+      trajetoria:
+        'Barra desliza rente às canelas e coxas em linha vertical contínua, evitando que a barra afaste do centro de gravidade ou que o quadril suba antes dos ombros.',
+    },
+  },
+  {
+    match: /leg press|hack/i,
+    std: {
+      postura:
+        'Lombar e glúteos totalmente apoiados no encosto durante toda a série, mãos firmes nas alças laterais e joelhos alinhados aos pés.',
+      profundidade:
+        'Descida máxima até ~90–110° de flexão de joelho sem permitir que o sacro/glúteo descole do banco.',
+      trajetoria:
+        'Empurrar pela planta inteira dos pés sem travar/hiperestender os joelhos no topo e sem deixar os joelhos colapsarem para dentro.',
+    },
+  },
+  {
+    match: /eleva[çc][aã]o p[eé]lvica|hip thrust/i,
+    std: {
+      postura:
+        'Apoio escapular firme no banco, queixo levemente recolhido (olhar à frente) e canelas verticais em 90° no topo da extensão.',
+      profundidade:
+        'Descida controlada preservando pelve neutra até próximo da amplitude inferior e subida até extensão total de quadril com retroversão pélvica leve no pico.',
+      trajetoria:
+        'Movimento guiado pelo pivô do quadril, sem compensar com hiperextensão da coluna lombar no topo.',
+    },
+  },
+  {
+    match: /remada|puxada|pulldown|barra fixa/i,
+    std: {
+      postura:
+        'Peito aberto, escápulas livres para prostração controlada no início e coluna estável sem arredondar a lombar ou projetar a cabeça à frente.',
+      profundidade:
+        'Alongamento completo dos dorsais no retorno e condução dos cotovelos até a linha do tronco/tórax sem encolher os ombros.',
+      trajetoria:
+        'Linha de tração constante em direção ao umbigo/tórax inferior (remadas) ou clavícula (puxadas), evitando balanço do tronco.',
+    },
+  },
+  {
+    match: /desenvolvimento|militar|arnold/i,
+    std: {
+      postura:
+        'Glúteos e abdômen contraídos, antebraços verticais sob a barra/halteres e cabeça recuando levemente na passagem inicial.',
+      profundidade:
+        'Descida até a linha clavicular/queixo e extensão completa acima da cabeça com encaixe escapular estável.',
+      trajetoria:
+        'Linha vertical reta o mais próximo possível do rosto, encaixando a cabeça à frente assim que a barra passa da testa.',
+    },
+  },
+];
+
+export const getExerciseStandardDescription = (
+  exerciseName: string,
+  libItem?: ExerciseLibraryItem | null
+): ExerciseTechnicalStandard => {
+  const name = (exerciseName || libItem?.n || '').trim();
+  const group: MuscleGroup = libItem?.g || 'Pernas';
+
+  const specific = EXERCISE_SPECIFIC_STANDARDS.find((entry) => entry.match.test(name));
+  const base = specific ? specific.std : MUSCLE_GROUP_STANDARDS[group] || MUSCLE_GROUP_STANDARDS.Pernas;
+
+  const customDesc = libItem?.desc?.trim();
+  const summary = customDesc
+    ? `${customDesc} | Postura: ${base.postura} Profundidade: ${base.profundidade} Trajetória: ${base.trajetoria}`
+    : `Postura: ${base.postura} Profundidade: ${base.profundidade} Trajetória: ${base.trajetoria}`;
+
+  return {
+    postura: base.postura,
+    profundidade: base.profundidade,
+    trajetoria: base.trajetoria,
+    summary,
+  };
+};
+
+export const matchLibraryExercise = (
+  hintText: string | null | undefined,
+  lib: ExerciseLibraryItem[]
+): ExerciseLibraryItem | undefined => {
+  if (!hintText || !lib.length) return undefined;
+  // Strip chat tag metadata such as "Agachamento · Sem 2 (A)" -> "Agachamento"
+  const primarySegment = hintText.split('·')[0].replace(/\(.*?\)/g, '').trim().toLowerCase();
+  const fullLower = hintText.toLowerCase();
+
+  // Exact match on primary segment first
+  const exact = lib.find((ex) => ex.n.toLowerCase() === primarySegment);
+  if (exact) return exact;
+
+  // Prefer base exercises (no "(...)" modifier suffix) when matching substrings, longest name wins
+  const sorted = [...lib].sort((a, b) => {
+    const aHasVariant = a.n.includes('(') ? 1 : 0;
+    const bHasVariant = b.n.includes('(') ? 1 : 0;
+    if (aHasVariant !== bHasVariant) return aHasVariant - bHasVariant;
+    return b.n.length - a.n.length;
+  });
+
+  const partialPrimary = sorted.find(
+    (ex) =>
+      primarySegment.length >= 3 &&
+      (ex.n.toLowerCase().includes(primarySegment) || primarySegment.includes(ex.n.toLowerCase()))
+  );
+  if (partialPrimary) return partialPrimary;
+
+  return sorted.find((ex) => fullLower.includes(ex.n.toLowerCase()));
+};
+
 
 
 

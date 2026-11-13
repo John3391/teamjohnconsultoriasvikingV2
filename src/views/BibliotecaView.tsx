@@ -1,7 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { ExerciseLibraryItem, MuscleGroup, TeamStore, TrainingMethodology } from '../types';
 import { saveStore } from '../utils/storage';
-import { METHODOLOGIES, getRecommendedMethodologies } from '../utils/calc';
+import { METHODOLOGIES, getRecommendedMethodologies, getExerciseStandardDescription } from '../utils/calc';
 import {
   Plus,
   Play,
@@ -79,6 +79,7 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
     useState<TrainingMethodology[]>(DEFAULT_SELECTED_METHODS);
   const [newExVideoUrl, setNewExVideoUrl] = useState<string>('');
   const [newExPhoto, setNewExPhoto] = useState<string | null>(null);
+  const [newExDesc, setNewExDesc] = useState<string>('');
   const [batchText, setBatchText] = useState<string>('');
 
   // Unified Full Exercise Editor Modal state
@@ -87,6 +88,7 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
   const [draftGroup, setDraftGroup] = useState<MuscleGroup>('Pernas');
   const [draftPhoto, setDraftPhoto] = useState<string | null>(null);
   const [draftVideoUrl, setDraftVideoUrl] = useState<string>('');
+  const [draftDesc, setDraftDesc] = useState<string>('');
   const [draftDefaultMethod, setDraftDefaultMethod] =
     useState<TrainingMethodology>('Tradicional');
   const [draftDefaultDetail, setDraftDefaultDetail] = useState<string>('');
@@ -115,11 +117,16 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
     const rec = getRecommendedMethodologies(ex);
     const defMethod = ex.defaultMethod || 'Tradicional';
     const defMeta = METHODOLOGIES.find((m) => m.id === defMethod);
+    const fallbackStd = getExerciseStandardDescription(ex.n, ex);
     setEditingEx(ex);
     setDraftName(ex.n);
     setDraftGroup(ex.g);
     setDraftPhoto(ex.im || null);
     setDraftVideoUrl(ex.v || '');
+    setDraftDesc(
+      ex.desc?.trim() ||
+        `Postura: ${fallbackStd.postura}\nProfundidade: ${fallbackStd.profundidade}\nTrajetória: ${fallbackStd.trajetoria}`
+    );
     setDraftDefaultMethod(defMethod);
     setDraftDefaultDetail(ex.defaultMethodDetail ?? defMeta?.defaultDetail ?? '');
     setDraftMethodOptions(rec);
@@ -135,6 +142,7 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
       g: newExGroup,
       defaultMethod: newExDefaultMethod,
       ...(newExDefaultDetail.trim() ? { defaultMethodDetail: newExDefaultDetail.trim() } : {}),
+      ...(newExDesc.trim() ? { desc: newExDesc.trim() } : {}),
       methodOptions: ensuredMethods.length > 0 ? ensuredMethods : ['Tradicional'],
       ...(newExPhoto ? { im: newExPhoto } : {}),
       ...(newExVideoUrl.trim() ? { v: newExVideoUrl.trim() } : {}),
@@ -169,6 +177,7 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
     setNewExName('');
     setNewExVideoUrl('');
     setNewExPhoto(null);
+    setNewExDesc('');
 
     if (openEditorAfter) {
       openUnifiedEditor(newItem);
@@ -245,7 +254,7 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
 
     const updatedLib = store.lib.map((ex) => {
       if (ex.n !== editingEx.n) return ex;
-      const { defaultMethodDetail: _removedDetail, im: _removedIm, v: _removedV, ...rest } = ex;
+      const { defaultMethodDetail: _removedDetail, im: _removedIm, v: _removedV, desc: _removedDesc, ...rest } = ex;
       return {
         ...rest,
         n: cleanedName,
@@ -254,6 +263,7 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
         ...(draftDefaultDetail.trim()
           ? { defaultMethodDetail: draftDefaultDetail.trim() }
           : {}),
+        ...(draftDesc.trim() ? { desc: draftDesc.trim() } : {}),
         methodOptions: ensuredOptions,
         ...(draftPhoto ? { im: draftPhoto } : {}),
         ...(draftVideoUrl.trim() ? { v: draftVideoUrl.trim() } : {}),
@@ -532,6 +542,19 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
                             </button>
                           )}
                         </div>
+                      </div>
+
+                      <div className="md:col-span-12 space-y-1">
+                        <label className="text-[#ab9a86] font-semibold block">
+                          Descrição Técnica Padrão (Postura, Profundidade, Trajetória — usada pela IA nos vídeos)
+                        </label>
+                        <textarea
+                          rows={2}
+                          value={newExDesc}
+                          onChange={(e) => setNewExDesc(e.target.value)}
+                          placeholder="Ex: Postura firme e bracing ativo; amplitude completa sem perder alinhamento lombar; trajetória controlada."
+                          className="w-full bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-3 py-2 text-[#f2e8d2] focus:outline-none"
+                        />
                       </div>
                     </div>
                   )}
@@ -1277,6 +1300,37 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
                       })()}
                     </div>
 
+                    {/* Standard Technical Description (Postura, Profundidade, Trajetória) */}
+                    <div className="space-y-1.5 pt-2 border-t border-[#3b1b18]">
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="text-[#d9ac3c] font-bold block">
+                          Descrição Técnica Padrão (Postura · Profundidade · Trajetória)
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const std = getExerciseStandardDescription(
+                              draftName || editingEx.n,
+                              { n: draftName || editingEx.n, g: draftGroup }
+                            );
+                            setDraftDesc(
+                              `Postura: ${std.postura}\nProfundidade: ${std.profundidade}\nTrajetória: ${std.trajetoria}`
+                            );
+                          }}
+                          className="text-[10px] text-[#ab9a86] hover:text-[#d9ac3c] cursor-pointer"
+                        >
+                          Restaurar padrão do grupo
+                        </button>
+                      </div>
+                      <textarea
+                        rows={3}
+                        value={draftDesc}
+                        onChange={(e) => setDraftDesc(e.target.value)}
+                        placeholder="Critérios padrão de postura, profundidade/amplitude e trajetória da barra para orientar a IA na revisão de vídeos..."
+                        className="w-full bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-3 py-2 text-[#f2e8d2] focus:outline-none leading-relaxed"
+                      />
+                    </div>
+
                     <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#3b1b18]">
                       <button
                         type="button"
@@ -1295,6 +1349,28 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
                   </form>
                 ) : (
                   <div className="space-y-2.5 text-xs">
+                    {(() => {
+                      const std = getExerciseStandardDescription(editingEx.n, editingEx);
+                      return (
+                        <div className="p-3 rounded-xl bg-[#1a0f0e] border border-[#d9ac3c]/40 space-y-1.5">
+                          <strong className="text-[#d9ac3c] text-xs block">
+                            Critérios Técnicos Padrão (Biblioteca)
+                          </strong>
+                          {editingEx.desc && (
+                            <p className="text-[#f2e8d2] whitespace-pre-wrap leading-relaxed">
+                              {editingEx.desc}
+                            </p>
+                          )}
+                          {!editingEx.desc && (
+                            <div className="space-y-1 text-[#ab9a86]">
+                              <p><strong className="text-[#f2e8d2]">Postura:</strong> {std.postura}</p>
+                              <p><strong className="text-[#f2e8d2]">Profundidade:</strong> {std.profundidade}</p>
+                              <p><strong className="text-[#f2e8d2]">Trajetória:</strong> {std.trajetoria}</p>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
                     {getRecommendedMethodologies(editingEx).map((mId) => {
                       const meta = METHODOLOGIES.find((m) => m.id === mId);
                       if (!meta) return null;

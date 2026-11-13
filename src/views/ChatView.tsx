@@ -26,6 +26,7 @@ import {
   MessageSquare,
   PlayCircle,
 } from 'lucide-react';
+import { VideoTechniqueFeedbackPanel } from '../components/VideoTechniqueFeedbackPanel';
 
 interface ChatViewProps {
   store: TeamStore;
@@ -127,6 +128,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const videoInputRef = useRef<HTMLInputElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const videoRefs = useRef<Record<string, HTMLVideoElement | null>>({});
 
   // Apply initial exercise tag if navigated from workout view
   useEffect(() => {
@@ -658,6 +660,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
                             </div>
                           ) : (
                             <video
+                              ref={(el) => {
+                                videoRefs.current[msg.id] = el;
+                              }}
                               src={msg.mediaUrl}
                               controls
                               playsInline
@@ -679,6 +684,21 @@ export const ChatView: React.FC<ChatViewProps> = ({
                             >
                               Baixar
                             </a>
+                          </div>
+                          <div className="px-2 pb-2 bg-[#120a09]">
+                            <VideoTechniqueFeedbackPanel
+                              lib={store.lib}
+                              student={student}
+                              initialHint={msg.exerciseRef}
+                              athleteMessage={msg.text}
+                              getVideoElement={() => videoRefs.current[msg.id] || null}
+                              onUseInChat={(summaryText, exerciseName) => {
+                                setText(summaryText);
+                                if (!exerciseRef.trim()) {
+                                  setExerciseRef(msg.exerciseRef || exerciseName);
+                                }
+                              }}
+                            />
                           </div>
                         </div>
                       )}
@@ -717,6 +737,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
                             />
                           ) : embedInfo?.type === 'video' ? (
                             <video
+                              ref={(el) => {
+                                videoRefs.current[msg.id] = el;
+                              }}
                               src={embedInfo.src}
                               controls
                               playsInline
@@ -732,6 +755,23 @@ export const ChatView: React.FC<ChatViewProps> = ({
                             <ExternalLink className="w-3.5 h-3.5 flex-none" />
                             <span className="truncate">{msg.mediaUrl}</span>
                           </a>
+                          <VideoTechniqueFeedbackPanel
+                            lib={store.lib}
+                            student={student}
+                            initialHint={msg.exerciseRef}
+                            athleteMessage={msg.text}
+                            getVideoElement={
+                              embedInfo?.type === 'video'
+                                ? () => videoRefs.current[msg.id] || null
+                                : undefined
+                            }
+                            onUseInChat={(summaryText, exerciseName) => {
+                              setText(summaryText);
+                              if (!exerciseRef.trim()) {
+                                setExerciseRef(msg.exerciseRef || exerciseName);
+                              }
+                            }}
+                          />
                         </div>
                       )}
 

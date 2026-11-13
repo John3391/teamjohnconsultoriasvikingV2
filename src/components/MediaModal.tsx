@@ -1,11 +1,13 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import { X, Upload, ExternalLink, Trash2, Loader2 } from 'lucide-react';
-import { ExerciseLibraryItem } from '../types';
+import { ExerciseLibraryItem, Student } from '../types';
 import { removeVideoBlob, getVideoBlob, uploadChatMedia } from '../utils/storage';
+import { VideoTechniqueFeedbackPanel } from './VideoTechniqueFeedbackPanel';
 
 interface MediaModalProps {
   type: 'zoom' | 'video_player' | 'video_edit' | null;
   exercise: ExerciseLibraryItem | null;
+  student?: Student;
   onClose: () => void;
   onUpdateExercise: (item: ExerciseLibraryItem) => void;
 }
@@ -13,6 +15,7 @@ interface MediaModalProps {
 export const MediaModal: React.FC<MediaModalProps> = ({
   type,
   exercise,
+  student,
   onClose,
   onUpdateExercise,
 }) => {
@@ -21,6 +24,7 @@ export const MediaModal: React.FC<MediaModalProps> = ({
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
 
   React.useEffect(() => {
     setVideoUrlInput(exercise?.v || '');
@@ -133,7 +137,7 @@ export const MediaModal: React.FC<MediaModalProps> = ({
         </div>
 
         {/* Modal Body */}
-        <div className="p-6">
+        <div className="p-6 max-h-[82vh] overflow-y-auto">
           {/* Zoom Image View */}
           {type === 'zoom' && (
             <div className="flex flex-col items-center justify-center">
@@ -156,6 +160,7 @@ export const MediaModal: React.FC<MediaModalProps> = ({
             <div className="space-y-4">
               {localVideoSrc ? (
                 <video
+                  ref={videoRef}
                   src={localVideoSrc}
                   controls
                   autoPlay
@@ -165,6 +170,7 @@ export const MediaModal: React.FC<MediaModalProps> = ({
               ) : embedInfo ? (
                 embedInfo.type === 'direct' ? (
                   <video
+                    ref={videoRef}
                     src={embedInfo.src}
                     controls
                     autoPlay
@@ -185,8 +191,19 @@ export const MediaModal: React.FC<MediaModalProps> = ({
                 </div>
               )}
 
+              <VideoTechniqueFeedbackPanel
+                lib={[exercise]}
+                student={student}
+                fixedExercise={exercise}
+                getVideoElement={
+                  localVideoSrc || embedInfo?.type === 'direct'
+                    ? () => videoRef.current
+                    : undefined
+                }
+              />
+
               {exercise.v && (
-                <div className="text-center pt-2">
+                <div className="text-center pt-1">
                   <a
                     href={exercise.v}
                     target="_blank"

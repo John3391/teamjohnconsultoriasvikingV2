@@ -20,6 +20,9 @@ import {
   ArrowUpRight,
   BarChart2,
   MessageSquare,
+  Users,
+  CheckCircle2,
+  DollarSign,
 } from 'lucide-react';
 import jsPDF from 'jspdf';
 import html2canvas from 'html2canvas';
@@ -61,17 +64,76 @@ export const PainelView: React.FC<PainelViewProps> = ({
   const totalWeeks = students.reduce((acc, s) => acc + s.weeks.length, 0);
   const totalLogs = students.reduce((acc, s) => acc + s.logs.length, 0);
 
-  // Overdue financial accounts
+  // Active students (trained in last 7 days)
+  const sevenDaysAgoIso = new Date(Date.now() - 7 * 864e5).toISOString().slice(0, 10);
+  const activeStudentsList = students.filter((s) => {
+    if (s.lastWorkoutTime && Date.now() - new Date(s.lastWorkoutTime).getTime() <= 7 * 864e5) {
+      return true;
+    }
+    if (s.lastWorkoutDate && s.lastWorkoutDate >= sevenDaysAgoIso) {
+      return true;
+    }
+    if ((s.activityDates || []).some((d) => d >= sevenDaysAgoIso)) {
+      return true;
+    }
+    return (s.logs || []).some((l) => l.d >= sevenDaysAgoIso);
+  });
+  const activeRate =
+    students.length > 0 ? Math.round((activeStudentsList.length / students.length) * 100) : 0;
+
+  // Completed training weeks across all students
+  const completedWeeks = students.reduce((acc, s) => {
+    return (
+      acc +
+      s.weeks.filter((w) => {
+        if (w.fin) return true;
+        if (!w.ex || w.ex.length === 0) return false;
+        return w.ex.every((x) => {
+          if (x.fin) return true;
+          const totalSets = parseInt(x.sr) || 0;
+          if (totalSets <= 0) return false;
+          const doneSets = Object.keys(x.dn || {}).filter((k) => k.startsWith('s') && x.dn?.[k])
+            .length;
+          return doneSets >= totalSets;
+        });
+      }).length
+    );
+  }, 0);
+  const publishedWeeks = students.reduce(
+    (acc, s) => acc + s.weeks.filter((w) => Boolean(w.pub)).length,
+    0
+  );
+  const weekCompletionRate = totalWeeks > 0 ? Math.round((completedWeeks / totalWeeks) * 100) : 0;
+
+  // Financial status & pendings
   const overdueStudents = students.filter((s) => getPaymentStatus(s).k === 'atr');
+  const dueSoonStudents = students.filter((s) => getPaymentStatus(s).k === 'ven');
+  const okStudents = students.filter((s) => getPaymentStatus(s).k === 'ok');
   const totalExpectedRev = students.reduce((acc, s) => acc + (s.pay?.val || 0), 0);
   let totalOkRev = 0;
   let totalOverdueRev = 0;
+  let totalDueSoonRev = 0;
   students.forEach((s) => {
     const status = getPaymentStatus(s);
     const val = s.pay?.val || 0;
     if (status.k === 'ok') totalOkRev += val;
     else if (status.k === 'atr') totalOverdueRev += val;
+    else if (status.k === 'ven') totalDueSoonRev += val;
   });
+  const pendingFinancialCount = overdueStudents.length + dueSoonStudents.length;
+  const pendingFinancialAmount = totalOverdueRev + totalDueSoonRev;
+  const onTimeRate =
+    students.length > 0 ? Math.round((okStudents.length / students.length) * 100) : 0;
+
+  // Goals summary
+  const activeGoalsCount = students.reduce(
+    (acc, s) => acc + (s.goals || []).filter((g) => g.status === 'em_andamento').length,
+    0
+  );
+  const completedGoalsCount = students.reduce(
+    (acc, s) => acc + (s.goals || []).filter((g) => g.status === 'concluida').length,
+    0
+  );
 
   // Unread Student Exercise Feedbacks (synced with HTML prototype fbAll / fbOpen / fbRead)
   const unreadFeedbacks: {
@@ -259,6 +321,236 @@ export const PainelView: React.FC<PainelViewProps> = ({
 
   return (
     <div className="space-y-6 animate-fade-in">
+      {/* 0. Executive Performance & Business Summary Widgets */}
+      <section className="space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 className="font-cinzel text-xl font-bold text-[#d9ac3c]">
+              Resumo de Performance & Negócio
+            </h2>
+            <p className="text-xs text-[#ab9a86]">
+              Visão rápida de engajamento dos atletas, execução de treinos e saúde financeira
+            </p>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            <button
+              onClick={() => setIsMonthlyReportModalOpen(true)}
+              className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#d9ac3c] to-[#b88a22] text-[#17130a] font-bold text-xs hover:brightness-110 flex items-center gap-2 shadow-md transition-all cursor-pointer whitespace-nowrap"
+            >
+              <BarChart2 className="w-4 h-4" />
+              <span>Relatório RPE & Cargas (PDF)</span>
+            </button>
+
+            <button
+              onClick={handleExportFinancialPDF}
+              disabled={isGeneratingPDF}
+              className="px-3.5 py-2 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#f2e8d2] font-bold text-xs flex items-center gap-2 disabled:opacity-50 transition-all cursor-pointer whitespace-nowrap"
+            >
+              {isGeneratingPDF ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Gerando PDF...</span>
+                </>
+              ) : (
+                <>
+                  <FileDown className="w-4 h-4 text-[#d9ac3c]" />
+                  <span>Financeiro (PDF)</span>
+                </>
+              )}
+            </button>
+
+            <button
+              onClick={() => exportBackupJSON(store)}
+              className="px-3.5 py-2 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#f2e8d2] font-bold text-xs flex items-center gap-2 transition-all cursor-pointer whitespace-nowrap"
+            >
+              <Download className="w-4 h-4 text-[#d9ac3c]" />
+              <span>Backup (JSON)</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
+          {/* Widget 1: Alunos Ativos */}
+          <div className="card-viking p-4 flex flex-col justify-between gap-3 border-[#d9ac3c]/50">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <span className="text-[11px] font-bold uppercase tracking-wider text-[#ab9a86] block">
+                  Alunos Ativos (7d)
+                </span>
+                <div className="flex items-baseline gap-2 mt-1 tabular-nums">
+                  <strong className="font-cinzel text-2xl sm:text-3xl font-bold text-[#f2e8d2]">
+                    {activeStudentsList.length}
+                  </strong>
+                  <span className="text-xs text-[#ab9a86]">/ {students.length} total</span>
+                </div>
+              </div>
+              <div className="w-10 h-10 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center flex-none">
+                <Users className="w-5 h-5 text-emerald-400" />
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="w-full h-1.5 rounded-full bg-[#211312] overflow-hidden">
+                <div
+                  className="h-full bg-emerald-400 rounded-full transition-all duration-500"
+                  style={{ width: `${activeRate}%` }}
+                />
+              </div>
+              <div className="flex items-center justify-between text-[11px] tabular-nums">
+                <span className="text-emerald-400 font-semibold">
+                  {recentActivityCounts.activeToday} hoje · {activeRate}% ativos
+                </span>
+                {inactiveStudents.length > 0 && (
+                  <span className="text-[#f87171] font-semibold">
+                    {inactiveStudents.length} inativo(s)
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Widget 2: Semanas de Treino Concluídas */}
+          <div className="card-viking p-4 flex flex-col justify-between gap-3 border-[#d9ac3c]/50">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <span className="text-[11px] font-bold uppercase tracking-wider text-[#ab9a86] block">
+                  Semanas Concluídas
+                </span>
+                <div className="flex items-baseline gap-2 mt-1 tabular-nums">
+                  <strong className="font-cinzel text-2xl sm:text-3xl font-bold text-[#d9ac3c]">
+                    {completedWeeks}
+                  </strong>
+                  <span className="text-xs text-[#ab9a86]">/ {totalWeeks} prescritas</span>
+                </div>
+              </div>
+              <div className="w-10 h-10 rounded-xl bg-[#d9ac3c]/15 border border-[#d9ac3c]/35 flex items-center justify-center flex-none">
+                <CheckCircle2 className="w-5 h-5 text-[#d9ac3c]" />
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="w-full h-1.5 rounded-full bg-[#211312] overflow-hidden">
+                <div
+                  className="h-full bg-gradient-to-r from-[#e8c056] to-[#b88a22] rounded-full transition-all duration-500"
+                  style={{ width: `${weekCompletionRate}%` }}
+                />
+              </div>
+              <div className="flex items-center justify-between text-[11px] text-[#ab9a86] tabular-nums">
+                <span className="text-[#d9ac3c] font-semibold">
+                  {weekCompletionRate}% concluído
+                </span>
+                <span>
+                  {publishedWeeks} liberadas · {totalLogs} logs
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* Widget 3: Pendências Financeiras */}
+          <div
+            className={`card-viking p-4 flex flex-col justify-between gap-3 ${
+              overdueStudents.length > 0
+                ? 'border-[#c0261c]'
+                : dueSoonStudents.length > 0
+                ? 'border-[#d9ac3c]'
+                : 'border-[#3b1b18]'
+            }`}
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <span className="text-[11px] font-bold uppercase tracking-wider text-[#ab9a86] block">
+                  Pendências Financeiras
+                </span>
+                <div className="flex items-baseline gap-2 mt-1 tabular-nums">
+                  <strong
+                    className={`font-cinzel text-2xl sm:text-3xl font-bold ${
+                      overdueStudents.length > 0
+                        ? 'text-[#f87171]'
+                        : dueSoonStudents.length > 0
+                        ? 'text-[#d9ac3c]'
+                        : 'text-emerald-400'
+                    }`}
+                  >
+                    {pendingFinancialCount}
+                  </strong>
+                  <span className="text-xs text-[#ab9a86]">
+                    {pendingFinancialCount === 1 ? 'pendência' : 'pendências'}
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={onNavigateToFinancial}
+                className={`w-10 h-10 rounded-xl border flex items-center justify-center flex-none cursor-pointer transition-colors ${
+                  overdueStudents.length > 0
+                    ? 'bg-[#c0261c]/20 border-[#c0261c] text-[#f87171] hover:bg-[#c0261c] hover:text-white'
+                    : 'bg-[#211312] border-[#3b1b18] text-[#d9ac3c] hover:border-[#d9ac3c]'
+                }`}
+                title="Abrir painel Financeiro"
+              >
+                <AlertTriangle className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-[11px] tabular-nums">
+                <span
+                  className={`font-semibold ${
+                    overdueStudents.length > 0 ? 'text-[#f87171]' : 'text-[#ab9a86]'
+                  }`}
+                >
+                  {overdueStudents.length} atraso(s) · {dueSoonStudents.length} vence(m) logo
+                </span>
+                <strong className="text-[#f2e8d2]">{formatBRL(pendingFinancialAmount)}</strong>
+              </div>
+              <button
+                type="button"
+                onClick={onNavigateToFinancial}
+                className="w-full py-1 px-2 rounded-lg bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[11px] font-semibold text-[#d9ac3c] flex items-center justify-center gap-1 cursor-pointer transition-colors"
+              >
+                <span>Gerenciar Financeiro</span>
+                <ArrowUpRight className="w-3 h-3" />
+              </button>
+            </div>
+          </div>
+
+          {/* Widget 4: Receita Mensal & Metas */}
+          <div className="card-viking p-4 flex flex-col justify-between gap-3 border-[#d9ac3c]/50">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-[#ab9a86] block">
+                  Receita em Dia & Metas
+                </span>
+                <strong className="font-cinzel text-xl sm:text-2xl font-bold text-[#6fa8bf] block mt-1 truncate tabular-nums">
+                  {formatBRL(totalOkRev)}
+                </strong>
+              </div>
+              <div className="w-10 h-10 rounded-xl bg-[#6fa8bf]/15 border border-[#6fa8bf]/35 flex items-center justify-center flex-none">
+                <DollarSign className="w-5 h-5 text-[#6fa8bf]" />
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="w-full h-1.5 rounded-full bg-[#211312] overflow-hidden">
+                <div
+                  className="h-full bg-[#6fa8bf] rounded-full transition-all duration-500"
+                  style={{ width: `${onTimeRate}%` }}
+                />
+              </div>
+              <div className="flex items-center justify-between text-[11px] text-[#ab9a86] tabular-nums">
+                <span className="text-[#6fa8bf] font-semibold">
+                  {onTimeRate}% adimplência ({formatBRL(totalExpectedRev)})
+                </span>
+                <span>
+                  {activeGoalsCount} metas · {completedGoalsCount} ✓
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
       {/* 1. Pending Registrations */}
       {pending.length > 0 && (
         <div className="card-viking p-5 border-[#d9ac3c]">
@@ -428,71 +720,32 @@ export const PainelView: React.FC<PainelViewProps> = ({
         </div>
       )}
 
-      {/* 4. Top KPI Summary & Quick Exports */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <h2 className="font-cinzel text-xl font-bold text-[#d9ac3c]">Visão Geral do Clã</h2>
-        <div className="flex flex-wrap gap-2">
-          <button
-            onClick={() => setIsMonthlyReportModalOpen(true)}
-            className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#d9ac3c] to-[#b88a22] text-[#17130a] font-bold text-xs hover:brightness-110 flex items-center gap-2 shadow-md transition-all cursor-pointer whitespace-nowrap"
-          >
-            <BarChart2 className="w-4 h-4" />
-            <span>Relatório RPE & Cargas (PDF)</span>
-          </button>
-
-          <button
-            onClick={handleExportFinancialPDF}
-            disabled={isGeneratingPDF}
-            className="px-3.5 py-2 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#f2e8d2] font-bold text-xs flex items-center gap-2 disabled:opacity-50 transition-all cursor-pointer whitespace-nowrap"
-          >
-            {isGeneratingPDF ? (
-              <>
-                <Loader2 className="w-4 h-4 animate-spin" />
-                <span>Gerando PDF...</span>
-              </>
-            ) : (
-              <>
-                <FileDown className="w-4 h-4 text-[#d9ac3c]" />
-                <span>Financeiro (PDF)</span>
-              </>
-            )}
-          </button>
-
-          <button
-            onClick={() => exportBackupJSON(store)}
-            className="px-3.5 py-2 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#f2e8d2] font-bold text-xs flex items-center gap-2 transition-all cursor-pointer whitespace-nowrap"
-          >
-            <Download className="w-4 h-4 text-[#d9ac3c]" />
-            <span>Backup (JSON)</span>
-          </button>
-        </div>
-      </div>
-
+      {/* 4. Clan Overview Quick Stats */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="card-viking p-4 text-center">
-          <b className="font-cinzel text-2xl sm:text-3xl font-bold text-[#d9ac3c] block tabular-nums">
+        <div className="card-viking p-3.5 text-center">
+          <b className="font-cinzel text-xl sm:text-2xl font-bold text-[#d9ac3c] block tabular-nums">
             {students.length}
           </b>
           <span className="text-[11px] text-[#ab9a86] uppercase tracking-wider">Guerreiros</span>
         </div>
-        <div className="card-viking p-4 text-center">
-          <b className="font-cinzel text-2xl sm:text-3xl font-bold text-[#d9ac3c] block tabular-nums">
+        <div className="card-viking p-3.5 text-center">
+          <b className="font-cinzel text-xl sm:text-2xl font-bold text-[#d9ac3c] block tabular-nums">
             {totalWeeks}
           </b>
           <span className="text-[11px] text-[#ab9a86] uppercase tracking-wider">
             Semanas Prescritas
           </span>
         </div>
-        <div className="card-viking p-4 text-center">
-          <b className="font-cinzel text-2xl sm:text-3xl font-bold text-[#d9ac3c] block tabular-nums">
+        <div className="card-viking p-3.5 text-center">
+          <b className="font-cinzel text-xl sm:text-2xl font-bold text-[#d9ac3c] block tabular-nums">
             {totalLogs}
           </b>
           <span className="text-[11px] text-[#ab9a86] uppercase tracking-wider">
             Registros de Carga
           </span>
         </div>
-        <div className="card-viking p-4 text-center">
-          <b className="font-cinzel text-2xl sm:text-3xl font-bold text-[#d9ac3c] block tabular-nums">
+        <div className="card-viking p-3.5 text-center">
+          <b className="font-cinzel text-xl sm:text-2xl font-bold text-[#d9ac3c] block tabular-nums">
             {(store.templates || []).length}
           </b>
           <span className="text-[11px] text-[#ab9a86] uppercase tracking-wider">
