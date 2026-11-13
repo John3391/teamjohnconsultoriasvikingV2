@@ -11,6 +11,7 @@ import {
   User,
   LogOut,
   X,
+  MessageSquare,
 } from 'lucide-react';
 import { UserSession } from '../types';
 
@@ -21,6 +22,7 @@ export type ViewType =
   | 'per'
   | 'evol'
   | 'lib'
+  | 'chat'
   | 'fin'
   | 'marca'
   | 'perfil';
@@ -38,6 +40,7 @@ interface SidebarProps {
   teamName: string;
   logoUrl: string | null;
   pendingCount: number;
+  unreadChatCount?: number;
   collapsed: boolean;
   isOpenMobile: boolean;
   onNavigate: (view: ViewType) => void;
@@ -51,6 +54,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   teamName,
   logoUrl,
   pendingCount,
+  unreadChatCount = 0,
   collapsed,
   isOpenMobile,
   onNavigate,
@@ -65,6 +69,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'per', rune: 'ᛏ', label: 'Periodização', icon: <CalendarRange className="w-5 h-5 text-[#d9ac3c]" /> },
     { id: 'evol', rune: 'ᛊ', label: 'Evolução', icon: <TrendingUp className="w-5 h-5 text-[#d9ac3c]" /> },
     { id: 'lib', rune: 'ᚹ', label: 'Biblioteca', icon: <Dumbbell className="w-5 h-5 text-[#d9ac3c]" /> },
+    { id: 'chat', rune: 'ᚲ', label: 'Chat Alunos', icon: <MessageSquare className="w-5 h-5 text-[#d9ac3c]" /> },
     { id: 'fin', rune: 'ᛈ', label: 'Financeiro', icon: <DollarSign className="w-5 h-5 text-[#d9ac3c]" /> },
     { id: 'marca', rune: 'ᛟ', label: 'Marca', icon: <Shield className="w-5 h-5 text-[#d9ac3c]" /> },
   ];
@@ -73,6 +78,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'inicio', rune: 'ᚠ', label: 'Início', icon: <Home className="w-5 h-5 text-[#d9ac3c]" /> },
     { id: 'per', rune: 'ᛏ', label: 'Meus treinos', icon: <CalendarRange className="w-5 h-5 text-[#d9ac3c]" /> },
     { id: 'evol', rune: 'ᛊ', label: 'Evolução', icon: <TrendingUp className="w-5 h-5 text-[#d9ac3c]" /> },
+    { id: 'chat', rune: 'ᚲ', label: 'Chat Treinador', icon: <MessageSquare className="w-5 h-5 text-[#d9ac3c]" /> },
     { id: 'perfil', rune: 'ᚱ', label: 'Perfil', icon: <User className="w-5 h-5 text-[#d9ac3c]" /> },
   ];
 
@@ -147,7 +153,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <nav className="flex-1 space-y-1.5 overflow-y-auto no-scrollbar">
           {navItems.map((item) => {
             const isActive = currentView === item.id;
-            const hasBadge = item.id === 'painel' && pendingCount > 0;
+            const badgeCount =
+              item.id === 'painel'
+                ? pendingCount
+                : item.id === 'chat'
+                ? unreadChatCount
+                : 0;
+            const hasBadge = badgeCount > 0;
 
             return (
               <button
@@ -171,7 +183,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     {item.label}
                     {hasBadge && (
                       <span className="px-2 py-0.5 text-xs font-bold rounded-full bg-[#c0261c] text-white">
-                        {pendingCount}
+                        {badgeCount}
                       </span>
                     )}
                   </span>

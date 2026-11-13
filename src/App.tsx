@@ -4,7 +4,7 @@
  */
 
 import React, { useState, useEffect } from 'react';
-import { TeamStore, UserSession, Student, ExerciseLibraryItem } from './types';
+import { TeamStore, UserSession, Student, ExerciseLibraryItem, ChatMessage } from './types';
 import {
   loadStore,
   saveStore,
@@ -13,6 +13,8 @@ import {
   loadSidebarCollapsed,
   saveSidebarCollapsed,
   subscribeToFirebaseStore,
+  loadCachedChatMessages,
+  subscribeToChatMessages,
 } from './utils/storage';
 
 import { Header } from './components/Header';
@@ -32,6 +34,7 @@ import { FinanceiroView } from './views/FinanceiroView';
 import { MarcaView } from './views/MarcaView';
 import { InicioView } from './views/InicioView';
 import { PerfilView } from './views/PerfilView';
+import { ChatView } from './views/ChatView';
 
 export default function App() {
   const [store, setStore] = useState<TeamStore>(loadStore);
@@ -68,12 +71,24 @@ export default function App() {
     initialExerciseIndex?: number;
   } | null>(null);
 
+  // Real-time chat messages & pre-selected exercise tag
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>(loadCachedChatMessages);
+  const [chatExerciseRef, setChatExerciseRef] = useState<string | null>(null);
+
   // Subscribe to real-time Firebase Firestore database updates
   useEffect(() => {
     const unsubscribe = subscribeToFirebaseStore((remoteStore) => {
       setStore(remoteStore);
     });
     return () => unsubscribe();
+  }, []);
+
+  // Subscribe to real-time Chat messages
+  useEffect(() => {
+    const unsubscribeChat = subscribeToChatMessages((msgs) => {
+      setChatMessages(msgs);
+    });
+    return () => unsubscribeChat();
   }, []);
 
   // Sync initial views upon login/session changes
@@ -218,6 +233,14 @@ export default function App() {
     setStore(updatedStore);
   };
 
+  // Unread chat count for current viewer
+  const isStudentViewer = session?.r === 'a' || readOnlyMode;
+  const unreadChatCount = isStudentViewer
+    ? chatMessages.filter(
+        (m) => m.studentId === currentStudent.id && m.senderRole === 'c' && !m.readByStudent
+      ).length
+    : chatMessages.filter((m) => m.senderRole === 'a' && !m.readByCoach).length;
+
   // Page titles map
   const TITLES: Record<ViewType, string> = {
     inicio: 'Início',
@@ -229,6 +252,7 @@ export default function App() {
     fin: 'Financeiro',
     marca: 'Marca e Logo',
     perfil: 'Meu Perfil',
+    chat: isStudentViewer ? 'Chat com Treinador' : 'Chat com Alunos',
   };
 
   if (!session) {
@@ -252,6 +276,7 @@ export default function App() {
         teamName={store.name}
         logoUrl={store.logo}
         pendingCount={store.pending.length}
+        unreadChatCount={unreadChatCount}
         collapsed={sidebarCollapsed}
         isOpenMobile={mobileOpen}
         onNavigate={navigateTo}
@@ -273,12 +298,14 @@ export default function App() {
           canNavigateBack={historyIndex > 0}
           canNavigateForward={historyIndex < historyStack.length - 1}
           pendingStudents={store.pending}
+          unreadChatCount={unreadChatCount}
           onToggleSidebar={handleToggleSidebar}
           onNavigateBack={() => handleStepHistory(-1)}
           onNavigateForward={() => handleStepHistory(1)}
           onToggleReadOnly={() => setReadOnlyMode(!readOnlyMode)}
           onLogout={handleLogout}
           onOpenAICoach={() => setShowAICoach(true)}
+          onOpenChat={() => navigateTo('chat')}
           onAcceptPending={(id) => {
             const p = store.pending.find((x) => x.id === id);
             if (!p) return;
@@ -412,6 +439,10 @@ export default function App() {
               onOpenImageZoom={(name) => openMediaModal(name, 'zoom')}
               initialWorkoutConfig={workoutSheetConfig}
               onClearWorkoutConfig={() => setWorkoutSheetConfig(null)}
+              onOpenChatWithExercise={(ref) => {
+                setChatExerciseRef(ref);
+                navigateTo('chat');
+              }}
             />
           )}
 
@@ -471,11 +502,28 @@ export default function App() {
               onLogout={handleLogout}
             />
           )}
+
+          {currentView === 'chat' && (
+            <ChatView
+              store={store}
+              student={currentStudent}
+              messages={chatMessages}
+              viewerRole={isStudentViewer ? 'a' : 'c'}
+              onSelectStudentId={(id) => setSelectedStudentId(id)}
+              initialExerciseRef={chatExerciseRef}
+              onClearInitialExerciseRef={() => setChatExerciseRef(null)}
+            />
+          )}
         </main>
       </div>
 
       {/* Mobile Bottom Navigation Bar */}
-      <MobileNav currentView={currentView} session={session} onNavigate={navigateTo} />
+      <MobileNav
+        currentView={currentView}
+        session={session}
+        unreadChatCount={unreadChatCount}
+        onNavigate={navigateTo}
+      />
 
       {/* Floating Rest Timer Pill */}
       <RestTimer targetEndTime={restTargetTime} onClear={() => setRestTargetTime(null)} />

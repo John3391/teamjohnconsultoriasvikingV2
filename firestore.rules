@@ -34,5 +34,34 @@ service cloud.firestore {
     match /team_config/{configId} {
       allow read, write: if true;
     }
+
+    function isValidChatMessage(data) {
+      return data.keys().hasAll(['id', 'studentId', 'senderRole', 'senderName', 'text', 'createdAt']) &&
+        data.keys().hasOnly([
+          'id', 'studentId', 'senderRole', 'senderName', 'text',
+          'mediaType', 'mediaUrl', 'mediaName', 'exerciseRef',
+          'createdAt', 'readByCoach', 'readByStudent'
+        ]) &&
+        data.id is string && data.id.size() > 0 && data.id.size() <= 128 &&
+        data.studentId is string && data.studentId.size() > 0 && data.studentId.size() <= 128 &&
+        data.senderRole in ['c', 'a'] &&
+        data.senderName is string && data.senderName.size() > 0 && data.senderName.size() <= 120 &&
+        data.text is string && data.text.size() <= 4000 &&
+        data.createdAt is string && data.createdAt.size() > 0 && data.createdAt.size() <= 64 &&
+        (!('mediaType' in data) || data.mediaType == null || (data.mediaType is string && data.mediaType.size() <= 20)) &&
+        (!('mediaUrl' in data) || data.mediaUrl == null || (data.mediaUrl is string && data.mediaUrl.size() <= 1000)) &&
+        (!('mediaName' in data) || data.mediaName == null || (data.mediaName is string && data.mediaName.size() <= 240)) &&
+        (!('exerciseRef' in data) || data.exerciseRef == null || (data.exerciseRef is string && data.exerciseRef.size() <= 200)) &&
+        (!('readByCoach' in data) || data.readByCoach is bool) &&
+        (!('readByStudent' in data) || data.readByStudent is bool);
+    }
+
+    // Coach-Student Chat messages collection
+    match /chat_messages/{messageId} {
+      allow read: if true;
+      allow create: if isValidId(messageId) && isValidChatMessage(request.resource.data);
+      allow update: if isValidId(messageId) && isValidChatMessage(request.resource.data);
+      allow delete: if isValidId(messageId);
+    }
   }
 }

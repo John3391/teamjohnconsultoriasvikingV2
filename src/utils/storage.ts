@@ -1,9 +1,19 @@
-import { TeamStore, Student, ExerciseLibraryItem, UserSession, WorkoutTemplate, MuscleGroup } from '../types';
+import { TeamStore, Student, ExerciseLibraryItem, UserSession, WorkoutTemplate, MuscleGroup, ChatMessage } from '../types';
 import { e1, iso, uid, hashPassword, genWeeks, COACH_HASH, isPowerliftingExercise } from './calc';
-import { doc, setDoc, onSnapshot } from 'firebase/firestore';
+import {
+  doc,
+  setDoc,
+  deleteDoc,
+  collection,
+  query,
+  orderBy,
+  onSnapshot,
+  writeBatch,
+} from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from './firebase';
 
 const STORAGE_KEY = 'teamjohn_v1';
+const CHAT_STORAGE_KEY = 'teamjohn_chat_v1';
 const SESSION_KEY = 'teamjohn_v1_s';
 const COLLAPSED_KEY = 'teamjohn_v1_c';
 
@@ -79,6 +89,24 @@ export const DEFAULT_LIBRARY: ExerciseLibraryItem[] = (() => {
       });
     });
   });
+
+  const divisionExercises: { n: string; g: MuscleGroup }[] = [
+    { n: 'Agachamento c/ Faixa', g: 'Pernas' },
+    { n: 'Agachamento Equipado', g: 'Pernas' },
+    { n: 'Macaquinho Alças Baixas', g: 'Pernas' },
+    { n: 'Supino c/ Camisa', g: 'Peito' },
+    { n: 'Supino Camisa + Board', g: 'Peito' },
+    { n: 'Terra Equipado', g: 'Costas' },
+    { n: 'Deadlift Sumô Equipado', g: 'Costas' },
+  ];
+  divisionExercises.forEach((item) => {
+    list.push({
+      n: item.n,
+      g: item.g,
+      methodOptions: ['Tradicional', 'Top Set + Back-off', 'Pausa Isométrica', 'Wave Loading'],
+    });
+  });
+
   return list;
 })();
 
@@ -764,6 +792,125 @@ export const saveStore = (store: TeamStore) => {
   }
   // Sync asynchronously to Firebase
   syncStoreToFirebase(store).catch((err) => console.error('Firebase sync failed:', err));
+};
+
+export const loadCachedChatMessages = (): ChatMessage[] => {
+  try {
+    const raw = localStorage.getItem(CHAT_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch (e) {}
+  return [];
+};
+
+export const saveCachedChatMessages = (messages: ChatMessage[]) => {
+  try {
+    localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(messages.slice(-300)));
+  } catch (e) {}
+};
+
+export const subscribeToChatMessages = (onUpdate: (messages: ChatMessage[]) => void) => {
+  const q = query(collection(db, 'chat_messages'), orderBy('createdAt', 'asc'));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const msgs: ChatMessage[] = [];
+      snapshot.forEach((d) => {
+        msgs.push(d.data() as ChatMessage);
+      });
+      saveCachedChatMessages(msgs);
+      onUpdate(msgs);
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, 'chat_messages');
+    }
+  );
+};
+
+export const sendChatMessage = async (msg: ChatMessage): Promise<void> => {
+  const cleanPayload: ChatMessage = {
+    id: msg.id,
+    studentId: msg.studentId,
+    senderRole: msg.senderRole,
+    senderName: msg.senderName.slice(0, 120),
+    text: msg.text.slice(0, 4000),
+    createdAt: msg.createdAt,
+    readByCoach: Boolean(msg.readByCoach),
+    readByStudent: Boolean(msg.readByStudent),
+    ...(msg.mediaType ? { mediaType: msg.mediaType } : {}),
+    ...(msg.mediaUrl ? { mediaUrl: msg.mediaUrl.slice(0, 1000) } : {}),
+    ...(msg.mediaName ? { mediaName: msg.mediaName.slice(0, 240) } : {}),
+    ...(msg.exerciseRef ? { exerciseRef: msg.exerciseRef.slice(0, 200) } : {}),
+  };
+
+  try {
+    await setDoc(doc(db, 'chat_messages', cleanPayload.id), cleanPayload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `chat_messages/${cleanPayload.id}`);
+  }
+};
+
+export const markChatMessagesRead = async (
+  messages: ChatMessage[],
+  studentId: string,
+  readerRole: 'c' | 'a'
+): Promise<void> => {
+  const toMark = messages.filter((m) => {
+    if (m.studentId !== studentId) return false;
+    if (readerRole === 'c') return m.senderRole === 'a' && !m.readByCoach;
+    return m.senderRole === 'c' && !m.readByStudent;
+  });
+  if (toMark.length === 0) return;
+
+  try {
+    const batch = writeBatch(db);
+    toMark.forEach((m) => {
+      const updated: ChatMessage = {
+        ...m,
+        readByCoach: readerRole === 'c' ? true : Boolean(m.readByCoach),
+        readByStudent: readerRole === 'a' ? true : Boolean(m.readByStudent),
+      };
+      batch.set(doc(db, 'chat_messages', m.id), updated);
+    });
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, 'chat_messages');
+  }
+};
+
+export const deleteChatMessage = async (messageId: string): Promise<void> => {
+  try {
+    await deleteDoc(doc(db, 'chat_messages', messageId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `chat_messages/${messageId}`);
+  }
+};
+
+export const uploadChatMedia = async (
+  file: Blob,
+  fileName: string
+): Promise<{ url: string; mediaType: 'video' | 'image' | 'audio'; name: string; size: number }> => {
+  const res = await fetch(`/api/chat/upload?name=${encodeURIComponent(fileName || 'midia')}`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': file.type || 'application/octet-stream',
+      'X-File-Name': encodeURIComponent(fileName || 'midia'),
+    },
+    body: file,
+  });
+
+  const rawText = await res.text();
+  let data: any = {};
+  try {
+    data = JSON.parse(rawText);
+  } catch {}
+
+  if (!res.ok) {
+    throw new Error(data.error || `Falha ao enviar arquivo (${res.status}).`);
+  }
+  return data;
 };
 
 export const loadSession = (): UserSession | null => {

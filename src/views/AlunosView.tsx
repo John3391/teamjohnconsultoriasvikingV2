@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { Student, Modality, TeamStore } from '../types';
-import { LIFTS, hashPassword, uid, genWeeks, instantiateTemplateWeeks } from '../utils/calc';
+import { Student, Modality, TeamStore, PowerliftingDivision } from '../types';
+import { LIFTS, hashPassword, uid, genWeeks, instantiateTemplateWeeks, POWERLIFTING_DIVISIONS, getDivisionMeta } from '../utils/calc';
 import { saveStore } from '../utils/storage';
 import { Plus, Camera, Edit, Trash2, Calendar, TrendingUp, X, Target, Layers, AlertTriangle, Clock } from 'lucide-react';
 import { ApplyTemplateModal } from '../components/ApplyTemplateModal';
@@ -24,6 +24,7 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
   // New Student state
   const [newName, setNewName] = useState('');
   const [newMod, setNewMod] = useState<Modality>('Powerlifting');
+  const [newDivision, setNewDivision] = useState<PowerliftingDivision>('raw_joelheira');
   const [newRm, setNewRm] = useState<Record<string, number>>({
     Agachamento: 100,
     Supino: 70,
@@ -36,6 +37,7 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
   // Edit Student state
   const [editName, setEditName] = useState('');
   const [editMod, setEditMod] = useState<Modality>('Powerlifting');
+  const [editDivision, setEditDivision] = useState<PowerliftingDivision>('raw_joelheira');
   const [editBw, setEditBw] = useState(80);
   const [editRm, setEditRm] = useState<Record<string, number>>({
     Agachamento: 0,
@@ -84,8 +86,9 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
           cycleName: selectedTpl.name,
           autoPublish: true,
         })
-      : genWeeks(4, newRm);
+      : genWeeks(4, newRm, 0, newMod === 'Powerlifting' ? newDivision : 'raw_joelheira');
 
+    const cleanRm: Record<string, number> = { ...newRm };
     const newStudent: Student = {
       id: uid(),
       name: newName.trim(),
@@ -93,8 +96,9 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
       ph: hashPassword('1234'),
       photo: newPhoto,
       mod: newMod,
+      ...(newMod === 'Powerlifting' ? { division: newDivision } : {}),
       bw: 80,
-      rm: { ...newRm },
+      rm: cleanRm,
       weeks: starterWeeks,
       logs: [],
       ps: new Date().toISOString().slice(0, 10),
@@ -125,8 +129,10 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
     setEditingStudent(student);
     setEditName(student.name);
     setEditMod(student.mod);
+    setEditDivision(student.division || 'raw_joelheira');
     setEditBw(student.bw || 80);
     setEditRm({
+      ...student.rm,
       Agachamento: student.rm.Agachamento || 0,
       Supino: student.rm.Supino || 0,
       Terra: student.rm.Terra || 0,
@@ -165,8 +171,9 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
           ...s,
           name: editName.trim(),
           mod: editMod,
+          ...(editMod === 'Powerlifting' ? { division: editDivision } : {}),
           bw: editBw,
-          rm: { ...editRm },
+          rm: { ...s.rm, ...editRm },
           rmTargets: { ...editRmTargets },
           rmGoals: updatedGoals,
           user: u,
@@ -284,7 +291,10 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
                     <h3 className="font-cinzel text-base font-bold text-[#f2e8d2] leading-tight">
                       {s.name}
                     </h3>
-                    <span className="text-xs text-[#ab9a86] block">{s.mod}</span>
+                    <span className="text-xs text-[#ab9a86] block">
+                      {s.mod}
+                      {s.mod === 'Powerlifting' ? ` · ${getDivisionMeta(s.division).shortLabel}` : ''}
+                    </span>
                     <div className="text-xs text-[#d9ac3c] font-semibold mt-1 tabular-nums">
                       Total 1RM: {totalRm} kg
                     </div>
@@ -372,7 +382,7 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
       {/* Create Modal */}
       {showCreateModal && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-[#150c0c] border border-[#d9ac3c] rounded-2xl w-full max-w-md p-6 space-y-4">
+          <div className="bg-[#150c0c] border border-[#d9ac3c] rounded-2xl w-full max-w-md max-h-[90vh] overflow-y-auto p-6 space-y-4">
             <div className="flex justify-between items-center pb-2 border-b border-[#3b1b18]">
               <h2 className="font-cinzel text-lg font-bold text-[#d9ac3c]">Novo Aluno</h2>
               <button onClick={() => setShowCreateModal(false)} className="text-[#ab9a86]">
@@ -407,6 +417,30 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
                   <option value="Crossfit">Crossfit</option>
                 </select>
               </div>
+
+              {newMod === 'Powerlifting' && (
+                <div>
+                  <label className="block text-xs text-[#d9ac3c] mb-1.5 font-medium">
+                    Divisão / Equipamento da Periodização
+                  </label>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {POWERLIFTING_DIVISIONS.map((div) => (
+                      <button
+                        key={div.id}
+                        type="button"
+                        onClick={() => setNewDivision(div.id)}
+                        className={`px-2 py-2 rounded-xl text-[11px] font-bold border transition-colors cursor-pointer ${
+                          newDivision === div.id
+                            ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
+                            : 'bg-[#211312] text-[#ab9a86] border-[#3b1b18] hover:text-[#f2e8d2]'
+                        }`}
+                      >
+                        {div.shortLabel}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               <div>
                 <label className="block text-xs text-[#ab9a86] mb-1 font-medium">
@@ -489,7 +523,7 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
       {/* Edit Modal */}
       {editingStudent && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-[#150c0c] border border-[#d9ac3c] rounded-2xl w-full max-w-md p-6 space-y-4">
+          <div className="bg-[#150c0c] border border-[#d9ac3c] rounded-2xl w-full max-w-md max-h-[90vh] overflow-y-auto p-6 space-y-4">
             <div className="flex justify-between items-center pb-2 border-b border-[#3b1b18]">
               <h2 className="font-cinzel text-lg font-bold text-[#d9ac3c]">Editar Aluno</h2>
               <button onClick={() => setEditingStudent(null)} className="text-[#ab9a86]">
@@ -524,6 +558,30 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
                 </select>
               </div>
 
+              {editMod === 'Powerlifting' && (
+                <div>
+                  <label className="block text-xs text-[#d9ac3c] mb-1.5 font-medium">
+                    Divisão / Equipamento da Periodização
+                  </label>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {POWERLIFTING_DIVISIONS.map((div) => (
+                      <button
+                        key={div.id}
+                        type="button"
+                        onClick={() => setEditDivision(div.id)}
+                        className={`px-2 py-2 rounded-xl text-[11px] font-bold border transition-colors cursor-pointer ${
+                          editDivision === div.id
+                            ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
+                            : 'bg-[#211312] text-[#ab9a86] border-[#3b1b18] hover:text-[#f2e8d2]'
+                        }`}
+                      >
+                        {div.shortLabel}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               <div>
                 <label className="block text-xs text-[#ab9a86] mb-1 font-medium">Peso Corporal (kg)</label>
                 <input
@@ -536,7 +594,7 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
 
               <div>
                 <label className="block text-xs text-[#ab9a86] mb-1 font-medium">
-                  1RM Atual — Agachamento / Supino / Terra (kg)
+                  1RM Raw Atual — Agachamento / Supino / Terra (kg)
                 </label>
                 <div className="grid grid-cols-3 gap-2">
                   <input
@@ -561,6 +619,60 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
                   />
                 </div>
               </div>
+
+              {editMod === 'Powerlifting' && editDivision === 'raw_faixa' && (
+                <div>
+                  <label className="block text-xs text-[#d9ac3c] mb-1 font-medium">
+                    1RM Agachamento com Faixa de Joelho (kg)
+                  </label>
+                  <input
+                    type="number"
+                    value={editRm['Agachamento (Faixa)'] || ''}
+                    placeholder={`Sugerido: ${Math.round(((editRm.Agachamento || 0) * 1.08) / 2.5) * 2.5} kg`}
+                    onChange={(e) =>
+                      setEditRm({ ...editRm, 'Agachamento (Faixa)': +e.target.value || 0 })
+                    }
+                    className="w-full bg-[#211312] border border-[#d9ac3c]/50 rounded-xl px-3 py-2 text-sm text-[#d9ac3c] font-bold text-center tabular-nums"
+                  />
+                </div>
+              )}
+
+              {editMod === 'Powerlifting' && editDivision === 'equipado' && (
+                <div>
+                  <label className="block text-xs text-[#c0261c] mb-1 font-medium">
+                    1RM Equipado — Agachamento / Supino / Terra (kg)
+                  </label>
+                  <div className="grid grid-cols-3 gap-2">
+                    <input
+                      type="number"
+                      value={editRm['Agachamento (Equipado)'] || ''}
+                      placeholder={`${Math.round(((editRm.Agachamento || 0) * 1.25) / 2.5) * 2.5}`}
+                      onChange={(e) =>
+                        setEditRm({ ...editRm, 'Agachamento (Equipado)': +e.target.value || 0 })
+                      }
+                      className="bg-[#211312] border border-[#c0261c]/50 rounded-xl px-3 py-2 text-sm text-[#f2e8d2] text-center tabular-nums"
+                    />
+                    <input
+                      type="number"
+                      value={editRm['Supino (Equipado)'] || ''}
+                      placeholder={`${Math.round(((editRm.Supino || 0) * 1.22) / 2.5) * 2.5}`}
+                      onChange={(e) =>
+                        setEditRm({ ...editRm, 'Supino (Equipado)': +e.target.value || 0 })
+                      }
+                      className="bg-[#211312] border border-[#c0261c]/50 rounded-xl px-3 py-2 text-sm text-[#f2e8d2] text-center tabular-nums"
+                    />
+                    <input
+                      type="number"
+                      value={editRm['Terra (Equipado)'] || ''}
+                      placeholder={`${Math.round(((editRm.Terra || 0) * 1.08) / 2.5) * 2.5}`}
+                      onChange={(e) =>
+                        setEditRm({ ...editRm, 'Terra (Equipado)': +e.target.value || 0 })
+                      }
+                      className="bg-[#211312] border border-[#c0261c]/50 rounded-xl px-3 py-2 text-sm text-[#f2e8d2] text-center tabular-nums"
+                    />
+                  </div>
+                </div>
+              )}
 
               <div>
                 <label className="block text-xs text-[#d9ac3c] mb-1 font-medium">

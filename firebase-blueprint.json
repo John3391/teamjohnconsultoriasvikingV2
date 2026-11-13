@@ -211,6 +211,60 @@
         }
       },
       "required": ["name"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Direct message between coach and student supporting text, video, image, audio, and exercise references",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "studentId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "senderRole": {
+          "type": "string",
+          "enum": ["c", "a"]
+        },
+        "senderName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "mediaType": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "mediaUrl": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "mediaName": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "exerciseRef": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "createdAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "readByCoach": {
+          "type": "boolean"
+        },
+        "readByStudent": {
+          "type": "boolean"
+        }
+      },
+      "required": ["id", "studentId", "senderRole", "senderName", "text", "createdAt"]
     }
   },
   "firestore": {
@@ -233,6 +287,10 @@
     "/team_config/{configId}": {
       "schema": "TeamConfig",
       "description": "Team brand configuration document"
+    },
+    "/chat_messages/{messageId}": {
+      "schema": "ChatMessage",
+      "description": "Coach-student direct chat messages and video/media feedback"
     }
   }
 }

@@ -1,4 +1,13 @@
 export type Modality = 'Powerlifting' | 'Hipertrofia' | 'Funcional' | 'Emagrecimento' | 'Crossfit';
+export type PowerliftingDivision = 'raw_joelheira' | 'raw_faixa' | 'equipado';
+export type ExerciseEquipmentTag =
+  | 'raw_joelheira'
+  | 'raw_faixa'
+  | 'faixa_treino'
+  | 'alcas_baixas'
+  | 'equipado_completo'
+  | 'camisa_supino'
+  | 'board_press';
 export type PhaseType = 'Acumulação' | 'Intensificação' | 'Realização' | 'Deload';
 export type LiftName = 'Agachamento' | 'Supino' | 'Terra' | string;
 export type MuscleGroup = 'Pernas' | 'Peito' | 'Costas' | 'Ombros' | 'Braços' | 'Core' | 'Cardio';
@@ -47,8 +56,9 @@ export interface ExerciseSetItem {
   p: number; // % 1RM
   k: number; // Manual weight kg
   r: number; // RPE
-  rmRef?: string; // Linked 1RM lift name (e.g. 'Agachamento', 'Supino', 'Terra', or 'manual')
+  rmRef?: string; // Linked 1RM lift name (e.g. 'Agachamento', 'Agachamento (Faixa)', 'Supino (Equipado)', 'manual')
   rmFactor?: number; // Optional variation multiplier against base 1RM (e.g. 0.85 for SSB)
+  equip?: ExerciseEquipmentTag | string; // Equipment mode for this exercise (Raw Joelheira, Faixa de Joelho, Equipado, etc.)
   method?: TrainingMethodology | string; // Execution methodology
   methodDetail?: string; // Specific protocol note (e.g. '2 drops de -20% sem descanso')
   methodPair?: string; // Paired exercise name for Bi-Set / Super-Set / Tri-Set / Pré-Exaustão
@@ -76,6 +86,7 @@ export interface WeekPeriod {
   notes?: Record<string, string>; // Coach per-session quick notes {'A': '...', 'B': '...'}
   cy?: string; // Cycle name (e.g. "Ciclo 1")
   ct?: 'b' | 'f' | 'p'; // Cycle objective
+  division?: PowerliftingDivision; // Powerlifting division used for this week ('raw_joelheira' | 'raw_faixa' | 'equipado')
   fin?: string | null; // ISO date completed
   pub?: string | null; // ISO date published
 }
@@ -164,6 +175,7 @@ export interface Student {
   ph: string; // Password hash
   photo: string | null;
   mod: Modality;
+  division?: PowerliftingDivision; // Powerlifting equipment division ('raw_joelheira' | 'raw_faixa' | 'equipado')
   bw: number; // Bodyweight kg
   bwLogs?: BodyWeightLog[]; // History of bodyweight over time
   rm: Record<string, number>; // 1RM map: { Agachamento: 140, Supino: 90, Terra: 160 }
@@ -194,6 +206,7 @@ export interface PendingStudent {
   user: string;
   ph: string;
   mod: Modality;
+  division?: PowerliftingDivision;
   rm: Record<string, number>;
   photo: string | null;
 }
@@ -214,6 +227,7 @@ export interface WorkoutTemplate {
   name: string;
   description?: string;
   modality: Modality;
+  division?: PowerliftingDivision;
   phase: PhaseType;
   objective?: 'b' | 'f' | 'p';
   weeksCount: number;
@@ -237,3 +251,21 @@ export interface UserSession {
   r: 'c' | 'a'; // 'c' = coach/treinador, 'a' = aluno
   id?: string; // student ID if r === 'a'
 }
+
+export type ChatMediaType = 'video' | 'image' | 'audio' | 'link';
+
+export interface ChatMessage {
+  id: string;
+  studentId: string;
+  senderRole: 'c' | 'a'; // 'c' = coach, 'a' = aluno
+  senderName: string;
+  text: string;
+  mediaType?: ChatMediaType | null;
+  mediaUrl?: string | null;
+  mediaName?: string | null;
+  exerciseRef?: string | null; // Optional exercise/workout context tag (e.g. "Agachamento · Sem 2")
+  createdAt: string; // ISO timestamp
+  readByCoach?: boolean;
+  readByStudent?: boolean;
+}
+

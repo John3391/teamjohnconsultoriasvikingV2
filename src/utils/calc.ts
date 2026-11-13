@@ -8,6 +8,8 @@ import {
   ActivityLevel,
   MacroObjective,
   WorkoutTemplate,
+  PowerliftingDivision,
+  ExerciseEquipmentTag,
 } from '../types';
 
 export const LIFTS = ['Agachamento', 'Supino', 'Terra'] as const;
@@ -49,10 +51,175 @@ export const POWERLIFTING_VARIATIONS: Record<string, PowerliftingVariationInfo> 
   'Spotto Press': { baseLift: 'Supino', defaultFactor: 0.90, label: 'Spotto Press' },
   'Board Press': { baseLift: 'Supino', defaultFactor: 1.05, label: 'Board Press' },
   'Supino inclinado': { baseLift: 'Supino', defaultFactor: 0.80, label: 'Inclinado' },
+  'Agachamento c/ Faixa': { baseLift: 'Agachamento', defaultFactor: 1.08, label: 'Faixa de Joelho' },
+  'Agachamento Equipado': { baseLift: 'Agachamento', defaultFactor: 1.25, label: 'Equipado' },
+  'Macaquinho Alças Baixas': { baseLift: 'Agachamento', defaultFactor: 1.12, label: 'Alças Baixas' },
+  'Supino c/ Camisa': { baseLift: 'Supino', defaultFactor: 1.22, label: 'Camisa de Supino' },
+  'Supino Camisa + Board': { baseLift: 'Supino', defaultFactor: 1.28, label: 'Camisa + Board' },
+  'Terra Equipado': { baseLift: 'Terra', defaultFactor: 1.08, label: 'Equipado' },
+  'Deadlift Sumô Equipado': { baseLift: 'Terra', defaultFactor: 1.08, label: 'Sumô Equipado' },
 };
 
 export const isPowerliftingExercise = (name: string): boolean => {
   return Boolean(POWERLIFTING_VARIATIONS[name] || LIFTS.includes(name as any));
+};
+
+export interface DivisionMeta {
+  id: PowerliftingDivision;
+  label: string;
+  shortLabel: string;
+  badge: string;
+  description: string;
+  color: string;
+  badgeBg: string;
+  badgeBorder: string;
+  defaultSquatEquip: ExerciseEquipmentTag;
+  defaultBenchEquip: ExerciseEquipmentTag;
+  defaultDeadliftEquip: ExerciseEquipmentTag;
+  squatCarryoverDefault: number;
+  benchCarryoverDefault: number;
+  deadliftCarryoverDefault: number;
+}
+
+export const POWERLIFTING_DIVISIONS: DivisionMeta[] = [
+  {
+    id: 'raw_joelheira',
+    label: 'Raw (Joelheira)',
+    shortLabel: 'Raw Joelheira',
+    badge: '🦵 Raw · Joelheira',
+    description:
+      'Powerlifting Clássico com cinto, munhequeiras e joelheiras (sleeves). Progressão direta sobre 1RM Raw.',
+    color: '#6fa8bf',
+    badgeBg: 'bg-[#6fa8bf]/15',
+    badgeBorder: 'border-[#6fa8bf]/50',
+    defaultSquatEquip: 'raw_joelheira',
+    defaultBenchEquip: 'raw_joelheira',
+    defaultDeadliftEquip: 'raw_joelheira',
+    squatCarryoverDefault: 1.0,
+    benchCarryoverDefault: 1.0,
+    deadliftCarryoverDefault: 1.0,
+  },
+  {
+    id: 'raw_faixa',
+    label: 'Raw com Faixa',
+    shortLabel: 'Raw de Faixa',
+    badge: '🩹 Raw · Faixa',
+    description:
+      'Agachamento com faixas de joelho (wraps); supino e terra em padrão Raw. Alterna blocos sem faixa na base e faixas progressivas no pico.',
+    color: '#d9ac3c',
+    badgeBg: 'bg-[#d9ac3c]/15',
+    badgeBorder: 'border-[#d9ac3c]/50',
+    defaultSquatEquip: 'raw_faixa',
+    defaultBenchEquip: 'raw_joelheira',
+    defaultDeadliftEquip: 'raw_joelheira',
+    squatCarryoverDefault: 1.08,
+    benchCarryoverDefault: 1.0,
+    deadliftCarryoverDefault: 1.0,
+  },
+  {
+    id: 'equipado',
+    label: 'Equipado',
+    shortLabel: 'Equipado',
+    badge: '🛡️ Equipado',
+    description:
+      'Macaquinho de agachamento/terra, faixa de joelho e camisa de supino. Periodiza alças baixas, board press e equipamento completo.',
+    color: '#c0261c',
+    badgeBg: 'bg-[#c0261c]/15',
+    badgeBorder: 'border-[#c0261c]/50',
+    defaultSquatEquip: 'equipado_completo',
+    defaultBenchEquip: 'camisa_supino',
+    defaultDeadliftEquip: 'equipado_completo',
+    squatCarryoverDefault: 1.25,
+    benchCarryoverDefault: 1.22,
+    deadliftCarryoverDefault: 1.08,
+  },
+];
+
+export const getDivisionMeta = (division?: PowerliftingDivision): DivisionMeta => {
+  return (
+    POWERLIFTING_DIVISIONS.find((d) => d.id === division) || POWERLIFTING_DIVISIONS[0]
+  );
+};
+
+export interface EquipmentOptionMeta {
+  id: ExerciseEquipmentTag;
+  label: string;
+  shortLabel: string;
+  badge: string;
+  color: string;
+  badgeBg: string;
+  badgeBorder: string;
+}
+
+export const EXERCISE_EQUIPMENT_OPTIONS: EquipmentOptionMeta[] = [
+  {
+    id: 'raw_joelheira',
+    label: 'Raw (Joelheira / Sem Faixa)',
+    shortLabel: 'Joelheira',
+    badge: '🦵 Joelheira',
+    color: '#6fa8bf',
+    badgeBg: 'bg-[#6fa8bf]/15',
+    badgeBorder: 'border-[#6fa8bf]/45',
+  },
+  {
+    id: 'faixa_treino',
+    label: 'Faixa Moderada (Treino)',
+    shortLabel: 'Faixa Treino',
+    badge: '🩹 Faixa Treino',
+    color: '#e67e22',
+    badgeBg: 'bg-[#e67e22]/15',
+    badgeBorder: 'border-[#e67e22]/45',
+  },
+  {
+    id: 'raw_faixa',
+    label: 'Faixa de Joelho (Competição)',
+    shortLabel: 'Faixa Comp.',
+    badge: '🩹 Faixa Comp.',
+    color: '#d9ac3c',
+    badgeBg: 'bg-[#d9ac3c]/15',
+    badgeBorder: 'border-[#d9ac3c]/50',
+  },
+  {
+    id: 'alcas_baixas',
+    label: 'Macaquinho (Alças Baixas)',
+    shortLabel: 'Alças Baixas',
+    badge: '🥋 Alças Baixas',
+    color: '#9b59b6',
+    badgeBg: 'bg-[#9b59b6]/15',
+    badgeBorder: 'border-[#9b59b6]/50',
+  },
+  {
+    id: 'equipado_completo',
+    label: 'Equipado Completo (Macaquinho + Faixa)',
+    shortLabel: 'Equipado',
+    badge: '🛡️ Equipado',
+    color: '#c0261c',
+    badgeBg: 'bg-[#c0261c]/15',
+    badgeBorder: 'border-[#c0261c]/50',
+  },
+  {
+    id: 'camisa_supino',
+    label: 'Camisa de Supino',
+    shortLabel: 'Camisa Supino',
+    badge: '👕 Camisa',
+    color: '#c0261c',
+    badgeBg: 'bg-[#c0261c]/15',
+    badgeBorder: 'border-[#c0261c]/50',
+  },
+  {
+    id: 'board_press',
+    label: 'Camisa + Board / Toque',
+    shortLabel: 'Camisa + Board',
+    badge: '🪵 Camisa + Board',
+    color: '#e67e22',
+    badgeBg: 'bg-[#e67e22]/15',
+    badgeBorder: 'border-[#e67e22]/50',
+  },
+];
+
+export const getEquipmentMeta = (equip?: string): EquipmentOptionMeta | null => {
+  if (!equip) return null;
+  return EXERCISE_EQUIPMENT_OPTIONS.find((item) => item.id === equip) || null;
 };
 
 export interface MethodologyMeta {
@@ -474,7 +641,7 @@ export const getResolvedExerciseRM = (st: Student, x: ExerciseSetItem): Resolved
     return { rm: 0, sourceLift: null, factor: 1, suggestedFactor, isVariation: Boolean(variation) };
   }
 
-  // 1. Explicit coach link (Agachamento, Supino, Terra, or custom key)
+  // 1. Explicit coach link (Agachamento, Supino, Terra, Agachamento (Faixa), Agachamento (Equipado), etc.)
   if (x.rmRef && st.rm[x.rmRef]) {
     const factor = x.rmFactor ?? 1.0;
     return {
@@ -486,7 +653,112 @@ export const getResolvedExerciseRM = (st: Student, x: ExerciseSetItem): Resolved
     };
   }
 
-  // 2. Direct exercise 1RM in student profile
+  // 2. Equipment-aware 1RM resolution (Raw de Faixa / Equipado)
+  const inferredBaseLift =
+    variation?.baseLift ||
+    (LIFTS.includes(x.n as any) ? (x.n as 'Agachamento' | 'Supino' | 'Terra') : null);
+
+  if (x.equip && inferredBaseLift) {
+    if (
+      (x.equip === 'raw_faixa' || x.equip === 'faixa_treino') &&
+      inferredBaseLift === 'Agachamento'
+    ) {
+      const wrapsKey = 'Agachamento (Faixa)';
+      if (st.rm[wrapsKey] && st.rm[wrapsKey] > 0) {
+        const wrapsFactor =
+          x.rmFactor ??
+          (x.equip === 'faixa_treino'
+            ? 0.94
+            : variation && variation.baseLift === 'Agachamento' && variation.defaultFactor < 1
+            ? variation.defaultFactor
+            : 1.0);
+        return {
+          rm: st.rm[wrapsKey],
+          sourceLift: wrapsKey,
+          factor: wrapsFactor,
+          suggestedFactor: wrapsFactor,
+          isVariation: wrapsFactor !== 1.0 || x.n !== 'Agachamento',
+        };
+      }
+      if (st.rm.Agachamento && st.rm.Agachamento > 0) {
+        const carryover = x.equip === 'raw_faixa' ? 1.08 : 1.04;
+        const factor =
+          x.rmFactor ??
+          (variation && variation.defaultFactor < 1
+            ? Math.round(variation.defaultFactor * carryover * 100) / 100
+            : carryover);
+        return {
+          rm: st.rm.Agachamento,
+          sourceLift: 'Agachamento (Raw + Est. Faixa)',
+          factor,
+          suggestedFactor: carryover,
+          isVariation: true,
+        };
+      }
+    }
+
+    if (
+      x.equip === 'equipado_completo' ||
+      x.equip === 'alcas_baixas' ||
+      x.equip === 'camisa_supino' ||
+      x.equip === 'board_press'
+    ) {
+      const eqKey = `${inferredBaseLift} (Equipado)`;
+      const subFactor =
+        x.equip === 'alcas_baixas'
+          ? 0.9
+          : x.equip === 'board_press'
+          ? 1.05
+          : variation && variation.defaultFactor < 1
+          ? variation.defaultFactor
+          : 1.0;
+
+      if (st.rm[eqKey] && st.rm[eqKey] > 0) {
+        const factor = x.rmFactor ?? subFactor;
+        return {
+          rm: st.rm[eqKey],
+          sourceLift: eqKey,
+          factor,
+          suggestedFactor: subFactor,
+          isVariation: factor !== 1.0 || x.n !== inferredBaseLift,
+        };
+      }
+      if (st.rm[inferredBaseLift] && st.rm[inferredBaseLift] > 0) {
+        const baseCarryover =
+          inferredBaseLift === 'Agachamento'
+            ? x.equip === 'alcas_baixas'
+              ? 1.12
+              : 1.25
+            : inferredBaseLift === 'Supino'
+            ? x.equip === 'board_press'
+              ? 1.28
+              : 1.22
+            : 1.08;
+        const factor = x.rmFactor ?? baseCarryover;
+        return {
+          rm: st.rm[inferredBaseLift],
+          sourceLift: `${inferredBaseLift} (Raw + Est. Equip.)`,
+          factor,
+          suggestedFactor: baseCarryover,
+          isVariation: true,
+        };
+      }
+    }
+
+    if (x.equip === 'raw_joelheira' && st.rm[inferredBaseLift] && st.rm[inferredBaseLift] > 0) {
+      const baseFactor = variation ? variation.defaultFactor : 1.0;
+      const factor = x.rmFactor ?? (baseFactor > 1.06 ? 1.0 : baseFactor);
+      return {
+        rm: st.rm[inferredBaseLift],
+        sourceLift: inferredBaseLift,
+        factor,
+        suggestedFactor: factor,
+        isVariation: variation ? variation.baseLift !== x.n : false,
+      };
+    }
+  }
+
+  // 3. Direct exercise 1RM in student profile
   if (st.rm[x.n]) {
     const factor = x.rmFactor ?? 1.0;
     return {
@@ -498,7 +770,7 @@ export const getResolvedExerciseRM = (st: Student, x: ExerciseSetItem): Resolved
     };
   }
 
-  // 3. Automatic Powerlifting variation mapping to base lift (Agachamento / Supino / Terra)
+  // 4. Automatic Powerlifting variation mapping to base lift (Agachamento / Supino / Terra)
   if (variation && st.rm[variation.baseLift]) {
     const factor = x.rmFactor ?? variation.defaultFactor;
     return {
@@ -530,8 +802,13 @@ export const getExerciseLoad = (st: Student, x: ExerciseSetItem): number => {
   return +x.k || 0;
 };
 
-// Auto generator for periodization weeks
-export const genWeeks = (n: number, _rm: Record<string, number>, fromIndex: number = 0): WeekPeriod[] => {
+// Auto generator for periodization weeks tailored by Powerlifting Division
+export const genWeeks = (
+  n: number,
+  _rm: Record<string, number>,
+  fromIndex: number = 0,
+  division: PowerliftingDivision = 'raw_joelheira'
+): WeekPeriod[] => {
   const W: WeekPeriod[] = [];
   for (let i = 0; i < n; i++) {
     const k = i % 4;
@@ -539,112 +816,351 @@ export const genWeeks = (n: number, _rm: Record<string, number>, fromIndex: numb
     const ph: PhaseType = (['Acumulação', 'Acumulação', 'Intensificação', 'Deload'] as const)[k];
     const p = [72, 77, 85, 62][k] + b;
     const r = [7, 7.5, 8.5, 6][k];
+    const isDeload = ph === 'Deload';
+    const isIntense = ph === 'Intensificação';
 
-    const presetExercises: ExerciseSetItem[] = [
-      {
-        d: 'A',
-        n: 'Agachamento',
-        sr: '5x5',
-        p,
-        k: 0,
-        r,
-        wu: 1,
-        method: 'Tradicional',
-      },
-      {
-        d: 'A',
-        n: 'Supino',
-        sr: '5x5',
-        p,
-        k: 0,
-        r,
-        wu: 1,
-        method: 'Tradicional',
-      },
-      {
-        d: 'A',
-        n: 'Tríceps corda',
-        sr: '3x12',
-        p: 0,
-        k: 25,
-        r: 8.5,
-        wu: 0,
-        method: 'Drop Set',
-        methodDetail: 'Última série com 2 reduções de -20% na carga até a falha sem descanso.',
-      },
-      {
-        d: 'B',
-        n: 'Terra',
-        sr: '4x4',
-        p,
-        k: 0,
-        r,
-        wu: 1,
-        method: 'Tradicional',
-      },
-      {
-        d: 'B',
-        n: 'Remada curvada',
-        sr: '3x10',
-        p: 0,
-        k: 60,
-        r: 8,
-        wu: 0,
-        method: 'Cluster Set',
-        methodDetail: 'Blocos de 4+3+3 reps com 15s de pausa intra-série.',
-      },
-      {
-        d: 'C',
-        n: 'Supino',
-        sr: '4x6',
-        p: p - 5,
-        k: 0,
-        r,
-        wu: 1,
-        method: 'Tradicional',
-      },
-      {
-        d: 'C',
-        n: 'Agachamento frontal',
-        sr: '3x8',
-        p: 0,
-        k: 65,
-        r: 7.5,
-        wu: 0,
-        method: 'Tradicional',
-      },
-      {
-        d: 'C',
-        n: 'Rosca direta',
-        sr: '3x12',
-        p: 0,
-        k: 25,
-        r: 8,
-        wu: 0,
-        method: 'Bi-Set / Super-Set',
-        methodPair: 'Tríceps corda',
-        methodDetail: 'Executar em sequência direta com Tríceps corda sem descanso entre eles.',
-      },
-      {
-        d: 'C',
-        n: 'Tríceps corda',
-        sr: '3x12',
-        p: 0,
-        k: 25,
-        r: 8.5,
-        wu: 0,
-        method: 'Bi-Set / Super-Set',
-        methodPair: 'Rosca direta',
-        methodDetail: 'Super-set antagonista imediatamente após Rosca direta; descansar 90s ao fim.',
-      },
-    ];
+    let presetExercises: ExerciseSetItem[];
+    let notes: Record<string, string> | undefined;
+
+    if (division === 'raw_faixa') {
+      const mainSquatEquip: ExerciseEquipmentTag = isDeload
+        ? 'raw_joelheira'
+        : isIntense
+        ? 'raw_faixa'
+        : 'faixa_treino';
+      presetExercises = [
+        {
+          d: 'A',
+          n: 'Agachamento',
+          sr: isDeload ? '3x4' : isIntense ? '4x3' : '4x5',
+          p,
+          k: 0,
+          r,
+          wu: 1,
+          equip: mainSquatEquip,
+          method: 'Tradicional',
+          progression: isIntense
+            ? 'Usar faixa de joelho padrão competição (6–7 voltas firmes). Foco em profundidade e controle.'
+            : 'Faixa moderada para adaptação do rebote mantendo profundidade.',
+        },
+        {
+          d: 'A',
+          n: 'Supino',
+          sr: isDeload ? '3x4' : '5x5',
+          p,
+          k: 0,
+          r,
+          wu: 1,
+          equip: 'raw_joelheira',
+          method: 'Tradicional',
+        },
+        {
+          d: 'A',
+          n: 'Tríceps corda',
+          sr: '3x12',
+          p: 0,
+          k: 25,
+          r: 8.5,
+          wu: 0,
+          method: 'Drop Set',
+          methodDetail: 'Última série com 2 reduções de -20% na carga até a falha sem descanso.',
+        },
+        {
+          d: 'B',
+          n: 'Terra',
+          sr: isDeload ? '3x3' : '4x4',
+          p,
+          k: 0,
+          r,
+          wu: 1,
+          equip: 'raw_joelheira',
+          method: 'Tradicional',
+        },
+        {
+          d: 'B',
+          n: 'Remada curvada',
+          sr: '3x10',
+          p: 0,
+          k: 60,
+          r: 8,
+          wu: 0,
+          method: 'Cluster Set',
+          methodDetail: 'Blocos de 4+3+3 reps com 15s de pausa intra-série.',
+        },
+        {
+          d: 'C',
+          n: 'Pause Squat',
+          sr: isDeload ? '2x4' : '3x5',
+          p: Math.max(60, p - 8),
+          k: 0,
+          r: Math.max(6, r - 0.5),
+          wu: 1,
+          equip: 'raw_joelheira',
+          method: 'Pausa Isométrica',
+          methodDetail: 'Sem faixa (apenas joelheira): pausa firme de 2s no fundo para construir força bruta sem rebote.',
+        },
+        {
+          d: 'C',
+          n: 'Supino',
+          sr: '4x6',
+          p: Math.max(60, p - 5),
+          k: 0,
+          r,
+          wu: 1,
+          equip: 'raw_joelheira',
+          method: 'Tradicional',
+        },
+        {
+          d: 'C',
+          n: 'Rosca direta',
+          sr: '3x12',
+          p: 0,
+          k: 25,
+          r: 8,
+          wu: 0,
+          method: 'Bi-Set / Super-Set',
+          methodPair: 'Tríceps corda',
+          methodDetail: 'Executar em sequência direta com Tríceps corda sem descanso entre eles.',
+        },
+      ];
+      notes = {
+        A: `Raw de Faixa: Agachamento com ${isDeload ? 'joelheira (deload)' : isIntense ? 'faixa firme de competição' : 'faixa moderada'}.`,
+        C: 'Agachamento Pausado SEM faixa (apenas joelheira) para fortalecer a saída do fundo.',
+      };
+    } else if (division === 'equipado') {
+      const sqEquip: ExerciseEquipmentTag = isDeload
+        ? 'raw_joelheira'
+        : isIntense
+        ? 'equipado_completo'
+        : 'alcas_baixas';
+      const benchEquip: ExerciseEquipmentTag = isDeload
+        ? 'raw_joelheira'
+        : isIntense
+        ? 'camisa_supino'
+        : 'board_press';
+      const dlEquip: ExerciseEquipmentTag = isDeload ? 'raw_joelheira' : 'equipado_completo';
+
+      presetExercises = [
+        {
+          d: 'A',
+          n: 'Agachamento Equipado',
+          sr: isDeload ? '3x4' : isIntense ? '4x2' : '4x4',
+          p: isDeload ? 60 : p,
+          k: 0,
+          r,
+          wu: 1,
+          equip: sqEquip,
+          method: isIntense ? 'Top Set + Back-off' : 'Tradicional',
+          methodDetail: isIntense
+            ? 'Macaquinho completo (alças no ombro) + faixa de joelho firme. Buscar profundidade válida.'
+            : isDeload
+            ? 'Deload técnico em Raw (joelheira) sem macaquinho.'
+            : 'Macaquinho com alças baixas + faixa moderada para volume técnico.',
+        },
+        {
+          d: 'A',
+          n: 'Supino c/ Camisa',
+          sr: isDeload ? '3x5' : isIntense ? '4x2' : '4x3',
+          p: isDeload ? 60 : p,
+          k: 0,
+          r,
+          wu: 1,
+          equip: benchEquip,
+          method: 'Tradicional',
+          progression: isIntense
+            ? 'Camisa de supino trabalhando até toque no peito (ou 1-board controlado).'
+            : isDeload
+            ? 'Supino Raw leve para recuperação de ombros e cotovelos.'
+            : 'Camisa + Board (2-3 boards) para sobrecarga de lockout e adaptação da camisa.',
+        },
+        {
+          d: 'A',
+          n: 'Tríceps corda',
+          sr: '4x10',
+          p: 0,
+          k: 30,
+          r: 8.5,
+          wu: 0,
+          method: 'Drop Set',
+          methodDetail: 'Foco em força de lockout no tríceps. Última série com 2 drops (-20%).',
+        },
+        {
+          d: 'B',
+          n: 'Terra Equipado',
+          sr: isDeload ? '3x3' : isIntense ? '3x2' : '4x3',
+          p: isDeload ? 60 : p,
+          k: 0,
+          r,
+          wu: 1,
+          equip: dlEquip,
+          method: 'Tradicional',
+        },
+        {
+          d: 'B',
+          n: 'Block Pull / Rack Pull',
+          sr: '3x4',
+          p: Math.max(65, p - 5),
+          k: 0,
+          r: 8,
+          wu: 0,
+          equip: 'raw_joelheira',
+          method: 'Tradicional',
+        },
+        {
+          d: 'B',
+          n: 'Remada curvada',
+          sr: '4x8',
+          p: 0,
+          k: 65,
+          r: 8.5,
+          wu: 0,
+          method: 'Cluster Set',
+          methodDetail: 'Dorsais fortes para estabilizar a camisa de supino e o macaquinho.',
+        },
+        {
+          d: 'C',
+          n: 'Box Squat',
+          sr: isDeload ? '2x4' : '4x4',
+          p: Math.max(60, p - 12),
+          k: 0,
+          r: 7.5,
+          wu: 1,
+          equip: 'raw_joelheira',
+          method: 'Pausa Isométrica',
+          methodDetail: 'Sem equipamento (joelheira) na caixa paralela para transferência explosiva no macaquinho.',
+        },
+        {
+          d: 'C',
+          n: 'Supino Pegada Fechada',
+          sr: '4x6',
+          p: Math.max(60, p - 15),
+          k: 0,
+          r: 8,
+          wu: 1,
+          equip: 'raw_joelheira',
+          method: 'Tradicional',
+          progression: 'Supino Raw complementar focado em força de extensão do tríceps.',
+        },
+      ];
+      notes = {
+        A: `Sessão Equipada (${isDeload ? 'Deload Raw' : isIntense ? 'Equipado Completo' : 'Alças Baixas + Board'}).`,
+        C: 'Sessão complementar Raw/Velocidade para base muscular e lockout.',
+      };
+    } else {
+      // raw_joelheira (Padrão Clássico)
+      presetExercises = [
+        {
+          d: 'A',
+          n: 'Agachamento',
+          sr: isDeload ? '3x4' : '5x5',
+          p,
+          k: 0,
+          r,
+          wu: 1,
+          equip: 'raw_joelheira',
+          method: 'Tradicional',
+        },
+        {
+          d: 'A',
+          n: 'Supino',
+          sr: isDeload ? '3x4' : '5x5',
+          p,
+          k: 0,
+          r,
+          wu: 1,
+          equip: 'raw_joelheira',
+          method: 'Tradicional',
+        },
+        {
+          d: 'A',
+          n: 'Tríceps corda',
+          sr: '3x12',
+          p: 0,
+          k: 25,
+          r: 8.5,
+          wu: 0,
+          method: 'Drop Set',
+          methodDetail: 'Última série com 2 reduções de -20% na carga até a falha sem descanso.',
+        },
+        {
+          d: 'B',
+          n: 'Terra',
+          sr: isDeload ? '3x3' : '4x4',
+          p,
+          k: 0,
+          r,
+          wu: 1,
+          equip: 'raw_joelheira',
+          method: 'Tradicional',
+        },
+        {
+          d: 'B',
+          n: 'Remada curvada',
+          sr: '3x10',
+          p: 0,
+          k: 60,
+          r: 8,
+          wu: 0,
+          method: 'Cluster Set',
+          methodDetail: 'Blocos de 4+3+3 reps com 15s de pausa intra-série.',
+        },
+        {
+          d: 'C',
+          n: 'Supino',
+          sr: '4x6',
+          p: p - 5,
+          k: 0,
+          r,
+          wu: 1,
+          equip: 'raw_joelheira',
+          method: 'Tradicional',
+        },
+        {
+          d: 'C',
+          n: 'Agachamento frontal',
+          sr: '3x8',
+          p: 0,
+          k: 65,
+          r: 7.5,
+          wu: 0,
+          equip: 'raw_joelheira',
+          method: 'Tradicional',
+        },
+        {
+          d: 'C',
+          n: 'Rosca direta',
+          sr: '3x12',
+          p: 0,
+          k: 25,
+          r: 8,
+          wu: 0,
+          method: 'Bi-Set / Super-Set',
+          methodPair: 'Tríceps corda',
+          methodDetail: 'Executar em sequência direta com Tríceps corda sem descanso entre eles.',
+        },
+        {
+          d: 'C',
+          n: 'Tríceps corda',
+          sr: '3x12',
+          p: 0,
+          k: 25,
+          r: 8.5,
+          wu: 0,
+          method: 'Bi-Set / Super-Set',
+          methodPair: 'Rosca direta',
+          methodDetail: 'Super-set antagonista imediatamente após Rosca direta; descansar 90s ao fim.',
+        },
+      ];
+    }
 
     W.push({
       ph,
       p,
       r,
       tr: ['A', 'B', 'C'],
+      division,
       ex: presetExercises,
+      ...(notes ? { notes } : {}),
     });
   }
   return W;
@@ -655,7 +1171,8 @@ export const genCustomCycle = (
   n: number,
   type: 'b' | 'f' | 'p',
   rm: Record<string, number>,
-  cycleName: string
+  cycleName: string,
+  division: PowerliftingDivision = 'raw_joelheira'
 ): WeekPeriod[] => {
   const P = {
     b: [65, 75, 'Acumulação', 7],
@@ -663,7 +1180,7 @@ export const genCustomCycle = (
     p: [80, 97, 'Intensificação', 8.5],
   }[type];
 
-  const baseWeeks = genWeeks(n, rm);
+  const baseWeeks = genWeeks(n, rm, 0, division);
   return baseWeeks.map((w, i) => {
     const factor = n > 1 ? i / (n - 1) : 0;
     const origPct = w.p;
@@ -684,13 +1201,59 @@ export const genCustomCycle = (
 
     w.ex.forEach((x) => {
       if (x.p > 0) {
-        x.p = x.p - origPct + w.p;
+        x.p = Math.max(55, x.p - origPct + w.p);
       }
       x.r = x.p ? w.r : 7;
+
+      // Division-specific progression across Base -> Strength -> Peak
+      if (division === 'raw_faixa' && x.n === 'Agachamento') {
+        if (w.ph === 'Deload') {
+          x.equip = 'raw_joelheira';
+          x.sr = '3x3';
+        } else if (type === 'p' || w.ph === 'Realização' || (type === 'f' && i >= Math.floor(n / 2))) {
+          x.equip = 'raw_faixa';
+          x.sr = w.ph === 'Realização' ? '3x1' : type === 'p' ? '3x2' : '4x3';
+        } else {
+          x.equip = type === 'b' && i === 0 ? 'raw_joelheira' : 'faixa_treino';
+          x.sr = type === 'b' ? '4x5' : '4x4';
+        }
+      }
+
+      if (division === 'equipado') {
+        if (x.n === 'Agachamento Equipado') {
+          if (w.ph === 'Deload') {
+            x.equip = 'raw_joelheira';
+            x.sr = '3x3';
+          } else if (type === 'b' && i < Math.ceil(n / 2)) {
+            x.equip = 'alcas_baixas';
+            x.sr = '4x4';
+          } else {
+            x.equip = 'equipado_completo';
+            x.sr = w.ph === 'Realização' ? '3x1' : type === 'p' ? '3x2' : '4x2';
+          }
+        }
+        if (x.n === 'Supino c/ Camisa') {
+          if (w.ph === 'Deload') {
+            x.equip = 'raw_joelheira';
+            x.sr = '3x4';
+          } else if (type === 'b') {
+            x.equip = 'board_press';
+            x.sr = '4x4';
+          } else {
+            x.equip = 'camisa_supino';
+            x.sr = w.ph === 'Realização' ? '3x1' : type === 'p' ? '3x2' : '4x2';
+          }
+        }
+        if (x.n === 'Terra Equipado') {
+          x.equip = w.ph === 'Deload' ? 'raw_joelheira' : 'equipado_completo';
+          x.sr = w.ph === 'Realização' ? '2x1' : type === 'p' ? '3x2' : '3x3';
+        }
+      }
     });
 
     w.cy = cycleName;
     w.ct = type;
+    w.division = division;
     return w;
   });
 };
@@ -1441,6 +2004,7 @@ export const sanitizeTemplateWeeks = (weeks: WeekPeriod[]): WeekPeriod[] => {
     tr: w.tr && w.tr.length > 0 ? [...w.tr] : ['A', 'B', 'C'],
     ...(w.notes && Object.keys(w.notes).length > 0 ? { notes: { ...w.notes } } : {}),
     ...(w.ct ? { ct: w.ct } : {}),
+    ...(w.division ? { division: w.division } : {}),
     ex: (w.ex || []).map((x) => {
       const cleanEx: ExerciseSetItem = {
         d: x.d || 'A',
@@ -1454,6 +2018,7 @@ export const sanitizeTemplateWeeks = (weeks: WeekPeriod[]): WeekPeriod[] => {
       };
       if (x.rmRef) cleanEx.rmRef = x.rmRef;
       if (x.rmFactor !== undefined) cleanEx.rmFactor = x.rmFactor;
+      if (x.equip) cleanEx.equip = x.equip;
       if (x.methodDetail) cleanEx.methodDetail = x.methodDetail;
       if (x.methodPair) cleanEx.methodPair = x.methodPair;
       if (x.progression) cleanEx.progression = x.progression;
@@ -1479,6 +2044,7 @@ export const instantiateTemplateWeeks = (
     ...w,
     cy: cycleLabel,
     ...(template.objective ? { ct: template.objective } : w.ct ? { ct: w.ct } : {}),
+    ...(template.division ? { division: template.division } : w.division ? { division: w.division } : {}),
     fin: null,
     pub: pubTimestamp,
     ex: w.ex.map((x) => ({ ...x })),

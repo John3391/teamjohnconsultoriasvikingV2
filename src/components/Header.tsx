@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Menu, ChevronLeft, ChevronRight, Eye, Sword, LogOut, Bot, Bell, Check, X, UserPlus } from 'lucide-react';
+import { Menu, ChevronLeft, ChevronRight, Eye, Sword, LogOut, Bot, Bell, Check, X, UserPlus, MessageSquare } from 'lucide-react';
 import { UserSession, PendingStudent } from '../types';
 
 interface HeaderProps {
@@ -9,12 +9,14 @@ interface HeaderProps {
   canNavigateBack: boolean;
   canNavigateForward: boolean;
   pendingStudents: PendingStudent[];
+  unreadChatCount?: number;
   onToggleSidebar: () => void;
   onNavigateBack: () => void;
   onNavigateForward: () => void;
   onToggleReadOnly: () => void;
   onLogout: () => void;
   onOpenAICoach: () => void;
+  onOpenChat: () => void;
   onAcceptPending: (id: string) => void;
   onRejectPending: (id: string) => void;
   onGoToPanel: () => void;
@@ -27,12 +29,14 @@ export const Header: React.FC<HeaderProps> = ({
   canNavigateBack,
   canNavigateForward,
   pendingStudents,
+  unreadChatCount = 0,
   onToggleSidebar,
   onNavigateBack,
   onNavigateForward,
   onToggleReadOnly,
   onLogout,
   onOpenAICoach,
+  onOpenChat,
   onAcceptPending,
   onRejectPending,
   onGoToPanel,
@@ -186,6 +190,25 @@ export const Header: React.FC<HeaderProps> = ({
           )}
         </div>
       )}
+
+      {/* Chat Quick Button */}
+      <button
+        onClick={onOpenChat}
+        className={`relative flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-lg bg-[#211312] border transition-all text-xs md:text-sm font-semibold ${
+          unreadChatCount > 0
+            ? 'border-[#d9ac3c] text-[#d9ac3c]'
+            : 'border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c]'
+        }`}
+        title={isStudent ? 'Chat com o Treinador (mensagens e vídeos)' : 'Mensagens dos Alunos'}
+      >
+        <MessageSquare className="w-4 h-4 text-[#d9ac3c]" />
+        <span className="hidden sm:inline">Chat</span>
+        {unreadChatCount > 0 && (
+          <span className="px-1.5 py-0.5 rounded-full bg-[#c0261c] text-white text-[10px] font-bold leading-none">
+            {unreadChatCount > 9 ? '9+' : unreadChatCount}
+          </span>
+        )}
+      </button>
 
       {/* AI Coach Button */}
       <button

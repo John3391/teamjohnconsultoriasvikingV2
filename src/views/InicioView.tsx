@@ -1,6 +1,6 @@
 import React from 'react';
 import { Student, TeamStore } from '../types';
-import { LIFTS, formatBRL, formatDateBR, getPaymentStatus, getExerciseLoad, getMethodologyMeta, getRpeColorStyle, getExerciseRecordedRpeStats } from '../utils/calc';
+import { LIFTS, formatBRL, formatDateBR, getPaymentStatus, getExerciseLoad, getMethodologyMeta, getRpeColorStyle, getExerciseRecordedRpeStats, getDivisionMeta, getEquipmentMeta } from '../utils/calc';
 import { saveStore } from '../utils/storage';
 import { Bell, CheckCircle, Calendar, Play, Smartphone, ChevronRight, Pin } from 'lucide-react';
 
@@ -81,6 +81,9 @@ export const InicioView: React.FC<InicioViewProps> = ({
           </h2>
           <span className="text-xs text-[#ab9a86] block font-semibold uppercase tracking-wider">
             {student.mod}
+            {student.mod === 'Powerlifting'
+              ? ` · ${getDivisionMeta(student.division).badge}`
+              : ''}
           </span>
           <div className="text-sm text-[#d9ac3c] font-bold mt-1">
             Total 1RM: {totalRm} kg
@@ -238,6 +241,7 @@ export const InicioView: React.FC<InicioViewProps> = ({
                   .map((x, idx) => {
                     const targetKg = getExerciseLoad(student, x);
                     const methodMeta = getMethodologyMeta(x.method);
+                    const equipMeta = getEquipmentMeta(x.equip);
                     const rpeStats = getExerciseRecordedRpeStats(x);
                     const rpeStyle =
                       rpeStats.effectiveRpe !== null
@@ -275,6 +279,14 @@ export const InicioView: React.FC<InicioViewProps> = ({
                         >
                           <div className="flex flex-wrap items-center gap-2">
                             <strong className="text-sm font-bold text-[#f2e8d2] block">{x.n}</strong>
+                            {equipMeta && (
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${equipMeta.badgeBg} ${equipMeta.badgeBorder}`}
+                                style={{ color: equipMeta.color }}
+                              >
+                                {equipMeta.badge}
+                              </span>
+                            )}
                             {methodMeta && (
                               <span
                                 className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${methodMeta.badgeBg} ${methodMeta.badgeBorder}`}

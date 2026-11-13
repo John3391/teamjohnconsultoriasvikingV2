@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Student, WeekPeriod, ExerciseSetItem, TeamStore, Competition, TrainingMethodology, MuscleGroup } from '../types';
+import { Student, WeekPeriod, ExerciseSetItem, TeamStore, Competition, TrainingMethodology, MuscleGroup, PowerliftingDivision, ExerciseEquipmentTag } from '../types';
 import {
   LIFTS,
   e1,
@@ -13,6 +13,10 @@ import {
   getResolvedExerciseRM,
   isPowerliftingExercise,
   POWERLIFTING_VARIATIONS,
+  POWERLIFTING_DIVISIONS,
+  getDivisionMeta,
+  EXERCISE_EQUIPMENT_OPTIONS,
+  getEquipmentMeta,
   METHODOLOGIES,
   getMethodologyMeta,
   getRecommendedMethodologies,
@@ -52,6 +56,7 @@ import {
   Clock,
   SlidersHorizontal,
   Pin,
+  MessageSquare,
 } from 'lucide-react';
 
 interface PctInputProps {
@@ -285,6 +290,7 @@ interface PeriodizacaoViewProps {
     initialExerciseIndex?: number;
   } | null;
   onClearWorkoutConfig?: () => void;
+  onOpenChatWithExercise?: (exerciseRef: string) => void;
 }
 
 export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
@@ -299,6 +305,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
   onOpenImageZoom,
   initialWorkoutConfig,
   onClearWorkoutConfig,
+  onOpenChatWithExercise,
 }) => {
   const [activeWeekIndex, setActiveWeekIndex] = useState<number | null>(null);
   const [activeTab, setActiveTab] = useState<string>('A');
@@ -318,6 +325,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
     k: number;
     r: number;
     wu: number;
+    equip?: ExerciseEquipmentTag;
     method: TrainingMethodology;
     methodDetail: string;
     methodPair: string;
@@ -499,6 +507,13 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
   const [cycleName, setCycleName] = useState<string>('');
   const [cycleObjective, setCycleObjective] = useState<'b' | 'f' | 'p'>('b');
   const [cycleWeeksCount, setCycleWeeksCount] = useState<number>(4);
+  const [cycleDivision, setCycleDivision] = useState<PowerliftingDivision>(
+    student.division || 'raw_joelheira'
+  );
+
+  useEffect(() => {
+    setCycleDivision(student.division || 'raw_joelheira');
+  }, [student.id, student.division]);
 
   const [showCompModal, setShowCompModal] = useState<boolean>(false);
   const [compName, setCompName] = useState<string>('');
@@ -519,6 +534,49 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
 
   // Helper for exercise lookup in library
   const getLibItem = (name: string) => store.lib.find((e) => e.n === name);
+
+  const getDefaultEquipForExercise = (
+    exerciseName: string,
+    division?: PowerliftingDivision
+  ): ExerciseEquipmentTag | undefined => {
+    if (!isPowerliftingExercise(exerciseName)) return undefined;
+    if (exerciseName === 'Agachamento c/ Faixa') return 'raw_faixa';
+    if (exerciseName === 'Macaquinho Alças Baixas') return 'alcas_baixas';
+    if (exerciseName === 'Agachamento Equipado') return 'equipado_completo';
+    if (exerciseName === 'Supino c/ Camisa') return 'camisa_supino';
+    if (exerciseName === 'Supino Camisa + Board') return 'board_press';
+    if (exerciseName === 'Terra Equipado' || exerciseName === 'Deadlift Sumô Equipado') {
+      return 'equipado_completo';
+    }
+    const activeDiv = division || student.division || 'raw_joelheira';
+    const variation = POWERLIFTING_VARIATIONS[exerciseName];
+    if (activeDiv === 'raw_faixa') {
+      if (
+        exerciseName === 'Agachamento' ||
+        exerciseName === 'Squat Low Bar' ||
+        exerciseName === 'Squat High Bar'
+      ) {
+        return 'raw_faixa';
+      }
+      return 'raw_joelheira';
+    }
+    if (activeDiv === 'equipado') {
+      if (
+        exerciseName === 'Agachamento' ||
+        exerciseName === 'Squat Low Bar' ||
+        exerciseName === 'Terra' ||
+        exerciseName === 'Deadlift Convencional' ||
+        exerciseName === 'Deadlift Sumô'
+      ) {
+        return 'equipado_completo';
+      }
+      if (exerciseName === 'Supino' || exerciseName === 'Board Press') {
+        return exerciseName === 'Board Press' ? 'board_press' : 'camisa_supino';
+      }
+      return variation ? 'raw_joelheira' : undefined;
+    }
+    return 'raw_joelheira';
+  };
 
   // Filter published weeks if student role readOnly
   const displayedWeeks = readOnly
@@ -560,7 +618,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
   const handleAddWeek = () => {
     updateStudent((st) => {
       const n = st.weeks.length;
-      const w = genWeeks(1, st.rm, n)[0];
+      const w = genWeeks(1, st.rm, n, st.division || 'raw_joelheira')[0];
       st.weeks.push(w);
     });
   };
@@ -575,9 +633,14 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
   };
 
   const handleGenerateCycle = () => {
-    if (confirm('Substituir todas as semanas existentes deste aluno pelo novo ciclo?')) {
+    const divMeta = getDivisionMeta(student.division);
+    if (
+      confirm(
+        `Substituir todas as semanas existentes deste aluno pelo novo ciclo (${divMeta.label})?`
+      )
+    ) {
       updateStudent((st) => {
-        st.weeks = genWeeks(4, st.rm);
+        st.weeks = genWeeks(4, st.rm, 0, st.division || 'raw_joelheira');
       });
     }
   };
@@ -589,7 +652,13 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
       if (!st.weeks.some((w) => w.cy)) {
         st.weeks.forEach((w) => (w.cy = 'Ciclo 1'));
       }
-      const newCycleWeeks = genCustomCycle(cycleWeeksCount, cycleObjective, st.rm, name);
+      const newCycleWeeks = genCustomCycle(
+        cycleWeeksCount,
+        cycleObjective,
+        st.rm,
+        name,
+        cycleDivision
+      );
       st.weeks.push(...newCycleWeeks);
     });
     setShowCycleModal(false);
@@ -817,6 +886,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
       k: number;
       r: number;
       wu: number;
+      equip?: ExerciseEquipmentTag;
       method: TrainingMethodology;
       methodDetail: string;
       methodPair: string;
@@ -839,6 +909,13 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
     const chosenMethod = customConfig?.method ?? libDefaultMethod;
     const chosenDetail =
       customConfig !== undefined ? customConfig.methodDetail : libDefaultDetail;
+    const chosenEquip =
+      customConfig?.equip ??
+      getDefaultEquipForExercise(exerciseName, activeWk?.division || student.division);
+    const shouldPersistVariationFactor =
+      Boolean(variation) &&
+      variation.defaultFactor < 1.0 &&
+      (!chosenEquip || chosenEquip === 'raw_joelheira');
 
     let insertedGlobalIdx = -1;
     updateStudent((st) => {
@@ -852,10 +929,11 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
         k: customConfig ? customConfig.k : isPwr ? 0 : 20,
         r: customConfig?.r ?? (w.r || 8.5),
         wu: customConfig ? customConfig.wu : isPwr ? 1 : 0,
+        ...(chosenEquip ? { equip: chosenEquip } : {}),
         method: chosenMethod,
         ...(chosenDetail ? { methodDetail: chosenDetail } : {}),
         ...(customConfig?.methodPair ? { methodPair: customConfig.methodPair } : {}),
-        ...(variation ? { rmFactor: variation.defaultFactor } : {}),
+        ...(shouldPersistVariationFactor && variation ? { rmFactor: variation.defaultFactor } : {}),
       });
       if (customConfig && customConfig.techniqueNote !== undefined) {
         st.techniqueNotes = st.techniqueNotes || {};
@@ -902,6 +980,14 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
             ? libItem?.defaultMethodDetail || chosenMeta?.defaultDetail || ''
             : chosenMeta?.defaultDetail || '';
         const chosenSr = batchSrPreset || (isPwr ? '4x5' : '3x12');
+        const chosenEquip = getDefaultEquipForExercise(
+          exerciseName,
+          w.division || st.division
+        );
+        const shouldPersistVariationFactor =
+          Boolean(variation) &&
+          variation.defaultFactor < 1.0 &&
+          (!chosenEquip || chosenEquip === 'raw_joelheira');
 
         newGlobalIndices.push(w.ex.length);
         w.ex.push({
@@ -912,9 +998,12 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
           k: isPwr ? 0 : 20,
           r: w.r || 8.5,
           wu: isPwr ? 1 : 0,
+          ...(chosenEquip ? { equip: chosenEquip } : {}),
           method: chosenMethod,
           ...(chosenDetail ? { methodDetail: chosenDetail } : {}),
-          ...(variation ? { rmFactor: variation.defaultFactor } : {}),
+          ...(shouldPersistVariationFactor && variation
+            ? { rmFactor: variation.defaultFactor }
+            : {}),
         });
       });
     });
@@ -983,6 +1072,10 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
     const libItem = getLibItem(exerciseName);
     const defMethod = libItem?.defaultMethod || 'Tradicional';
     const defMeta = METHODOLOGIES.find((m) => m.id === defMethod);
+    const defaultEquip = getDefaultEquipForExercise(
+      exerciseName,
+      activeWk?.division || student.division
+    );
     setPendingPickerEx({
       name: exerciseName,
       sr: isPwr ? '4x5' : '3x12',
@@ -990,6 +1083,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
       k: isPwr ? 0 : 20,
       r: activeWk?.r || 8.5,
       wu: isPwr ? 1 : 0,
+      ...(defaultEquip ? { equip: defaultEquip } : {}),
       method: defMethod,
       methodDetail: libItem?.defaultMethodDetail || defMeta?.defaultDetail || '',
       methodPair: '',
@@ -1077,12 +1171,279 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
           >
             {store.students.map((s) => (
               <option key={s.id} value={s.id}>
-                {s.name} ({s.mod})
+                {s.name} ({s.mod}
+                {s.mod === 'Powerlifting' ? ` · ${getDivisionMeta(s.division).shortLabel}` : ''})
               </option>
             ))}
           </select>
         </div>
       )}
+
+      {/* Powerlifting Division & Equipment 1RMs Card */}
+      {student.mod === 'Powerlifting' && (() => {
+        const activeDivMeta = getDivisionMeta(student.division);
+        return (
+          <div className="card-viking p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <h3 className="font-cinzel text-sm md:text-base font-bold text-[#d9ac3c]">
+                  Categoria / Divisão de Powerlifting
+                </h3>
+                <span
+                  style={{ color: activeDivMeta.color }}
+                  className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${activeDivMeta.badgeBg} ${activeDivMeta.badgeBorder}`}
+                >
+                  {activeDivMeta.badge}
+                </span>
+              </div>
+              {!readOnly && (
+                <button
+                  type="button"
+                  onClick={handleGenerateCycle}
+                  className="px-3 py-1 rounded-lg bg-[#d9ac3c]/15 border border-[#d9ac3c]/50 text-[#d9ac3c] hover:bg-[#d9ac3c] hover:text-black text-[11px] font-bold cursor-pointer transition-colors"
+                  title="Gerar 4 semanas completas já ajustadas para esta divisão"
+                >
+                  ⚡ Gerar Ciclo ({activeDivMeta.shortLabel})
+                </button>
+              )}
+            </div>
+
+            {!readOnly ? (
+              <>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  {POWERLIFTING_DIVISIONS.map((div) => {
+                    const isSelected = (student.division || 'raw_joelheira') === div.id;
+                    return (
+                      <button
+                        key={div.id}
+                        type="button"
+                        onClick={() => {
+                          updateStudent((st) => {
+                            st.division = div.id;
+                          });
+                        }}
+                        style={isSelected ? { borderColor: div.color } : undefined}
+                        className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                          isSelected
+                            ? `${div.badgeBg} shadow-sm`
+                            : 'bg-[#150c0c] border-[#3b1b18] hover:border-[#d9ac3c]/50'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <span
+                            className="text-xs font-bold"
+                            style={{ color: isSelected ? div.color : '#f2e8d2' }}
+                          >
+                            {div.badge}
+                          </span>
+                          {isSelected && (
+                            <span className="text-[10px] font-bold text-[#d9ac3c]">Ativa</span>
+                          )}
+                        </div>
+                        <p className="text-[10px] text-[#ab9a86] mt-1 leading-snug">
+                          {div.description}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* 1RM Reference Inputs (Raw + Faixa/Equipado) */}
+                <div className="pt-2 border-t border-[#3b1b18]/80 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-[#ab9a86]">
+                      1RM Base (Raw) & Cargas da Divisão (kg):
+                    </span>
+                    {activeDivMeta.id === 'raw_faixa' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const est = round25((student.rm.Agachamento || 0) * 1.08);
+                          if (est > 0) {
+                            updateStudent((st) => {
+                              st.rm['Agachamento (Faixa)'] = est;
+                            });
+                          }
+                        }}
+                        className="text-[10px] font-bold text-[#d9ac3c] hover:underline cursor-pointer"
+                      >
+                        Estimar Agachamento Faixa (+8%)
+                      </button>
+                    )}
+                    {activeDivMeta.id === 'equipado' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          updateStudent((st) => {
+                            if (st.rm.Agachamento) {
+                              st.rm['Agachamento (Equipado)'] = round25(st.rm.Agachamento * 1.25);
+                            }
+                            if (st.rm.Supino) {
+                              st.rm['Supino (Equipado)'] = round25(st.rm.Supino * 1.22);
+                            }
+                            if (st.rm.Terra) {
+                              st.rm['Terra (Equipado)'] = round25(st.rm.Terra * 1.08);
+                            }
+                          });
+                        }}
+                        className="text-[10px] font-bold text-[#d9ac3c] hover:underline cursor-pointer"
+                      >
+                        Estimar 1RMs Equipado (+25% / +22% / +8%)
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 text-xs">
+                    {LIFTS.map((lift) => (
+                      <div key={lift} className="bg-[#150c0c] border border-[#3b1b18] rounded-lg p-2">
+                        <label className="block text-[10px] text-[#ab9a86] mb-1 truncate">
+                          {lift} (Raw)
+                        </label>
+                        <input
+                          type="number"
+                          step="2.5"
+                          min="0"
+                          value={student.rm[lift] || ''}
+                          onChange={(e) => {
+                            const val = parseFloat(e.target.value) || 0;
+                            updateStudent((st) => {
+                              st.rm[lift] = val;
+                            });
+                          }}
+                          className="w-full bg-[#211312] border border-[#3b1b18] focus:border-[#d9ac3c] rounded px-2 py-1 text-xs font-bold text-[#f2e8d2] tabular-nums focus:outline-none"
+                        />
+                      </div>
+                    ))}
+
+                    {activeDivMeta.id === 'raw_faixa' && (
+                      <div className="col-span-3 sm:col-span-3 bg-[#150c0c] border border-[#d9ac3c]/45 rounded-lg p-2">
+                        <label className="block text-[10px] text-[#d9ac3c] font-bold mb-1">
+                          Agachamento (Faixa de Joelho)
+                          {!student.rm['Agachamento (Faixa)'] && student.rm.Agachamento
+                            ? ` · Est. ${round25(student.rm.Agachamento * 1.08)} kg`
+                            : ''}
+                        </label>
+                        <input
+                          type="number"
+                          step="2.5"
+                          min="0"
+                          placeholder={
+                            student.rm.Agachamento
+                              ? String(round25(student.rm.Agachamento * 1.08))
+                              : '0'
+                          }
+                          value={student.rm['Agachamento (Faixa)'] || ''}
+                          onChange={(e) => {
+                            const val = parseFloat(e.target.value) || 0;
+                            updateStudent((st) => {
+                              if (val > 0) st.rm['Agachamento (Faixa)'] = val;
+                              else delete st.rm['Agachamento (Faixa)'];
+                            });
+                          }}
+                          className="w-full bg-[#211312] border border-[#3b1b18] focus:border-[#d9ac3c] rounded px-2 py-1 text-xs font-bold text-[#d9ac3c] tabular-nums focus:outline-none"
+                        />
+                      </div>
+                    )}
+
+                    {activeDivMeta.id === 'equipado' && (
+                      <>
+                        {(
+                          [
+                            ['Agachamento (Equipado)', 1.25, 'Agachamento'],
+                            ['Supino (Equipado)', 1.22, 'Supino'],
+                            ['Terra (Equipado)', 1.08, 'Terra'],
+                          ] as const
+                        ).map(([eqKey, mult, baseLift]) => {
+                          const est = student.rm[baseLift]
+                            ? round25(student.rm[baseLift] * mult)
+                            : 0;
+                          return (
+                            <div
+                              key={eqKey}
+                              className="bg-[#150c0c] border border-[#c0261c]/45 rounded-lg p-2"
+                            >
+                              <label className="block text-[10px] text-[#f2e8d2] font-bold mb-1 truncate">
+                                {baseLift} (Equip.)
+                              </label>
+                              <input
+                                type="number"
+                                step="2.5"
+                                min="0"
+                                placeholder={est > 0 ? String(est) : '0'}
+                                value={student.rm[eqKey] || ''}
+                                onChange={(e) => {
+                                  const val = parseFloat(e.target.value) || 0;
+                                  updateStudent((st) => {
+                                    if (val > 0) st.rm[eqKey] = val;
+                                    else delete st.rm[eqKey];
+                                  });
+                                }}
+                                className="w-full bg-[#211312] border border-[#3b1b18] focus:border-[#d9ac3c] rounded px-2 py-1 text-xs font-bold text-[#d9ac3c] tabular-nums focus:outline-none"
+                              />
+                            </div>
+                          );
+                        })}
+                      </>
+                    )}
+                  </div>
+                </div>
+              </>
+            ) : (
+              <div className="space-y-1.5">
+                <p className="text-xs text-[#ab9a86]">{activeDivMeta.description}</p>
+                <div className="flex flex-wrap gap-2 text-[11px]">
+                  {LIFTS.map((lift) => (
+                    <span
+                      key={lift}
+                      className="px-2.5 py-1 rounded-lg bg-[#150c0c] border border-[#3b1b18] text-[#f2e8d2] tabular-nums"
+                    >
+                      {lift} Raw: <b className="text-[#d9ac3c]">{student.rm[lift] || 0} kg</b>
+                    </span>
+                  ))}
+                  {activeDivMeta.id === 'raw_faixa' && (
+                    <span className="px-2.5 py-1 rounded-lg bg-[#150c0c] border border-[#d9ac3c]/45 text-[#d9ac3c] tabular-nums font-semibold">
+                      Agach. Faixa:{' '}
+                      <b>
+                        {student.rm['Agachamento (Faixa)'] ||
+                          round25((student.rm.Agachamento || 0) * 1.08)}{' '}
+                        kg
+                      </b>
+                    </span>
+                  )}
+                  {activeDivMeta.id === 'equipado' && (
+                    <>
+                      <span className="px-2.5 py-1 rounded-lg bg-[#150c0c] border border-[#c0261c]/45 text-[#f2e8d2] tabular-nums">
+                        Agach. Equipado:{' '}
+                        <b className="text-[#d9ac3c]">
+                          {student.rm['Agachamento (Equipado)'] ||
+                            round25((student.rm.Agachamento || 0) * 1.25)}{' '}
+                          kg
+                        </b>
+                      </span>
+                      <span className="px-2.5 py-1 rounded-lg bg-[#150c0c] border border-[#c0261c]/45 text-[#f2e8d2] tabular-nums">
+                        Supino Camisa:{' '}
+                        <b className="text-[#d9ac3c]">
+                          {student.rm['Supino (Equipado)'] ||
+                            round25((student.rm.Supino || 0) * 1.22)}{' '}
+                          kg
+                        </b>
+                      </span>
+                      <span className="px-2.5 py-1 rounded-lg bg-[#150c0c] border border-[#c0261c]/45 text-[#f2e8d2] tabular-nums">
+                        Terra Equipado:{' '}
+                        <b className="text-[#d9ac3c]">
+                          {student.rm['Terra (Equipado)'] ||
+                            round25((student.rm.Terra || 0) * 1.08)}{' '}
+                          kg
+                        </b>
+                      </span>
+                    </>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* Periodization Timeline Map */}
       <div className="card-viking p-5">
@@ -1633,7 +1994,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                   onClick={handleGenerateCycle}
                   className="px-3 py-1.5 rounded-lg border border-[#3b1b18] text-[#f2e8d2] font-semibold text-xs hover:border-[#d9ac3c]"
                 >
-                  Gerar Ciclo Padrão
+                  Gerar Ciclo ({getDivisionMeta(student.division).shortLabel})
                 </button>
               </div>
             )}
@@ -1641,6 +2002,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
 
           {displayedWeeks.map((w, i) => {
             const isPrevCycle = i > 0 && displayedWeeks[i - 1].cy !== w.cy;
+            const weekDivMeta = w.division ? getDivisionMeta(w.division) : null;
             return (
               <React.Fragment key={i}>
                 {w.cy && (i === 0 || isPrevCycle) && (
@@ -1656,7 +2018,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                   className="card-viking p-4 cursor-pointer hover:border-[#d9ac3c] transition-all"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-3">
+                    <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
                       <b className="font-cinzel text-base text-[#f2e8d2]">Semana {i + 1}</b>
 
                       {w.fin && (
@@ -1681,6 +2043,15 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                       >
                         {w.ph}
                       </span>
+
+                      {weekDivMeta && (
+                        <span
+                          style={{ color: weekDivMeta.color }}
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${weekDivMeta.badgeBg} ${weekDivMeta.badgeBorder}`}
+                        >
+                          {weekDivMeta.badge}
+                        </span>
+                      )}
                     </div>
 
                     <div className="flex items-center gap-3">
@@ -1775,6 +2146,35 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                   <option value="f">Força Geral (75% → 90%)</option>
                   <option value="p">Pico para Competição (80% → 97%)</option>
                 </select>
+              </div>
+
+              <div>
+                <label className="block text-xs text-[#ab9a86] mb-1 font-medium">
+                  Divisão de Powerlifting do Ciclo
+                </label>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {POWERLIFTING_DIVISIONS.map((div) => {
+                    const selected = cycleDivision === div.id;
+                    return (
+                      <button
+                        key={div.id}
+                        type="button"
+                        onClick={() => setCycleDivision(div.id)}
+                        style={selected ? { borderColor: div.color, color: div.color } : undefined}
+                        className={`px-2 py-2 rounded-xl border text-[11px] font-bold text-center cursor-pointer transition-colors ${
+                          selected
+                            ? `${div.badgeBg}`
+                            : 'bg-[#211312] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2]'
+                        }`}
+                      >
+                        {div.shortLabel}
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="text-[10px] text-[#ab9a86] mt-1">
+                  {getDivisionMeta(cycleDivision).description}
+                </p>
               </div>
 
               <div>
@@ -1906,10 +2306,39 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
             <div className="shrink-0 border-b border-[#3b1b18] bg-[#211312]">
               <div className="flex items-center justify-between px-4 py-3 md:px-6 md:py-4">
                 <div className="min-w-0">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <h2 className="font-cinzel text-base md:text-lg font-bold text-[#d9ac3c] truncate">
                       Semana {activeWeekIndex + 1} · {activeWeek.ph}
                     </h2>
+                    {(student.mod === 'Powerlifting' || activeWeek.division) && (() => {
+                      const activeWkDiv = getDivisionMeta(activeWeek.division || student.division);
+                      return !readOnly ? (
+                        <select
+                          value={activeWeek.division || student.division || 'raw_joelheira'}
+                          onChange={(e) => {
+                            const nextDiv = e.target.value as PowerliftingDivision;
+                            updateStudent((st) => {
+                              st.weeks[activeWeekIndex].division = nextDiv;
+                            });
+                          }}
+                          className="px-2 py-0.5 rounded-full bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] text-[10px] font-bold text-[#f2e8d2] focus:outline-none cursor-pointer"
+                          title="Divisão desta semana"
+                        >
+                          {POWERLIFTING_DIVISIONS.map((d) => (
+                            <option key={d.id} value={d.id}>
+                              {d.badge}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <span
+                          style={{ color: activeWkDiv.color }}
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${activeWkDiv.badgeBg} ${activeWkDiv.badgeBorder}`}
+                        >
+                          {activeWkDiv.badge}
+                        </span>
+                      );
+                    })()}
                     {tabExercises.length > 0 && (
                       <span className="px-2 py-0.5 rounded-full bg-[#150c0c] border border-[#3b1b18] text-[10px] font-bold text-[#d9ac3c] tabular-nums whitespace-nowrap">
                         {tabProgressPct}%
@@ -2071,6 +2500,30 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                           </label>
                         </div>
                       </div>
+
+                      {isPowerliftingExercise(pendingPickerEx.name) && (
+                        <div className="pt-2.5 border-t border-[#3b1b18]/80 grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                          <label className="sm:col-span-4 text-[#ab9a86] font-semibold">
+                            Equipamento / Modo (1RM):
+                          </label>
+                          <select
+                            value={pendingPickerEx.equip || 'raw_joelheira'}
+                            onChange={(e) =>
+                              setPendingPickerEx({
+                                ...pendingPickerEx,
+                                equip: e.target.value as ExerciseEquipmentTag,
+                              })
+                            }
+                            className="sm:col-span-8 bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-2.5 py-1.5 text-xs text-[#f2e8d2] focus:outline-none"
+                          >
+                            {EXERCISE_EQUIPMENT_OPTIONS.map((opt) => (
+                              <option key={opt.id} value={opt.id}>
+                                {opt.badge} — {opt.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
 
                       {/* Visual Methodology Selector Chips */}
                       <div className="pt-3 border-t border-[#3b1b18]/80 space-y-2">
@@ -2817,6 +3270,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                       const resolvedRm = getResolvedExerciseRM(student, x);
                       const targetLoad = getExerciseLoad(student, x);
                       const methodMeta = getMethodologyMeta(x.method);
+                      const equipMeta = getEquipmentMeta(x.equip);
                       const isLockedPercentLift =
                         isPowerliftingExercise(x.n) && x.p > 0 && resolvedRm.rm > 0;
                       const isAccessory = !isLockedPercentLift;
@@ -2921,6 +3375,15 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                   <strong className="text-base text-[#f2e8d2] font-bold block">
                                     {x.n}
                                   </strong>
+                                  {equipMeta && (
+                                    <span
+                                      className={`px-2 py-0.5 rounded-md text-[10px] font-bold border ${equipMeta.badgeBg} ${equipMeta.badgeBorder}`}
+                                      style={{ color: equipMeta.color }}
+                                      title={equipMeta.label}
+                                    >
+                                      {equipMeta.badge}
+                                    </span>
+                                  )}
                                   {methodMeta ? (
                                     readOnly ? (
                                       <span
@@ -3030,6 +3493,28 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                   className="px-2.5 py-1.5 rounded-lg bg-[#d9ac3c] text-black text-xs font-semibold flex items-center gap-1 hover:brightness-110 cursor-pointer"
                                 >
                                   <Play className="w-3.5 h-3.5" /> Vídeo
+                                </button>
+                              )}
+
+                              {onOpenChatWithExercise && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onOpenChatWithExercise(
+                                      `${x.n} · Sem ${activeWeekIndex + 1} (${activeTab})`
+                                    )
+                                  }
+                                  className="px-2.5 py-1.5 rounded-lg bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#f2e8d2] text-xs font-semibold flex items-center gap-1 cursor-pointer"
+                                  title={
+                                    readOnly
+                                      ? 'Enviar vídeo ou mensagem para o treinador sobre este exercício'
+                                      : 'Abrir chat sobre este exercício'
+                                  }
+                                >
+                                  <MessageSquare className="w-3.5 h-3.5 text-[#d9ac3c]" />
+                                  <span className="hidden sm:inline">
+                                    {readOnly ? 'Enviar Vídeo' : 'Chat'}
+                                  </span>
                                 </button>
                               )}
 
@@ -3256,6 +3741,53 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                       </label>
                                     </div>
                                   </div>
+
+                                  {(isPowerliftingExercise(x.n) || x.equip || x.p > 0) && (
+                                    <div className="pt-2.5 border-t border-[#3b1b18]/80 flex flex-wrap items-center justify-between gap-2">
+                                      <div className="flex items-center gap-2 flex-wrap">
+                                        <span className="text-[11px] font-semibold text-[#ab9a86]">
+                                          Equipamento:
+                                        </span>
+                                        <select
+                                          value={x.equip || ''}
+                                          onChange={(e) => {
+                                            const val = e.target.value as ExerciseEquipmentTag | '';
+                                            updateStudent((st) => {
+                                              const ex = st.weeks[activeWeekIndex].ex[j];
+                                              if (val) {
+                                                ex.equip = val;
+                                              } else {
+                                                delete ex.equip;
+                                              }
+                                              delete ex.rmFactor;
+                                              delete ex.wl;
+                                            });
+                                          }}
+                                          className="bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-2.5 py-1 text-[11px] text-[#f2e8d2] focus:outline-none"
+                                        >
+                                          <option value="">Padrão do Exercício</option>
+                                          {EXERCISE_EQUIPMENT_OPTIONS.map((opt) => (
+                                            <option key={opt.id} value={opt.id}>
+                                              {opt.badge} — {opt.label}
+                                            </option>
+                                          ))}
+                                        </select>
+                                      </div>
+                                      <span className="text-[11px] text-[#ab9a86] tabular-nums">
+                                        {resolvedRm.rm > 0 ? (
+                                          <>
+                                            Base: <b className="text-[#f2e8d2]">{resolvedRm.sourceLift}</b> (
+                                            {resolvedRm.rm} kg ×{Math.round(resolvedRm.factor * 100)}%)
+                                            {x.p > 0 ? (
+                                              <b className="text-[#d9ac3c]"> → {targetLoad} kg</b>
+                                            ) : null}
+                                          </>
+                                        ) : (
+                                          'Defina o 1RM base para cálculo automático'
+                                        )}
+                                      </span>
+                                    </div>
+                                  )}
 
                                   {/* Opções de Metodologia de Treino (Visual Selector + Protocolo + Bi-Set Pairing) */}
                                   <div className="space-y-2.5 pt-2.5 border-t border-[#3b1b18]/80">

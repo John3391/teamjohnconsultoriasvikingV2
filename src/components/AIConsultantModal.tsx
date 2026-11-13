@@ -21,14 +21,15 @@ export const AIConsultantModal: React.FC<AIConsultantModalProps> = ({
   if (!isOpen) return null;
 
   const handleAsk = async (questionText?: string) => {
-    const query = questionText || prompt;
-    if (!query.trim() || loading) return;
+    const query = (questionText ?? prompt).trim();
+    if (!query || loading) return;
 
     setLoading(true);
     setError(null);
     setResponse(null);
 
     try {
+      const currentWeek = student?.weeks.find((w) => !w.fin) || student?.weeks[student.weeks.length - 1];
       const res = await fetch('/api/ai-coach', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -38,18 +39,39 @@ export const AIConsultantModal: React.FC<AIConsultantModalProps> = ({
             ? {
                 name: student.name,
                 modality: student.mod,
+                division: student.mod === 'Powerlifting' ? student.division || 'raw_joelheira' : undefined,
                 bodyweight: student.bw,
                 rm: student.rm,
                 recentLogsCount: student.logs.length,
+                lastLogs: student.logs.slice(-5),
                 lastWeeksCount: student.weeks.length,
+                currentWeek: currentWeek
+                  ? {
+                      phase: currentWeek.ph,
+                      pct: currentWeek.p,
+                      rpe: currentWeek.r,
+                      division: currentWeek.division,
+                    }
+                  : null,
               }
             : null,
         }),
       });
 
-      const data = await res.json();
+      const rawBody = await res.text();
+      let data: { text?: string; error?: string } = {};
+      try {
+        data = JSON.parse(rawBody);
+      } catch {
+        // Non-JSON server response
+      }
+
       if (!res.ok) {
-        throw new Error(data.error || 'Erro na requisição');
+        throw new Error(data.error || `Erro na requisição (${res.status}).`);
+      }
+
+      if (!data.text) {
+        throw new Error('A IA não retornou nenhuma resposta.');
       }
 
       setResponse(data.text);
