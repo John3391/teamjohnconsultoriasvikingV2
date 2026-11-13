@@ -405,7 +405,7 @@ ${studentData ? JSON.stringify(studentData, null, 2) : 'Nenhum perfil específic
       for (let attempt = 1; attempt <= maxAttempts; attempt++) {
         try {
           response = await ai.models.generateContent({
-            model: 'gemini-4-hydrogen',
+            model: 'gemini-2.5-flash',
             contents: prompt.trim(),
             config: {
               systemInstruction,
@@ -549,7 +549,7 @@ ${
       for (let attempt = 1; attempt <= maxAttempts; attempt++) {
         try {
           response = await ai.models.generateContent({
-            model: 'gemini-4-hydrogen',
+            model: 'gemini-2.5-flash',
             contents,
             config: {
               systemInstruction,
