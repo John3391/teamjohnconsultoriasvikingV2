@@ -153,13 +153,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <nav className="flex-1 space-y-1.5 overflow-y-auto no-scrollbar">
           {navItems.map((item) => {
             const isActive = currentView === item.id;
+            const isChatItem = item.id === 'chat';
             const badgeCount =
               item.id === 'painel'
                 ? pendingCount
-                : item.id === 'chat'
+                : isChatItem
                 ? unreadChatCount
                 : 0;
             const hasBadge = badgeCount > 0;
+            const badgeLabel = badgeCount > 99 ? '99+' : String(badgeCount);
 
             return (
               <button
@@ -168,22 +170,52 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   onNavigate(item.id);
                   onCloseMobile();
                 }}
-                className={`w-full flex items-center gap-3 px-3 py-3 rounded-xl text-left text-sm font-medium transition-all ${
+                title={
+                  hasBadge && isChatItem
+                    ? `${item.label} (${badgeCount} não lida${badgeCount > 1 ? 's' : ''})`
+                    : item.label
+                }
+                className={`relative w-full flex items-center gap-3 px-3 py-3 rounded-xl text-left text-sm font-medium transition-all cursor-pointer ${
                   isActive
                     ? 'bg-gradient-to-r from-[#4f120e] via-[#2b100d] to-transparent text-[#f2e8d2] ring-1 ring-[#d9ac3c]/50 shadow-inner'
+                    : hasBadge && isChatItem
+                    ? 'bg-gradient-to-r from-[#45110e]/90 to-[#1c0c0b] text-[#f2e8d2] border border-[#c0261c]/80 shadow-[0_0_12px_rgba(192,38,28,0.28)] hover:border-[#d9ac3c]'
                     : 'text-[#ab9a86] hover:bg-[#211312] hover:text-[#f2e8d2]'
                 }`}
               >
-                <i className="not-italic text-lg w-6 text-center text-[#d9ac3c]">
-                  {item.rune}
-                </i>
+                <div className="relative w-6 h-6 flex-none flex items-center justify-center">
+                  {isChatItem ? (
+                    <MessageSquare
+                      className={`w-5 h-5 ${
+                        hasBadge
+                          ? 'text-[#d9ac3c] animate-pulse'
+                          : isActive
+                          ? 'text-[#d9ac3c]'
+                          : 'text-[#d9ac3c]/80'
+                      }`}
+                    />
+                  ) : (
+                    <i className="not-italic text-lg text-[#d9ac3c]">{item.rune}</i>
+                  )}
+
+                  {/* Collapsed sidebar counter badge on icon */}
+                  {hasBadge && collapsed && !isOpenMobile && (
+                    <span className="absolute -top-2 -right-2 min-w-[18px] h-[18px] px-1 rounded-full bg-[#c0261c] text-white text-[10px] font-bold flex items-center justify-center border border-[#d9ac3c] shadow-md animate-pulse leading-none">
+                      {badgeLabel}
+                    </span>
+                  )}
+                </div>
 
                 {(!collapsed || isOpenMobile) && (
-                  <span className="flex-1 truncate flex items-center justify-between">
-                    {item.label}
+                  <span className="flex-1 truncate flex items-center justify-between gap-2">
+                    <span className="truncate">{item.label}</span>
                     {hasBadge && (
-                      <span className="px-2 py-0.5 text-xs font-bold rounded-full bg-[#c0261c] text-white">
-                        {badgeCount}
+                      <span
+                        className={`px-2 py-0.5 text-[11px] font-bold rounded-full bg-[#c0261c] text-white border border-[#d9ac3c]/80 shadow-sm leading-tight ${
+                          isChatItem ? 'animate-pulse' : ''
+                        }`}
+                      >
+                        {badgeLabel}
                       </span>
                     )}
                   </span>

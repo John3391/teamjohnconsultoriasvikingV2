@@ -194,18 +194,30 @@ export const Header: React.FC<HeaderProps> = ({
       {/* Chat Quick Button */}
       <button
         onClick={onOpenChat}
-        className={`relative flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-lg bg-[#211312] border transition-all text-xs md:text-sm font-semibold ${
+        className={`relative flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-lg border transition-all text-xs md:text-sm font-semibold cursor-pointer ${
           unreadChatCount > 0
-            ? 'border-[#d9ac3c] text-[#d9ac3c]'
-            : 'border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c]'
+            ? 'bg-gradient-to-r from-[#4b130f] to-[#211312] border-[#c0261c] text-[#f2e8d2] shadow-[0_0_12px_rgba(192,38,28,0.45)] hover:border-[#d9ac3c]'
+            : 'bg-[#211312] border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c]'
         }`}
-        title={isStudent ? 'Chat com o Treinador (mensagens e vídeos)' : 'Mensagens dos Alunos'}
+        title={
+          unreadChatCount > 0
+            ? `${unreadChatCount} mensagem(ns) não lida(s) no chat`
+            : isStudent
+            ? 'Chat com o Treinador (mensagens e vídeos)'
+            : 'Mensagens dos Alunos'
+        }
       >
-        <MessageSquare className="w-4 h-4 text-[#d9ac3c]" />
+        <div className="relative flex items-center justify-center">
+          <MessageSquare
+            className={`w-4 h-4 md:w-4.5 md:h-4.5 ${
+              unreadChatCount > 0 ? 'text-[#d9ac3c] animate-pulse' : 'text-[#d9ac3c]'
+            }`}
+          />
+        </div>
         <span className="hidden sm:inline">Chat</span>
         {unreadChatCount > 0 && (
-          <span className="px-1.5 py-0.5 rounded-full bg-[#c0261c] text-white text-[10px] font-bold leading-none">
-            {unreadChatCount > 9 ? '9+' : unreadChatCount}
+          <span className="absolute -top-1.5 -right-1.5 min-w-[20px] h-5 px-1 rounded-full bg-[#c0261c] text-white font-bold text-[10px] flex items-center justify-center border border-[#d9ac3c] shadow-md animate-pulse leading-none">
+            {unreadChatCount > 99 ? '99+' : unreadChatCount}
           </span>
         )}
       </button>
