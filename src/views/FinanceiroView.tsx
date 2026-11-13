@@ -3,6 +3,7 @@ import { Student, PaymentPlan, PaymentMethod, TeamStore, StudentPayment } from '
 import { formatBRL, formatDateBR, getPaymentStatus, addMonthsToISO, PLAN_MONTHS, iso, uid } from '../utils/calc';
 import { saveStore } from '../utils/storage';
 import { DollarSign, Check, Edit, History, X, Trash2 } from 'lucide-react';
+import { appConfirm } from '../components/AppDialogHost';
 
 interface FinanceiroViewProps {
   store: TeamStore;
@@ -137,9 +138,15 @@ export const FinanceiroView: React.FC<FinanceiroViewProps> = ({ store, onUpdateS
     setShowHistModal(true);
   };
 
-  const handleDeleteHistoryItem = (paymentId: string) => {
+  const handleDeleteHistoryItem = async (paymentId: string) => {
     if (!selectedStudentId) return;
-    if (confirm('Excluir este registro de pagamento do histórico?')) {
+    if (
+      await appConfirm('Excluir este registro de pagamento do histórico?', {
+        title: 'Excluir Registro',
+        confirmLabel: 'Excluir',
+        danger: true,
+      })
+    ) {
       updateStudentPay(selectedStudentId, (pay) => {
         pay.hist = pay.hist.filter((h) => h.id !== paymentId);
       });

@@ -2,6 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { ExerciseLibraryItem, MuscleGroup, TeamStore, TrainingMethodology } from '../types';
 import { saveStore } from '../utils/storage';
 import { METHODOLOGIES, getRecommendedMethodologies, getExerciseStandardDescription } from '../utils/calc';
+import { appConfirm, appToast } from '../components/AppDialogHost';
 import {
   Plus,
   Play,
@@ -166,9 +167,13 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
     }
 
     const newItem = buildNewExerciseItem(name);
+    const updatedRemoved = (store.removedLibNames || []).filter(
+      (r) => r.toLowerCase() !== newItem.n.toLowerCase()
+    );
     const updatedStore: TeamStore = {
       ...store,
       lib: [newItem, ...store.lib],
+      removedLibNames: updatedRemoved,
     };
 
     saveStore(updatedStore);
@@ -214,9 +219,14 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
       return;
     }
 
+    const addedLower = new Set(uniqueNewItems.map((i) => i.n.toLowerCase()));
+    const updatedRemoved = (store.removedLibNames || []).filter(
+      (r) => !addedLower.has(r.toLowerCase())
+    );
     const updatedStore: TeamStore = {
       ...store,
       lib: [...uniqueNewItems, ...store.lib],
+      removedLibNames: updatedRemoved,
     };
 
     saveStore(updatedStore);
@@ -244,7 +254,7 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
       cleanedName !== editingEx.n &&
       store.lib.some((ex) => ex.n.toLowerCase() === cleanedName.toLowerCase())
     ) {
-      alert(`Já existe um exercício chamado "${cleanedName}".`);
+      appToast(`Já existe um exercício chamado "${cleanedName}".`, 'error');
       return;
     }
 
@@ -281,10 +291,17 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
           }))
         : store.students;
 
+    const nextRemoved = new Set(store.removedLibNames || []);
+    if (cleanedName !== editingEx.n) {
+      nextRemoved.add(editingEx.n);
+    }
+    nextRemoved.delete(cleanedName);
+
     const updatedStore: TeamStore = {
       ...store,
       lib: updatedLib,
       students: updatedStudents,
+      removedLibNames: Array.from(nextRemoved),
     };
 
     saveStore(updatedStore);
@@ -305,12 +322,20 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
     });
   };
 
-  const handleDeleteExercise = (name: string) => {
-    if (confirm(`Remover "${name}" da biblioteca de exercícios?`)) {
+  const handleDeleteExercise = async (name: string) => {
+    if (
+      await appConfirm(`Remover "${name}" da biblioteca de exercícios?`, {
+        title: 'Remover Exercício',
+        confirmLabel: 'Remover',
+        danger: true,
+      })
+    ) {
       const updatedLib = store.lib.filter((ex) => ex.n !== name);
-      const updatedStore = { ...store, lib: updatedLib };
+      const nextRemoved = Array.from(new Set([...(store.removedLibNames || []), name]));
+      const updatedStore = { ...store, lib: updatedLib, removedLibNames: nextRemoved };
       saveStore(updatedStore);
       onUpdateStore(updatedStore);
+      appToast(`"${name}" removido da biblioteca.`, 'info');
     }
   };
 

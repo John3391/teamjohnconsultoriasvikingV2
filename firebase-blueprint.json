@@ -24,6 +24,13 @@
           "type": "string",
           "maxLength": 50
         },
+        "division": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "tags": {
+          "type": "array"
+        },
         "bw": {
           "type": "number"
         },
@@ -99,6 +106,13 @@
           "type": "string",
           "maxLength": 50
         },
+        "division": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "tags": {
+          "type": "array"
+        },
         "rm": {
           "type": "object"
         },
@@ -129,6 +143,10 @@
         },
         "vf": {
           "type": "string"
+        },
+        "desc": {
+          "type": "string",
+          "maxLength": 2000
         },
         "defaultMethod": {
           "type": "string",
@@ -205,6 +223,9 @@
         },
         "pubm": {
           "type": "number"
+        },
+        "removedLibNames": {
+          "type": "array"
         },
         "templates": {
           "type": "array"

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Student, TeamStore, StudentGoal, GoalTerm, GoalType, GoalStatus } from '../types';
 import { formatDateBR, iso, uid } from '../utils/calc';
+import { appConfirm } from './AppDialogHost';
 import {
   X,
   Edit,
@@ -312,8 +313,8 @@ export const GoalsSection: React.FC<GoalsSectionProps> = ({
     onUpdateStore?.({ ...store, students: updatedStudents });
   };
 
-  const handleDeleteGoal = (studentId: string, goalId: string) => {
-    if (!confirm('Deseja realmente excluir esta meta?')) return;
+  const handleDeleteGoal = async (studentId: string, goalId: string) => {
+    if (!(await appConfirm('Deseja realmente excluir esta meta?', { title: 'Excluir Meta', confirmLabel: 'Excluir', danger: true }))) return;
     const updatedStudents = store.students.map((s) => {
       if (s.id !== studentId) return s;
       return { ...s, goals: (s.goals || []).filter((g) => g.id !== goalId) };

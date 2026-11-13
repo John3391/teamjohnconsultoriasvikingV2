@@ -31,6 +31,7 @@ import {
   formatDateBR,
 } from '../utils/calc';
 import { saveStore } from '../utils/storage';
+import { appConfirm, appToast } from '../components/AppDialogHost';
 import {
   Plus,
   Trash2,
@@ -355,8 +356,14 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
     setCalendarModalDate(null);
   };
 
-  const handleRemoveScheduledWorkout = (dateStr: string) => {
-    if (confirm('Remover agendamento desta data?')) {
+  const handleRemoveScheduledWorkout = async (dateStr: string) => {
+    if (
+      await appConfirm('Remover agendamento desta data?', {
+        title: 'Remover Agendamento',
+        confirmLabel: 'Remover',
+        danger: true,
+      })
+    ) {
       updateStudent((st) => {
         if (st.scheduledWorkouts) {
           delete st.scheduledWorkouts[dateStr];
@@ -382,7 +389,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
     try {
       localStorage.setItem('tj_copied_week', JSON.stringify(cloned));
     } catch (e) {}
-    alert(`Semana ${week.ph} (${week.p}% 1RM) copiada com sucesso!`);
+    appToast(`Semana ${week.ph} (${week.p}% 1RM) copiada com sucesso!`, 'success');
   };
 
   const handlePasteWeekAsNew = () => {
@@ -391,17 +398,23 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
       const cloned: WeekPeriod = JSON.parse(JSON.stringify(copiedWeekData));
       st.weeks.push(cloned);
     });
-    alert('Semana colada como nova semana ao final!');
+    appToast('Semana colada como nova semana ao final!', 'success');
   };
 
-  const handlePasteWeekReplace = (index: number) => {
+  const handlePasteWeekReplace = async (index: number) => {
     if (!copiedWeekData) return;
-    if (confirm(`Substituir o conteúdo da Semana ${index + 1} pela semana copiada?`)) {
+    if (
+      await appConfirm(`Substituir o conteúdo da Semana ${index + 1} pela semana copiada?`, {
+        title: 'Substituir Semana',
+        confirmLabel: 'Substituir',
+        danger: true,
+      })
+    ) {
       updateStudent((st) => {
         const cloned: WeekPeriod = JSON.parse(JSON.stringify(copiedWeekData));
         st.weeks[index] = cloned;
       });
-      alert(`Semana ${index + 1} substituída com sucesso!`);
+      appToast(`Semana ${index + 1} substituída com sucesso!`, 'success');
     }
   };
   const [workoutViewMode, setWorkoutViewMode] = useState<'focus' | 'accordion' | 'list'>(() => {
@@ -623,8 +636,14 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
     });
   };
 
-  const handleDeleteWeek = (index: number) => {
-    if (confirm(`Deseja excluir a Semana ${index + 1}?`)) {
+  const handleDeleteWeek = async (index: number) => {
+    if (
+      await appConfirm(`Deseja excluir a Semana ${index + 1}?`, {
+        title: 'Excluir Semana',
+        confirmLabel: 'Excluir',
+        danger: true,
+      })
+    ) {
       updateStudent((st) => {
         st.weeks.splice(index, 1);
       });
@@ -632,16 +651,18 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
     }
   };
 
-  const handleGenerateCycle = () => {
+  const handleGenerateCycle = async () => {
     const divMeta = getDivisionMeta(student.division);
     if (
-      confirm(
-        `Substituir todas as semanas existentes deste aluno pelo novo ciclo (${divMeta.label})?`
+      await appConfirm(
+        `Substituir todas as semanas existentes deste aluno pelo novo ciclo (${divMeta.label})?`,
+        { title: 'Gerar Novo Ciclo', confirmLabel: 'Substituir', danger: true }
       )
     ) {
       updateStudent((st) => {
         st.weeks = genWeeks(4, st.rm, 0, st.division || 'raw_joelheira');
       });
+      appToast('Novo ciclo gerado com sucesso!', 'success');
     }
   };
 
@@ -666,12 +687,14 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
 
   const handlePublishWeek = (weekIndex: number, publish: boolean) => {
     updateStudent((st) => {
+      if (!st.weeks[weekIndex]) return;
       st.weeks[weekIndex].pub = publish ? new Date().toISOString() : null;
     });
-    alert(
+    appToast(
       publish
         ? `Semana ${weekIndex + 1} publicada para o aluno!`
-        : `Semana ${weekIndex + 1} despublicada.`
+        : `Semana ${weekIndex + 1} despublicada.`,
+      publish ? 'success' : 'info'
     );
   };
 
@@ -679,19 +702,23 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
     updateStudent((st) => {
       st.weeks.forEach((w) => (w.pub = w.pub || new Date().toISOString()));
     });
-    alert(`Todas as semanas de ${student.name} foram publicadas.`);
+    appToast(`Todas as semanas de ${student.name} foram publicadas.`, 'success');
   };
 
-  const handleFinishWeek = (weekIndex: number) => {
+  const handleFinishWeek = async (weekIndex: number) => {
+    const wasFinished = Boolean(student.weeks[weekIndex]?.fin);
     updateStudent((st) => {
       const w = st.weeks[weekIndex];
+      if (!w) return;
       w.fin = w.fin ? null : iso(new Date());
     });
 
-    if (!student.weeks[weekIndex].fin) {
+    if (!wasFinished && weekIndex >= student.weeks.length - 1) {
       if (
-        weekIndex >= student.weeks.length - 1 &&
-        confirm('Última semana concluída! Deseja criar um novo ciclo de periodização?')
+        await appConfirm('Última semana concluída! Deseja criar um novo ciclo de periodização?', {
+          title: 'Ciclo Concluído',
+          confirmLabel: 'Criar Ciclo',
+        })
       ) {
         setShowCycleModal(true);
       }
@@ -715,8 +742,14 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
     setCompName('');
   };
 
-  const handleDeleteCompetition = (compId: string) => {
-    if (confirm('Remover competição?')) {
+  const handleDeleteCompetition = async (compId: string) => {
+    if (
+      await appConfirm('Remover competição?', {
+        title: 'Remover Competição',
+        confirmLabel: 'Remover',
+        danger: true,
+      })
+    ) {
       updateStudent((st) => {
         st.comps = (st.comps || []).filter((c) => c.id !== compId);
       });
@@ -1148,7 +1181,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                 updateStudent((st) => {
                   st.remindedAt = new Date().toISOString();
                 });
-                alert(`Notificação de lembrete de treino enviada com sucesso para ${student.name}!`);
+                appToast(`Notificação de lembrete de treino enviada com sucesso para ${student.name}!`, 'success');
               }}
               className="px-4 py-2 rounded-xl bg-[#c0261c] text-white font-bold text-xs hover:bg-[#a01f17] flex items-center gap-1.5 shadow-md"
             >

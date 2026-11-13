@@ -154,6 +154,23 @@ export const ChatView: React.FC<ChatViewProps> = ({
     };
   }, [stagedFile]);
 
+  // Clean up any active audio recorder & interval on unmount
+  useEffect(() => {
+    return () => {
+      if (recordTimerRef.current) {
+        window.clearInterval(recordTimerRef.current);
+        recordTimerRef.current = null;
+      }
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        try {
+          mediaRecorderRef.current.onstop = null;
+          mediaRecorderRef.current.stream?.getTracks().forEach((t) => t.stop());
+          mediaRecorderRef.current.stop();
+        } catch {}
+      }
+    };
+  }, []);
+
   // Thread messages for the active student
   const threadMessages = useMemo(() => {
     return messages
@@ -181,7 +198,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
     return store.students
       .filter((s) => !q || s.name.toLowerCase().includes(q) || s.mod.toLowerCase().includes(q))
       .map((s) => {
-        const sMsgs = messages.filter((m) => m.studentId === s.id);
+        const sMsgs = messages
+          .filter((m) => m.studentId === s.id)
+          .sort((a, b) => (a.createdAt > b.createdAt ? 1 : -1));
         const lastMsg = sMsgs.length > 0 ? sMsgs[sMsgs.length - 1] : null;
         const unreadCount = sMsgs.filter((m) => m.senderRole === 'a' && !m.readByCoach).length;
         return { student: s, lastMsg, unreadCount, totalCount: sMsgs.length };

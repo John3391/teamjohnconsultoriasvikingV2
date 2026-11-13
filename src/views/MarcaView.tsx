@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { TeamStore } from '../types';
 import { saveStore, createSeedData, exportBackupJSON, importBackupJSON } from '../utils/storage';
 import { Upload, Trash2, RefreshCw, Download, FileJson } from 'lucide-react';
+import { appConfirm, appToast } from '../components/AppDialogHost';
 
 interface MarcaViewProps {
   store: TeamStore;
@@ -58,24 +59,35 @@ export const MarcaView: React.FC<MarcaViewProps> = ({ store, onUpdateStore }) =>
 
   const handleImportBackup = async (file: File) => {
     if (!file) return;
-    if (confirm('Deseja importar este arquivo de backup? Os dados atuais serão substituídos pelos do arquivo.')) {
+    if (
+      await appConfirm(
+        'Deseja importar este arquivo de backup? Os dados atuais serão substituídos pelos do arquivo.',
+        { title: 'Restaurar Backup', confirmLabel: 'Importar', danger: true }
+      )
+    ) {
       try {
         const imported = await importBackupJSON(file);
         onUpdateStore(imported);
         setBackupMessage('✔ Backup restaurado com sucesso!');
+        appToast('Backup restaurado com sucesso!', 'success');
         setTimeout(() => setBackupMessage(null), 5000);
       } catch (err: any) {
-        alert(err || 'Falha ao importar arquivo JSON.');
+        appToast(err?.message || String(err) || 'Falha ao importar arquivo JSON.', 'error');
       }
     }
   };
 
-  const handleResetData = () => {
-    if (confirm('Deseja restaurar todos os dados para o exemplo inicial? As alterações locais serão substituídas.')) {
+  const handleResetData = async () => {
+    if (
+      await appConfirm(
+        'Deseja restaurar todos os dados para o exemplo inicial? As alterações locais serão substituídas.',
+        { title: 'Restaurar Exemplo Inicial', confirmLabel: 'Restaurar', danger: true }
+      )
+    ) {
       const seed = createSeedData();
       saveStore(seed);
       onUpdateStore(seed);
-      alert('Dados restaurados com sucesso!');
+      appToast('Dados restaurados com sucesso!', 'success');
     }
   };
 
@@ -176,6 +188,7 @@ export const MarcaView: React.FC<MarcaViewProps> = ({ store, onUpdateStore }) =>
               onChange={(e) => {
                 if (e.target.files?.[0]) {
                   handleImportBackup(e.target.files[0]);
+                  e.target.value = '';
                 }
               }}
             />

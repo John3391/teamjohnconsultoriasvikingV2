@@ -5,6 +5,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { TeamStore, UserSession, Student, ExerciseLibraryItem, ChatMessage } from './types';
+import { genWeeks, iso } from './utils/calc';
 import {
   loadStore,
   saveStore,
@@ -23,6 +24,7 @@ import { MobileNav } from './components/MobileNav';
 import { RestTimer } from './components/RestTimer';
 import { AIConsultantModal } from './components/AIConsultantModal';
 import { MediaModal } from './components/MediaModal';
+import { AppDialogHost, appConfirm } from './components/AppDialogHost';
 
 import { LoginView } from './views/LoginView';
 import { PainelView } from './views/PainelView';
@@ -233,6 +235,58 @@ export default function App() {
     setStore(updatedStore);
   };
 
+  const handleAcceptPendingStudent = (id: string) => {
+    const p = store.pending.find((x) => x.id === id);
+    if (!p) return;
+    const updatedPending = store.pending.filter((x) => x.id !== id);
+    const today = iso(new Date());
+    const division = p.mod === 'Powerlifting' ? p.division || 'raw_joelheira' : undefined;
+    const newStudent: Student = {
+      id: p.id,
+      name: p.name,
+      user: p.user,
+      ph: p.ph,
+      photo: p.photo,
+      mod: p.mod,
+      ...(division ? { division } : {}),
+      tags: p.tags || [],
+      bw: 80,
+      rm: { ...p.rm },
+      rmTargets: {
+        Agachamento: Math.round(((p.rm?.Agachamento || 100) * 1.1) / 2.5) * 2.5,
+        Supino: Math.round(((p.rm?.Supino || 70) * 1.1) / 2.5) * 2.5,
+        Terra: Math.round(((p.rm?.Terra || 120) * 1.1) / 2.5) * 2.5,
+      },
+      weeks: genWeeks(4, p.rm, 0, division || 'raw_joelheira'),
+      logs: [],
+      bwLogs: [],
+      comps: [],
+      goals: [],
+      ps: today,
+      pay: {
+        plan: 'Mensal',
+        val: 200,
+        due: today,
+        start: today,
+        hist: [],
+      },
+    };
+    const updatedStore = {
+      ...store,
+      pending: updatedPending,
+      students: [...store.students, newStudent],
+    };
+    saveStore(updatedStore);
+    setStore(updatedStore);
+  };
+
+  const handleRejectPendingStudent = (id: string) => {
+    const updatedPending = store.pending.filter((x) => x.id !== id);
+    const updatedStore = { ...store, pending: updatedPending };
+    saveStore(updatedStore);
+    setStore(updatedStore);
+  };
+
   // Unread chat count for current viewer
   const isStudentViewer = session?.r === 'a' || readOnlyMode;
   const unreadChatCount = isStudentViewer
@@ -257,13 +311,16 @@ export default function App() {
 
   if (!session) {
     return (
-      <LoginView
-        store={store}
-        onUpdateStore={setStore}
-        onLoginSuccess={handleLoginSuccess}
-        teamLogoUrl={store.logo}
-        teamName={store.name}
-      />
+      <>
+        <LoginView
+          store={store}
+          onUpdateStore={setStore}
+          onLoginSuccess={handleLoginSuccess}
+          teamLogoUrl={store.logo}
+          teamName={store.name}
+        />
+        <AppDialogHost />
+      </>
     );
   }
 
@@ -306,37 +363,8 @@ export default function App() {
           onLogout={handleLogout}
           onOpenAICoach={() => setShowAICoach(true)}
           onOpenChat={() => navigateTo('chat')}
-          onAcceptPending={(id) => {
-            const p = store.pending.find((x) => x.id === id);
-            if (!p) return;
-            const updatedPending = store.pending.filter((x) => x.id !== id);
-            const newStudent = {
-              id: p.id,
-              name: p.name,
-              user: p.user,
-              ph: p.ph,
-              photo: p.photo,
-              mod: p.mod,
-              bw: 80,
-              rm: p.rm,
-              weeks: [],
-              logs: [],
-              ps: new Date().toISOString().slice(0, 10),
-            };
-            const updatedStore = {
-              ...store,
-              pending: updatedPending,
-              students: [...store.students, newStudent],
-            };
-            saveStore(updatedStore);
-            setStore(updatedStore);
-          }}
-          onRejectPending={(id) => {
-            const updatedPending = store.pending.filter((x) => x.id !== id);
-            const updatedStore = { ...store, pending: updatedPending };
-            saveStore(updatedStore);
-            setStore(updatedStore);
-          }}
+          onAcceptPending={handleAcceptPendingStudent}
+          onRejectPending={handleRejectPendingStudent}
           onGoToPanel={() => navigateTo('painel')}
         />
 
@@ -357,44 +385,22 @@ export default function App() {
                 });
                 navigateTo('per', studentId);
               }}
-              onAcceptPending={(id) => {
-                const p = store.pending.find((x) => x.id === id);
-                if (!p) return;
-                const updatedPending = store.pending.filter((x) => x.id !== id);
-                const newStudent: Student = {
-                  id: p.id,
-                  name: p.name,
-                  user: p.user,
-                  ph: p.ph,
-                  photo: p.photo,
-                  mod: p.mod,
-                  bw: 80,
-                  rm: p.rm,
-                  weeks: [],
-                  logs: [],
-                  ps: new Date().toISOString().slice(0, 10),
-                };
-                const updatedStore = {
-                  ...store,
-                  pending: updatedPending,
-                  students: [...store.students, newStudent],
-                };
-                saveStore(updatedStore);
-                setStore(updatedStore);
-              }}
-              onRejectPending={(id) => {
-                const updatedPending = store.pending.filter((x) => x.id !== id);
-                const updatedStore = { ...store, pending: updatedPending };
-                saveStore(updatedStore);
-                setStore(updatedStore);
-              }}
+              onAcceptPending={handleAcceptPendingStudent}
+              onRejectPending={handleRejectPendingStudent}
               onEditStudent={(s) => navigateTo('alunos', s.id)}
-              onDeleteStudent={(id) => {
-                if (confirm('Remover aluno?')) {
+              onDeleteStudent={async (id) => {
+                const confirmed = await appConfirm(
+                  'Deseja realmente remover este aluno? Todos os treinos serão apagados.',
+                  { title: 'Remover Aluno', confirmLabel: 'Remover', danger: true }
+                );
+                if (confirmed) {
                   const updatedStudents = store.students.filter((s) => s.id !== id);
                   const updatedStore = { ...store, students: updatedStudents };
                   saveStore(updatedStore);
                   setStore(updatedStore);
+                  if (selectedStudentId === id) {
+                    setSelectedStudentId(updatedStudents[0]?.id || null);
+                  }
                 }
               }}
               onUpdatePhoto={(id, file) => {
@@ -546,6 +552,8 @@ export default function App() {
         }}
         onUpdateExercise={handleUpdateExerciseLibraryItem}
       />
+
+      <AppDialogHost />
     </div>
   );
 }

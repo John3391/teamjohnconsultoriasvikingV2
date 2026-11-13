@@ -17,6 +17,7 @@ import {
   genWeeks,
 } from '../utils/calc';
 import { saveStore } from '../utils/storage';
+import { appConfirm } from './AppDialogHost';
 import {
   Plus,
   Copy,
@@ -145,8 +146,16 @@ export const TemplateManager: React.FC<TemplateManagerProps> = ({
     showToast(`Template "${tpl.name}" duplicado com sucesso.`);
   };
 
-  const handleDeleteTemplate = (tpl: WorkoutTemplate) => {
-    if (!confirm(`Excluir a estrutura "${tpl.name}"?`)) return;
+  const handleDeleteTemplate = async (tpl: WorkoutTemplate) => {
+    if (
+      !(await appConfirm(`Excluir a estrutura "${tpl.name}"?`, {
+        title: 'Excluir Estrutura',
+        confirmLabel: 'Excluir',
+        danger: true,
+      }))
+    ) {
+      return;
+    }
     const updatedStore: TeamStore = {
       ...store,
       templates: templates.filter((t) => t.id !== tpl.id),

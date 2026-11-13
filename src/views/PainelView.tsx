@@ -2,6 +2,7 @@ import React, { useState, useRef } from 'react';
 import { Student, TeamStore } from '../types';
 import { LIFTS, getPaymentStatus, formatDateBR, formatBRL, iso } from '../utils/calc';
 import { exportBackupJSON } from '../utils/storage';
+import { appToast } from '../components/AppDialogHost';
 import {
   Check,
   X,
@@ -194,7 +195,7 @@ export const PainelView: React.FC<PainelViewProps> = ({
       pdf.save(`relatorio_financeiro_consolidado_${iso(new Date())}.pdf`);
     } catch (err) {
       console.error('Erro ao gerar PDF financeiro:', err);
-      alert('Ocorreu um erro ao gerar o relatório em PDF.');
+      appToast('Ocorreu um erro ao gerar o relatório em PDF.', 'error');
     } finally {
       setIsGeneratingPDF(false);
     }

@@ -1,9 +1,22 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Student, Modality, TeamStore, PowerliftingDivision } from '../types';
 import { LIFTS, hashPassword, uid, genWeeks, instantiateTemplateWeeks, POWERLIFTING_DIVISIONS, getDivisionMeta } from '../utils/calc';
 import { saveStore } from '../utils/storage';
-import { Plus, Camera, Edit, Trash2, Calendar, TrendingUp, X, Target, Layers, AlertTriangle, Clock } from 'lucide-react';
+import { Plus, Camera, Edit, Trash2, Calendar, TrendingUp, X, Target, Layers, AlertTriangle, Clock, Tag, Search } from 'lucide-react';
 import { ApplyTemplateModal } from '../components/ApplyTemplateModal';
+import { appConfirm, appToast } from '../components/AppDialogHost';
+
+const PRESET_STUDENT_TAGS = [
+  'Hipertrofia',
+  'Força',
+  'Iniciante',
+  'Intermediário',
+  'Avançado',
+  'Powerlifting',
+  'Competidor',
+  'Recomposição',
+  'Online',
+];
 
 interface AlunosViewProps {
   store: TeamStore;
@@ -20,6 +33,8 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
 }) => {
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [editingStudent, setEditingStudent] = useState<Student | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedTagFilter, setSelectedTagFilter] = useState<string>('all');
 
   // New Student state
   const [newName, setNewName] = useState('');
@@ -32,6 +47,8 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
   });
   const [newPhoto, setNewPhoto] = useState<string | null>(null);
   const [newTemplateId, setNewTemplateId] = useState<string>('default');
+  const [newTags, setNewTags] = useState<string[]>([]);
+  const [newTagInput, setNewTagInput] = useState('');
   const [templateStudentId, setTemplateStudentId] = useState<string | null>(null);
 
   // Edit Student state
@@ -51,6 +68,22 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
   });
   const [editUser, setEditUser] = useState('');
   const [editPassword, setEditPassword] = useState('');
+  const [editTags, setEditTags] = useState<string[]>([]);
+  const [editTagInput, setEditTagInput] = useState('');
+
+  const addTagToList = (list: string[], rawTag: string): string[] => {
+    const clean = rawTag.trim().slice(0, 28);
+    if (!clean) return list;
+    if (list.some((t) => t.toLowerCase() === clean.toLowerCase())) return list;
+    return [...list, clean];
+  };
+
+  const toggleTagInList = (list: string[], tag: string): string[] => {
+    if (list.some((t) => t.toLowerCase() === tag.toLowerCase())) {
+      return list.filter((t) => t.toLowerCase() !== tag.toLowerCase());
+    }
+    return [...list, tag];
+  };
 
   const processImage = (file: File, callback: (url: string) => void) => {
     const reader = new FileReader();
@@ -75,7 +108,25 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
     e.preventDefault();
     if (!newName.trim()) return;
 
-    const username = newName.trim().split(' ')[0].toLowerCase();
+    const baseUser =
+      newName
+        .trim()
+        .split(/\s+/)[0]
+        .toLowerCase()
+        .replace(/[^a-z0-9._-]/g, '') || 'atleta';
+
+    const takenUsers = new Set([
+      'treinador',
+      ...store.students.map((s) => s.user.toLowerCase()),
+      ...store.pending.map((p) => p.user.toLowerCase()),
+    ]);
+    let username = baseUser;
+    let suffix = 2;
+    while (takenUsers.has(username)) {
+      username = `${baseUser}${suffix}`;
+      suffix++;
+    }
+
     const selectedTpl =
       newTemplateId !== 'default'
         ? (store.templates || []).find((t) => t.id === newTemplateId)
@@ -97,6 +148,7 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
       photo: newPhoto,
       mod: newMod,
       ...(newMod === 'Powerlifting' ? { division: newDivision } : {}),
+      tags: newTags,
       bw: 80,
       rm: cleanRm,
       weeks: starterWeeks,
@@ -123,6 +175,9 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
     setNewName('');
     setNewPhoto(null);
     setNewTemplateId('default');
+    setNewTags([]);
+    setNewTagInput('');
+    appToast(`Aluno "${newStudent.name}" criado (login: @${username}, senha padrão: 1234).`, 'success');
   };
 
   const openEditModal = (student: Student) => {
@@ -144,6 +199,8 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
     });
     setEditUser(student.user);
     setEditPassword('');
+    setEditTags(Array.isArray(student.tags) ? student.tags : []);
+    setEditTagInput('');
   };
 
   const handleSaveEdit = (e: React.FormEvent) => {
@@ -151,9 +208,13 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
     if (!editingStudent || !editName.trim() || !editUser.trim()) return;
 
     const u = editUser.trim().toLowerCase();
+    if (u === 'treinador') {
+      appToast('O usuário "treinador" é reservado ao treinador.', 'error');
+      return;
+    }
     const exists = store.students.some((s) => s.id !== editingStudent.id && s.user === u);
     if (exists) {
-      alert('Este nome de usuário já está sendo usado por outro aluno.');
+      appToast('Este nome de usuário já está sendo usado por outro aluno.', 'error');
       return;
     }
 
@@ -172,6 +233,7 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
           name: editName.trim(),
           mod: editMod,
           ...(editMod === 'Powerlifting' ? { division: editDivision } : {}),
+          tags: editTags,
           bw: editBw,
           rm: { ...s.rm, ...editRm },
           rmTargets: { ...editRmTargets },
@@ -187,14 +249,20 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
     saveStore(updatedStore);
     onUpdateStore(updatedStore);
     setEditingStudent(null);
+    appToast('Alterações salvas com sucesso!', 'success');
   };
 
-  const handleDelete = (id: string) => {
-    if (confirm('Deseja realmente remover este aluno? Todos os treinos serão apagados.')) {
+  const handleDelete = async (id: string) => {
+    const confirmed = await appConfirm(
+      'Deseja realmente remover este aluno? Todos os treinos serão apagados.',
+      { title: 'Excluir Aluno', confirmLabel: 'Excluir', danger: true }
+    );
+    if (confirmed) {
       const updatedStudents = store.students.filter((s) => s.id !== id);
       const updatedStore = { ...store, students: updatedStudents };
       saveStore(updatedStore);
       onUpdateStore(updatedStore);
+      appToast('Aluno removido.', 'info');
     }
   };
 
@@ -224,6 +292,40 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
 
   const inactiveStudents = store.students.filter((s) => getDaysInactive(s) > 7);
 
+  const usedTags = useMemo(() => {
+    const tagSet = new Set<string>();
+    store.students.forEach((s) => {
+      (s.tags || []).forEach((t) => {
+        if (t.trim()) tagSet.add(t.trim());
+      });
+    });
+    return Array.from(tagSet).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  }, [store.students]);
+
+  const filteredStudents = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return store.students.filter((s) => {
+      const tags = s.tags || [];
+      if (selectedTagFilter === '__none__' && tags.length > 0) return false;
+      if (
+        selectedTagFilter !== 'all' &&
+        selectedTagFilter !== '__none__' &&
+        !tags.some((t) => t.toLowerCase() === selectedTagFilter.toLowerCase())
+      ) {
+        return false;
+      }
+      if (q) {
+        return (
+          s.name.toLowerCase().includes(q) ||
+          s.mod.toLowerCase().includes(q) ||
+          s.user.toLowerCase().includes(q) ||
+          tags.some((t) => t.toLowerCase().includes(q))
+        );
+      }
+      return true;
+    });
+  }, [store.students, selectedTagFilter, searchQuery]);
+
   return (
     <div className="space-y-6 animate-fade-in">
       {inactiveStudents.length > 0 && (
@@ -237,21 +339,93 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
         </div>
       )}
 
-      {!readOnly && (
-        <div className="flex justify-end">
-          <button
-            onClick={() => setShowCreateModal(true)}
-            className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-sm hover:brightness-110 flex items-center gap-2 shadow-md"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Novo Aluno</span>
-          </button>
+      {/* Search + Tag Filters + Create Button */}
+      <div className="space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="relative flex-1 max-w-sm">
+            <Search className="w-4 h-4 text-[#ab9a86] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Buscar aluno por nome, modalidade ou tag..."
+              className="w-full bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-xl pl-10 pr-4 py-2 text-xs text-[#f2e8d2] focus:outline-none"
+            />
+          </div>
+
+          {!readOnly && (
+            <button
+              onClick={() => setShowCreateModal(true)}
+              className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-sm hover:brightness-110 flex items-center justify-center gap-2 shadow-md cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Novo Aluno</span>
+            </button>
+          )}
         </div>
-      )}
+
+        {/* Tag Filter Bar */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-[11px] font-semibold text-[#ab9a86] flex items-center gap-1 mr-1">
+            <Tag className="w-3.5 h-3.5 text-[#d9ac3c]" /> Tags:
+          </span>
+          <button
+            type="button"
+            onClick={() => setSelectedTagFilter('all')}
+            className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
+              selectedTagFilter === 'all'
+                ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
+                : 'bg-[#150c0c] text-[#ab9a86] border-[#3b1b18] hover:text-[#f2e8d2]'
+            }`}
+          >
+            Todos ({store.students.length})
+          </button>
+          {usedTags.map((tag) => {
+            const count = store.students.filter((s) =>
+              (s.tags || []).some((t) => t.toLowerCase() === tag.toLowerCase())
+            ).length;
+            const active = selectedTagFilter.toLowerCase() === tag.toLowerCase();
+            return (
+              <button
+                key={tag}
+                type="button"
+                onClick={() => setSelectedTagFilter(active ? 'all' : tag)}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
+                  active
+                    ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
+                    : 'bg-[#150c0c] text-[#f2e8d2] border-[#3b1b18] hover:border-[#d9ac3c]/60'
+                }`}
+              >
+                {tag} ({count})
+              </button>
+            );
+          })}
+          {store.students.some((s) => !(s.tags && s.tags.length > 0)) && usedTags.length > 0 && (
+            <button
+              type="button"
+              onClick={() =>
+                setSelectedTagFilter(selectedTagFilter === '__none__' ? 'all' : '__none__')
+              }
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
+                selectedTagFilter === '__none__'
+                  ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
+                  : 'bg-[#150c0c] text-[#ab9a86] border-[#3b1b18] hover:text-[#f2e8d2]'
+              }`}
+            >
+              Sem tag
+            </button>
+          )}
+        </div>
+      </div>
 
       {/* Grid */}
+      {filteredStudents.length === 0 ? (
+        <div className="card-viking p-8 text-center text-xs text-[#ab9a86]">
+          Nenhum aluno encontrado para o filtro selecionado.
+        </div>
+      ) : (
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-        {store.students.map((s) => {
+        {filteredStudents.map((s) => {
           const totalRm = LIFTS.reduce((acc, L) => acc + (s.rm[L] || 0), 0);
           const totalTargetRm = LIFTS.reduce(
             (acc, L) => acc + (s.rmTargets?.[L] ?? s.rmGoals?.[L]?.target ?? s.rm[L] ?? 0),
@@ -300,6 +474,23 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
                     </div>
                   </div>
                 </div>
+
+                {/* Student Tags */}
+                {(s.tags && s.tags.length > 0) && (
+                  <div className="flex flex-wrap gap-1 pt-1">
+                    {s.tags.map((tag) => (
+                      <button
+                        key={tag}
+                        type="button"
+                        onClick={() => setSelectedTagFilter(tag)}
+                        className="px-2 py-0.5 rounded-md bg-[#211312] border border-[#d9ac3c]/35 text-[10px] font-semibold text-[#d9ac3c] hover:border-[#d9ac3c] cursor-pointer"
+                        title={`Filtrar por ${tag}`}
+                      >
+                        #{tag}
+                      </button>
+                    ))}
+                  </div>
+                )}
 
                 {/* RM Target Progress Mini Comparison */}
                 <div className="pt-2 border-t border-[#3b1b18]/60 space-y-1.5 text-xs">
@@ -378,6 +569,7 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
           );
         })}
       </div>
+      )}
 
       {/* Create Modal */}
       {showCreateModal && (
@@ -486,6 +678,76 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
                     </option>
                   ))}
                 </select>
+              </div>
+
+              <div>
+                <label className="block text-xs text-[#ab9a86] mb-1.5 font-medium">
+                  Tags de Organização
+                </label>
+                <div className="flex flex-wrap gap-1.5 mb-2">
+                  {PRESET_STUDENT_TAGS.map((tag) => {
+                    const active = newTags.some((t) => t.toLowerCase() === tag.toLowerCase());
+                    return (
+                      <button
+                        key={tag}
+                        type="button"
+                        onClick={() => setNewTags((prev) => toggleTagInList(prev, tag))}
+                        className={`px-2 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer ${
+                          active
+                            ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
+                            : 'bg-[#211312] text-[#ab9a86] border-[#3b1b18] hover:text-[#f2e8d2]'
+                        }`}
+                      >
+                        {active ? `✓ ${tag}` : `+ ${tag}`}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={newTagInput}
+                    onChange={(e) => setNewTagInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        setNewTags((prev) => addTagToList(prev, newTagInput));
+                        setNewTagInput('');
+                      }
+                    }}
+                    placeholder="Tag personalizada (ex: Sub-23)"
+                    className="flex-1 bg-[#211312] border border-[#3b1b18] rounded-xl px-3 py-1.5 text-xs text-[#f2e8d2]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNewTags((prev) => addTagToList(prev, newTagInput));
+                      setNewTagInput('');
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-[#211312] border border-[#d9ac3c]/50 text-[#d9ac3c] text-xs font-semibold cursor-pointer"
+                  >
+                    Adicionar
+                  </button>
+                </div>
+                {newTags.length > 0 && (
+                  <div className="flex flex-wrap gap-1 mt-2">
+                    {newTags.map((tag) => (
+                      <span
+                        key={tag}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#d9ac3c]/15 border border-[#d9ac3c]/40 text-[11px] text-[#d9ac3c]"
+                      >
+                        #{tag}
+                        <button
+                          type="button"
+                          onClick={() => setNewTags((prev) => prev.filter((t) => t !== tag))}
+                          className="hover:text-white cursor-pointer"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
               </div>
 
               <div>
@@ -700,6 +962,76 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
                     className="bg-[#211312] border border-[#d9ac3c]/50 rounded-xl px-3 py-2 text-sm text-[#d9ac3c] font-bold text-center tabular-nums"
                   />
                 </div>
+              </div>
+
+              <div>
+                <label className="block text-xs text-[#ab9a86] mb-1.5 font-medium">
+                  Tags de Organização
+                </label>
+                <div className="flex flex-wrap gap-1.5 mb-2">
+                  {PRESET_STUDENT_TAGS.map((tag) => {
+                    const active = editTags.some((t) => t.toLowerCase() === tag.toLowerCase());
+                    return (
+                      <button
+                        key={tag}
+                        type="button"
+                        onClick={() => setEditTags((prev) => toggleTagInList(prev, tag))}
+                        className={`px-2 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer ${
+                          active
+                            ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
+                            : 'bg-[#211312] text-[#ab9a86] border-[#3b1b18] hover:text-[#f2e8d2]'
+                        }`}
+                      >
+                        {active ? `✓ ${tag}` : `+ ${tag}`}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={editTagInput}
+                    onChange={(e) => setEditTagInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        setEditTags((prev) => addTagToList(prev, editTagInput));
+                        setEditTagInput('');
+                      }
+                    }}
+                    placeholder="Nova tag personalizada"
+                    className="flex-1 bg-[#211312] border border-[#3b1b18] rounded-xl px-3 py-1.5 text-xs text-[#f2e8d2]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditTags((prev) => addTagToList(prev, editTagInput));
+                      setEditTagInput('');
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-[#211312] border border-[#d9ac3c]/50 text-[#d9ac3c] text-xs font-semibold cursor-pointer"
+                  >
+                    Adicionar
+                  </button>
+                </div>
+                {editTags.length > 0 && (
+                  <div className="flex flex-wrap gap-1 mt-2">
+                    {editTags.map((tag) => (
+                      <span
+                        key={tag}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#d9ac3c]/15 border border-[#d9ac3c]/40 text-[11px] text-[#d9ac3c]"
+                      >
+                        #{tag}
+                        <button
+                          type="button"
+                          onClick={() => setEditTags((prev) => prev.filter((t) => t !== tag))}
+                          className="hover:text-white cursor-pointer"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
               </div>
 
               <div>

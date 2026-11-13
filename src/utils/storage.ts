@@ -10,7 +10,7 @@ import {
   onSnapshot,
   writeBatch,
 } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from './firebase';
+import { db, handleFirestoreError, logFirestoreError, OperationType } from './firebase';
 
 const STORAGE_KEY = 'teamjohn_v1';
 const CHAT_STORAGE_KEY = 'teamjohn_chat_v1';
@@ -419,6 +419,11 @@ const makeStudent = (
     ph: hashPassword('1234'),
     photo: null,
     mod,
+    ...(mod === 'Powerlifting' ? { division: 'raw_joelheira' as const } : {}),
+    tags:
+      mod === 'Powerlifting'
+        ? ['Powerlifting', 'Força', 'Competidor']
+        : ['Hipertrofia', 'Recomposição'],
     bw: currentBw,
     bwLogs,
     rm,
@@ -518,239 +523,312 @@ export const createSeedData = (): TeamStore => {
   };
 };
 
+const DEFAULT_LIB_BY_NAME = new Map<string, ExerciseLibraryItem>(
+  DEFAULT_LIBRARY.map((d) => [d.n, d])
+);
+
+const sameStringArray = (a?: string[], b?: string[]): boolean => {
+  if (!a && !b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+};
+
+const isUnmodifiedDefaultLibItem = (item: ExerciseLibraryItem): boolean => {
+  const def = DEFAULT_LIB_BY_NAME.get(item.n);
+  if (!def) return false;
+  if (item.im || item.v || item.vf || item.defaultMethod || item.defaultMethodDetail) {
+    return false;
+  }
+  if (item.g !== def.g) return false;
+  if ((item.desc || '') !== (def.desc || '')) return false;
+  return sameStringArray(item.methodOptions, def.methodOptions);
+};
+
+export const normalizeStore = (raw: Partial<TeamStore> | null | undefined): TeamStore => {
+  if (!raw || !Array.isArray(raw.students)) {
+    return createSeedData();
+  }
+
+  const parsed: TeamStore = {
+    name: raw.name || 'Team John Consultorias',
+    logo: raw.logo ?? null,
+    students: Array.isArray(raw.students) ? raw.students : [],
+    pending: Array.isArray(raw.pending) ? raw.pending : [],
+    lib: Array.isArray(raw.lib) ? [...raw.lib] : [],
+    removedLibNames: Array.isArray(raw.removedLibNames) ? [...raw.removedLibNames] : [],
+    templates:
+      Array.isArray(raw.templates) && raw.templates.length > 0
+        ? raw.templates
+        : [...DEFAULT_TEMPLATES],
+    pubm: typeof raw.pubm === 'number' ? raw.pubm : 1,
+  };
+
+  const removedSet = new Set(parsed.removedLibNames || []);
+
+  // Hydrate library items with defaults & ensure missing built-in exercises (not explicitly removed) exist
+  parsed.lib = parsed.lib.map((ex) => {
+    const def = DEFAULT_LIB_BY_NAME.get(ex.n);
+    if (!def) return ex;
+    return {
+      ...ex,
+      ...(ex.desc ? {} : def.desc ? { desc: def.desc } : {}),
+      ...(ex.methodOptions && ex.methodOptions.length > 0
+        ? {}
+        : def.methodOptions
+        ? { methodOptions: def.methodOptions }
+        : {}),
+      ...(ex.defaultMethod
+        ? {}
+        : def.defaultMethod
+        ? { defaultMethod: def.defaultMethod }
+        : {}),
+    };
+  });
+
+  const existingNames = new Set(parsed.lib.map((ex) => ex.n));
+  DEFAULT_LIBRARY.forEach((defEx) => {
+    if (!existingNames.has(defEx.n) && !removedSet.has(defEx.n)) {
+      parsed.lib.push(defEx);
+      existingNames.add(defEx.n);
+    }
+  });
+
+  // Clean up removedLibNames to only contain names that are truly absent from parsed.lib
+  parsed.removedLibNames = Array.from(removedSet).filter((name) => !existingNames.has(name));
+
+  parsed.students.forEach((s) => {
+    s.user = s.user || (s.name || 'atleta').split(' ')[0].toLowerCase();
+    s.ph = s.ph || hashPassword('1234');
+    s.ps = s.ps || iso(new Date());
+    s.weeks = Array.isArray(s.weeks) ? s.weeks : [];
+    s.logs = Array.isArray(s.logs) ? s.logs : [];
+    s.rm = s.rm || { Agachamento: 100, Supino: 70, Terra: 120 };
+    s.comps = s.comps || [];
+    s.bwLogs = s.bwLogs || [];
+    s.goals = s.goals || [];
+    if (!Array.isArray(s.tags)) {
+      if (s.name.includes('Ragnar')) s.tags = ['Powerlifting', 'Força', 'Competidor'];
+      else if (s.name.includes('Freya')) s.tags = ['Hipertrofia', 'Recomposição'];
+      else s.tags = [];
+    }
+    if (s.goals.length === 0) {
+      const now = new Date();
+      const endOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).toISOString().slice(0, 10);
+      const isPwr = s.mod === 'Powerlifting';
+      const liftName = isPwr ? 'Supino' : 'Agachamento';
+      const currentRm = s.rm[liftName] || (isPwr ? 80 : 70);
+      s.goals = [
+        {
+          id: uid(),
+          title: isPwr ? 'Bater recorde de 1RM no supino até o fim do mês' : `Superar 1RM no ${liftName} até o fim do mês`,
+          term: 'curto',
+          type: '1rm',
+          targetLift: liftName,
+          startVal: currentRm,
+          currentVal: currentRm,
+          targetVal: currentRm + 5,
+          unit: 'kg',
+          deadline: endOfMonth,
+          createdAt: iso(now),
+          status: 'em_andamento',
+          notes: isPwr ? 'Foco em pausa no peito de 2s e overshooting controlado na semana 4.' : 'Trabalho de aceleração e consistência técnica na base.',
+        },
+        {
+          id: uid(),
+          title: isPwr ? 'Alcançar Total de 400kg no Powerlifting (SBD)' : 'Consolidar evolução e peso corporal estável',
+          term: 'longo',
+          type: isPwr ? 'outro' : 'peso_corporal',
+          startVal: isPwr ? 340 : (s.bw || 65),
+          currentVal: isPwr ? 365 : (s.bw || 65),
+          targetVal: isPwr ? 400 : ((s.bw || 65) + 3),
+          unit: 'kg',
+          deadline: new Date(now.getTime() + 150 * 864e5).toISOString().slice(0, 10),
+          createdAt: iso(now),
+          status: 'em_andamento',
+          notes: isPwr ? 'Preparação direcionada para o Campeonato Estadual do clã.' : 'Foco em hipertrofia de membros inferiores e retenção de força.',
+        },
+      ];
+    }
+    if (s.bwLogs.length === 0 && s.bw) {
+      s.bwLogs.push({ d: s.ps || iso(new Date()), bw: s.bw });
+    }
+
+    s.rmTargets = s.rmTargets || {};
+    s.rmGoals = s.rmGoals || {};
+    const LIFTS_LIST = ['Agachamento', 'Supino', 'Terra'];
+    LIFTS_LIST.forEach((L) => {
+      if (!s.rmTargets![L]) {
+        const cur = s.rm[L] || (L === 'Agachamento' ? 100 : L === 'Supino' ? 70 : 120);
+        s.rmTargets![L] = Math.round((cur * 1.1) / 2.5) * 2.5;
+      }
+      if (!s.rmGoals![L]) {
+        s.rmGoals![L] = {
+          target: s.rmTargets![L],
+          deadline: new Date(Date.now() + 60 * 864e5).toISOString().slice(0, 10),
+          notes: 'Progresso focado em sobrecarga progressiva e técnica sólida',
+        };
+      }
+    });
+
+    if (!s.lastWorkoutTime) {
+      const isRagnar = s.name.toLowerCase().includes('ragnar');
+      s.lastWorkoutTime = isRagnar
+        ? new Date(Date.now() - 2 * 3600 * 1000).toISOString()
+        : new Date(Date.now() - 5 * 864e5).toISOString();
+      s.lastWorkoutDate = s.lastWorkoutTime.slice(0, 10);
+    }
+    s.pay = s.pay || {
+      plan: 'Mensal',
+      val: 200,
+      due: iso(new Date()),
+      start: iso(new Date()),
+      hist: [],
+    };
+
+    if (!s.activityDates) {
+      s.activityDates = s.name.toLowerCase().includes('ragnar')
+        ? Array.from({ length: 7 }).map((_, idx) =>
+            new Date(Date.now() - (6 - idx) * 864e5).toISOString().slice(0, 10)
+          )
+        : s.lastWorkoutDate
+        ? [s.lastWorkoutDate]
+        : [];
+    }
+    s.badges = s.badges || [];
+
+    if (!s.techniqueNotes) {
+      s.techniqueNotes =
+        s.name.includes('Ragnar') || s.name.includes('Freya')
+          ? {
+              Agachamento: 'Foco em profundidade abaixo da paralela e bracing abdominal forte.',
+              Supino: 'Travar escápulas no banco, peito alto e leg drive firme.',
+              Terra: 'Dorsais travadas antes de tirar a barra do chão; manter barra rente à canela.',
+              'Tríceps corda': 'Cotovelos fixos ao lado do tronco e extensão completa no final.',
+            }
+          : {};
+    }
+
+    let hasAnyRpe = false;
+    let hasAnyMethod = false;
+    let hasTricepsExample = false;
+    s.weeks.forEach((w) => {
+      w.tr = w.tr || ['A', 'B', 'C'];
+      w.ex = w.ex || [];
+      w.ex.forEach((x) => {
+        if (x.wu == null) x.wu = isPowerliftingExercise(x.n) ? 1 : 0;
+        if (x.rpe && Object.keys(x.rpe).length > 0) hasAnyRpe = true;
+        if (x.method && x.method !== 'Tradicional') hasAnyMethod = true;
+        if (x.n === 'Tríceps corda') hasTricepsExample = true;
+      });
+    });
+
+    if (
+      !hasAnyMethod &&
+      !hasTricepsExample &&
+      s.weeks.length > 0 &&
+      (s.name.includes('Ragnar') || s.name.includes('Freya'))
+    ) {
+      s.weeks.forEach((w) => {
+        w.ex.forEach((x) => {
+          if (x.n === 'Remada curvada' && !x.method) {
+            x.k = x.k || 60;
+            x.r = x.r || 8;
+            x.method = 'Cluster Set';
+            x.methodDetail = 'Blocos de 4+3+3 reps com 15s de pausa intra-série.';
+          }
+        });
+        if (w.tr.includes('A') && !w.ex.some((x) => x.d === 'A' && x.n === 'Tríceps corda')) {
+          w.ex.push({
+            d: 'A',
+            n: 'Tríceps corda',
+            sr: '3x12',
+            p: 0,
+            k: 25,
+            r: 8.5,
+            wu: 0,
+            method: 'Drop Set',
+            methodDetail: 'Última série com 2 reduções de -20% na carga até a falha sem descanso.',
+          });
+        }
+        if (w.tr.includes('C') && !w.ex.some((x) => x.d === 'C' && x.n === 'Tríceps corda')) {
+          w.ex.push(
+            {
+              d: 'C',
+              n: 'Rosca direta',
+              sr: '3x12',
+              p: 0,
+              k: 25,
+              r: 8,
+              wu: 0,
+              method: 'Bi-Set / Super-Set',
+              methodPair: 'Tríceps corda',
+              methodDetail: 'Executar em sequência direta com Tríceps corda sem descanso entre eles.',
+            },
+            {
+              d: 'C',
+              n: 'Tríceps corda',
+              sr: '3x12',
+              p: 0,
+              k: 25,
+              r: 8.5,
+              wu: 0,
+              method: 'Bi-Set / Super-Set',
+              methodPair: 'Rosca direta',
+              methodDetail: 'Super-set antagonista imediatamente após Rosca direta; descansar 90s ao fim.',
+            }
+          );
+        }
+      });
+    }
+
+    if (!hasAnyRpe && s.weeks.length > 0) {
+      s.weeks.slice(0, 2).forEach((w, wIdx) => {
+        w.ex.forEach((x, exIdx) => {
+          const numSets = parseInt(x.sr) || 3;
+          x.dn = x.dn || {};
+          x.rpe = x.rpe || {};
+          for (let st = 0; st < numSets; st++) {
+            x.dn[`s${st}`] = true;
+            const rpeVal = Math.min(10, Math.max(6.5, (x.r || 8) + (st * 0.5) - (exIdx % 2 === 0 ? 0 : 0.5)));
+            x.rpe[`s${st}`] = Math.round(rpeVal * 2) / 2;
+          }
+          if (!x.ku) {
+            x.ku = new Date(Date.now() - (2 - wIdx) * 864e5 * 7 + (exIdx % 3) * 864e5).toISOString().slice(0, 10);
+          }
+        });
+      });
+    }
+  });
+
+  return parsed;
+};
+
+const compactStoreForRemote = (store: TeamStore): TeamStore => {
+  const libNames = new Set((store.lib || []).map((ex) => ex.n));
+  const customOrModifiedLib = (store.lib || []).filter((ex) => !isUnmodifiedDefaultLibItem(ex));
+  const removedBuiltIns = DEFAULT_LIBRARY.filter((def) => !libNames.has(def.n)).map((def) => def.n);
+  const mergedRemoved = Array.from(
+    new Set([...(store.removedLibNames || []).filter((n) => !libNames.has(n)), ...removedBuiltIns])
+  );
+
+  return JSON.parse(
+    JSON.stringify({
+      ...store,
+      lib: customOrModifiedLib,
+      removedLibNames: mergedRemoved,
+    })
+  );
+};
+
 export const loadStore = (): TeamStore => {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
-      const parsed: TeamStore = JSON.parse(raw);
-      // Data migrations & defaults
-      parsed.pending = parsed.pending || [];
-      parsed.lib = parsed.lib || [...DEFAULT_LIBRARY];
-      if (!parsed.templates || parsed.templates.length === 0) {
-        parsed.templates = [...DEFAULT_TEMPLATES];
-      }
-      const defaultByName = new Map(DEFAULT_LIBRARY.map((d) => [d.n, d]));
-      parsed.lib = parsed.lib.map((ex) => {
-        const def = defaultByName.get(ex.n);
-        if (!def) return ex;
-        return {
-          ...ex,
-          ...(ex.methodOptions && ex.methodOptions.length > 0
-            ? {}
-            : def.methodOptions
-            ? { methodOptions: def.methodOptions }
-            : {}),
-          ...(ex.defaultMethod
-            ? {}
-            : def.defaultMethod
-            ? { defaultMethod: def.defaultMethod }
-            : {}),
-        };
-      });
-      const existingNames = new Set(parsed.lib.map((ex) => ex.n));
-      DEFAULT_LIBRARY.forEach((defEx) => {
-        if (!existingNames.has(defEx.n)) {
-          parsed.lib.push(defEx);
-          existingNames.add(defEx.n);
-        }
-      });
-      parsed.students.forEach((s) => {
-        s.user = s.user || s.name.split(' ')[0].toLowerCase();
-        s.ph = s.ph || hashPassword('1234');
-        s.ps = s.ps || iso(new Date());
-        s.comps = s.comps || [];
-        s.bwLogs = s.bwLogs || [];
-        s.goals = s.goals || [];
-        if (s.goals.length === 0) {
-          const now = new Date();
-          const endOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).toISOString().slice(0, 10);
-          const isPwr = s.mod === 'Powerlifting';
-          const liftName = isPwr ? 'Supino' : 'Agachamento';
-          const currentRm = s.rm[liftName] || (isPwr ? 80 : 70);
-          s.goals = [
-            {
-              id: uid(),
-              title: isPwr ? 'Bater recorde de 1RM no supino até o fim do mês' : `Superar 1RM no ${liftName} até o fim do mês`,
-              term: 'curto',
-              type: '1rm',
-              targetLift: liftName,
-              startVal: currentRm,
-              currentVal: currentRm,
-              targetVal: currentRm + 5,
-              unit: 'kg',
-              deadline: endOfMonth,
-              createdAt: iso(now),
-              status: 'em_andamento',
-              notes: isPwr ? 'Foco em pausa no peito de 2s e overshooting controlado na semana 4.' : 'Trabalho de aceleração e consistência técnica na base.',
-            },
-            {
-              id: uid(),
-              title: isPwr ? 'Alcançar Total de 400kg no Powerlifting (SBD)' : 'Consolidar evolução e peso corporal estável',
-              term: 'longo',
-              type: isPwr ? 'outro' : 'peso_corporal',
-              startVal: isPwr ? 340 : (s.bw || 65),
-              currentVal: isPwr ? 365 : (s.bw || 65),
-              targetVal: isPwr ? 400 : ((s.bw || 65) + 3),
-              unit: 'kg',
-              deadline: new Date(now.getTime() + 150 * 864e5).toISOString().slice(0, 10),
-              createdAt: iso(now),
-              status: 'em_andamento',
-              notes: isPwr ? 'Preparação direcionada para o Campeonato Estadual do clã.' : 'Foco em hipertrofia de membros inferiores e retenção de força.',
-            },
-          ];
-        }
-        if (s.bwLogs.length === 0 && s.bw) {
-          s.bwLogs.push({ d: s.ps || iso(new Date()), bw: s.bw });
-        }
-
-        s.rmTargets = s.rmTargets || {};
-        s.rmGoals = s.rmGoals || {};
-        const LIFTS_LIST = ['Agachamento', 'Supino', 'Terra'];
-        LIFTS_LIST.forEach((L) => {
-          if (!s.rmTargets![L]) {
-            const cur = s.rm[L] || (L === 'Agachamento' ? 100 : L === 'Supino' ? 70 : 120);
-            s.rmTargets![L] = Math.round((cur * 1.1) / 2.5) * 2.5;
-          }
-          if (!s.rmGoals![L]) {
-            s.rmGoals![L] = {
-              target: s.rmTargets![L],
-              deadline: new Date(Date.now() + 60 * 864e5).toISOString().slice(0, 10),
-              notes: 'Progresso focado em sobrecarga progressiva e técnica sólida',
-            };
-          }
-        });
-
-        if (!s.lastWorkoutTime) {
-          const isRagnar = s.name.toLowerCase().includes('ragnar');
-          s.lastWorkoutTime = isRagnar
-            ? new Date(Date.now() - 2 * 3600 * 1000).toISOString()
-            : new Date(Date.now() - 5 * 864e5).toISOString();
-          s.lastWorkoutDate = s.lastWorkoutTime.slice(0, 10);
-        }
-        s.pay = s.pay || {
-          plan: 'Mensal',
-          val: 200,
-          due: iso(new Date()),
-          start: iso(new Date()),
-          hist: [],
-        };
-
-        if (!s.activityDates) {
-          s.activityDates = s.name.toLowerCase().includes('ragnar')
-            ? Array.from({ length: 7 }).map((_, idx) =>
-                new Date(Date.now() - (6 - idx) * 864e5).toISOString().slice(0, 10)
-              )
-            : s.lastWorkoutDate
-            ? [s.lastWorkoutDate]
-            : [];
-        }
-        s.badges = s.badges || [];
-
-        if (!s.techniqueNotes) {
-          s.techniqueNotes =
-            s.name.includes('Ragnar') || s.name.includes('Freya')
-              ? {
-                  Agachamento: 'Foco em profundidade abaixo da paralela e bracing abdominal forte.',
-                  Supino: 'Travar escápulas no banco, peito alto e leg drive firme.',
-                  Terra: 'Dorsais travadas antes de tirar a barra do chão; manter barra rente à canela.',
-                  'Tríceps corda': 'Cotovelos fixos ao lado do tronco e extensão completa no final.',
-                }
-              : {};
-        }
-
-        let hasAnyRpe = false;
-        let hasAnyMethod = false;
-        let hasTricepsExample = false;
-        s.weeks.forEach((w) => {
-          w.tr = w.tr || ['A', 'B', 'C'];
-          w.ex.forEach((x) => {
-            if (x.wu == null) x.wu = isPowerliftingExercise(x.n) ? 1 : 0;
-            if (x.rpe && Object.keys(x.rpe).length > 0) hasAnyRpe = true;
-            if (x.method && x.method !== 'Tradicional') hasAnyMethod = true;
-            if (x.n === 'Tríceps corda') hasTricepsExample = true;
-          });
-        });
-
-        // Upgrade untouched legacy demo weeks so example includes Tríceps corda + Drop Set / Cluster / Bi-Set
-        if (
-          !hasAnyMethod &&
-          !hasTricepsExample &&
-          s.weeks.length > 0 &&
-          (s.name.includes('Ragnar') || s.name.includes('Freya'))
-        ) {
-          s.weeks.forEach((w) => {
-            w.ex.forEach((x) => {
-              if (x.n === 'Remada curvada' && !x.method) {
-                x.k = x.k || 60;
-                x.r = x.r || 8;
-                x.method = 'Cluster Set';
-                x.methodDetail = 'Blocos de 4+3+3 reps com 15s de pausa intra-série.';
-              }
-            });
-            if (w.tr.includes('A') && !w.ex.some((x) => x.d === 'A' && x.n === 'Tríceps corda')) {
-              w.ex.push({
-                d: 'A',
-                n: 'Tríceps corda',
-                sr: '3x12',
-                p: 0,
-                k: 25,
-                r: 8.5,
-                wu: 0,
-                method: 'Drop Set',
-                methodDetail: 'Última série com 2 reduções de -20% na carga até a falha sem descanso.',
-              });
-            }
-            if (w.tr.includes('C') && !w.ex.some((x) => x.d === 'C' && x.n === 'Tríceps corda')) {
-              w.ex.push(
-                {
-                  d: 'C',
-                  n: 'Rosca direta',
-                  sr: '3x12',
-                  p: 0,
-                  k: 25,
-                  r: 8,
-                  wu: 0,
-                  method: 'Bi-Set / Super-Set',
-                  methodPair: 'Tríceps corda',
-                  methodDetail: 'Executar em sequência direta com Tríceps corda sem descanso entre eles.',
-                },
-                {
-                  d: 'C',
-                  n: 'Tríceps corda',
-                  sr: '3x12',
-                  p: 0,
-                  k: 25,
-                  r: 8.5,
-                  wu: 0,
-                  method: 'Bi-Set / Super-Set',
-                  methodPair: 'Rosca direta',
-                  methodDetail: 'Super-set antagonista imediatamente após Rosca direta; descansar 90s ao fim.',
-                }
-              );
-            }
-          });
-        }
-
-        // If student has no RPE logged, populate demo RPE on first 2 weeks
-        if (!hasAnyRpe && s.weeks.length > 0) {
-          s.weeks.slice(0, 2).forEach((w, wIdx) => {
-            w.ex.forEach((x, exIdx) => {
-              const numSets = parseInt(x.sr) || 3;
-              x.dn = x.dn || {};
-              x.rpe = x.rpe || {};
-              for (let st = 0; st < numSets; st++) {
-                x.dn[`s${st}`] = true;
-                const rpeVal = Math.min(10, Math.max(6.5, (x.r || 8) + (st * 0.5) - (exIdx % 2 === 0 ? 0 : 0.5)));
-                x.rpe[`s${st}`] = Math.round(rpeVal * 2) / 2;
-              }
-              if (!x.ku) {
-                x.ku = new Date(Date.now() - (2 - wIdx) * 864e5 * 7 + (exIdx % 3) * 864e5).toISOString().slice(0, 10);
-              }
-            });
-          });
-        }
-      });
-      return parsed;
+      const parsed: Partial<TeamStore> = JSON.parse(raw);
+      return normalizeStore(parsed);
     }
   } catch (e) {
     console.error('Failed loading store from localStorage:', e);
@@ -758,12 +836,10 @@ export const loadStore = (): TeamStore => {
   return createSeedData();
 };
 
-
-
 export const syncStoreToFirebase = async (store: TeamStore) => {
   try {
-    const sanitized = JSON.parse(JSON.stringify(store));
-    await setDoc(doc(db, 'team_config', 'main_store'), sanitized);
+    const compacted = compactStoreForRemote(store);
+    await setDoc(doc(db, 'team_config', 'main_store'), compacted);
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, 'team_config/main_store');
   }
@@ -774,16 +850,15 @@ export const subscribeToFirebaseStore = (onUpdate: (store: TeamStore) => void) =
     doc(db, 'team_config', 'main_store'),
     (snapshot) => {
       if (snapshot.exists()) {
-        const data = snapshot.data() as TeamStore;
-        // Save local copy
+        const normalized = normalizeStore(snapshot.data() as Partial<TeamStore>);
         try {
-          localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(normalized));
         } catch (e) {}
-        onUpdate(data);
+        onUpdate(normalized);
       }
     },
     (error) => {
-      handleFirestoreError(error, OperationType.GET, 'team_config/main_store');
+      logFirestoreError(error, OperationType.GET, 'team_config/main_store');
     }
   );
 };
@@ -794,7 +869,6 @@ export const saveStore = (store: TeamStore) => {
   } catch (e) {
     console.error('Failed saving store to localStorage:', e);
   }
-  // Sync asynchronously to Firebase
   syncStoreToFirebase(store).catch((err) => console.error('Firebase sync failed:', err));
 };
 
@@ -828,26 +902,31 @@ export const subscribeToChatMessages = (onUpdate: (messages: ChatMessage[]) => v
       onUpdate(msgs);
     },
     (error) => {
-      handleFirestoreError(error, OperationType.LIST, 'chat_messages');
+      logFirestoreError(error, OperationType.LIST, 'chat_messages');
     }
   );
 };
 
+const sanitizeChatMessagePayload = (
+  msg: ChatMessage,
+  overrides?: { readByCoach?: boolean; readByStudent?: boolean }
+): ChatMessage => ({
+  id: (msg.id || uid()).slice(0, 128),
+  studentId: (msg.studentId || 'default').slice(0, 128),
+  senderRole: msg.senderRole === 'c' ? 'c' : 'a',
+  senderName: (msg.senderName || '').trim().slice(0, 120) || 'Atleta',
+  text: (msg.text || '').slice(0, 4000),
+  createdAt: (msg.createdAt || new Date().toISOString()).slice(0, 64),
+  readByCoach: overrides?.readByCoach ?? Boolean(msg.readByCoach),
+  readByStudent: overrides?.readByStudent ?? Boolean(msg.readByStudent),
+  ...(msg.mediaType ? { mediaType: String(msg.mediaType).slice(0, 20) as ChatMessage['mediaType'] } : {}),
+  ...(msg.mediaUrl ? { mediaUrl: String(msg.mediaUrl).slice(0, 1000) } : {}),
+  ...(msg.mediaName ? { mediaName: String(msg.mediaName).slice(0, 240) } : {}),
+  ...(msg.exerciseRef ? { exerciseRef: String(msg.exerciseRef).slice(0, 200) } : {}),
+});
+
 export const sendChatMessage = async (msg: ChatMessage): Promise<void> => {
-  const cleanPayload: ChatMessage = {
-    id: (msg.id || uid()).slice(0, 128),
-    studentId: (msg.studentId || 'default').slice(0, 128),
-    senderRole: msg.senderRole === 'c' ? 'c' : 'a',
-    senderName: (msg.senderName || '').trim().slice(0, 120) || 'Atleta',
-    text: (msg.text || '').slice(0, 4000),
-    createdAt: (msg.createdAt || new Date().toISOString()).slice(0, 64),
-    readByCoach: Boolean(msg.readByCoach),
-    readByStudent: Boolean(msg.readByStudent),
-    ...(msg.mediaType ? { mediaType: msg.mediaType } : {}),
-    ...(msg.mediaUrl ? { mediaUrl: msg.mediaUrl.slice(0, 1000) } : {}),
-    ...(msg.mediaName ? { mediaName: msg.mediaName.slice(0, 240) } : {}),
-    ...(msg.exerciseRef ? { exerciseRef: msg.exerciseRef.slice(0, 200) } : {}),
-  };
+  const cleanPayload = sanitizeChatMessagePayload(msg);
 
   try {
     await setDoc(doc(db, 'chat_messages', cleanPayload.id), cleanPayload);
@@ -862,25 +941,27 @@ export const markChatMessagesRead = async (
   readerRole: 'c' | 'a'
 ): Promise<void> => {
   const toMark = messages.filter((m) => {
-    if (m.studentId !== studentId) return false;
+    if (!m.id || m.studentId !== studentId) return false;
     if (readerRole === 'c') return m.senderRole === 'a' && !m.readByCoach;
     return m.senderRole === 'c' && !m.readByStudent;
   });
   if (toMark.length === 0) return;
 
   try {
-    const batch = writeBatch(db);
-    toMark.forEach((m) => {
-      const updated: ChatMessage = {
-        ...m,
-        readByCoach: readerRole === 'c' ? true : Boolean(m.readByCoach),
-        readByStudent: readerRole === 'a' ? true : Boolean(m.readByStudent),
-      };
-      batch.set(doc(db, 'chat_messages', m.id), updated);
-    });
-    await batch.commit();
+    for (let i = 0; i < toMark.length; i += 400) {
+      const slice = toMark.slice(i, i + 400);
+      const batch = writeBatch(db);
+      slice.forEach((m) => {
+        const updated = sanitizeChatMessagePayload(m, {
+          readByCoach: readerRole === 'c' ? true : Boolean(m.readByCoach),
+          readByStudent: readerRole === 'a' ? true : Boolean(m.readByStudent),
+        });
+        batch.set(doc(db, 'chat_messages', updated.id), updated);
+      });
+      await batch.commit();
+    }
   } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, 'chat_messages');
+    logFirestoreError(err, OperationType.UPDATE, 'chat_messages');
   }
 };
 
@@ -916,9 +997,27 @@ export const uploadChatMedia = async (
       data = JSON.parse(rawText);
     } catch {}
     if (!res.ok) {
-      throw new Error(data.error || `${fallbackMsg} (HTTP ${res.status}).`);
+      const err: any = new Error(data.error || `${fallbackMsg} (HTTP ${res.status}).`);
+      err.status = res.status;
+      throw err;
     }
     return data;
+  };
+
+  const withRetry = async <T,>(fn: () => Promise<T>, maxAttempts = 3): Promise<T> => {
+    let attempt = 0;
+    while (true) {
+      try {
+        return await fn();
+      } catch (err: any) {
+        attempt += 1;
+        const status = err?.status;
+        if (attempt >= maxAttempts || (status && status >= 400 && status < 500 && status !== 429 && status !== 408)) {
+          throw err;
+        }
+        await new Promise((r) => setTimeout(r, 700 * attempt));
+      }
+    }
   };
 
   // Small files (<= 1 MB): single fast request using materialized ArrayBuffer
@@ -928,32 +1027,40 @@ export const uploadChatMedia = async (
     if (mediaHint) params.set('kind', mediaHint);
 
     const buffer = await file.arrayBuffer();
-    const res = await fetch(`/api/chat/upload?${params.toString()}`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': contentType,
-        'X-File-Name': encodeURIComponent(safeName),
-        ...(mediaHint ? { 'X-Media-Kind': mediaHint } : {}),
-      },
-      body: buffer,
+    const data = await withRetry(async () => {
+      const res = await fetch(`/api/chat/upload?${params.toString()}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': contentType,
+          'X-File-Name': encodeURIComponent(safeName),
+          ...(mediaHint ? { 'X-Media-Kind': mediaHint } : {}),
+        },
+        body: buffer,
+      });
+      return parseJsonResponse(res, 'Falha ao enviar arquivo');
     });
-    const data = await parseJsonResponse(res, 'Falha ao enviar arquivo');
     options?.onProgress?.(100);
     return data;
   }
 
   // Larger files (> 1 MB, up to 500 MB): 1 MB chunked upload with ArrayBuffer + offset + retry
-  const initRes = await fetch('/api/chat/upload/init', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      fileName: safeName,
-      contentType,
-      totalSize: file.size,
-      mediaHint: mediaHint || 'video',
-    }),
+  const { uploadId } = await withRetry(async () => {
+    const initRes = await fetch('/api/chat/upload/init', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fileName: safeName,
+        contentType,
+        totalSize: file.size,
+        mediaHint: mediaHint || 'video',
+      }),
+    });
+    return parseJsonResponse(initRes, 'Falha ao iniciar envio do vídeo');
   });
-  const { uploadId } = await parseJsonResponse(initRes, 'Falha ao iniciar envio do vídeo');
+
+  if (!uploadId) {
+    throw new Error('Não foi possível inicializar a sessão de upload.');
+  }
 
   const totalChunks = Math.ceil(file.size / CHUNK_SIZE);
   let uploadedBytes = 0;
@@ -964,36 +1071,30 @@ export const uploadChatMedia = async (
     const chunkBlob = file.slice(start, end);
     const chunkBuffer = await chunkBlob.arrayBuffer();
 
-    let attempt = 0;
-    while (true) {
-      try {
-        const chunkRes = await fetch(
-          `/api/chat/upload/chunk?uploadId=${encodeURIComponent(uploadId)}&offset=${start}&index=${index}`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/octet-stream' },
-            body: chunkBuffer,
-          }
-        );
-        await parseJsonResponse(chunkRes, 'Falha ao enviar parte do vídeo');
-        break;
-      } catch (err) {
-        attempt += 1;
-        if (attempt >= 3) throw err;
-        await new Promise((r) => setTimeout(r, 800 * attempt));
-      }
-    }
+    await withRetry(async () => {
+      const chunkRes = await fetch(
+        `/api/chat/upload/chunk?uploadId=${encodeURIComponent(uploadId)}&offset=${start}&index=${index}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/octet-stream' },
+          body: chunkBuffer,
+        }
+      );
+      return parseJsonResponse(chunkRes, 'Falha ao enviar parte do vídeo');
+    });
 
     uploadedBytes = end;
     options?.onProgress?.(Math.min(98, Math.round((uploadedBytes / file.size) * 100)));
   }
 
-  const completeRes = await fetch('/api/chat/upload/complete', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ uploadId }),
+  const result = await withRetry(async () => {
+    const completeRes = await fetch('/api/chat/upload/complete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ uploadId }),
+    });
+    return parseJsonResponse(completeRes, 'Falha ao finalizar o envio do vídeo');
   });
-  const result = await parseJsonResponse(completeRes, 'Falha ao finalizar o envio do vídeo');
   options?.onProgress?.(100);
   return result;
 };
@@ -1100,16 +1201,9 @@ export const importBackupJSON = (file: File): Promise<TeamStore> => {
           throw new Error('Formato de arquivo JSON inválido. O arquivo não contém a estrutura de dados da plataforma.');
         }
 
-        // Apply defaults & migrations
-        parsed.name = parsed.name || 'Team John Consultorias';
-        parsed.pending = parsed.pending || [];
-        parsed.lib = parsed.lib || DEFAULT_LIBRARY;
-        if (!parsed.templates || parsed.templates.length === 0) {
-          parsed.templates = [...DEFAULT_TEMPLATES];
-        }
-
-        saveStore(parsed);
-        resolve(parsed);
+        const normalized = normalizeStore(parsed);
+        saveStore(normalized);
+        resolve(normalized);
       } catch (err: any) {
         reject(err.message || 'Erro ao processar o arquivo de backup.');
       }

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { TeamStore, UserSession, Modality } from '../types';
-import { hashPassword, COACH_HASH, uid } from '../utils/calc';
+import { TeamStore, UserSession, Modality, PowerliftingDivision, PendingStudent } from '../types';
+import { hashPassword, COACH_HASH, uid, POWERLIFTING_DIVISIONS } from '../utils/calc';
 import { saveStore } from '../utils/storage';
 
 
@@ -24,6 +24,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
   const [password, setPassword] = useState('');
   const [regName, setRegName] = useState('');
   const [regMod, setRegMod] = useState<Modality>('Powerlifting');
+  const [regDivision, setRegDivision] = useState<PowerliftingDivision>('raw_joelheira');
   const [regRm, setRegRm] = useState<{ Agachamento: number; Supino: number; Terra: number }>({
     Agachamento: 100,
     Supino: 70,
@@ -74,6 +75,11 @@ export const LoginView: React.FC<LoginViewProps> = ({
       return;
     }
 
+    if (u === 'treinador') {
+      setMessage('O nome de usuário "treinador" é reservado.');
+      return;
+    }
+
     const existsInStudents = store.students.some((s) => s.user === u);
     const existsInPending = store.pending.some((p) => p.user === u);
 
@@ -82,12 +88,13 @@ export const LoginView: React.FC<LoginViewProps> = ({
       return;
     }
 
-    const newPending = {
+    const newPending: PendingStudent = {
       id: uid(),
       name: n,
       user: u,
       ph: hashPassword(p),
       mod: regMod,
+      ...(regMod === 'Powerlifting' ? { division: regDivision } : {}),
       rm: { ...regRm },
       photo: regPhoto,
     };
@@ -103,6 +110,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
     setTab('a');
     setMessage('✔ Cadastro enviado! Aguarde a aprovação do seu treinador.');
     setPassword('');
+    setRegName('');
+    setRegPhoto(null);
   };
 
   const processImageUpload = (file: File) => {
@@ -163,6 +172,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
             onClick={() => {
               setTab('c');
               setMessage('');
+              setPassword('');
             }}
             className={`flex-1 py-2 text-xs font-semibold rounded-lg transition-all ${
               tab === 'c'
@@ -176,6 +186,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
             onClick={() => {
               setTab('a');
               setMessage('');
+              setPassword('');
             }}
             className={`flex-1 py-2 text-xs font-semibold rounded-lg transition-all ${
               tab === 'a'
@@ -189,6 +200,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
             onClick={() => {
               setTab('n');
               setMessage('');
+              setPassword('');
             }}
             className={`flex-1 py-2 text-xs font-semibold rounded-lg transition-all ${
               tab === 'n'
@@ -292,6 +304,30 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 <option value="Crossfit">Crossfit</option>
               </select>
             </div>
+
+            {regMod === 'Powerlifting' && (
+              <div>
+                <label className="block text-xs text-[#d9ac3c] mb-1.5 font-medium">
+                  Divisão / Equipamento
+                </label>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {POWERLIFTING_DIVISIONS.map((div) => (
+                    <button
+                      key={div.id}
+                      type="button"
+                      onClick={() => setRegDivision(div.id)}
+                      className={`px-2 py-2 rounded-xl text-[11px] font-bold border transition-colors cursor-pointer ${
+                        regDivision === div.id
+                          ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
+                          : 'bg-[#211312] text-[#ab9a86] border-[#3b1b18] hover:text-[#f2e8d2]'
+                      }`}
+                    >
+                      {div.shortLabel}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
 
             <div>
               <label className="block text-xs text-[#ab9a86] mb-1 font-medium">

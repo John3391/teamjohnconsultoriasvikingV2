@@ -14,6 +14,7 @@ import {
   MessageSquare,
 } from 'lucide-react';
 import { UserSession } from '../types';
+import { appConfirm } from './AppDialogHost';
 
 export type ViewType =
   | 'inicio'
@@ -228,8 +229,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {/* Footer Logout */}
         <div className="pt-4 border-t border-[#3b1b18]">
           <button
-            onClick={() => {
-              if (confirm('Sair do aplicativo?')) {
+            onClick={async () => {
+              if (await appConfirm('Deseja sair do aplicativo?', { title: 'Sair da Conta', confirmLabel: 'Sair', danger: true })) {
                 onLogout();
               }
             }}

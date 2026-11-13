@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Sparkles,
   Loader2,
@@ -94,6 +94,14 @@ export const VideoTechniqueFeedbackPanel: React.FC<VideoTechniqueFeedbackPanelPr
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<VideoFeedbackResult | null>(null);
 
+  useEffect(() => {
+    if (fixedExercise?.n) {
+      setSelectedExName(fixedExercise.n);
+      setResult(null);
+      setError(null);
+    }
+  }, [fixedExercise?.n]);
+
   const activeLibItem = useMemo(() => {
     if (fixedExercise) return fixedExercise;
     return (
@@ -154,9 +162,18 @@ export const VideoTechniqueFeedbackPanel: React.FC<VideoTechniqueFeedbackPanelPr
         }),
       });
 
-      const data = await resp.json();
-      if (!resp.ok) {
-        throw new Error(data?.error || 'Falha ao gerar correções técnicas com IA.');
+      const rawText = await resp.text();
+      let data: any = null;
+      try {
+        data = rawText ? JSON.parse(rawText) : null;
+      } catch {
+        data = null;
+      }
+      if (!resp.ok || !data) {
+        throw new Error(
+          data?.error ||
+            `Falha ao gerar correções técnicas com IA (HTTP ${resp.status}).`
+        );
       }
 
       setResult(data as VideoFeedbackResult);

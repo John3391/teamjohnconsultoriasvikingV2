@@ -192,6 +192,7 @@ export const MediaModal: React.FC<MediaModalProps> = ({
               )}
 
               <VideoTechniqueFeedbackPanel
+                key={exercise.n}
                 lib={[exercise]}
                 student={student}
                 fixedExercise={exercise}

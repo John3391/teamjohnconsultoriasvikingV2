@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Menu, ChevronLeft, ChevronRight, Eye, Sword, LogOut, Bot, Bell, Check, X, UserPlus, MessageSquare } from 'lucide-react';
 import { UserSession, PendingStudent } from '../types';
+import { appConfirm } from './AppDialogHost';
 
 interface HeaderProps {
   title: string;
@@ -254,8 +255,8 @@ export const Header: React.FC<HeaderProps> = ({
 
       {/* Logout button */}
       <button
-        onClick={() => {
-          if (confirm('Deseja sair do aplicativo?')) {
+        onClick={async () => {
+          if (await appConfirm('Deseja sair do aplicativo?', { title: 'Sair da Conta', confirmLabel: 'Sair', danger: true })) {
             onLogout();
           }
         }}

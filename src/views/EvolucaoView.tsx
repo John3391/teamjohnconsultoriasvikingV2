@@ -2,6 +2,7 @@ import React, { useState, useRef, useMemo, useEffect } from 'react';
 import { Student, TeamStore } from '../types';
 import { LIFTS, e1, iso, formatDateBR, getExerciseLoad } from '../utils/calc';
 import { saveStore } from '../utils/storage';
+import { appConfirm, appPrompt, appToast } from '../components/AppDialogHost';
 import {
   Plus,
   Edit,
@@ -334,7 +335,7 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
       pdf.save(fileName);
     } catch (err) {
       console.error('Failed generating PDF:', err);
-      alert('Erro ao gerar relatório PDF.');
+      appToast('Erro ao gerar relatório PDF.', 'error');
     } finally {
       setIsGeneratingPDF(false);
     }
@@ -368,8 +369,14 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
     setLogReps('');
   };
 
-  const handleDeleteLog = (index: number) => {
-    if (confirm('Deseja excluir este registro de carga?')) {
+  const handleDeleteLog = async (index: number) => {
+    if (
+      await appConfirm('Deseja excluir este registro de carga?', {
+        title: 'Excluir Registro',
+        confirmLabel: 'Excluir',
+        danger: true,
+      })
+    ) {
       const updatedStudents = store.students.map((s) => {
         if (s.id === student.id) {
           const newLogs = [...s.logs];
@@ -385,21 +392,46 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
     }
   };
 
-  const handleEditLog = (index: number) => {
+  const handleEditLog = async (index: number) => {
     const log = student.logs[index];
-    const newK = prompt('Nova Carga (kg):', String(log.k));
-    if (newK === null) return;
-    const newR = prompt('Novas Repetições:', String(log.r));
-    if (newR === null) return;
+    if (!log) return;
+    const values = await appPrompt({
+      title: `Editar Registro · ${log.l}`,
+      subtitle: `Data: ${formatDateBR(log.d)}`,
+      confirmLabel: 'Salvar',
+      fields: [
+        {
+          key: 'k',
+          label: 'Nova Carga (kg)',
+          defaultValue: String(log.k),
+          type: 'number',
+          step: '0.5',
+          min: '1',
+        },
+        {
+          key: 'r',
+          label: 'Novas Repetições',
+          defaultValue: String(log.r),
+          type: 'number',
+          step: '1',
+          min: '1',
+        },
+      ],
+    });
+    if (!values) return;
 
-    const k = parseFloat(newK) || log.k;
-    const r = parseInt(newR) || log.r;
+    const parsedK = parseFloat(values.k);
+    const parsedR = parseInt(values.r, 10);
+    const k = Number.isFinite(parsedK) && parsedK > 0 ? parsedK : log.k;
+    const r = Number.isFinite(parsedR) && parsedR > 0 ? parsedR : log.r;
 
     const updatedStudents = store.students.map((s) => {
       if (s.id === student.id) {
         const newLogs = [...s.logs];
         newLogs[index] = { ...log, k, r };
-        return { ...s, logs: newLogs };
+        const newRM = { ...s.rm };
+        newRM[log.l] = Math.max(newRM[log.l] || 0, Math.round(e1(k, r)));
+        return { ...s, logs: newLogs, rm: newRM };
       }
       return s;
     });
@@ -407,6 +439,7 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
     const updatedStore = { ...store, students: updatedStudents };
     saveStore(updatedStore);
     onUpdateStore(updatedStore);
+    appToast('Registro de carga atualizado.', 'success');
   };
 
   // Handlers for Bodyweight Logs
@@ -439,8 +472,14 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
     setBwWeight('');
   };
 
-  const handleDeleteBwLog = (index: number) => {
-    if (confirm('Deseja excluir esta medição de peso corporal?')) {
+  const handleDeleteBwLog = async (index: number) => {
+    if (
+      await appConfirm('Deseja excluir esta medição de peso corporal?', {
+        title: 'Excluir Medição',
+        confirmLabel: 'Excluir',
+        danger: true,
+      })
+    ) {
       const updatedStudents = store.students.map((s) => {
         if (s.id === student.id) {
           const logs = [...(s.bwLogs || [])];

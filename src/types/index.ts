@@ -176,6 +176,7 @@ export interface Student {
   photo: string | null;
   mod: Modality;
   division?: PowerliftingDivision; // Powerlifting equipment division ('raw_joelheira' | 'raw_faixa' | 'equipado')
+  tags?: string[]; // Organization & filter tags (e.g. 'Hipertrofia', 'Força', 'Iniciante')
   bw: number; // Bodyweight kg
   bwLogs?: BodyWeightLog[]; // History of bodyweight over time
   rm: Record<string, number>; // 1RM map: { Agachamento: 140, Supino: 90, Terra: 160 }
@@ -207,6 +208,7 @@ export interface PendingStudent {
   ph: string;
   mod: Modality;
   division?: PowerliftingDivision;
+  tags?: string[];
   rm: Record<string, number>;
   photo: string | null;
 }
@@ -253,6 +255,7 @@ export interface TeamStore {
   students: Student[];
   pending: PendingStudent[];
   lib: ExerciseLibraryItem[];
+  removedLibNames?: string[];
   templates?: WorkoutTemplate[];
   pubm?: number;
 }

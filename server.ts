@@ -38,11 +38,26 @@ async function startServer() {
           '.m2ts': 'video/mp2t',
           '.flv': 'video/x-flv',
           '.wmv': 'video/x-ms-wmv',
+          '.mp3': 'audio/mpeg',
+          '.m4a': 'audio/mp4',
+          '.ogg': 'audio/ogg',
+          '.oga': 'audio/ogg',
+          '.opus': 'audio/opus',
+          '.wav': 'audio/wav',
+          '.aac': 'audio/aac',
+          '.jpg': 'image/jpeg',
+          '.jpeg': 'image/jpeg',
+          '.png': 'image/png',
+          '.webp': 'image/webp',
+          '.gif': 'image/gif',
+          '.heic': 'image/heic',
+          '.heif': 'image/heif',
         };
         if (customMime[ext]) {
           res.setHeader('Content-Type', customMime[ext]);
         }
         res.setHeader('Accept-Ranges', 'bytes');
+        res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
         res.setHeader('Cache-Control', 'public, max-age=604800');
       },
     })
@@ -275,10 +290,12 @@ async function startServer() {
         }
 
         const rawOffset = req.query.offset;
-        const offset =
-          rawOffset !== undefined && rawOffset !== '' && Number.isFinite(Number(rawOffset))
-            ? Math.max(0, Number(rawOffset))
-            : session.receivedBytes;
+        const parsedOffset =
+          rawOffset !== undefined && rawOffset !== '' ? Number(rawOffset) : session.receivedBytes;
+        if (!Number.isFinite(parsedOffset) || parsedOffset < 0) {
+          return res.status(400).json({ error: 'Offset de envio inválido.' });
+        }
+        const offset = Math.floor(parsedOffset);
 
         if (offset + chunk.length > MAX_CHAT_MEDIA_BYTES) {
           activeUploads.delete(uploadId);
@@ -317,7 +334,7 @@ async function startServer() {
         return res.status(400).json({ error: 'Sessão de upload inválida.' });
       }
       const session = loadUploadSession(uploadId);
-      if (!session) {
+      if (!session || !fs.existsSync(session.tempPath)) {
         return res.status(404).json({ error: 'Sessão de upload não encontrada.' });
       }
 

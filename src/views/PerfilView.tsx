@@ -11,6 +11,7 @@ import {
   calculateDailyMacros,
 } from '../utils/calc';
 import { saveStore } from '../utils/storage';
+import { appConfirm } from '../components/AppDialogHost';
 import {
   Camera,
   LogOut,
@@ -1123,8 +1124,8 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
 
       {/* Logout Button */}
       <button
-        onClick={() => {
-          if (confirm('Deseja realmente sair?')) {
+        onClick={async () => {
+          if (await appConfirm('Deseja realmente sair do aplicativo?', { title: 'Sair da Conta', confirmLabel: 'Sair', danger: true })) {
             onLogout();
           }
         }}

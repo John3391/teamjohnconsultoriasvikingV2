@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import jsPDF from 'jspdf';
 import html2canvas from 'html2canvas';
+import { appToast } from './AppDialogHost';
 
 interface MonthlyPerformanceReportModalProps {
   isOpen: boolean;
@@ -307,7 +308,7 @@ export const MonthlyPerformanceReportModal: React.FC<MonthlyPerformanceReportMod
       pdf.save(`relatorio_mensal_rpe_evolucao_${periodFileStr}_${dateStr}.pdf`);
     } catch (err) {
       console.error('Erro ao gerar relatório em PDF:', err);
-      alert('Ocorreu um erro ao gerar o arquivo PDF.');
+      appToast('Ocorreu um erro ao gerar o arquivo PDF.', 'error');
     } finally {
       setIsGeneratingPDF(false);
     }
