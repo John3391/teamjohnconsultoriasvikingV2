@@ -116,6 +116,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
   // Upload & sending state
   const [sending, setSending] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   // Lightbox for zoomed image
@@ -215,12 +216,12 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const handlePickFile = (file: File | undefined, type: 'video' | 'image') => {
     if (!file) return;
     setErrorMsg(null);
-    const maxBytes = type === 'video' ? 60 * 1024 * 1024 : 15 * 1024 * 1024;
+    const maxBytes = type === 'video' ? 500 * 1024 * 1024 : 25 * 1024 * 1024;
     if (file.size > maxBytes) {
       setErrorMsg(
         type === 'video'
-          ? 'O vídeo excede o limite de 60 MB. Envie um clipe mais curto ou cole o link do YouTube/Drive.'
-          : 'A imagem excede o limite de 15 MB.'
+          ? 'O vídeo excede o limite de 500 MB. Escolha um arquivo menor ou cole o link do YouTube/Drive.'
+          : 'A imagem excede o limite de 25 MB.'
       );
       return;
     }
@@ -299,6 +300,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
     if (!trimmedText && !stagedFile && !trimmedLink) return;
 
     setSending(true);
+    setUploadProgress(stagedFile ? 0 : null);
     setErrorMsg(null);
 
     try {
@@ -307,7 +309,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
       let mediaName: string | null = null;
 
       if (stagedFile) {
-        const uploaded = await uploadChatMedia(stagedFile.blob, stagedFile.name);
+        const uploaded = await uploadChatMedia(stagedFile.blob, stagedFile.name, {
+          mediaHint: stagedFile.mediaType,
+          onProgress: (pct) => setUploadProgress(pct),
+        });
         mediaType = uploaded.mediaType;
         mediaUrl = uploaded.url;
         mediaName = uploaded.name;
@@ -350,6 +355,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
       setErrorMsg(err?.message || 'Não foi possível enviar a mensagem.');
     } finally {
       setSending(false);
+      setUploadProgress(null);
     }
   };
 
@@ -613,11 +619,18 @@ export const ChatView: React.FC<ChatViewProps> = ({
                             preload="metadata"
                             className="w-full max-h-72 object-contain"
                           />
-                          {msg.mediaName && (
-                            <div className="px-2.5 py-1 bg-[#120a09] text-[10px] text-[#ab9a86] truncate">
-                              🎥 {msg.mediaName}
-                            </div>
-                          )}
+                          <div className="px-2.5 py-1.5 bg-[#120a09] flex items-center justify-between gap-2 text-[10px] text-[#ab9a86]">
+                            <span className="truncate">🎥 {msg.mediaName || 'Vídeo enviado'}</span>
+                            <a
+                              href={msg.mediaUrl}
+                              download={msg.mediaName || 'video'}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-[#d9ac3c] hover:underline flex-none font-semibold"
+                            >
+                              Baixar
+                            </a>
+                          </div>
                         </div>
                       )}
 
@@ -837,16 +850,27 @@ export const ChatView: React.FC<ChatViewProps> = ({
                   {stagedFile.name}
                 </strong>
                 <span className="text-[10px] text-[#d9ac3c]">
-                  {(stagedFile.blob.size / (1024 * 1024)).toFixed(1)} MB · Pronto para enviar
+                  {uploadProgress !== null
+                    ? `Enviando vídeo... ${uploadProgress}%`
+                    : `${(stagedFile.blob.size / (1024 * 1024)).toFixed(1)} MB · Pronto para enviar`}
                 </span>
+                {uploadProgress !== null && (
+                  <div className="w-full h-1.5 bg-[#120a09] rounded-full overflow-hidden mt-1">
+                    <div
+                      className="h-full bg-gradient-to-r from-[#e8c056] to-[#b88a22] transition-all duration-200"
+                      style={{ width: `${uploadProgress}%` }}
+                    />
+                  </div>
+                )}
               </div>
               <button
                 type="button"
+                disabled={sending}
                 onClick={() => {
                   URL.revokeObjectURL(stagedFile.previewUrl);
                   setStagedFile(null);
                 }}
-                className="p-1.5 rounded-lg text-[#c0261c] hover:bg-[#c0261c]/20 cursor-pointer"
+                className="p-1.5 rounded-lg text-[#c0261c] hover:bg-[#c0261c]/20 cursor-pointer disabled:opacity-40"
                 title="Remover anexo"
               >
                 <X className="w-4 h-4" />
@@ -859,7 +883,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
             <input
               ref={videoInputRef}
               type="file"
-              accept="video/*"
+              accept="video/*,.mp4,.mov,.m4v,.webm,.mkv,.avi,.3gp,.3g2,.mts,.m2ts,.ts,.flv,.wmv,.mpeg,.mpg,.ogv"
               className="hidden"
               onChange={(e) => {
                 handlePickFile(e.target.files?.[0], 'video');
@@ -869,7 +893,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
             <input
               ref={imageInputRef}
               type="file"
-              accept="image/*"
+              accept="image/*,.jpg,.jpeg,.png,.webp,.gif,.heic,.heif,.avif,.bmp"
               className="hidden"
               onChange={(e) => {
                 handlePickFile(e.target.files?.[0], 'image');
@@ -882,7 +906,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 type="button"
                 onClick={() => videoInputRef.current?.click()}
                 className="p-2.5 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#d9ac3c] cursor-pointer transition-colors"
-                title="Enviar vídeo da galeria ou câmera (até 60 MB)"
+                title="Enviar vídeo da galeria ou câmera (todos os formatos, até 500 MB)"
               >
                 <Video className="w-4 h-4" />
               </button>

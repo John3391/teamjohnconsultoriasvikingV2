@@ -15,13 +15,132 @@ async function startServer() {
   const app = express();
   const port = process.env.PORT || 3000;
 
-  app.use('/api/chat/media', express.static(CHAT_UPLOADS_DIR, { maxAge: '7d' }));
+  app.use(
+    '/api/chat/media',
+    express.static(CHAT_UPLOADS_DIR, {
+      maxAge: '7d',
+      setHeaders: (res, filePath) => {
+        const ext = path.extname(filePath).toLowerCase();
+        const customMime: Record<string, string> = {
+          '.mp4': 'video/mp4',
+          '.m4v': 'video/mp4',
+          '.mov': 'video/quicktime',
+          '.webm': 'video/webm',
+          '.mkv': 'video/x-matroska',
+          '.avi': 'video/x-msvideo',
+          '.3gp': 'video/3gpp',
+          '.ogv': 'video/ogg',
+        };
+        if (customMime[ext]) {
+          res.setHeader('Content-Type', customMime[ext]);
+        }
+        res.setHeader('Accept-Ranges', 'bytes');
+      },
+    })
+  );
+
+  const MAX_CHAT_MEDIA_BYTES = 500 * 1024 * 1024; // 500 MB
+  const VIDEO_EXTS = new Set([
+    '.mp4', '.mov', '.webm', '.m4v', '.mkv', '.avi', '.3gp', '.3g2',
+    '.mts', '.m2ts', '.ts', '.flv', '.wmv', '.mpeg', '.mpg', '.ogv',
+    '.vob', '.f4v', '.divx', '.asf', '.hevc', '.h264', '.mxf',
+  ]);
+  const IMAGE_EXTS = new Set([
+    '.jpg', '.jpeg', '.png', '.webp', '.gif', '.heic', '.heif', '.avif', '.bmp', '.svg',
+  ]);
+  const AUDIO_EXTS = new Set([
+    '.mp3', '.wav', '.ogg', '.oga', '.opus', '.m4a', '.aac', '.flac', '.amr', '.caf', '.wma',
+  ]);
+
+  const resolveChatMediaInfo = (
+    contentTypeRaw: string,
+    rawName: string,
+    mediaHintRaw?: string
+  ): { mediaType: 'video' | 'image' | 'audio'; ext: string } => {
+    const contentType = (contentTypeRaw || 'application/octet-stream').toLowerCase();
+    const mediaHint = (mediaHintRaw || '').toLowerCase();
+    const extFromName = path.extname(rawName || '').toLowerCase().replace(/[^.a-z0-9]/g, '');
+
+    let mediaType: 'video' | 'image' | 'audio' = 'video';
+    let defaultExt = '.mp4';
+
+    if (mediaHint === 'image' || contentType.startsWith('image/') || IMAGE_EXTS.has(extFromName)) {
+      mediaType = 'image';
+      defaultExt = contentType.includes('png')
+        ? '.png'
+        : contentType.includes('webp')
+        ? '.webp'
+        : contentType.includes('gif')
+        ? '.gif'
+        : '.jpg';
+    } else if (
+      mediaHint === 'audio' ||
+      contentType.startsWith('audio/') ||
+      AUDIO_EXTS.has(extFromName)
+    ) {
+      mediaType = 'audio';
+      defaultExt = contentType.includes('ogg')
+        ? '.ogg'
+        : contentType.includes('mp4') || contentType.includes('m4a')
+        ? '.m4a'
+        : contentType.includes('mpeg')
+        ? '.mp3'
+        : '.webm';
+    } else {
+      mediaType = 'video';
+      defaultExt = contentType.includes('quicktime')
+        ? '.mov'
+        : contentType.includes('webm')
+        ? '.webm'
+        : contentType.includes('matroska')
+        ? '.mkv'
+        : contentType.includes('x-msvideo') || contentType.includes('avi')
+        ? '.avi'
+        : contentType.includes('3gpp')
+        ? '.3gp'
+        : '.mp4';
+    }
+
+    const safeExt =
+      extFromName && extFromName.length >= 2 && extFromName.length <= 8 && (VIDEO_EXTS.has(extFromName) || IMAGE_EXTS.has(extFromName) || AUDIO_EXTS.has(extFromName))
+        ? extFromName
+        : defaultExt;
+
+    return { mediaType, ext: safeExt };
+  };
+
+  // In-memory registry of active chunked uploads + cleanup of stale temp files
+  const activeUploads = new Map<
+    string,
+    {
+      tempPath: string;
+      rawName: string;
+      contentType: string;
+      mediaHint: string;
+      totalSize: number;
+      receivedBytes: number;
+      nextIndex: number;
+      createdAt: number;
+    }
+  >();
+
+  try {
+    for (const entry of fs.readdirSync(CHAT_UPLOADS_DIR)) {
+      if (entry.startsWith('.tmp_')) {
+        const p = path.join(CHAT_UPLOADS_DIR, entry);
+        const st = fs.statSync(p);
+        if (Date.now() - st.mtimeMs > 2 * 60 * 60 * 1000) {
+          fs.unlinkSync(p);
+        }
+      }
+    }
+  } catch {}
 
   app.post(
     '/api/chat/upload',
     express.raw({
-      type: ['video/*', 'image/*', 'audio/*', 'application/octet-stream'],
-      limit: '60mb',
+      type: '*/*',
+      limit: '100mb',
     }),
     (req, res) => {
       try {
@@ -30,36 +149,15 @@ async function startServer() {
           return res.status(400).json({ error: 'Arquivo vazio ou formato inválido.' });
         }
 
-        const contentType = String(req.headers['content-type'] || 'application/octet-stream').toLowerCase();
-        const rawName = String(req.query.name || req.headers['x-file-name'] || 'midia');
-        const extFromName = path.extname(rawName).toLowerCase().replace(/[^.a-z0-9]/g, '');
+        const contentType = String(req.headers['content-type'] || 'application/octet-stream');
+        let rawName = String(req.query.name || req.headers['x-file-name'] || 'midia');
+        try {
+          rawName = decodeURIComponent(rawName);
+        } catch {}
+        const mediaHint = String(req.query.kind || req.headers['x-media-kind'] || '');
 
-        let mediaType: 'video' | 'image' | 'audio' = 'video';
-        let defaultExt = '.mp4';
-        if (contentType.startsWith('image/')) {
-          mediaType = 'image';
-          defaultExt = contentType.includes('png') ? '.png' : contentType.includes('webp') ? '.webp' : '.jpg';
-        } else if (contentType.startsWith('audio/')) {
-          mediaType = 'audio';
-          defaultExt = contentType.includes('ogg') ? '.ogg' : contentType.includes('mp4') ? '.m4a' : '.webm';
-        } else if (contentType.startsWith('video/')) {
-          mediaType = 'video';
-          defaultExt = contentType.includes('quicktime') ? '.mov' : contentType.includes('webm') ? '.webm' : '.mp4';
-        } else if (['.jpg', '.jpeg', '.png', '.webp', '.gif'].includes(extFromName)) {
-          mediaType = 'image';
-          defaultExt = extFromName;
-        } else if (['.mp3', '.wav', '.ogg', '.m4a', '.aac'].includes(extFromName)) {
-          mediaType = 'audio';
-          defaultExt = extFromName;
-        } else if (['.mp4', '.mov', '.webm', '.m4v'].includes(extFromName)) {
-          mediaType = 'video';
-          defaultExt = extFromName;
-        } else {
-          return res.status(400).json({ error: 'Tipo de mídia não suportado. Envie vídeo, imagem ou áudio.' });
-        }
-
-        const safeExt = extFromName && extFromName.length <= 8 ? extFromName : defaultExt;
-        const fileName = `${Date.now()}_${crypto.randomBytes(6).toString('hex')}${safeExt}`;
+        const { mediaType, ext } = resolveChatMediaInfo(contentType, rawName, mediaHint);
+        const fileName = `${Date.now()}_${crypto.randomBytes(6).toString('hex')}${ext}`;
         const destPath = path.join(CHAT_UPLOADS_DIR, fileName);
         fs.writeFileSync(destPath, buffer);
 
@@ -77,6 +175,124 @@ async function startServer() {
   );
 
   app.use(express.json({ limit: '10mb' }));
+
+  // Chunked upload endpoints (supports videos > 60 MB up to 500 MB across mobile/Cloud Run proxies)
+  app.post('/api/chat/upload/init', (req, res) => {
+    try {
+      const { fileName = 'video.mp4', contentType = 'application/octet-stream', totalSize = 0, mediaHint = 'video' } =
+        req.body || {};
+
+      const numericSize = Number(totalSize) || 0;
+      if (numericSize <= 0) {
+        return res.status(400).json({ error: 'Arquivo vazio ou tamanho inválido.' });
+      }
+      if (numericSize > MAX_CHAT_MEDIA_BYTES) {
+        return res.status(413).json({ error: 'O arquivo excede o limite máximo de 500 MB.' });
+      }
+
+      const uploadId = crypto.randomBytes(12).toString('hex');
+      const tempPath = path.join(CHAT_UPLOADS_DIR, `.tmp_${uploadId}`);
+      fs.writeFileSync(tempPath, Buffer.alloc(0));
+
+      activeUploads.set(uploadId, {
+        tempPath,
+        rawName: String(fileName || 'midia'),
+        contentType: String(contentType || 'application/octet-stream'),
+        mediaHint: String(mediaHint || 'video'),
+        totalSize: numericSize,
+        receivedBytes: 0,
+        nextIndex: 0,
+        createdAt: Date.now(),
+      });
+
+      res.json({ uploadId, maxBytes: MAX_CHAT_MEDIA_BYTES });
+    } catch (err: any) {
+      console.error('Error in /api/chat/upload/init:', err);
+      res.status(500).json({ error: err?.message || 'Falha ao iniciar envio do arquivo.' });
+    }
+  });
+
+  app.post(
+    '/api/chat/upload/chunk',
+    express.raw({ type: '*/*', limit: '16mb' }),
+    (req, res) => {
+      try {
+        const uploadId = String(req.query.uploadId || '');
+        const chunkIndex = Number(req.query.index);
+
+        if (!/^[a-f0-9]{24}$/.test(uploadId)) {
+          return res.status(400).json({ error: 'Sessão de upload inválida.' });
+        }
+        const session = activeUploads.get(uploadId);
+        if (!session) {
+          return res.status(404).json({ error: 'Sessão de upload expirada ou não encontrada.' });
+        }
+
+        const chunk = req.body as Buffer;
+        if (!Buffer.isBuffer(chunk) || chunk.length === 0) {
+          return res.status(400).json({ error: 'Parte do arquivo vazia.' });
+        }
+
+        // Idempotent retry if the exact previous chunk was resent
+        if (chunkIndex === session.nextIndex - 1) {
+          return res.json({ receivedBytes: session.receivedBytes, nextIndex: session.nextIndex });
+        }
+        if (chunkIndex !== session.nextIndex) {
+          return res.status(409).json({
+            error: `Ordem de envio inválida (esperado ${session.nextIndex}, recebido ${chunkIndex}).`,
+          });
+        }
+        if (session.receivedBytes + chunk.length > MAX_CHAT_MEDIA_BYTES) {
+          activeUploads.delete(uploadId);
+          try { fs.unlinkSync(session.tempPath); } catch {}
+          return res.status(413).json({ error: 'O arquivo excede o limite de 500 MB.' });
+        }
+
+        fs.appendFileSync(session.tempPath, chunk);
+        session.receivedBytes += chunk.length;
+        session.nextIndex += 1;
+
+        res.json({ receivedBytes: session.receivedBytes, nextIndex: session.nextIndex });
+      } catch (err: any) {
+        console.error('Error in /api/chat/upload/chunk:', err);
+        res.status(500).json({ error: err?.message || 'Falha ao gravar parte do vídeo.' });
+      }
+    }
+  );
+
+  app.post('/api/chat/upload/complete', (req, res) => {
+    try {
+      const { uploadId } = req.body || {};
+      if (typeof uploadId !== 'string' || !/^[a-f0-9]{24}$/.test(uploadId)) {
+        return res.status(400).json({ error: 'Sessão de upload inválida.' });
+      }
+      const session = activeUploads.get(uploadId);
+      if (!session) {
+        return res.status(404).json({ error: 'Sessão de upload não encontrada.' });
+      }
+
+      const { mediaType, ext } = resolveChatMediaInfo(
+        session.contentType,
+        session.rawName,
+        session.mediaHint
+      );
+      const finalName = `${Date.now()}_${crypto.randomBytes(6).toString('hex')}${ext}`;
+      const finalPath = path.join(CHAT_UPLOADS_DIR, finalName);
+
+      fs.renameSync(session.tempPath, finalPath);
+      activeUploads.delete(uploadId);
+
+      res.json({
+        url: `/api/chat/media/${finalName}`,
+        mediaType,
+        name: path.basename(session.rawName).slice(0, 200),
+        size: session.receivedBytes,
+      });
+    } catch (err: any) {
+      console.error('Error in /api/chat/upload/complete:', err);
+      res.status(500).json({ error: err?.message || 'Falha ao finalizar vídeo.' });
+    }
+  });
 
   // AI Viking Coach Endpoint
   app.post('/api/ai-coach', async (req, res) => {

@@ -890,27 +890,102 @@ export const deleteChatMessage = async (messageId: string): Promise<void> => {
 
 export const uploadChatMedia = async (
   file: Blob,
-  fileName: string
-): Promise<{ url: string; mediaType: 'video' | 'image' | 'audio'; name: string; size: number }> => {
-  const res = await fetch(`/api/chat/upload?name=${encodeURIComponent(fileName || 'midia')}`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': file.type || 'application/octet-stream',
-      'X-File-Name': encodeURIComponent(fileName || 'midia'),
-    },
-    body: file,
-  });
-
-  const rawText = await res.text();
-  let data: any = {};
-  try {
-    data = JSON.parse(rawText);
-  } catch {}
-
-  if (!res.ok) {
-    throw new Error(data.error || `Falha ao enviar arquivo (${res.status}).`);
+  fileName: string,
+  options?: {
+    mediaHint?: 'video' | 'image' | 'audio';
+    onProgress?: (percent: number) => void;
   }
-  return data;
+): Promise<{ url: string; mediaType: 'video' | 'image' | 'audio'; name: string; size: number }> => {
+  const safeName = fileName || 'midia';
+  const contentType = file.type || 'application/octet-stream';
+  const mediaHint = options?.mediaHint;
+  const CHUNK_SIZE = 5 * 1024 * 1024; // 5 MB per request (safe through mobile & Cloud Run)
+
+  const parseJsonResponse = async (res: Response, fallbackMsg: string) => {
+    const rawText = await res.text();
+    let data: any = {};
+    try {
+      data = JSON.parse(rawText);
+    } catch {}
+    if (!res.ok) {
+      throw new Error(data.error || `${fallbackMsg} (${res.status}).`);
+    }
+    return data;
+  };
+
+  // Small files (< 5 MB): single fast request
+  if (file.size <= CHUNK_SIZE) {
+    options?.onProgress?.(25);
+    const params = new URLSearchParams({ name: safeName });
+    if (mediaHint) params.set('kind', mediaHint);
+
+    const res = await fetch(`/api/chat/upload?${params.toString()}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': contentType,
+        'X-File-Name': encodeURIComponent(safeName),
+        ...(mediaHint ? { 'X-Media-Kind': mediaHint } : {}),
+      },
+      body: file,
+    });
+    const data = await parseJsonResponse(res, 'Falha ao enviar arquivo');
+    options?.onProgress?.(100);
+    return data;
+  }
+
+  // Larger files (> 5 MB, up to 500 MB): chunked streaming upload with retry & progress
+  const initRes = await fetch('/api/chat/upload/init', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      fileName: safeName,
+      contentType,
+      totalSize: file.size,
+      mediaHint: mediaHint || 'video',
+    }),
+  });
+  const { uploadId } = await parseJsonResponse(initRes, 'Falha ao iniciar envio do vídeo');
+
+  const totalChunks = Math.ceil(file.size / CHUNK_SIZE);
+  let uploadedBytes = 0;
+
+  for (let index = 0; index < totalChunks; index++) {
+    const start = index * CHUNK_SIZE;
+    const end = Math.min(file.size, start + CHUNK_SIZE);
+    const chunk = file.slice(start, end);
+
+    let attempt = 0;
+    while (true) {
+      try {
+        const chunkRes = await fetch(
+          `/api/chat/upload/chunk?uploadId=${encodeURIComponent(uploadId)}&index=${index}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/octet-stream' },
+            body: chunk,
+          }
+        );
+        await parseJsonResponse(chunkRes, 'Falha ao enviar parte do vídeo');
+        break;
+      } catch (err) {
+        attempt += 1;
+        if (attempt >= 3) throw err;
+        await new Promise((r) => setTimeout(r, 700 * attempt));
+      }
+    }
+
+    uploadedBytes = end;
+    options?.onProgress?.(Math.min(98, Math.round((uploadedBytes / file.size) * 100)));
+  }
+
+  const completeRes = await fetch('/api/chat/upload/complete', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ uploadId }),
+  });
+  const result = await parseJsonResponse(completeRes, 'Falha ao finalizar o envio do vídeo');
+  options?.onProgress?.(100);
+  return result;
 };
 
 export const loadSession = (): UserSession | null => {

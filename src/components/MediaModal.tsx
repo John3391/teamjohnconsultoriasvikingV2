@@ -48,8 +48,8 @@ export const MediaModal: React.FC<MediaModalProps> = ({
 
   const handleFileUpload = async (file: File) => {
     if (!file) return;
-    if (file.size > 150e6) {
-      alert('Vídeo acima de 150 MB. Escolha um arquivo menor.');
+    if (file.size > 500 * 1024 * 1024) {
+      alert('Vídeo acima de 500 MB. Escolha um arquivo menor.');
       return;
     }
     try {
@@ -197,14 +197,14 @@ export const MediaModal: React.FC<MediaModalProps> = ({
 
               <div className="pt-2 border-t border-[#3b1b18]">
                 <label className="block text-xs text-[#ab9a86] uppercase tracking-wider mb-2 font-medium">
-                  ou Enviar arquivo de vídeo local (até 150MB)
+                  ou Enviar arquivo de vídeo local (todos os formatos, até 500 MB)
                 </label>
                 <label className="flex items-center justify-center gap-2 w-full p-4 border-2 border-dashed border-[#3b1b18] hover:border-[#d9ac3c] rounded-xl cursor-pointer bg-[#211312] text-[#f2e8d2] text-sm font-semibold transition-colors">
                   <Upload className="w-5 h-5 text-[#d9ac3c]" />
                   <span>Escolher arquivo de vídeo</span>
                   <input
                     type="file"
-                    accept="video/*"
+                    accept="video/*,.mp4,.mov,.m4v,.webm,.mkv,.avi,.3gp,.3g2,.mts,.m2ts,.ts,.flv,.wmv,.mpeg,.mpg,.ogv"
                     hidden
                     onChange={(e) => {
                       if (e.target.files?.[0]) {
