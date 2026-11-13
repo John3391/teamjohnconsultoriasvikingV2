@@ -1,0 +1,38 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128;
+    }
+
+    // Default deny all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Students collection
+    match /students/{studentId} {
+      allow read, write: if true;
+    }
+
+    // Pending students collection
+    match /pending_students/{pendingId} {
+      allow read, write: if true;
+    }
+
+    // Exercise library collection
+    match /exercise_library/{exerciseId} {
+      allow read, write: if true;
+    }
+
+    // Team configuration
+    match /team_config/{configId} {
+      allow read, write: if true;
+    }
+  }
+}

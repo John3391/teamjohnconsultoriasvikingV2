@@ -1,0 +1,4265 @@
+import React, { useState, useEffect, useRef } from 'react';
+import { Student, WeekPeriod, ExerciseSetItem, TeamStore, Competition, TrainingMethodology } from '../types';
+import {
+  LIFTS,
+  e1,
+  iso,
+  uid,
+  round25,
+  calcRamp,
+  generateWarmupRoutine,
+  WarmupSetSuggestion,
+  getExerciseLoad,
+  getResolvedExerciseRM,
+  isPowerliftingExercise,
+  POWERLIFTING_VARIATIONS,
+  METHODOLOGIES,
+  getMethodologyMeta,
+  getRecommendedMethodologies,
+  PROGRESSION_PRESETS,
+  TECHNIQUE_CUE_PRESETS,
+  getDefaultProgressionInstruction,
+  getFailureRecoveryPlan,
+  getRpeColorStyle,
+  getExerciseRecordedRpeStats,
+  genCustomCycle,
+  genWeeks,
+  formatDateBR,
+} from '../utils/calc';
+import { saveStore } from '../utils/storage';
+import {
+  Plus,
+  Trash2,
+  Check,
+  RotateCcw,
+  Upload,
+  Calendar,
+  Trophy,
+  Play,
+  Search,
+  X,
+  Smartphone,
+  List,
+  ChevronLeft,
+  ChevronRight,
+  ChevronDown,
+  ChevronUp,
+  Layers,
+  Flame,
+  Dumbbell,
+  TrendingUp,
+  AlertTriangle,
+  Clock,
+  SlidersHorizontal,
+  Pin,
+} from 'lucide-react';
+
+interface PctInputProps {
+  value: number;
+  onChange: (val: number) => void;
+  presets?: number[];
+}
+
+const PctInput: React.FC<PctInputProps> = ({
+  value,
+  onChange,
+  presets = [65, 70, 75, 80, 85, 90, 95],
+}) => {
+  const [draft, setDraft] = useState<string>(value ? String(value) : '');
+  const [isFocused, setIsFocused] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (!isFocused) {
+      setDraft(value > 0 ? String(value) : '');
+    }
+  }, [value, isFocused]);
+
+  const commitValue = (raw: string) => {
+    const normalized = raw.replace(',', '.').replace(/[^0-9.]/g, '');
+    if (!normalized) {
+      setDraft('');
+      onChange(0);
+      return;
+    }
+    const parsed = parseFloat(normalized);
+    if (!isNaN(parsed)) {
+      const clamped = Math.min(120, Math.max(0, Math.round(parsed * 10) / 10));
+      onChange(clamped);
+    }
+  };
+
+  const stepBy = (delta: number) => {
+    const next = Math.min(120, Math.max(0, Math.round(((value || 0) + delta) * 10) / 10));
+    setDraft(next > 0 ? String(next) : '');
+    onChange(next);
+  };
+
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-center gap-1">
+        <button
+          type="button"
+          onClick={() => stepBy(-2.5)}
+          className="px-1.5 py-1 rounded bg-[#150c0c] border border-[#3b1b18] text-[#ab9a86] hover:text-[#d9ac3c] hover:border-[#d9ac3c] text-[11px] font-bold cursor-pointer select-none"
+          title="Diminuir 2.5%"
+        >
+          −
+        </button>
+        <div className="relative flex-1">
+          <input
+            type="text"
+            inputMode="decimal"
+            value={draft}
+            placeholder="0"
+            onFocus={(e) => {
+              setIsFocused(true);
+              e.target.select();
+            }}
+            onChange={(e) => {
+              const raw = e.target.value;
+              const cleaned = raw.replace(',', '.').replace(/[^0-9.]/g, '');
+              // Prevent multiple dots
+              const dotParts = cleaned.split('.');
+              const safeText =
+                dotParts.length > 2 ? `${dotParts[0]}.${dotParts.slice(1).join('')}` : cleaned;
+              setDraft(safeText);
+              if (safeText === '' || safeText === '.') {
+                onChange(0);
+              } else {
+                const parsed = parseFloat(safeText);
+                if (!isNaN(parsed)) {
+                  onChange(Math.min(120, Math.max(0, Math.round(parsed * 10) / 10)));
+                }
+              }
+            }}
+            onBlur={() => {
+              setIsFocused(false);
+              commitValue(draft);
+            }}
+            className="w-full bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded px-2 pr-5 py-1 text-[#f2e8d2] font-bold tabular-nums focus:outline-none"
+          />
+          <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] text-[#ab9a86] pointer-events-none">
+            %
+          </span>
+        </div>
+        <button
+          type="button"
+          onClick={() => stepBy(2.5)}
+          className="px-1.5 py-1 rounded bg-[#150c0c] border border-[#3b1b18] text-[#ab9a86] hover:text-[#d9ac3c] hover:border-[#d9ac3c] text-[11px] font-bold cursor-pointer select-none"
+          title="Aumentar 2.5%"
+        >
+          +
+        </button>
+      </div>
+      <div className="flex flex-wrap gap-1">
+        {presets.map((p) => (
+          <button
+            key={p}
+            type="button"
+            onClick={() => {
+              setDraft(String(p));
+              onChange(p);
+            }}
+            className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border transition-colors cursor-pointer ${
+              value === p
+                ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
+                : 'bg-[#150c0c] text-[#ab9a86] border-[#3b1b18] hover:border-[#d9ac3c] hover:text-[#f2e8d2]'
+            }`}
+          >
+            {p}%
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+};
+
+interface KgInputProps {
+  value: number;
+  onChange: (val: number) => void;
+  step?: number;
+}
+
+const KgInput: React.FC<KgInputProps> = ({ value, onChange, step = 2.5 }) => {
+  const [draft, setDraft] = useState<string>(value > 0 ? String(value) : '');
+  const [isFocused, setIsFocused] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (!isFocused) {
+      setDraft(value > 0 ? String(value) : '');
+    }
+  }, [value, isFocused]);
+
+  const commit = (raw: string) => {
+    const cleaned = raw.replace(',', '.').replace(/[^0-9.]/g, '');
+    if (!cleaned) {
+      setDraft('');
+      onChange(0);
+      return;
+    }
+    const parsed = parseFloat(cleaned);
+    if (!isNaN(parsed)) {
+      const clamped = Math.max(0, Math.round(parsed * 10) / 10);
+      onChange(clamped);
+    }
+  };
+
+  const stepBy = (delta: number) => {
+    const next = Math.max(0, Math.round(((value || 0) + delta) * 10) / 10);
+    setDraft(next > 0 ? String(next) : '');
+    onChange(next);
+  };
+
+  return (
+    <div className="flex items-center gap-1.5">
+      <button
+        type="button"
+        onClick={() => stepBy(-step)}
+        className="px-2.5 py-1.5 rounded-lg bg-[#150c0c] border border-[#3b1b18] text-[#ab9a86] hover:text-[#d9ac3c] hover:border-[#d9ac3c] text-xs font-bold cursor-pointer select-none"
+        title={`Diminuir ${step} kg`}
+      >
+        −{step}
+      </button>
+      <div className="relative flex-1 min-w-[78px]">
+        <input
+          type="text"
+          inputMode="decimal"
+          value={draft}
+          placeholder="0"
+          onFocus={(e) => {
+            setIsFocused(true);
+            e.target.select();
+          }}
+          onChange={(e) => {
+            const raw = e.target.value;
+            const cleaned = raw.replace(',', '.').replace(/[^0-9.]/g, '');
+            const dotParts = cleaned.split('.');
+            const safeText =
+              dotParts.length > 2 ? `${dotParts[0]}.${dotParts.slice(1).join('')}` : cleaned;
+            setDraft(safeText);
+            if (safeText === '' || safeText === '.') {
+              onChange(0);
+            } else {
+              const parsed = parseFloat(safeText);
+              if (!isNaN(parsed)) {
+                onChange(Math.max(0, Math.round(parsed * 10) / 10));
+              }
+            }
+          }}
+          onBlur={() => {
+            setIsFocused(false);
+            commit(draft);
+          }}
+          className="w-full bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-2.5 pr-7 py-1.5 text-sm text-[#d9ac3c] font-bold text-center tabular-nums focus:outline-none"
+        />
+        <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] text-[#ab9a86] pointer-events-none">
+          kg
+        </span>
+      </div>
+      <button
+        type="button"
+        onClick={() => stepBy(step)}
+        className="px-2.5 py-1.5 rounded-lg bg-[#150c0c] border border-[#3b1b18] text-[#ab9a86] hover:text-[#d9ac3c] hover:border-[#d9ac3c] text-xs font-bold cursor-pointer select-none"
+        title={`Aumentar ${step} kg`}
+      >
+        +{step}
+      </button>
+    </div>
+  );
+};
+
+interface PeriodizacaoViewProps {
+  store: TeamStore;
+  student: Student;
+  readOnly: boolean;
+  onUpdateStore: (newStore: TeamStore) => void;
+  onSelectStudentId: (id: string) => void;
+  onTriggerRestTimer: (seconds: number) => void;
+  onOpenVideoPlayer: (exerciseName: string) => void;
+  onOpenVideoEdit: (exerciseName: string) => void;
+  onOpenImageZoom: (exerciseName: string) => void;
+  initialWorkoutConfig?: {
+    weekIndex: number;
+    tab: string;
+    singleExerciseMode?: boolean;
+    initialExerciseIndex?: number;
+  } | null;
+  onClearWorkoutConfig?: () => void;
+}
+
+export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
+  store,
+  student,
+  readOnly,
+  onUpdateStore,
+  onSelectStudentId,
+  onTriggerRestTimer,
+  onOpenVideoPlayer,
+  onOpenVideoEdit,
+  onOpenImageZoom,
+  initialWorkoutConfig,
+  onClearWorkoutConfig,
+}) => {
+  const [activeWeekIndex, setActiveWeekIndex] = useState<number | null>(null);
+  const [activeTab, setActiveTab] = useState<string>('A');
+  const [showPicker, setShowPicker] = useState<boolean>(false);
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [pickerFilter, setPickerFilter] = useState<'all' | 'powerlifting' | 'acessorios'>('all');
+  const [pendingPickerEx, setPendingPickerEx] = useState<{
+    name: string;
+    sr: string;
+    p: number;
+    k: number;
+    r: number;
+    wu: number;
+    method: TrainingMethodology;
+    methodDetail: string;
+    methodPair: string;
+    techniqueNote: string;
+  } | null>(null);
+
+  // Mobile single-exercise focus mode, accordion, and full list states
+  const [workoutViewMode, setWorkoutViewMode] = useState<'focus' | 'accordion' | 'list'>(() => {
+    try {
+      const savedV2 = localStorage.getItem('tj_workout_view_mode_v2');
+      if (savedV2 === 'focus' || savedV2 === 'accordion' || savedV2 === 'list') {
+        return savedV2;
+      }
+      const savedLegacy = localStorage.getItem('tj_single_ex_mode_v1');
+      if (savedLegacy !== null) return savedLegacy === '1' ? 'focus' : 'list';
+    } catch (e) {}
+    return typeof window !== 'undefined' && window.innerWidth <= 768 ? 'focus' : 'list';
+  });
+  const singleExerciseMode = workoutViewMode === 'focus';
+  const accordionOnlyOne = workoutViewMode === 'accordion';
+
+  const [currentExIndex, setCurrentExIndex] = useState<number>(0);
+  const [collapsedExercises, setCollapsedExercises] = useState<Record<number, boolean>>({});
+  const [openMethodPanels, setOpenMethodPanels] = useState<Record<number, boolean>>({});
+  const [swipeOffsetX, setSwipeOffsetX] = useState<number>(0);
+  const [isSwiping, setIsSwiping] = useState<boolean>(false);
+  const [slideDirection, setSlideDirection] = useState<'next' | 'prev' | null>(null);
+  const stepperContainerRef = useRef<HTMLDivElement | null>(null);
+  const sheetBodyRef = useRef<HTMLDivElement | null>(null);
+  const touchStartRef = useRef<{
+    x: number;
+    y: number;
+    time: number;
+    lockedAxis: 'x' | 'y' | null;
+  } | null>(null);
+
+  const goToExercise = (targetIdx: number) => {
+    setSlideDirection((prev) => {
+      if (targetIdx > currentExIndex) return 'next';
+      if (targetIdx < currentExIndex) return 'prev';
+      return prev;
+    });
+    setSwipeOffsetX(0);
+    setIsSwiping(false);
+    setCurrentExIndex(targetIdx);
+    if (sheetBodyRef.current && sheetBodyRef.current.scrollTop > 120) {
+      sheetBodyRef.current.scrollTo({ top: 96, behavior: 'smooth' });
+    }
+  };
+
+  const changeWorkoutViewMode = (
+    mode: 'focus' | 'accordion' | 'list',
+    exercisesForTab?: { x: ExerciseSetItem; j: number }[]
+  ) => {
+    setWorkoutViewMode(mode);
+    try {
+      localStorage.setItem('tj_workout_view_mode_v2', mode);
+      localStorage.setItem('tj_single_ex_mode_v1', mode === 'focus' ? '1' : '0');
+    } catch (e) {}
+    if (mode === 'accordion' && exercisesForTab && exercisesForTab.length > 0) {
+      const keepIdx = Math.min(Math.max(0, currentExIndex), exercisesForTab.length - 1);
+      const next: Record<number, boolean> = {};
+      exercisesForTab.forEach((we, i) => {
+        if (i !== keepIdx) next[we.j] = true;
+      });
+      setCollapsedExercises(next);
+    } else if (mode === 'list') {
+      setCollapsedExercises({});
+    }
+  };
+
+  // Auto-center active exercise pill in mobile stepper
+  useEffect(() => {
+    if (workoutViewMode !== 'focus' || !stepperContainerRef.current) return;
+    const container = stepperContainerRef.current;
+    const activeBtn = container.querySelector('[data-active-step="true"]') as HTMLElement | null;
+    if (activeBtn) {
+      activeBtn.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+    }
+  }, [currentExIndex, workoutViewMode, activeTab, activeWeekIndex]);
+
+  // Sync initial workout configuration if navigated from InicioView
+  useEffect(() => {
+    if (initialWorkoutConfig) {
+      if (
+        initialWorkoutConfig.weekIndex >= 0 &&
+        initialWorkoutConfig.weekIndex < student.weeks.length
+      ) {
+        setActiveWeekIndex(initialWorkoutConfig.weekIndex);
+      }
+      if (initialWorkoutConfig.tab) {
+        setActiveTab(initialWorkoutConfig.tab);
+      }
+      if (initialWorkoutConfig.singleExerciseMode !== undefined) {
+        setWorkoutViewMode(initialWorkoutConfig.singleExerciseMode ? 'focus' : 'list');
+      }
+      if (initialWorkoutConfig.initialExerciseIndex !== undefined) {
+        setCurrentExIndex(initialWorkoutConfig.initialExerciseIndex);
+      }
+      if (onClearWorkoutConfig) {
+        onClearWorkoutConfig();
+      }
+    }
+  }, [initialWorkoutConfig]);
+
+  // Modals state
+  const [showCycleModal, setShowCycleModal] = useState<boolean>(false);
+  const [cycleName, setCycleName] = useState<string>('');
+  const [cycleObjective, setCycleObjective] = useState<'b' | 'f' | 'p'>('b');
+  const [cycleWeeksCount, setCycleWeeksCount] = useState<number>(4);
+
+  const [showCompModal, setShowCompModal] = useState<boolean>(false);
+  const [compName, setCompName] = useState<string>('');
+  const [compDate, setCompDate] = useState<string>(iso(new Date()));
+  const [compLocation, setCompLocation] = useState<string>('');
+
+  // Floating Quick Note modal state
+  const [showNoteModal, setShowNoteModal] = useState<boolean>(false);
+  const [noteInput, setNoteInput] = useState<string>('');
+
+  // Phase color map
+  const PHASE_COLORS: Record<string, string> = {
+    Acumulação: '#6fa8bf',
+    Intensificação: '#d9ac3c',
+    Realização: '#c0261c',
+    Deload: '#6b6258',
+  };
+
+  // Helper for exercise lookup in library
+  const getLibItem = (name: string) => store.lib.find((e) => e.n === name);
+
+  // Filter published weeks if student role readOnly
+  const displayedWeeks = readOnly
+    ? student.weeks.filter((w) => !!w.pub)
+    : student.weeks;
+
+  const currentWeekIndex = displayedWeeks.findIndex((w) => !w.fin);
+
+  // Periodization Map Chart calculation
+  const planStart = student.ps || iso(new Date());
+  const planStartDate = new Date(planStart + 'T12:00:00');
+  const weeksCount = displayedWeeks.length;
+  const barWidth = 38;
+  const svgWidth = Math.max(560, weeksCount * barWidth + 50);
+  const svgHeight = 190;
+  const bottomPadding = 24;
+
+  const getWeekIndexFromDate = (dateStr: string): number => {
+    const d = new Date(dateStr + 'T12:00:00');
+    return Math.floor((d.getTime() - planStartDate.getTime()) / 864e5 / 7);
+  };
+
+  // State update helpers
+  const updateStudent = (mutator: (st: Student) => void) => {
+    const updatedStudents = store.students.map((s) => {
+      if (s.id === student.id) {
+        const clone: Student = JSON.parse(JSON.stringify(s));
+        mutator(clone);
+        return clone;
+      }
+      return s;
+    });
+    const updatedStore = { ...store, students: updatedStudents };
+    saveStore(updatedStore);
+    onUpdateStore(updatedStore);
+  };
+
+  // Week Operations
+  const handleAddWeek = () => {
+    updateStudent((st) => {
+      const n = st.weeks.length;
+      const w = genWeeks(1, st.rm, n)[0];
+      st.weeks.push(w);
+    });
+  };
+
+  const handleDeleteWeek = (index: number) => {
+    if (confirm(`Deseja excluir a Semana ${index + 1}?`)) {
+      updateStudent((st) => {
+        st.weeks.splice(index, 1);
+      });
+      if (activeWeekIndex === index) setActiveWeekIndex(null);
+    }
+  };
+
+  const handleGenerateCycle = () => {
+    if (confirm('Substituir todas as semanas existentes deste aluno pelo novo ciclo?')) {
+      updateStudent((st) => {
+        st.weeks = genWeeks(4, st.rm);
+      });
+    }
+  };
+
+  const handleAddCustomCycle = (e: React.FormEvent) => {
+    e.preventDefault();
+    updateStudent((st) => {
+      const name = cycleName.trim() || `Ciclo ${new Set(st.weeks.map((w) => w.cy || '0')).size + 1}`;
+      if (!st.weeks.some((w) => w.cy)) {
+        st.weeks.forEach((w) => (w.cy = 'Ciclo 1'));
+      }
+      const newCycleWeeks = genCustomCycle(cycleWeeksCount, cycleObjective, st.rm, name);
+      st.weeks.push(...newCycleWeeks);
+    });
+    setShowCycleModal(false);
+  };
+
+  const handlePublishWeek = (weekIndex: number, publish: boolean) => {
+    updateStudent((st) => {
+      st.weeks[weekIndex].pub = publish ? new Date().toISOString() : null;
+    });
+    alert(
+      publish
+        ? `Semana ${weekIndex + 1} publicada para o aluno!`
+        : `Semana ${weekIndex + 1} despublicada.`
+    );
+  };
+
+  const handlePublishAllWeeks = () => {
+    updateStudent((st) => {
+      st.weeks.forEach((w) => (w.pub = w.pub || new Date().toISOString()));
+    });
+    alert(`Todas as semanas de ${student.name} foram publicadas.`);
+  };
+
+  const handleFinishWeek = (weekIndex: number) => {
+    updateStudent((st) => {
+      const w = st.weeks[weekIndex];
+      w.fin = w.fin ? null : iso(new Date());
+    });
+
+    if (!student.weeks[weekIndex].fin) {
+      if (
+        weekIndex >= student.weeks.length - 1 &&
+        confirm('Última semana concluída! Deseja criar um novo ciclo de periodização?')
+      ) {
+        setShowCycleModal(true);
+      }
+    }
+  };
+
+  // Competition handlers
+  const handleAddCompetition = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!compName.trim() || !compDate) return;
+    updateStudent((st) => {
+      st.comps = st.comps || [];
+      st.comps.push({
+        id: uid(),
+        n: compName.trim(),
+        d: compDate,
+        l: compLocation.trim() || undefined,
+      });
+    });
+    setShowCompModal(false);
+    setCompName('');
+  };
+
+  const handleDeleteCompetition = (compId: string) => {
+    if (confirm('Remover competição?')) {
+      updateStudent((st) => {
+        st.comps = (st.comps || []).filter((c) => c.id !== compId);
+      });
+    }
+  };
+
+  // Quick session note handler
+  const handleSaveSessionNote = () => {
+    if (activeWeekIndex === null) return;
+    updateStudent((st) => {
+      const w = st.weeks[activeWeekIndex];
+      w.notes = w.notes || {};
+      if (noteInput.trim()) {
+        w.notes[activeTab] = noteInput.trim();
+      } else {
+        delete w.notes[activeTab];
+      }
+    });
+    setShowNoteModal(false);
+  };
+
+  // Exercise set interactions in bottom sheet sheet
+  const handleToggleSet = (weekIdx: number, exIdx: number, setKey: string, customRestSec?: number) => {
+    updateStudent((st) => {
+      const x = st.weeks[weekIdx].ex[exIdx];
+      x.dn = x.dn || {};
+      x.dn[setKey] = !x.dn[setKey];
+      if (x.dn[setKey]) {
+        // Record timestamp of last completed set
+        const now = new Date();
+        const todayIso = iso(now);
+        st.lastWorkoutDate = todayIso;
+        st.lastWorkoutTime = now.toISOString();
+        st.activityDates = st.activityDates || [];
+        if (!st.activityDates.includes(todayIso)) {
+          st.activityDates.push(todayIso);
+        }
+        x.ku = now.toISOString();
+        // Trigger timer: customRestSec if provided, else 45s warmup ('w'), 90s backoff ('b'), 150s working set ('s')
+        const typeChar = setKey[0];
+        const timerSeconds = customRestSec || (typeChar === 'w' ? 45 : typeChar === 'b' ? 90 : 150);
+        onTriggerRestTimer(timerSeconds);
+      }
+    });
+  };
+
+  const handleSetRPE = (weekIdx: number, exIdx: number, setKey: string, val: number) => {
+    updateStudent((st) => {
+      const x = st.weeks[weekIdx].ex[exIdx];
+      x.rpe = x.rpe || {};
+      if (isNaN(val) || val <= 0) {
+        delete x.rpe[setKey];
+      } else {
+        x.rpe[setKey] = Math.min(10, Math.max(1, val));
+      }
+    });
+  };
+
+  const handleSetFailureReps = (weekIdx: number, exIdx: number, setIndex: number, repsDone: number) => {
+    updateStudent((st) => {
+      const x = st.weeks[weekIdx].ex[exIdx];
+      const targetLoad = getExerciseLoad(st, x);
+      const targetReps = parseInt((x.sr || '5x5').split(/x/i)[1]) || 5;
+      const estimated1RM = targetLoad > 0 ? Math.round(e1(targetLoad, repsDone)) : 0;
+
+      x.fl = {
+        n: repsDone,
+        k: targetLoad,
+        e: estimated1RM,
+        t: targetReps,
+        setIndex,
+        date: iso(new Date()),
+      };
+      x.rpe = x.rpe || {};
+      if (!x.rpe[`s${setIndex}`]) {
+        x.rpe[`s${setIndex}`] = 10;
+      }
+      x.fp = null;
+    });
+  };
+
+  const handleClearFailure = (weekIdx: number, exIdx: number) => {
+    updateStudent((st) => {
+      const x = st.weeks[weekIdx].ex[exIdx];
+      x.fl = null;
+      x.fp = null;
+    });
+  };
+
+  const handleAddBackOff = (weekIdx: number, exIdx: number, customKg?: number) => {
+    updateStudent((st) => {
+      const x = st.weeks[weekIdx].ex[exIdx];
+      if (x.fl) {
+        x.bo = {
+          k: customKg && customKg > 0 ? customKg : round25(x.fl.k * 0.9),
+          n: x.fl.t,
+        };
+      }
+    });
+  };
+
+  const handleAdjustAccessoryLoad = (weekIdx: number, exIdx: number, newKg: number) => {
+    updateStudent((st) => {
+      const x = st.weeks[weekIdx].ex[exIdx];
+      x.k = Math.max(0, Math.round(newKg * 10) / 10);
+      x.ku = new Date().toISOString();
+      if (x.wu) {
+        const reps = parseInt((x.sr || '3x10').split(/x/i)[1]) || 10;
+        const load = getExerciseLoad(st, x);
+        x.wl = generateWarmupRoutine(load, x.n, reps).sets.map((s) => [s.kg, s.reps]);
+      } else {
+        delete x.wl;
+      }
+    });
+  };
+
+  const handleGenerateExerciseWarmup = (weekIdx: number, exIdx: number, enable: boolean = true) => {
+    updateStudent((st) => {
+      const x = st.weeks[weekIdx].ex[exIdx];
+      x.wu = enable ? 1 : 0;
+      if (enable) {
+        const load = getExerciseLoad(st, x);
+        const reps = parseInt((x.sr || '5x5').split(/x/i)[1]) || 5;
+        x.wl = generateWarmupRoutine(load, x.n, reps).sets.map((s) => [s.kg, s.reps]);
+      } else {
+        delete x.wl;
+      }
+    });
+  };
+
+  const handleGenerateDayWarmups = (weekIdx: number, tab: string) => {
+    updateStudent((st) => {
+      const w = st.weeks[weekIdx];
+      w.ex.forEach((x) => {
+        if (x.d === tab) {
+          const load = getExerciseLoad(st, x);
+          const reps = parseInt((x.sr || '5x5').split(/x/i)[1]) || 5;
+          x.wu = 1;
+          x.wl = generateWarmupRoutine(load, x.n, reps).sets.map((s) => [s.kg, s.reps]);
+        }
+      });
+    });
+  };
+
+  const handleApplyRecalculated1RM = (weekIdx: number, exIdx: number, targetLiftKey?: string | null) => {
+    updateStudent((st) => {
+      const x = st.weeks[weekIdx].ex[exIdx];
+      if (x.fl && x.fl.e > 0) {
+        const key = targetLiftKey || x.n;
+        st.rm[key] = x.fl.e;
+        st.logs.push({
+          d: iso(new Date()),
+          l: key,
+          k: x.fl.k,
+          r: x.fl.n,
+        });
+        x.fl.ap = 1;
+      }
+    });
+  };
+
+  const handleAddExerciseToWorkout = (
+    exerciseName: string,
+    customConfig?: {
+      sr: string;
+      p: number;
+      k: number;
+      r: number;
+      wu: number;
+      method: TrainingMethodology;
+      methodDetail: string;
+      methodPair: string;
+      techniqueNote?: string;
+    }
+  ) => {
+    if (activeWeekIndex === null) return;
+    const isPwr = isPowerliftingExercise(exerciseName);
+    const variation = POWERLIFTING_VARIATIONS[exerciseName];
+    const libItem = getLibItem(exerciseName);
+    const libDefaultMethod = libItem?.defaultMethod || 'Tradicional';
+    const libDefaultMeta = METHODOLOGIES.find((m) => m.id === libDefaultMethod);
+    const libDefaultDetail =
+      libItem?.defaultMethodDetail || libDefaultMeta?.defaultDetail || '';
+    const activeWk = student.weeks[activeWeekIndex];
+    const nextTabExCount = activeWk
+      ? activeWk.ex.filter((item) => item.d === activeTab).length
+      : 0;
+
+    const chosenMethod = customConfig?.method ?? libDefaultMethod;
+    const chosenDetail =
+      customConfig !== undefined ? customConfig.methodDetail : libDefaultDetail;
+
+    updateStudent((st) => {
+      const w = st.weeks[activeWeekIndex];
+      w.ex.push({
+        d: activeTab,
+        n: exerciseName,
+        sr: customConfig?.sr ?? (isPwr ? '4x5' : '3x12'),
+        p: customConfig ? customConfig.p : isPwr ? w.p : 0,
+        k: customConfig ? customConfig.k : isPwr ? 0 : 20,
+        r: customConfig?.r ?? (w.r || 8.5),
+        wu: customConfig ? customConfig.wu : isPwr ? 1 : 0,
+        method: chosenMethod,
+        ...(chosenDetail ? { methodDetail: chosenDetail } : {}),
+        ...(customConfig?.methodPair ? { methodPair: customConfig.methodPair } : {}),
+        ...(variation ? { rmFactor: variation.defaultFactor } : {}),
+      });
+      if (customConfig && customConfig.techniqueNote !== undefined) {
+        st.techniqueNotes = st.techniqueNotes || {};
+        const trimmed = customConfig.techniqueNote.trim();
+        if (trimmed) {
+          st.techniqueNotes[exerciseName] = trimmed;
+        } else {
+          delete st.techniqueNotes[exerciseName];
+        }
+      }
+    });
+    setCurrentExIndex(nextTabExCount);
+    setPendingPickerEx(null);
+    setShowPicker(false);
+  };
+
+  const handleSelectExerciseInPicker = (exerciseName: string) => {
+    const isPwr = isPowerliftingExercise(exerciseName);
+    const activeWk = activeWeekIndex !== null ? student.weeks[activeWeekIndex] : null;
+    const libItem = getLibItem(exerciseName);
+    const defMethod = libItem?.defaultMethod || 'Tradicional';
+    const defMeta = METHODOLOGIES.find((m) => m.id === defMethod);
+    setPendingPickerEx({
+      name: exerciseName,
+      sr: isPwr ? '4x5' : '3x12',
+      p: isPwr ? activeWk?.p || 75 : 0,
+      k: isPwr ? 0 : 20,
+      r: activeWk?.r || 8.5,
+      wu: isPwr ? 1 : 0,
+      method: defMethod,
+      methodDetail: libItem?.defaultMethodDetail || defMeta?.defaultDetail || '',
+      methodPair: '',
+      techniqueNote: student.techniqueNotes?.[exerciseName] || '',
+    });
+  };
+
+  // Calculate days since last workout for automatic inactivity reminder
+  const getLastWorkoutDate = (): Date => {
+    if (student.lastWorkoutDate) {
+      return new Date(student.lastWorkoutDate + 'T12:00:00');
+    }
+    if (student.logs && student.logs.length > 0) {
+      const sortedLogs = [...student.logs].sort((a, b) => (a.d > b.d ? -1 : 1));
+      return new Date(sortedLogs[0].d + 'T12:00:00');
+    }
+    let latestKu: string | null = null;
+    student.weeks.forEach((w) => {
+      w.ex.forEach((x) => {
+        if (x.ku && (!latestKu || x.ku > latestKu)) {
+          latestKu = x.ku;
+        }
+      });
+    });
+    if (latestKu) return new Date(latestKu);
+
+    return new Date((student.ps || iso(new Date())) + 'T12:00:00');
+  };
+
+  const lastWorkoutDateObj = getLastWorkoutDate();
+  const daysInactive = Math.max(0, Math.floor((Date.now() - lastWorkoutDateObj.getTime()) / 864e5));
+  const isInactiveAlert = daysInactive >= 3;
+
+  const activeWeek = activeWeekIndex !== null ? student.weeks[activeWeekIndex] : null;
+
+  return (
+    <div className="space-y-6 animate-fade-in">
+      {/* Automatic Inactivity Reminder Banner (> 3 days without workout) */}
+      {isInactiveAlert && (
+        <div className="card-viking p-4 border-[#c0261c] bg-gradient-to-r from-[#2a0b09] to-[#1a0706] flex flex-wrap items-center justify-between gap-4 shadow-lg animate-fade-in">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-full bg-[#c0261c]/20 border border-[#c0261c] flex items-center justify-center text-xl flex-none">
+              ⚠️
+            </div>
+            <div>
+              <strong className="text-sm text-[#f2e8d2] block font-bold">
+                {readOnly
+                  ? `⚔️ Lembrete de Treino: Você não registra um treino há ${daysInactive} dias!`
+                  : `⚠️ Alerta de Inatividade: ${student.name} está sem registrar treinos há ${daysInactive} dias!`}
+              </strong>
+              <span className="text-xs text-[#ab9a86]">
+                {readOnly
+                  ? 'Abra a semana ativa para registrar suas séries e manter o ritmo de periodização!'
+                  : `Último registro de treino em ${formatDateBR(iso(lastWorkoutDateObj))}.`}
+              </span>
+            </div>
+          </div>
+
+          {!readOnly && (
+            <button
+              onClick={() => {
+                updateStudent((st) => {
+                  st.remindedAt = new Date().toISOString();
+                });
+                alert(`Notificação de lembrete de treino enviada com sucesso para ${student.name}!`);
+              }}
+              className="px-4 py-2 rounded-xl bg-[#c0261c] text-white font-bold text-xs hover:bg-[#a01f17] flex items-center gap-1.5 shadow-md"
+            >
+              <span>🔔 Enviar Cobrança ao Aluno</span>
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Student Picker (Coach Mode) */}
+      {!readOnly && (
+        <div className="flex items-center gap-3 bg-[#211312] border border-[#3b1b18] p-3 rounded-xl">
+          <span className="text-xs text-[#ab9a86] font-semibold uppercase tracking-wider">
+            Aluno Selecionado:
+          </span>
+          <select
+            value={student.id}
+            onChange={(e) => onSelectStudentId(e.target.value)}
+            className="flex-1 bg-[#150c0c] border border-[#3b1b18] rounded-lg px-3 py-1.5 text-sm font-semibold text-[#f2e8d2] focus:outline-none focus:border-[#d9ac3c]"
+          >
+            {store.students.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name} ({s.mod})
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+
+      {/* Periodization Timeline Map */}
+      <div className="card-viking p-5">
+        <h3 className="font-cinzel text-base md:text-lg font-bold text-[#d9ac3c] mb-3">
+          Mapa da Periodização de Força
+        </h3>
+
+        {/* Timeline SVG Waveform */}
+        <div className="overflow-x-auto no-scrollbar py-2">
+          <svg viewBox={`0 0 ${svgWidth} ${svgHeight}`} className="w-full h-auto min-w-[560px]">
+            {/* Grid Y-lines */}
+            {[0, 1, 2, 3, 4].map((i) => {
+              const y = 14 + (svgHeight - 14 - bottomPadding) * (1 - i / 4);
+              return (
+                <g key={i}>
+                  <line
+                    x1="40"
+                    x2={svgWidth}
+                    y1={y}
+                    y2={y}
+                    stroke="#3b1b18"
+                    strokeWidth="1"
+                    strokeDasharray="2 2"
+                  />
+                  <text
+                    x="34"
+                    y={y + 4}
+                    textAnchor="end"
+                    fill="#ab9a86"
+                    fontSize="10"
+                    fontFamily="sans-serif"
+                  >
+                    {i * 25}%
+                  </text>
+                </g>
+              );
+            })}
+
+            {/* Week Bars */}
+            {displayedWeeks.map((w, i) => {
+              const pct = Math.min(w.p, 100);
+              const barHeight = (svgHeight - 14 - bottomPadding) * (pct / 100);
+              const x = 44 + i * barWidth;
+              const cx = x + (barWidth - 8) / 2;
+              const phaseColor = PHASE_COLORS[w.ph] || '#d9ac3c';
+
+              return (
+                <g key={i} className="cursor-pointer" onClick={() => setActiveWeekIndex(i)}>
+                  <rect
+                    x={x}
+                    y={svgHeight - bottomPadding - barHeight}
+                    width={barWidth - 8}
+                    height={barHeight}
+                    rx="4"
+                    fill={phaseColor}
+                    opacity={w.fin ? 0.45 : 1}
+                  />
+                  <text
+                    x={cx}
+                    y={svgHeight - 8}
+                    textAnchor="middle"
+                    fill="#ab9a86"
+                    fontSize="11"
+                    fontWeight="600"
+                  >
+                    S{i + 1}
+                  </text>
+                  <text
+                    x={cx}
+                    y={svgHeight - bottomPadding - barHeight - 4}
+                    textAnchor="middle"
+                    fill="#f2e8d2"
+                    fontSize="9"
+                  >
+                    {w.p}%
+                  </text>
+
+                  {/* Active week pointer arrow */}
+                  {i === currentWeekIndex && (
+                    <path
+                      d={`M${cx - 5} 2 h10 l-5 8 z`}
+                      fill="#d9ac3c"
+                    />
+                  )}
+                </g>
+              );
+            })}
+
+            {/* Competition Markers */}
+            {(student.comps || []).map((c) => {
+              const compWeekIdx = getWeekIndexFromDate(c.d);
+              if (compWeekIdx >= 0 && compWeekIdx < weeksCount) {
+                const cx = 44 + compWeekIdx * barWidth + (barWidth - 8) / 2;
+                return (
+                  <g key={c.id}>
+                    <line
+                      x1={cx}
+                      x2={cx}
+                      y1="16"
+                      y2={svgHeight - bottomPadding}
+                      stroke="#c0261c"
+                      strokeWidth="2"
+                      strokeDasharray="4 3"
+                    />
+                    <text x={cx} y="16" textAnchor="middle" fontSize="14">
+                      🏆
+                    </text>
+                  </g>
+                );
+              }
+              return null;
+            })}
+          </svg>
+        </div>
+
+        {/* Legend */}
+        <div className="flex flex-wrap items-center gap-4 text-xs text-[#ab9a86] pt-3 border-t border-[#3b1b18]">
+          {Object.entries(PHASE_COLORS).map(([name, color]) => (
+            <span key={name} className="flex items-center gap-1.5">
+              <i className="inline-block w-2.5 h-2.5 rounded-full" style={{ backgroundColor: color }} />
+              {name}
+            </span>
+          ))}
+          <span className="flex items-center gap-1">
+            <span>🏆</span> Competição
+          </span>
+          <span className="flex items-center gap-1 text-[#d9ac3c]">
+            <span>▼</span> Semana atual
+          </span>
+        </div>
+
+        {/* Coach Controls */}
+        {!readOnly && (
+          <div className="flex flex-wrap items-center gap-2 mt-4 pt-3 border-t border-[#3b1b18]">
+            <span className="text-xs text-[#ab9a86]">Início do plano:</span>
+            <input
+              type="date"
+              value={student.ps || iso(new Date())}
+              onChange={(e) =>
+                updateStudent((st) => {
+                  st.ps = e.target.value;
+                })
+              }
+              className="bg-[#211312] border border-[#3b1b18] rounded-lg px-2 py-1 text-xs text-[#f2e8d2]"
+            />
+            <button
+              onClick={() => setShowCycleModal(true)}
+              className="px-3 py-1.5 rounded-lg bg-[#d9ac3c] text-black font-bold text-xs hover:brightness-110 ml-auto"
+            >
+              + Novo Ciclo
+            </button>
+            <button
+              onClick={handlePublishAllWeeks}
+              className="px-3 py-1.5 rounded-lg border border-[#3b1b18] text-[#f2e8d2] font-semibold text-xs hover:border-[#d9ac3c]"
+            >
+              📤 Postar Todas as Semanas
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Annual Competition Roadmap */}
+      <div className="card-viking p-5">
+        <div className="flex items-center justify-between mb-3">
+          <h3 className="font-cinzel text-base md:text-lg font-bold text-[#d9ac3c] flex items-center gap-2">
+            <Trophy className="w-5 h-5 text-[#d9ac3c]" />
+            <span>Competições do Ano ({new Date().getFullYear()})</span>
+          </h3>
+          {!readOnly && (
+            <button
+              onClick={() => setShowCompModal(true)}
+              className="px-3 py-1.5 rounded-lg bg-[#d9ac3c] text-black font-bold text-xs hover:brightness-110"
+            >
+              + Competição
+            </button>
+          )}
+        </div>
+
+        <div className="space-y-2">
+          {(student.comps || []).map((c) => {
+            const today = new Date(iso(new Date()) + 'T12:00:00');
+            const compD = new Date(c.d + 'T12:00:00');
+            const diffDays = Math.round((compD.getTime() - today.getTime()) / 864e5);
+            return (
+              <div
+                key={c.id}
+                className="flex items-center justify-between p-3 rounded-xl bg-[#211312] border border-[#3b1b18] text-xs"
+              >
+                <div className="flex items-center gap-3">
+                  <span className="text-xl">🏆</span>
+                  <div>
+                    <strong className="text-[#f2e8d2] text-sm block">{c.n}</strong>
+                    <span className="text-[#ab9a86]">
+                      {formatDateBR(c.d)} {c.l ? `· ${c.l}` : ''}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-3">
+                  <span className="font-bold text-[#d9ac3c]">
+                    {diffDays > 0
+                      ? `Faltam ${diffDays} d`
+                      : diffDays === 0
+                      ? 'Hoje!'
+                      : 'Realizada'}
+                  </span>
+                  {!readOnly && (
+                    <button
+                      onClick={() => handleDeleteCompetition(c.id)}
+                      className="p-1 rounded text-[#c0261c] hover:bg-[#c0261c]/20"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+          {(!student.comps || student.comps.length === 0) && (
+            <p className="text-xs text-[#ab9a86] py-2 italic">Nenhuma competição marcada.</p>
+          )}
+        </div>
+      </div>
+
+      {/* Week Cards List */}
+      <div className="space-y-3">
+        <div className="flex items-center justify-between">
+          <h3 className="font-cinzel text-lg font-bold text-[#d9ac3c]">Semanas Prescritas</h3>
+          {!readOnly && (
+            <div className="flex gap-2">
+              <button
+                onClick={handleAddWeek}
+                className="px-3 py-1.5 rounded-lg bg-[#d9ac3c] text-black font-bold text-xs hover:brightness-110 flex items-center gap-1"
+              >
+                <Plus className="w-4 h-4" /> + Semana
+              </button>
+              <button
+                onClick={handleGenerateCycle}
+                className="px-3 py-1.5 rounded-lg border border-[#3b1b18] text-[#f2e8d2] font-semibold text-xs hover:border-[#d9ac3c]"
+              >
+                Gerar Ciclo Padrão
+              </button>
+            </div>
+          )}
+        </div>
+
+        {displayedWeeks.map((w, i) => {
+          const isPrevCycle = i > 0 && displayedWeeks[i - 1].cy !== w.cy;
+          return (
+            <React.Fragment key={i}>
+              {w.cy && (i === 0 || isPrevCycle) && (
+                <h3 className="font-cinzel text-md font-bold text-[#d9ac3c] pt-4 pb-1">
+                  {w.cy}
+                </h3>
+              )}
+              <div
+                onClick={() => {
+                  setActiveWeekIndex(i);
+                  setActiveTab(w.tr[0] || 'A');
+                }}
+                className="card-viking p-4 cursor-pointer hover:border-[#d9ac3c] transition-all"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-3">
+                    <b className="font-cinzel text-base text-[#f2e8d2]">Semana {i + 1}</b>
+
+                    {w.fin && (
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold border border-[#d9ac3c] text-[#d9ac3c]">
+                        ✔ concluída
+                      </span>
+                    )}
+
+                    {!readOnly && (
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold border border-[#3b1b18] text-[#ab9a86]">
+                        {w.pub ? '📤 publicado' : 'rascunho'}
+                      </span>
+                    )}
+
+                    <span
+                      className="px-2.5 py-0.5 rounded-full text-xs font-semibold"
+                      style={{
+                        backgroundColor: (PHASE_COLORS[w.ph] || '#d9ac3c') + '22',
+                        color: PHASE_COLORS[w.ph] || '#d9ac3c',
+                        borderColor: PHASE_COLORS[w.ph] || '#d9ac3c',
+                      }}
+                    >
+                      {w.ph}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-3">
+                    <span className="text-xs text-[#ab9a86]">
+                      {w.p}% · RPE {w.r}
+                    </span>
+                    {!readOnly && (
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleDeleteWeek(i);
+                        }}
+                        className="p-1 text-[#c0261c] hover:bg-[#c0261c]/20 rounded"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between mt-3 pt-2 border-t border-[#3b1b18] text-xs">
+                  <div className="flex flex-wrap gap-1.5">
+                    {w.tr.map((L) => (
+                      <span
+                        key={L}
+                        className="px-2 py-0.5 rounded-md bg-[#211312] border border-[#3b1b18] text-[#f2e8d2]"
+                      >
+                        Treino {L} · {w.ex.filter((x) => x.d === L).length}
+                      </span>
+                    ))}
+                  </div>
+                  <span className="text-[#d9ac3c] font-semibold flex items-center gap-1">
+                    Abrir Treino ›
+                  </span>
+                </div>
+              </div>
+            </React.Fragment>
+          );
+        })}
+      </div>
+
+      {/* Cycle Creator Modal */}
+      {showCycleModal && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-[#150c0c] border border-[#d9ac3c] rounded-2xl w-full max-w-md p-6 space-y-4">
+            <div className="flex justify-between items-center pb-2 border-b border-[#3b1b18]">
+              <h2 className="font-cinzel text-lg font-bold text-[#d9ac3c]">
+                Novo Ciclo de Periodização
+              </h2>
+              <button onClick={() => setShowCycleModal(false)} className="text-[#ab9a86]">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleAddCustomCycle} className="space-y-4">
+              <div>
+                <label className="block text-xs text-[#ab9a86] mb-1 font-medium">Nome do Ciclo</label>
+                <input
+                  type="text"
+                  value={cycleName}
+                  onChange={(e) => setCycleName(e.target.value)}
+                  placeholder="Ex: Ciclo 1 - Hipertrofia"
+                  className="w-full bg-[#211312] border border-[#3b1b18] rounded-xl px-4 py-2.5 text-sm text-[#f2e8d2]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs text-[#ab9a86] mb-1 font-medium">Objetivo do Ciclo</label>
+                <select
+                  value={cycleObjective}
+                  onChange={(e) => setCycleObjective(e.target.value as 'b' | 'f' | 'p')}
+                  className="w-full bg-[#211312] border border-[#3b1b18] rounded-xl px-4 py-2.5 text-sm text-[#f2e8d2]"
+                >
+                  <option value="b">Base / Hipertrofia (65% → 75%)</option>
+                  <option value="f">Força Geral (75% → 90%)</option>
+                  <option value="p">Pico para Competição (80% → 97%)</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs text-[#ab9a86] mb-1 font-medium">
+                  Quantidade de Semanas
+                </label>
+                <select
+                  value={cycleWeeksCount}
+                  onChange={(e) => setCycleWeeksCount(+e.target.value)}
+                  className="w-full bg-[#211312] border border-[#3b1b18] rounded-xl px-4 py-2.5 text-sm text-[#f2e8d2]"
+                >
+                  {[4, 6, 8, 10, 12].map((num) => (
+                    <option key={num} value={num}>
+                      {num} semanas
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="flex gap-2 pt-2">
+                <button
+                  type="submit"
+                  className="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-sm hover:brightness-110"
+                >
+                  Adicionar ao Final
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowCycleModal(false)}
+                  className="px-4 py-2.5 rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] font-semibold text-sm"
+                >
+                  Cancelar
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Competition Creator Modal */}
+      {showCompModal && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-[#150c0c] border border-[#d9ac3c] rounded-2xl w-full max-w-md p-6 space-y-4">
+            <div className="flex justify-between items-center pb-2 border-b border-[#3b1b18]">
+              <h2 className="font-cinzel text-lg font-bold text-[#d9ac3c]">Nova Competição</h2>
+              <button onClick={() => setShowCompModal(false)} className="text-[#ab9a86]">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleAddCompetition} className="space-y-4">
+              <div>
+                <label className="block text-xs text-[#ab9a86] mb-1 font-medium">Nome</label>
+                <input
+                  type="text"
+                  value={compName}
+                  onChange={(e) => setCompName(e.target.value)}
+                  placeholder="Ex: Campeonato Brasileiro de Powerlifting"
+                  className="w-full bg-[#211312] border border-[#3b1b18] rounded-xl px-4 py-2.5 text-sm text-[#f2e8d2]"
+                  required
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs text-[#ab9a86] mb-1 font-medium">Data</label>
+                <input
+                  type="date"
+                  value={compDate}
+                  onChange={(e) => setCompDate(e.target.value)}
+                  className="w-full bg-[#211312] border border-[#3b1b18] rounded-xl px-4 py-2.5 text-sm text-[#f2e8d2]"
+                  required
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs text-[#ab9a86] mb-1 font-medium">
+                  Local (opcional)
+                </label>
+                <input
+                  type="text"
+                  value={compLocation}
+                  onChange={(e) => setCompLocation(e.target.value)}
+                  placeholder="Ex: São Paulo - SP"
+                  className="w-full bg-[#211312] border border-[#3b1b18] rounded-xl px-4 py-2.5 text-sm text-[#f2e8d2]"
+                />
+              </div>
+
+              <div className="flex gap-2 pt-2">
+                <button
+                  type="submit"
+                  className="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-sm hover:brightness-110"
+                >
+                  Salvar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowCompModal(false)}
+                  className="px-4 py-2.5 rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] font-semibold text-sm"
+                >
+                  Cancelar
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Workout Sheet Drawer Modal */}
+      {activeWeekIndex !== null && activeWeek && (() => {
+        const tabExercises = activeWeek.ex.filter((ex) => ex.d === activeTab);
+        let tabTotalSets = 0;
+        let tabDoneSets = 0;
+        let tabCompletedExercises = 0;
+        tabExercises.forEach((ex) => {
+          const total = parseInt((ex.sr || '3x10').split(/x/i)[0]) || 0;
+          const dn = ex.dn || {};
+          const done = Object.keys(dn).filter((k) => k.startsWith('s') && dn[k]).length;
+          tabTotalSets += total;
+          tabDoneSets += Math.min(total, done);
+          if (total > 0 && done >= total) tabCompletedExercises++;
+        });
+        const tabProgressPct =
+          tabTotalSets > 0 ? Math.min(100, Math.round((tabDoneSets / tabTotalSets) * 100)) : 0;
+
+        return (
+        <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-xs flex items-end md:items-center justify-center p-0 md:p-4">
+          <div className="bg-[#150c0c] border-t md:border border-[#d9ac3c] rounded-none md:rounded-2xl w-full max-w-3xl h-[100dvh] md:h-auto md:max-h-[92vh] flex flex-col shadow-2xl overflow-hidden animate-slide-up">
+            {/* Sheet Header with Live Session Progress */}
+            <div className="shrink-0 border-b border-[#3b1b18] bg-[#211312]">
+              <div className="flex items-center justify-between px-4 py-3 md:px-6 md:py-4">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <h2 className="font-cinzel text-base md:text-lg font-bold text-[#d9ac3c] truncate">
+                      Semana {activeWeekIndex + 1} · {activeWeek.ph}
+                    </h2>
+                    {tabExercises.length > 0 && (
+                      <span className="px-2 py-0.5 rounded-full bg-[#150c0c] border border-[#3b1b18] text-[10px] font-bold text-[#d9ac3c] tabular-nums whitespace-nowrap">
+                        {tabProgressPct}%
+                      </span>
+                    )}
+                  </div>
+                  <span className="text-[11px] sm:text-xs text-[#ab9a86] block truncate tabular-nums">
+                    Treino {activeTab}: {tabCompletedExercises}/{tabExercises.length} exerc. ·{' '}
+                    {tabDoneSets}/{tabTotalSets} séries · Base {activeWeek.p}% · RPE {activeWeek.r}
+                  </span>
+                </div>
+                <button
+                  onClick={() => {
+                    setSlideDirection(null);
+                    setSwipeOffsetX(0);
+                    setIsSwiping(false);
+                    setActiveWeekIndex(null);
+                  }}
+                  className="p-2 rounded-xl text-[#ab9a86] hover:text-[#f2e8d2] hover:bg-[#3b1b18] cursor-pointer"
+                  aria-label="Fechar treino"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+              {tabExercises.length > 0 && (
+                <div className="h-1 w-full bg-[#150c0c] overflow-hidden">
+                  <div
+                    className="h-full bg-gradient-to-r from-[#c0261c] via-[#d9ac3c] to-[#e8c056] transition-all duration-300"
+                    style={{ width: `${tabProgressPct}%` }}
+                  />
+                </div>
+              )}
+            </div>
+
+            {/* Sheet Content */}
+            <div ref={sheetBodyRef} className="flex-1 overflow-y-auto p-3.5 sm:p-6 space-y-3.5 sm:space-y-4">
+              {/* Library Exercise Picker Overlay */}
+              {showPicker ? (
+                pendingPickerEx ? (
+                  <div className="space-y-4 animate-fade-in">
+                    <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#3b1b18]">
+                      <div>
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-[#d9ac3c] block">
+                          Configurar Exercício na Prescrição · Treino {activeTab}
+                        </span>
+                        <h3 className="font-cinzel text-lg font-bold text-[#f2e8d2] flex items-center gap-2">
+                          <span>{pendingPickerEx.name}</span>
+                          <span className="px-2 py-0.5 rounded text-[10px] font-sans font-semibold bg-[#211312] border border-[#3b1b18] text-[#ab9a86]">
+                            {isPowerliftingExercise(pendingPickerEx.name)
+                              ? 'Powerlifting'
+                              : 'Acessório / Hipertrofia'}
+                          </span>
+                        </h3>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setPendingPickerEx(null)}
+                        className="px-3 py-1.5 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#f2e8d2] text-xs font-semibold cursor-pointer"
+                      >
+                        ← Trocar exercício
+                      </button>
+                    </div>
+
+                    {/* Volume, Load & RPE Setup */}
+                    <div className="p-3.5 rounded-xl bg-[#211312] border border-[#3b1b18] space-y-3 text-xs">
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                        <div className="col-span-2 sm:col-span-1">
+                          <label className="block text-[#ab9a86] mb-1 font-medium">
+                            Séries × Reps
+                          </label>
+                          <input
+                            type="text"
+                            value={pendingPickerEx.sr}
+                            onChange={(e) =>
+                              setPendingPickerEx({ ...pendingPickerEx, sr: e.target.value })
+                            }
+                            className="w-full bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-2.5 py-1.5 text-[#f2e8d2] focus:outline-none"
+                          />
+                          <div className="flex flex-wrap gap-1 mt-1.5">
+                            {['3x10', '3x12', '4x10', '4x12', '4x5', '5x5'].map((srPreset) => (
+                              <button
+                                key={srPreset}
+                                type="button"
+                                onClick={() =>
+                                  setPendingPickerEx({ ...pendingPickerEx, sr: srPreset })
+                                }
+                                className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border cursor-pointer ${
+                                  pendingPickerEx.sr === srPreset
+                                    ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
+                                    : 'bg-[#150c0c] text-[#ab9a86] border-[#3b1b18] hover:text-[#f2e8d2]'
+                                }`}
+                              >
+                                {srPreset}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        {isPowerliftingExercise(pendingPickerEx.name) ? (
+                          <div>
+                            <label className="block text-[#ab9a86] mb-1 font-medium">
+                              % 1RM
+                            </label>
+                            <PctInput
+                              value={pendingPickerEx.p}
+                              onChange={(val) =>
+                                setPendingPickerEx({ ...pendingPickerEx, p: val })
+                              }
+                            />
+                          </div>
+                        ) : (
+                          <div>
+                            <label className="block text-[#ab9a86] mb-1 font-medium">
+                              Carga Inicial (kg)
+                            </label>
+                            <KgInput
+                              value={pendingPickerEx.k}
+                              onChange={(val) =>
+                                setPendingPickerEx({ ...pendingPickerEx, k: val, p: 0 })
+                              }
+                            />
+                          </div>
+                        )}
+
+                        <div>
+                          <label className="block text-[#ab9a86] mb-1 font-medium">
+                            RPE Alvo
+                          </label>
+                          <input
+                            type="number"
+                            step="0.5"
+                            min="5"
+                            max="10"
+                            value={pendingPickerEx.r}
+                            onChange={(e) =>
+                              setPendingPickerEx({
+                                ...pendingPickerEx,
+                                r: parseFloat(e.target.value) || 8,
+                              })
+                            }
+                            className="w-full bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-2.5 py-1.5 text-[#f2e8d2] tabular-nums focus:outline-none"
+                          />
+                        </div>
+
+                        <div className="flex items-center sm:pt-5">
+                          <label className="flex items-center gap-2 cursor-pointer text-[#f2e8d2]">
+                            <input
+                              type="checkbox"
+                              checked={!!pendingPickerEx.wu}
+                              onChange={(e) =>
+                                setPendingPickerEx({
+                                  ...pendingPickerEx,
+                                  wu: e.target.checked ? 1 : 0,
+                                })
+                              }
+                              className="rounded bg-[#150c0c] border-[#3b1b18]"
+                            />
+                            <span>Incluir Aquecimento</span>
+                          </label>
+                        </div>
+                      </div>
+
+                      {/* Visual Methodology Selector Chips */}
+                      <div className="pt-3 border-t border-[#3b1b18]/80 space-y-2">
+                        <div className="flex items-center justify-between">
+                          <label className="text-[#d9ac3c] font-bold flex items-center gap-1.5">
+                            <Flame className="w-3.5 h-3.5" />
+                            <span>Opções de Método de Execução</span>
+                          </label>
+                          <span className="text-[10px] text-[#ab9a86]">
+                            Selecione o método desejado
+                          </span>
+                        </div>
+
+                        <div className="flex flex-wrap gap-1.5">
+                          {(() => {
+                            const recSet = new Set(
+                              getRecommendedMethodologies(getLibItem(pendingPickerEx.name))
+                            );
+                            const ordered = [
+                              ...METHODOLOGIES.filter((m) => recSet.has(m.id)),
+                              ...METHODOLOGIES.filter((m) => !recSet.has(m.id)),
+                            ];
+                            return ordered.map((m) => {
+                              const isSelected = pendingPickerEx.method === m.id;
+                              const isRec = recSet.has(m.id) && m.id !== 'Tradicional';
+                              return (
+                                <button
+                                  key={m.id}
+                                  type="button"
+                                  onClick={() => {
+                                    const allKnownDefaults = METHODOLOGIES.flatMap((item) => [
+                                      item.defaultDetail,
+                                      ...item.protocolPresets,
+                                    ]);
+                                    const shouldAutofill =
+                                      !pendingPickerEx.methodDetail ||
+                                      allKnownDefaults.includes(pendingPickerEx.methodDetail);
+                                    setPendingPickerEx({
+                                      ...pendingPickerEx,
+                                      method: m.id,
+                                      methodDetail: shouldAutofill
+                                        ? m.defaultDetail
+                                        : pendingPickerEx.methodDetail,
+                                      methodPair: m.supportsPairing ? pendingPickerEx.methodPair : '',
+                                    });
+                                  }}
+                                  style={
+                                    isSelected
+                                      ? {
+                                          borderColor: m.color,
+                                          color: m.color,
+                                        }
+                                      : undefined
+                                  }
+                                  className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-bold cursor-pointer transition-all flex items-center gap-1 ${
+                                    isSelected
+                                      ? `${m.badgeBg} ring-1 ring-current shadow-sm`
+                                      : isRec
+                                      ? 'bg-[#1a110e] border-[#d9ac3c]/35 text-[#f2e8d2] hover:border-[#d9ac3c]'
+                                      : 'bg-[#150c0c] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2] hover:border-[#d9ac3c]/50'
+                                  }`}
+                                >
+                                  {isRec && <span className="text-[#d9ac3c] text-[9px]">★</span>}
+                                  <span>{m.shortLabel}</span>
+                                </button>
+                              );
+                            });
+                          })()}
+                        </div>
+
+                        {/* Method Pairing & Protocol Details */}
+                        {(() => {
+                          const selectedMeta = METHODOLOGIES.find(
+                            (m) => m.id === pendingPickerEx.method
+                          );
+                          const sameDayOtherExercises = activeWeek.ex
+                            .filter((item) => item.d === activeTab && item.n !== pendingPickerEx.name)
+                            .map((item) => item.n);
+                          const libraryPairOptions = Array.from(
+                            new Set([
+                              ...sameDayOtherExercises,
+                              ...store.lib
+                                .map((l) => l.n)
+                                .filter((name) => name !== pendingPickerEx.name),
+                            ])
+                          );
+                          return (
+                            <div className="space-y-2 pt-1">
+                              {selectedMeta?.supportsPairing && (
+                                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                                  <label className="sm:col-span-4 text-[#ab9a86] font-medium">
+                                    Combinar ({selectedMeta.shortLabel}) com:
+                                  </label>
+                                  <select
+                                    value={pendingPickerEx.methodPair}
+                                    onChange={(e) => {
+                                      const pairName = e.target.value;
+                                      setPendingPickerEx({
+                                        ...pendingPickerEx,
+                                        methodPair: pairName,
+                                        methodDetail: pairName
+                                          ? `${selectedMeta.shortLabel} em sequência direta com ${pairName} sem descanso entre eles.`
+                                          : selectedMeta.defaultDetail,
+                                      });
+                                    }}
+                                    className="sm:col-span-8 bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-2.5 py-1.5 text-[#f2e8d2] focus:outline-none"
+                                  >
+                                    <option value="">Selecionar exercício pareado (opcional)</option>
+                                    {libraryPairOptions.map((opt) => (
+                                      <option key={opt} value={opt}>
+                                        {opt}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+                              )}
+
+                              <div>
+                                <label className="block text-[#ab9a86] mb-1 font-medium">
+                                  Protocolo / Instrução do Método
+                                </label>
+                                <input
+                                  type="text"
+                                  value={pendingPickerEx.methodDetail}
+                                  placeholder={
+                                    selectedMeta?.defaultDetail ||
+                                    'Ex: 2 drops (-20%), 15s pausa intra-série...'
+                                  }
+                                  onChange={(e) =>
+                                    setPendingPickerEx({
+                                      ...pendingPickerEx,
+                                      methodDetail: e.target.value,
+                                    })
+                                  }
+                                  className="w-full bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-2.5 py-1.5 text-[#f2e8d2] focus:outline-none"
+                                />
+                                {selectedMeta && selectedMeta.protocolPresets.length > 0 && (
+                                  <div className="flex flex-wrap gap-1 mt-1.5">
+                                    {selectedMeta.protocolPresets.map((preset) => (
+                                      <button
+                                        key={preset}
+                                        type="button"
+                                        onClick={() =>
+                                          setPendingPickerEx({
+                                            ...pendingPickerEx,
+                                            methodDetail: preset,
+                                          })
+                                        }
+                                        className={`px-2 py-0.5 rounded text-[10px] border cursor-pointer transition-colors text-left ${
+                                          pendingPickerEx.methodDetail === preset
+                                            ? 'bg-[#d9ac3c]/20 border-[#d9ac3c] text-[#d9ac3c] font-semibold'
+                                            : 'bg-[#150c0c] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2]'
+                                        }`}
+                                      >
+                                        {preset}
+                                      </button>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })()}
+                      </div>
+
+                      {/* Fixed Technique Notes inside Exercise Picker */}
+                      <div className="pt-3 border-t border-[#3b1b18]/80 space-y-1.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <label className="text-[#d9ac3c] font-bold flex items-center gap-1.5">
+                            <Pin className="w-3.5 h-3.5" />
+                            <span>Notas de Técnica (Lembrete Fixo)</span>
+                          </label>
+                          <span className="text-[10px] text-[#ab9a86]">
+                            Fixado em todas as sessões deste exercício
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap gap-1">
+                          {TECHNIQUE_CUE_PRESETS.map((cue) => {
+                            const isIncluded = pendingPickerEx.techniqueNote
+                              .toLowerCase()
+                              .includes(cue.toLowerCase());
+                            return (
+                              <button
+                                key={cue}
+                                type="button"
+                                onClick={() => {
+                                  const cur = pendingPickerEx.techniqueNote.trim();
+                                  const next = !cur
+                                    ? cue
+                                    : isIncluded
+                                    ? cur
+                                    : `${cur} · ${cue}`;
+                                  setPendingPickerEx({
+                                    ...pendingPickerEx,
+                                    techniqueNote: next,
+                                  });
+                                }}
+                                className={`px-2 py-0.5 rounded text-[10px] border cursor-pointer transition-colors ${
+                                  isIncluded
+                                    ? 'bg-[#d9ac3c]/20 border-[#d9ac3c] text-[#d9ac3c] font-semibold'
+                                    : 'bg-[#150c0c] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2]'
+                                }`}
+                              >
+                                + {cue}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <input
+                          type="text"
+                          value={pendingPickerEx.techniqueNote}
+                          placeholder="Ex: Foco em profundidade, travar escápulas..."
+                          onChange={(e) =>
+                            setPendingPickerEx({
+                              ...pendingPickerEx,
+                              techniqueNote: e.target.value,
+                            })
+                          }
+                          className="w-full bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-2.5 py-1.5 text-[#f2e8d2] focus:outline-none"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleAddExerciseToWorkout(pendingPickerEx.name, pendingPickerEx)
+                        }
+                        className="flex-1 py-2.5 px-4 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-sm hover:brightness-110 shadow-md cursor-pointer"
+                      >
+                        ✔ Confirmar e Adicionar ao Treino {activeTab}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPendingPickerEx(null)}
+                        className="px-4 py-2.5 rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] text-xs font-semibold cursor-pointer"
+                      >
+                        Voltar
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                <div className="space-y-3">
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="Buscar exercício (ex: Tríceps corda, Low Bar, Deadlift)..."
+                      className="flex-1 bg-[#211312] border border-[#3b1b18] rounded-xl px-4 py-2.5 text-sm text-[#f2e8d2] focus:outline-none focus:border-[#d9ac3c]"
+                      autoFocus
+                    />
+                    <button
+                      onClick={() => setShowPicker(false)}
+                      className="px-4 py-2.5 rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] text-xs font-semibold cursor-pointer"
+                    >
+                      Voltar
+                    </button>
+                  </div>
+
+                  {/* Quick filter tabs inside picker */}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setPickerFilter('all')}
+                      className={`px-3 py-1 rounded-lg text-xs font-semibold border cursor-pointer transition-colors ${
+                        pickerFilter === 'all'
+                          ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
+                          : 'bg-[#211312] text-[#ab9a86] border-[#3b1b18] hover:text-[#f2e8d2]'
+                      }`}
+                    >
+                      Todos ({store.lib.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPickerFilter('acessorios')}
+                      className={`px-3 py-1 rounded-lg text-xs font-semibold border cursor-pointer transition-colors ${
+                        pickerFilter === 'acessorios'
+                          ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
+                          : 'bg-[#211312] text-[#ab9a86] border-[#3b1b18] hover:text-[#f2e8d2]'
+                      }`}
+                    >
+                      Acessórios & Hipertrofia
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPickerFilter('powerlifting')}
+                      className={`px-3 py-1 rounded-lg text-xs font-semibold border cursor-pointer transition-colors flex items-center gap-1.5 ${
+                        pickerFilter === 'powerlifting'
+                          ? 'bg-[#c0261c] text-white border-[#c0261c]'
+                          : 'bg-[#211312] text-[#ab9a86] border-[#3b1b18] hover:text-[#f2e8d2]'
+                      }`}
+                    >
+                      <Dumbbell className="w-3.5 h-3.5" />
+                      <span>Powerlifting & Variações</span>
+                    </button>
+                  </div>
+
+                  <p className="text-[11px] text-[#ab9a86]">
+                    Toque no exercício para escolher método (Drop Set, Cluster Set, Bi-Set, etc.) ou clique em <strong className="text-[#d9ac3c]">+ Rápido</strong>.
+                  </p>
+
+                  <div className="space-y-1.5 max-h-[52vh] overflow-y-auto pr-1">
+                    {store.lib
+                      .filter((e) => {
+                        const matchSearch = e.n.toLowerCase().includes(searchQuery.toLowerCase());
+                        if (!matchSearch) return false;
+                        if (pickerFilter === 'powerlifting') return isPowerliftingExercise(e.n);
+                        if (pickerFilter === 'acessorios') return !isPowerliftingExercise(e.n);
+                        return true;
+                      })
+                      .map((e) => {
+                        const pwrInfo = POWERLIFTING_VARIATIONS[e.n];
+                        return (
+                          <div
+                            key={e.n}
+                            className="w-full flex items-center justify-between gap-2 p-2.5 sm:p-3 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-left text-sm text-[#f2e8d2] transition-colors"
+                          >
+                            <button
+                              type="button"
+                              onClick={() => handleSelectExerciseInPicker(e.n)}
+                              className="flex-1 flex items-center gap-3 text-left cursor-pointer min-w-0"
+                            >
+                              {e.im && (
+                                <img src={e.im} alt="" className="w-9 h-9 rounded-lg object-cover flex-none" />
+                              )}
+                              <div className="min-w-0">
+                                <span className="font-semibold block truncate">{e.n}</span>
+                                {pwrInfo ? (
+                                  <span className="text-[11px] text-[#d9ac3c] block">
+                                    Base Powerlifting: {pwrInfo.baseLift} ({Math.round(pwrInfo.defaultFactor * 100)}%)
+                                  </span>
+                                ) : (
+                                  <span className="text-[11px] text-[#ab9a86] block">
+                                    {e.g}
+                                  </span>
+                                )}
+                                <div className="flex flex-wrap gap-1 mt-1">
+                                  {getRecommendedMethodologies(e)
+                                    .filter((mId) => mId !== 'Tradicional')
+                                    .slice(0, 4)
+                                    .map((mId) => {
+                                      const meta = METHODOLOGIES.find((m) => m.id === mId);
+                                      return (
+                                        <span
+                                          key={mId}
+                                          style={meta ? { color: meta.color } : undefined}
+                                          className="px-1.5 py-0.5 rounded bg-[#150c0c] border border-[#3b1b18] text-[9px] font-semibold"
+                                        >
+                                          {meta?.shortLabel || mId}
+                                        </span>
+                                      );
+                                    })}
+                                </div>
+                              </div>
+                            </button>
+                            <div className="flex items-center gap-1.5 flex-none">
+                              <button
+                                type="button"
+                                onClick={() => handleSelectExerciseInPicker(e.n)}
+                                className="px-2.5 py-1.5 rounded-lg bg-[#150c0c] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#d9ac3c] text-[11px] font-bold cursor-pointer"
+                              >
+                                Configurar
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleAddExerciseToWorkout(e.n)}
+                                className="px-2.5 py-1.5 rounded-lg bg-[#d9ac3c]/15 border border-[#d9ac3c]/50 text-[#d9ac3c] hover:bg-[#d9ac3c] hover:text-black text-[11px] font-bold cursor-pointer"
+                                title="Adicionar direto com padrão Tradicional"
+                              >
+                                + Rápido
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                  </div>
+                </div>
+                )
+              ) : (
+                <>
+                  {/* Workout Tabs A B C D E */}
+                  <div className="flex gap-2 overflow-x-auto no-scrollbar pb-2 border-b border-[#3b1b18]">
+                    {'ABCDE'.split('').map((L) => {
+                      const exists = activeWeek.tr.includes(L);
+                      const isActive = activeTab === L;
+                      if (exists) {
+                        return (
+                          <button
+                            key={L}
+                            onClick={() => {
+                              setSlideDirection(null);
+                              setSwipeOffsetX(0);
+                              setIsSwiping(false);
+                              setActiveTab(L);
+                              setCurrentExIndex(0);
+                            }}
+                            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex-none ${
+                              isActive
+                                ? 'bg-gradient-to-r from-[#c0261c] to-[#8f1a12] text-white border border-[#d9ac3c] shadow-md'
+                                : 'bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c]'
+                            }`}
+                          >
+                            Treino {L}
+                          </button>
+                        );
+                      }
+                      if (!readOnly) {
+                        return (
+                          <button
+                            key={L}
+                            onClick={() => {
+                              updateStudent((st) => {
+                                const w = st.weeks[activeWeekIndex];
+                                w.tr.push(L);
+                                w.tr.sort();
+                              });
+                              setSlideDirection(null);
+                              setSwipeOffsetX(0);
+                              setIsSwiping(false);
+                              setActiveTab(L);
+                              setCurrentExIndex(0);
+                            }}
+                            className="px-3 py-2 rounded-xl text-xs font-semibold border border-dashed border-[#3b1b18] text-[#d9ac3c] hover:border-[#d9ac3c] flex-none"
+                          >
+                            + {L}
+                          </button>
+                        );
+                      }
+                      return null;
+                    })}
+                  </div>
+
+                  {/* Attached Per-Session Quick Note */}
+                  {activeWeek.notes?.[activeTab] ? (
+                    <div className="p-3.5 rounded-xl bg-gradient-to-r from-[#211312] to-[#2a1a08] border border-[#d9ac3c] text-xs space-y-1 shadow-md animate-fade-in">
+                      <div className="flex items-center justify-between">
+                        <span className="font-bold text-[#d9ac3c] flex items-center gap-1.5">
+                          📝 Nota do Treinador · Treino {activeTab}
+                        </span>
+                        {!readOnly && (
+                          <div className="flex items-center gap-2">
+                            <button
+                              onClick={() => {
+                                setNoteInput(activeWeek.notes?.[activeTab] || '');
+                                setShowNoteModal(true);
+                              }}
+                              className="text-[11px] text-[#d9ac3c] hover:underline font-semibold"
+                            >
+                              Editar Nota
+                            </button>
+                            <button
+                              onClick={() => {
+                                updateStudent((st) => {
+                                  if (st.weeks[activeWeekIndex]?.notes) {
+                                    delete st.weeks[activeWeekIndex].notes[activeTab];
+                                  }
+                                });
+                              }}
+                              className="text-[11px] text-[#c0261c] hover:underline"
+                            >
+                              Excluir
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                      <p className="text-[#efe6d2] italic text-xs leading-relaxed">
+                        "{activeWeek.notes[activeTab]}"
+                      </p>
+                    </div>
+                  ) : (
+                    !readOnly && (
+                      <div className="flex justify-end">
+                        <button
+                          onClick={() => {
+                            setNoteInput('');
+                            setShowNoteModal(true);
+                          }}
+                          className="px-3 py-1.5 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#d9ac3c] text-xs font-semibold flex items-center gap-1.5 transition-all"
+                        >
+                          📝 + Adicionar Nota Rápida (Treino {activeTab})
+                        </button>
+                      </div>
+                    )
+                  )}
+
+                  {/* Mode Switcher Bar (Todos vs 1 por vez) */}
+                  {(() => {
+                    const workoutExercises = activeWeek.ex
+                      .map((x, j) => ({ x, j }))
+                      .filter(({ x }) => x.d === activeTab);
+                    const safeExIndex = workoutExercises.length > 0
+                      ? Math.min(Math.max(0, currentExIndex), workoutExercises.length - 1)
+                      : 0;
+
+                    const renderExerciseCard = (
+                      item: { x: ExerciseSetItem; j: number },
+                      idxInWorkout: number,
+                      isFocus: boolean
+                    ) => {
+                      const { x, j } = item;
+                      const resolvedRm = getResolvedExerciseRM(student, x);
+                      const targetLoad = getExerciseLoad(student, x);
+                      const methodMeta = getMethodologyMeta(x.method);
+                      const isLockedPercentLift =
+                        isPowerliftingExercise(x.n) && x.p > 0 && resolvedRm.rm > 0;
+                      const isAccessory = !isLockedPercentLift;
+                      const progressionText = getDefaultProgressionInstruction(x, isAccessory);
+                      const fixedTechNote = student.techniqueNotes?.[x.n] || '';
+                      const failure = x.fl;
+                      const failurePlan = failure
+                        ? getFailureRecoveryPlan(failure, x, isAccessory)
+                        : null;
+                      const parts = (x.sr || '3x10').split(/x/i);
+                      const setsCount = parseInt(parts[0]) || 0;
+                      const repsCount = parseInt(parts[1]) || 0;
+                      const doneMap = x.dn || {};
+
+                      // Warm-up routine calculation based on day's work sets
+                      const warmupRoutine = generateWarmupRoutine(targetLoad, x.n, repsCount);
+                      const warmupSuggestions: WarmupSetSuggestion[] =
+                        x.wl && x.wl.length > 0
+                          ? x.wl.map(([wKg, wReps], idx) => {
+                              const matched = warmupRoutine.sets[idx];
+                              return {
+                                kg: wKg,
+                                reps: wReps,
+                                pct:
+                                  targetLoad > 0
+                                    ? Math.round((wKg / targetLoad) * 100)
+                                    : matched?.pct || 50,
+                                restSec: matched?.restSec || (idx === (x.wl?.length || 1) - 1 ? 60 : 45),
+                                cue: matched?.cue || 'Série preparatória',
+                              };
+                            })
+                          : warmupRoutine.sets;
+                      const libItem = getLibItem(x.n);
+
+                      // Done count
+                      const doneWorkingCount = Array.from({ length: setsCount }).filter(
+                        (_, sIdx) => doneMap[`s${sIdx}`]
+                      ).length;
+                      const isAllDone = setsCount > 0 && doneWorkingCount >= setsCount;
+                      const isCollapsed = !isFocus && !!collapsedExercises[j];
+
+                      // Recorded RPE subtle green-to-red color-coding
+                      const rpeStats = getExerciseRecordedRpeStats(x);
+                      const rpeStyle =
+                        rpeStats.effectiveRpe !== null
+                          ? getRpeColorStyle(rpeStats.effectiveRpe)
+                          : null;
+
+                      return (
+                        <div
+                          key={j}
+                          style={
+                            rpeStyle
+                              ? {
+                                  backgroundImage: rpeStyle.bgGradient,
+                                  borderColor: rpeStyle.borderColor,
+                                }
+                              : undefined
+                          }
+                          className={`rounded-xl border transition-all ${
+                            isFocus
+                              ? 'p-4 md:p-5 bg-gradient-to-b from-[#180d0c] to-[#100706] border-[#d9ac3c] shadow-xl'
+                              : isAllDone
+                              ? 'p-4 bg-[#140c0b] border-[#d9ac3c]/40'
+                              : 'p-4 bg-[#120a09] border-[#3b1b18]'
+                          } space-y-3`}
+                        >
+                          {/* Card Header */}
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div
+                              className={`flex items-center gap-3 ${!isFocus ? 'cursor-pointer flex-1' : ''}`}
+                              onClick={() => {
+                                if (!isFocus) {
+                                  if (accordionOnlyOne) {
+                                    setCollapsedExercises((prev) => {
+                                      const next: Record<number, boolean> = {};
+                                      workoutExercises.forEach((we) => {
+                                        if (we.j !== j) next[we.j] = true;
+                                      });
+                                      next[j] = !prev[j];
+                                      return next;
+                                    });
+                                  } else {
+                                    setCollapsedExercises((prev) => ({ ...prev, [j]: !prev[j] }));
+                                  }
+                                }
+                              }}
+                            >
+                              {libItem?.im && (
+                                <img
+                                  src={libItem.im}
+                                  alt=""
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onOpenImageZoom(x.n);
+                                  }}
+                                  className="w-12 h-12 rounded-lg object-cover border border-[#d9ac3c] cursor-pointer flex-none"
+                                />
+                              )}
+                              <div>
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <strong className="text-base text-[#f2e8d2] font-bold block">
+                                    {x.n}
+                                  </strong>
+                                  {methodMeta ? (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setOpenMethodPanels((prev) => ({
+                                          ...prev,
+                                          [j]: !prev[j],
+                                        }));
+                                      }}
+                                      className={`px-2 py-0.5 rounded-md text-[10px] font-bold border cursor-pointer hover:brightness-110 transition-all ${methodMeta.badgeBg} ${methodMeta.badgeBorder}`}
+                                      style={{ color: methodMeta.color }}
+                                      title="Abrir ou alterar opções de metodologia deste exercício"
+                                    >
+                                      {methodMeta.shortLabel}
+                                      {x.methodPair ? ` · ${x.methodPair}` : ''}
+                                    </button>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setOpenMethodPanels((prev) => ({
+                                          ...prev,
+                                          [j]: !prev[j],
+                                        }));
+                                      }}
+                                      className="px-2 py-0.5 rounded-md text-[10px] font-semibold border border-[#3b1b18] bg-[#1a110e] text-[#ab9a86] hover:text-[#d9ac3c] hover:border-[#d9ac3c]/60 cursor-pointer transition-colors"
+                                      title="Escolher metodologia (Drop Set, Cluster, Bi-Set, etc.)"
+                                    >
+                                      Tradicional · Metodologias
+                                    </button>
+                                  )}
+                                  {fixedTechNote.trim() && (
+                                    <span
+                                      className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-[#211312] border border-[#d9ac3c]/45 text-[#d9ac3c] inline-flex items-center gap-1"
+                                      title={fixedTechNote}
+                                    >
+                                      <Pin className="w-2.5 h-2.5" />
+                                      <span>Nota técnica</span>
+                                    </span>
+                                  )}
+                                  {isAllDone && (
+                                    <span className="px-2 py-0.5 rounded-full text-[10px] bg-[#d9ac3c] text-black font-bold">
+                                      ✔ Concluído
+                                    </span>
+                                  )}
+                                </div>
+                                <span className="text-xs text-[#ab9a86] block mt-0.5 tabular-nums">
+                                  {setsCount}×{repsCount} ·{' '}
+                                  {x.p > 0 && resolvedRm.rm > 0
+                                    ? `${x.p}% 1RM (${resolvedRm.sourceLift}${
+                                        resolvedRm.factor !== 1
+                                          ? ` ×${Math.round(resolvedRm.factor * 100)}%`
+                                          : ''
+                                      })`
+                                    : 'Manual'}{' '}
+                                  {targetLoad ? `(${targetLoad} kg)` : ''} · RPE Alvo: {x.r}
+                                  {rpeStats.avgRpe !== null && rpeStyle && (
+                                    <span
+                                      style={{
+                                        backgroundColor: rpeStyle.badgeBg,
+                                        borderColor: rpeStyle.badgeBorder,
+                                        color: rpeStyle.color,
+                                      }}
+                                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border font-semibold ml-1.5 text-[11px]"
+                                      title={`RPE médio: ${rpeStats.avgRpe}${
+                                        rpeStats.maxRpe ? ` · Pico: ${rpeStats.maxRpe}` : ''
+                                      }`}
+                                    >
+                                      <span>
+                                        RPE {rpeStats.avgRpe}
+                                        {rpeStats.maxRpe !== null &&
+                                        rpeStats.maxRpe !== rpeStats.avgRpe &&
+                                        rpeStats.maxRpe >= 9.5
+                                          ? ` (Pico ${rpeStats.maxRpe})`
+                                          : ''}
+                                      </span>
+                                      <span className="opacity-80">· {rpeStyle.label}</span>
+                                    </span>
+                                  )}
+                                  {setsCount > 0 && (
+                                    <span className="text-[#d9ac3c] font-semibold ml-1.5">
+                                      · {doneWorkingCount}/{setsCount} séries
+                                    </span>
+                                  )}
+                                </span>
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-1.5">
+                              {(libItem?.v || libItem?.vf) && (
+                                <button
+                                  onClick={() => onOpenVideoPlayer(x.n)}
+                                  className="px-2.5 py-1.5 rounded-lg bg-[#d9ac3c] text-black text-xs font-semibold flex items-center gap-1 hover:brightness-110 cursor-pointer"
+                                >
+                                  <Play className="w-3.5 h-3.5" /> Vídeo
+                                </button>
+                              )}
+
+                              {!isFocus && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setCurrentExIndex(idxInWorkout);
+                                    changeWorkoutViewMode('focus');
+                                  }}
+                                  className="px-2.5 py-1.5 rounded-lg bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#d9ac3c] text-xs font-semibold flex items-center gap-1 cursor-pointer"
+                                  title="Abrir este exercício em tela focada (1 por vez)"
+                                >
+                                  <Smartphone className="w-3.5 h-3.5" />
+                                  <span className="hidden sm:inline">Focar</span>
+                                </button>
+                              )}
+
+                              {!isFocus && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (accordionOnlyOne) {
+                                      setCollapsedExercises((prev) => {
+                                        const next: Record<number, boolean> = {};
+                                        workoutExercises.forEach((we) => {
+                                          if (we.j !== j) next[we.j] = true;
+                                        });
+                                        next[j] = !prev[j];
+                                        return next;
+                                      });
+                                    } else {
+                                      setCollapsedExercises((prev) => ({ ...prev, [j]: !prev[j] }));
+                                    }
+                                  }}
+                                  className="p-2 rounded-lg text-[#ab9a86] hover:text-[#f2e8d2] hover:bg-[#3b1b18] cursor-pointer"
+                                  title={isCollapsed ? 'Expandir exercício' : 'Recolher exercício'}
+                                >
+                                  {isCollapsed ? (
+                                    <ChevronDown className="w-4 h-4" />
+                                  ) : (
+                                    <ChevronUp className="w-4 h-4" />
+                                  )}
+                                </button>
+                              )}
+
+                              {!readOnly && (
+                                <button
+                                  onClick={() => {
+                                    updateStudent((st) => {
+                                      st.weeks[activeWeekIndex].ex.splice(j, 1);
+                                    });
+                                  }}
+                                  className="p-1.5 rounded text-[#c0261c] hover:bg-[#c0261c]/20 ml-auto cursor-pointer"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
+                          {!isCollapsed && (
+                            <>
+                              {/* Coach set inputs (Edit mode) */}
+                              {!readOnly && (
+                                <div className="space-y-3 p-3.5 rounded-xl bg-[#211312] border border-[#3b1b18] text-xs">
+                                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-start">
+                                    <div className="sm:col-span-2">
+                                      <label className="block text-[#ab9a86] mb-1 font-medium">
+                                        Séries×Reps
+                                      </label>
+                                      <input
+                                        type="text"
+                                        value={x.sr}
+                                        onChange={(e) =>
+                                          updateStudent((st) => {
+                                            st.weeks[activeWeekIndex].ex[j].sr = e.target.value;
+                                          })
+                                        }
+                                        className="w-full bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded px-2.5 py-1.5 text-[#f2e8d2] focus:outline-none"
+                                      />
+                                    </div>
+
+                                    <div className="sm:col-span-5">
+                                      <div className="flex items-center justify-between mb-1">
+                                        <label className="text-[#ab9a86] font-medium">
+                                          %1RM
+                                        </label>
+                                        <span className="text-[11px] font-bold text-[#d9ac3c] tabular-nums">
+                                          {x.p > 0 && resolvedRm.rm > 0
+                                            ? `= ${targetLoad} kg`
+                                            : x.p > 0
+                                            ? 'Sem 1RM base'
+                                            : 'Manual'}
+                                        </span>
+                                      </div>
+                                      <PctInput
+                                        value={x.p || 0}
+                                        onChange={(val) =>
+                                          updateStudent((st) => {
+                                            const ex = st.weeks[activeWeekIndex].ex[j];
+                                            ex.p = val;
+                                            delete ex.wl;
+                                          })
+                                        }
+                                      />
+                                    </div>
+
+                                    <div className="sm:col-span-2">
+                                      <label className="block text-[#ab9a86] mb-1 font-medium">
+                                        Kg manual
+                                      </label>
+                                      <input
+                                        type="number"
+                                        step="2.5"
+                                        min="0"
+                                        value={x.k || ''}
+                                        placeholder="0"
+                                        onFocus={(e) => e.target.select()}
+                                        onChange={(e) =>
+                                          updateStudent((st) => {
+                                            const ex = st.weeks[activeWeekIndex].ex[j];
+                                            ex.k = parseFloat(e.target.value) || 0;
+                                            delete ex.wl;
+                                          })
+                                        }
+                                        className="w-full bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded px-2.5 py-1.5 text-[#f2e8d2] tabular-nums focus:outline-none"
+                                      />
+                                    </div>
+
+                                    <div className="sm:col-span-1">
+                                      <label className="block text-[#ab9a86] mb-1 font-medium">
+                                        RPE
+                                      </label>
+                                      <input
+                                        type="number"
+                                        step="0.5"
+                                        min="1"
+                                        max="10"
+                                        value={x.r || ''}
+                                        placeholder="8"
+                                        onFocus={(e) => e.target.select()}
+                                        onChange={(e) =>
+                                          updateStudent((st) => {
+                                            st.weeks[activeWeekIndex].ex[j].r =
+                                              parseFloat(e.target.value) || 0;
+                                          })
+                                        }
+                                        className="w-full bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded px-2 py-1.5 text-[#f2e8d2] tabular-nums focus:outline-none"
+                                      />
+                                    </div>
+
+                                    <div className="sm:col-span-2 flex items-center sm:pt-6">
+                                      <label className="flex items-center gap-1.5 cursor-pointer text-[#f2e8d2]">
+                                        <input
+                                          type="checkbox"
+                                          checked={!!x.wu}
+                                          onChange={(e) =>
+                                            handleGenerateExerciseWarmup(
+                                              activeWeekIndex,
+                                              j,
+                                              e.target.checked
+                                            )
+                                          }
+                                          className="rounded bg-[#150c0c] border-[#3b1b18]"
+                                        />
+                                        <span>Aquecimento</span>
+                                      </label>
+                                    </div>
+                                  </div>
+
+                                  {/* Opções de Metodologia de Treino (Visual Selector + Protocolo + Bi-Set Pairing) */}
+                                  <div className="space-y-2.5 pt-2.5 border-t border-[#3b1b18]/80">
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                      <label className="text-[#d9ac3c] font-bold flex items-center gap-1.5">
+                                        <Flame className="w-3.5 h-3.5" />
+                                        <span>Opções de Método ({x.n})</span>
+                                      </label>
+                                      <select
+                                        value={x.method || 'Tradicional'}
+                                        onChange={(e) => {
+                                          const newMethod = e.target.value as TrainingMethodology;
+                                          const nextMeta = METHODOLOGIES.find((m) => m.id === newMethod);
+                                          const allKnownDefaults = METHODOLOGIES.flatMap((item) => [
+                                            item.defaultDetail,
+                                            ...item.protocolPresets,
+                                          ]);
+                                          updateStudent((st) => {
+                                            const ex = st.weeks[activeWeekIndex].ex[j];
+                                            ex.method = newMethod;
+                                            if (!nextMeta?.supportsPairing) {
+                                              delete ex.methodPair;
+                                            }
+                                            if (
+                                              !ex.methodDetail ||
+                                              allKnownDefaults.includes(ex.methodDetail)
+                                            ) {
+                                              ex.methodDetail = nextMeta?.defaultDetail || '';
+                                            }
+                                          });
+                                        }}
+                                        className="bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded px-2 py-1 text-[11px] text-[#f2e8d2] focus:outline-none"
+                                      >
+                                        {METHODOLOGIES.map((m) => (
+                                          <option key={m.id} value={m.id}>
+                                            {m.name}
+                                          </option>
+                                        ))}
+                                      </select>
+                                    </div>
+
+                                    {/* Quick Clickable Method Chips (Recommended for this exercise first) */}
+                                    <div className="flex flex-wrap gap-1.5">
+                                      {(() => {
+                                        const recSet = new Set(getRecommendedMethodologies(libItem));
+                                        const orderedMethods = [
+                                          ...METHODOLOGIES.filter((m) => recSet.has(m.id)),
+                                          ...METHODOLOGIES.filter((m) => !recSet.has(m.id)),
+                                        ];
+                                        return orderedMethods.map((m) => {
+                                          const isSelected = (x.method || 'Tradicional') === m.id;
+                                          const isRec = recSet.has(m.id) && m.id !== 'Tradicional';
+                                          return (
+                                            <button
+                                              key={m.id}
+                                              type="button"
+                                              onClick={() => {
+                                                const allKnownDefaults = METHODOLOGIES.flatMap((item) => [
+                                                  item.defaultDetail,
+                                                  ...item.protocolPresets,
+                                                ]);
+                                                updateStudent((st) => {
+                                                  const ex = st.weeks[activeWeekIndex].ex[j];
+                                                  ex.method = m.id;
+                                                  if (!m.supportsPairing) {
+                                                    delete ex.methodPair;
+                                                  }
+                                                  if (
+                                                    !ex.methodDetail ||
+                                                    allKnownDefaults.includes(ex.methodDetail)
+                                                  ) {
+                                                    ex.methodDetail = m.defaultDetail || '';
+                                                  }
+                                                });
+                                              }}
+                                              style={
+                                                isSelected
+                                                  ? {
+                                                      borderColor: m.color,
+                                                      color: m.color,
+                                                    }
+                                                  : undefined
+                                              }
+                                              className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer transition-all flex items-center gap-1 ${
+                                                isSelected
+                                                  ? `${m.badgeBg} ring-1 ring-current shadow-sm`
+                                                  : isRec
+                                                  ? 'bg-[#1a110e] border-[#d9ac3c]/35 text-[#f2e8d2] hover:border-[#d9ac3c]'
+                                                  : 'bg-[#150c0c] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2] hover:border-[#d9ac3c]/50'
+                                              }`}
+                                            >
+                                              {isRec && (
+                                                <span className="text-[#d9ac3c] text-[9px]">★</span>
+                                              )}
+                                              <span>{m.shortLabel}</span>
+                                            </button>
+                                          );
+                                        });
+                                      })()}
+                                    </div>
+
+                                    {/* Pairing Selector for Bi-Set / Tri-Set / Pré-Exaustão */}
+                                    {methodMeta?.supportsPairing && (() => {
+                                      const sameDayOthers = workoutExercises
+                                        .filter((we) => we.j !== j)
+                                        .map((we) => we.x.n);
+                                      const pairChoices = Array.from(
+                                        new Set([
+                                          ...sameDayOthers,
+                                          ...store.lib.map((l) => l.n).filter((n) => n !== x.n),
+                                        ])
+                                      );
+                                      return (
+                                        <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center pt-1">
+                                          <label className="sm:col-span-4 text-[#ab9a86] font-medium">
+                                            Parear ({methodMeta.shortLabel}) com:
+                                          </label>
+                                          <select
+                                            value={x.methodPair || ''}
+                                            onChange={(e) => {
+                                              const pairName = e.target.value;
+                                              updateStudent((st) => {
+                                                const ex = st.weeks[activeWeekIndex].ex[j];
+                                                if (pairName) {
+                                                  ex.methodPair = pairName;
+                                                  ex.methodDetail = `${methodMeta.shortLabel} em sequência direta com ${pairName} sem descanso entre eles.`;
+                                                } else {
+                                                  delete ex.methodPair;
+                                                }
+                                              });
+                                            }}
+                                            className="sm:col-span-8 bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded px-2.5 py-1.5 text-[#f2e8d2] focus:outline-none"
+                                          >
+                                            <option value="">Selecionar exercício pareado...</option>
+                                            {pairChoices.map((opt) => (
+                                              <option key={opt} value={opt}>
+                                                {opt}
+                                              </option>
+                                            ))}
+                                          </select>
+                                        </div>
+                                      );
+                                    })()}
+
+                                    {/* Protocol / Detail Input + Presets */}
+                                    <div className="space-y-1.5">
+                                      <label className="block text-[#ab9a86] font-medium">
+                                        Protocolo / Detalhes do Método
+                                      </label>
+                                      <input
+                                        type="text"
+                                        value={x.methodDetail || ''}
+                                        placeholder={
+                                          methodMeta?.defaultDetail ||
+                                          'Ex: 2 drops (-20%), 15s pausa...'
+                                        }
+                                        onChange={(e) =>
+                                          updateStudent((st) => {
+                                            st.weeks[activeWeekIndex].ex[j].methodDetail =
+                                              e.target.value;
+                                          })
+                                        }
+                                        className="w-full bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded px-2.5 py-1.5 text-[#f2e8d2] focus:outline-none"
+                                      />
+                                      {(() => {
+                                        const activeMeta =
+                                          methodMeta ||
+                                          METHODOLOGIES.find((m) => m.id === 'Tradicional');
+                                        if (!activeMeta || activeMeta.protocolPresets.length === 0)
+                                          return null;
+                                        return (
+                                          <div className="flex flex-wrap gap-1">
+                                            {activeMeta.protocolPresets.map((preset) => (
+                                              <button
+                                                key={preset}
+                                                type="button"
+                                                onClick={() =>
+                                                  updateStudent((st) => {
+                                                    st.weeks[activeWeekIndex].ex[j].methodDetail =
+                                                      preset;
+                                                  })
+                                                }
+                                                className={`px-2 py-0.5 rounded text-[10px] border cursor-pointer transition-colors text-left ${
+                                                  x.methodDetail === preset
+                                                    ? 'bg-[#d9ac3c]/20 border-[#d9ac3c] text-[#d9ac3c] font-semibold'
+                                                    : 'bg-[#150c0c] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2]'
+                                                }`}
+                                              >
+                                                {preset}
+                                              </button>
+                                            ))}
+                                          </div>
+                                        );
+                                      })()}
+                                    </div>
+                                  </div>
+
+                                  {/* Powerlifting Base 1RM Controls */}
+                                  <div className="pt-2.5 border-t border-[#3b1b18]/80">
+                                    <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                                      <label className="text-[#ab9a86] font-medium">
+                                        {isPowerliftingExercise(x.n)
+                                          ? 'Base 1RM (Powerlifting)'
+                                          : 'Base 1RM (Opcional — para cálculo por %1RM)'}
+                                      </label>
+                                      {resolvedRm.rm > 0 && (
+                                        <span className="text-[10px] text-[#d9ac3c] tabular-nums">
+                                          RM: {Math.round(resolvedRm.rm * resolvedRm.factor * 10) / 10} kg
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="flex items-center gap-1.5">
+                                      <select
+                                        value={x.rmRef || ''}
+                                        onChange={(e) => {
+                                          const val = e.target.value;
+                                          updateStudent((st) => {
+                                            const ex = st.weeks[activeWeekIndex].ex[j];
+                                            if (!val) {
+                                              delete ex.rmRef;
+                                            } else {
+                                              ex.rmRef = val;
+                                            }
+                                          });
+                                        }}
+                                        className="flex-1 bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded px-2 py-1.5 text-[#f2e8d2] focus:outline-none"
+                                      >
+                                        <option value="">
+                                          Auto (
+                                          {POWERLIFTING_VARIATIONS[x.n]?.baseLift ||
+                                            (student.rm[x.n] ? x.n : 'Manual')}
+                                          )
+                                        </option>
+                                        {LIFTS.map((lift) => (
+                                          <option key={lift} value={lift}>
+                                            {lift} ({student.rm[lift] || 0} kg)
+                                          </option>
+                                        ))}
+                                        <option value="manual">Manual (usar Kg fixo)</option>
+                                      </select>
+
+                                      {resolvedRm.suggestedFactor !== 1 && x.rmRef !== 'manual' && (
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            updateStudent((st) => {
+                                              const ex = st.weeks[activeWeekIndex].ex[j];
+                                              const curFactor = ex.rmFactor ?? resolvedRm.suggestedFactor;
+                                              ex.rmFactor = curFactor === 1 ? resolvedRm.suggestedFactor : 1;
+                                            })
+                                          }
+                                          className={`px-2 py-1.5 rounded border text-[10px] font-bold whitespace-nowrap cursor-pointer transition-colors ${
+                                            resolvedRm.factor !== 1
+                                              ? 'bg-[#d9ac3c]/15 border-[#d9ac3c] text-[#d9ac3c]'
+                                              : 'bg-[#150c0c] border-[#3b1b18] text-[#ab9a86] hover:border-[#d9ac3c]'
+                                          }`}
+                                          title="Alternar entre 100% da RM base ou fator biomecânico da variação"
+                                        >
+                                          {resolvedRm.factor !== 1
+                                            ? `Variação ${Math.round(resolvedRm.factor * 100)}%`
+                                            : 'Base 100%'}
+                                        </button>
+                                      )}
+                                    </div>
+                                  </div>
+
+                                  {/* Progression Instruction Editor (Coach) */}
+                                  <div className="pt-2.5 border-t border-[#3b1b18]/80 space-y-1.5">
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                      <label className="text-[#ab9a86] font-medium flex items-center gap-1.5">
+                                        <TrendingUp className="w-3.5 h-3.5 text-[#d9ac3c]" />
+                                        <span>Instrução de Progressão</span>
+                                      </label>
+                                      <div className="flex flex-wrap gap-1">
+                                        {PROGRESSION_PRESETS.map((preset) => (
+                                          <button
+                                            key={preset.label}
+                                            type="button"
+                                            onClick={() =>
+                                              updateStudent((st) => {
+                                                st.weeks[activeWeekIndex].ex[j].progression =
+                                                  preset.text;
+                                              })
+                                            }
+                                            className={`px-2 py-0.5 rounded text-[10px] font-semibold border cursor-pointer transition-colors ${
+                                              x.progression === preset.text
+                                                ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
+                                                : 'bg-[#150c0c] text-[#ab9a86] border-[#3b1b18] hover:border-[#d9ac3c] hover:text-[#f2e8d2]'
+                                            }`}
+                                          >
+                                            {preset.label}
+                                          </button>
+                                        ))}
+                                      </div>
+                                    </div>
+                                    <input
+                                      type="text"
+                                      value={x.progression || ''}
+                                      placeholder={progressionText}
+                                      onChange={(e) =>
+                                        updateStudent((st) => {
+                                          st.weeks[activeWeekIndex].ex[j].progression =
+                                            e.target.value;
+                                        })
+                                      }
+                                      className="w-full bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded px-2.5 py-1.5 text-[#f2e8d2] focus:outline-none"
+                                    />
+                                  </div>
+
+                                  {/* Fixed Technique Notes Editor (Coach) */}
+                                  <div className="pt-2.5 border-t border-[#3b1b18]/80 space-y-1.5">
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                      <label className="text-[#d9ac3c] font-bold flex items-center gap-1.5">
+                                        <Pin className="w-3.5 h-3.5" />
+                                        <span>Notas de Técnica · {x.n}</span>
+                                      </label>
+                                      <div className="flex items-center gap-2">
+                                        <span className="text-[10px] text-[#ab9a86] bg-[#150c0c] border border-[#3b1b18] px-2 py-0.5 rounded">
+                                          Lembrete fixo no log do aluno
+                                        </span>
+                                        {fixedTechNote.trim() && (
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              updateStudent((st) => {
+                                                if (st.techniqueNotes) {
+                                                  delete st.techniqueNotes[x.n];
+                                                }
+                                              })
+                                            }
+                                            className="text-[10px] text-[#c0261c] hover:underline font-semibold cursor-pointer"
+                                          >
+                                            Limpar
+                                          </button>
+                                        )}
+                                      </div>
+                                    </div>
+                                    <div className="flex flex-wrap gap-1">
+                                      {TECHNIQUE_CUE_PRESETS.map((cue) => {
+                                        const isIncluded = fixedTechNote
+                                          .toLowerCase()
+                                          .includes(cue.toLowerCase());
+                                        return (
+                                          <button
+                                            key={cue}
+                                            type="button"
+                                            onClick={() =>
+                                              updateStudent((st) => {
+                                                st.techniqueNotes = st.techniqueNotes || {};
+                                                const cur = (st.techniqueNotes[x.n] || '').trim();
+                                                if (!cur) {
+                                                  st.techniqueNotes[x.n] = cue;
+                                                } else if (!isIncluded) {
+                                                  st.techniqueNotes[x.n] = `${cur} · ${cue}`;
+                                                }
+                                              })
+                                            }
+                                            className={`px-2 py-0.5 rounded text-[10px] font-semibold border cursor-pointer transition-colors ${
+                                              isIncluded
+                                                ? 'bg-[#d9ac3c]/20 border-[#d9ac3c] text-[#d9ac3c]'
+                                                : 'bg-[#150c0c] text-[#ab9a86] border-[#3b1b18] hover:border-[#d9ac3c] hover:text-[#f2e8d2]'
+                                            }`}
+                                          >
+                                            + {cue}
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+                                    <textarea
+                                      rows={2}
+                                      value={fixedTechNote}
+                                      placeholder="Insira pontos de atenção fixos para este exercício (ex: Foco em profundidade, travar escápulas...)"
+                                      onChange={(e) => {
+                                        const nextVal = e.target.value;
+                                        updateStudent((st) => {
+                                          st.techniqueNotes = st.techniqueNotes || {};
+                                          if (nextVal === '') {
+                                            delete st.techniqueNotes[x.n];
+                                          } else {
+                                            st.techniqueNotes[x.n] = nextVal;
+                                          }
+                                        });
+                                      }}
+                                      className="w-full bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded px-2.5 py-1.5 text-[#f2e8d2] focus:outline-none resize-y"
+                                    />
+                                  </div>
+                                </div>
+                              )}
+
+                              {/* Student Editable Accessory Load Strip */}
+                              {readOnly && isAccessory && (
+                                <div className="p-3 rounded-xl bg-[#1a100e] border border-[#d9ac3c]/40 flex flex-wrap items-center justify-between gap-3 text-xs">
+                                  <div className="flex items-center gap-2">
+                                    <SlidersHorizontal className="w-4 h-4 text-[#d9ac3c] flex-none" />
+                                    <div>
+                                      <strong className="text-[#f2e8d2] block">
+                                        Carga do Acessório
+                                      </strong>
+                                      <span className="text-[11px] text-[#ab9a86]">
+                                        Você pode ajustar os kg usados neste exercício
+                                      </span>
+                                    </div>
+                                  </div>
+                                  <div className="w-full sm:w-auto sm:min-w-[210px]">
+                                    <KgInput
+                                      value={x.k || 0}
+                                      onChange={(val) =>
+                                        handleAdjustAccessoryLoad(activeWeekIndex, j, val)
+                                      }
+                                    />
+                                  </div>
+                                </div>
+                              )}
+
+                              {/* Methodology Execution Banner & Interactive Options Inside Exercise */}
+                              {(() => {
+                                const currentMethod = (x.method || 'Tradicional') as TrainingMethodology;
+                                const activeMeta =
+                                  methodMeta || METHODOLOGIES.find((m) => m.id === 'Tradicional')!;
+                                const isPanelOpen = !!openMethodPanels[j];
+                                const recSet = new Set(getRecommendedMethodologies(libItem));
+                                const orderedMethods = [
+                                  ...METHODOLOGIES.filter((m) => recSet.has(m.id)),
+                                  ...METHODOLOGIES.filter((m) => !recSet.has(m.id)),
+                                ];
+                                const sameDayOthers = workoutExercises
+                                  .filter((we) => we.j !== j)
+                                  .map((we) => we.x.n);
+                                const pairChoices = Array.from(
+                                  new Set([
+                                    ...sameDayOthers,
+                                    ...store.lib.map((l) => l.n).filter((n) => n !== x.n),
+                                  ])
+                                );
+
+                                return (
+                                  <div
+                                    className={`p-2.5 rounded-lg border text-xs space-y-2.5 ${
+                                      methodMeta
+                                        ? `${methodMeta.badgeBg} ${methodMeta.badgeBorder}`
+                                        : 'bg-[#18100d] border-[#3b1b18]'
+                                    }`}
+                                  >
+                                    <div className="flex flex-wrap items-start justify-between gap-2">
+                                      <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                                        <Flame
+                                          className="w-4 h-4 mt-0.5 flex-none"
+                                          style={{ color: activeMeta.color }}
+                                        />
+                                        <div className="space-y-0.5 min-w-0">
+                                          <strong
+                                            className="font-bold block"
+                                            style={{
+                                              color: methodMeta ? methodMeta.color : '#f2e8d2',
+                                            }}
+                                          >
+                                            Metodologia: {activeMeta.name}
+                                            {x.methodPair ? ` (Combinado com ${x.methodPair})` : ''}
+                                          </strong>
+                                          {(x.methodDetail || activeMeta.defaultDetail) ? (
+                                            <span className="text-[#efe6d2] block leading-relaxed">
+                                              {x.methodDetail || activeMeta.defaultDetail}
+                                            </span>
+                                          ) : (
+                                            <span className="text-[#ab9a86] block text-[11px]">
+                                              Execução padrão — toque em "Opções de Metodologia" para aplicar Drop Set, Cluster, Bi-Set, etc.
+                                            </span>
+                                          )}
+                                        </div>
+                                      </div>
+
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setOpenMethodPanels((prev) => ({
+                                            ...prev,
+                                            [j]: !prev[j],
+                                          }))
+                                        }
+                                        className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-colors flex-none ${
+                                          isPanelOpen
+                                            ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
+                                            : 'bg-[#150c0c] border-[#d9ac3c]/45 text-[#d9ac3c] hover:bg-[#d9ac3c]/15'
+                                        }`}
+                                      >
+                                        <SlidersHorizontal className="w-3 h-3" />
+                                        <span>
+                                          {isPanelOpen ? 'Fechar Opções' : 'Opções de Metodologia'}
+                                        </span>
+                                      </button>
+                                    </div>
+
+                                    {isPanelOpen && (
+                                      <div className="pt-2.5 border-t border-[#3b1b18]/80 space-y-2.5">
+                                        <div className="flex flex-wrap items-center justify-between gap-2">
+                                          <span className="text-[11px] text-[#d9ac3c] font-bold">
+                                            Escolha a metodologia para {x.n}:
+                                          </span>
+                                          <span className="text-[10px] text-[#ab9a86]">
+                                            ★ = Recomendadas para este exercício
+                                          </span>
+                                        </div>
+
+                                        <div className="flex flex-wrap gap-1.5">
+                                          {orderedMethods.map((m) => {
+                                            const isSelected = currentMethod === m.id;
+                                            const isRec =
+                                              recSet.has(m.id) && m.id !== 'Tradicional';
+                                            return (
+                                              <button
+                                                key={m.id}
+                                                type="button"
+                                                onClick={() => {
+                                                  const allKnownDefaults = METHODOLOGIES.flatMap(
+                                                    (item) => [
+                                                      item.defaultDetail,
+                                                      ...item.protocolPresets,
+                                                    ]
+                                                  );
+                                                  updateStudent((st) => {
+                                                    const ex = st.weeks[activeWeekIndex].ex[j];
+                                                    ex.method = m.id;
+                                                    if (!m.supportsPairing) {
+                                                      delete ex.methodPair;
+                                                    }
+                                                    if (
+                                                      !ex.methodDetail ||
+                                                      allKnownDefaults.includes(ex.methodDetail)
+                                                    ) {
+                                                      ex.methodDetail = m.defaultDetail || '';
+                                                    }
+                                                  });
+                                                }}
+                                                style={
+                                                  isSelected
+                                                    ? { borderColor: m.color, color: m.color }
+                                                    : undefined
+                                                }
+                                                className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-bold cursor-pointer transition-all flex items-center gap-1 ${
+                                                  isSelected
+                                                    ? `${m.badgeBg} ring-1 ring-current shadow-sm`
+                                                    : isRec
+                                                    ? 'bg-[#1a110e] border-[#d9ac3c]/35 text-[#f2e8d2] hover:border-[#d9ac3c]'
+                                                    : 'bg-[#150c0c] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2] hover:border-[#d9ac3c]/50'
+                                                }`}
+                                              >
+                                                {isRec && (
+                                                  <span className="text-[#d9ac3c] text-[9px]">★</span>
+                                                )}
+                                                <span>{m.shortLabel}</span>
+                                              </button>
+                                            );
+                                          })}
+                                        </div>
+
+                                        {activeMeta.supportsPairing && (
+                                          <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center pt-1">
+                                            <label className="sm:col-span-4 text-[#ab9a86] font-medium">
+                                              Combinar ({activeMeta.shortLabel}) com:
+                                            </label>
+                                            <select
+                                              value={x.methodPair || ''}
+                                              onChange={(e) => {
+                                                const pairName = e.target.value;
+                                                updateStudent((st) => {
+                                                  const ex = st.weeks[activeWeekIndex].ex[j];
+                                                  if (pairName) {
+                                                    ex.methodPair = pairName;
+                                                    ex.methodDetail = `${activeMeta.shortLabel} em sequência direta com ${pairName} sem descanso entre eles.`;
+                                                  } else {
+                                                    delete ex.methodPair;
+                                                  }
+                                                });
+                                              }}
+                                              className="sm:col-span-8 bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-2.5 py-1.5 text-[#f2e8d2] focus:outline-none"
+                                            >
+                                              <option value="">Selecionar exercício pareado...</option>
+                                              {pairChoices.map((opt) => (
+                                                <option key={opt} value={opt}>
+                                                  {opt}
+                                                </option>
+                                              ))}
+                                            </select>
+                                          </div>
+                                        )}
+
+                                        <div className="space-y-1.5">
+                                          <input
+                                            type="text"
+                                            value={x.methodDetail || ''}
+                                            placeholder={
+                                              activeMeta.defaultDetail ||
+                                              'Detalhes ou protocolo da execução...'
+                                            }
+                                            onChange={(e) =>
+                                              updateStudent((st) => {
+                                                st.weeks[activeWeekIndex].ex[j].methodDetail =
+                                                  e.target.value;
+                                              })
+                                            }
+                                            className="w-full bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-2.5 py-1.5 text-[#f2e8d2] focus:outline-none"
+                                          />
+                                          {activeMeta.protocolPresets.length > 0 && (
+                                            <div className="flex flex-wrap gap-1">
+                                              {activeMeta.protocolPresets.map((preset) => (
+                                                <button
+                                                  key={preset}
+                                                  type="button"
+                                                  onClick={() =>
+                                                    updateStudent((st) => {
+                                                      st.weeks[activeWeekIndex].ex[j].methodDetail =
+                                                        preset;
+                                                    })
+                                                  }
+                                                  className={`px-2 py-0.5 rounded text-[10px] border cursor-pointer transition-colors text-left ${
+                                                    x.methodDetail === preset
+                                                      ? 'bg-[#d9ac3c]/20 border-[#d9ac3c] text-[#d9ac3c] font-semibold'
+                                                      : 'bg-[#150c0c] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2]'
+                                                  }`}
+                                                >
+                                                  {preset}
+                                                </button>
+                                              ))}
+                                            </div>
+                                          )}
+                                        </div>
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })()}
+
+                              {/* Fixed Technique Notes Pinned Box (Visible to Student & Coach) */}
+                              {fixedTechNote.trim() && (
+                                <div className="p-2.5 rounded-lg bg-gradient-to-r from-[#24180c] to-[#17100c] border border-[#d9ac3c]/50 text-xs flex items-start gap-2.5 shadow-xs">
+                                  <Pin className="w-4 h-4 text-[#d9ac3c] mt-0.5 flex-none" />
+                                  <div className="space-y-0.5">
+                                    <strong className="text-[#d9ac3c] font-bold flex items-center gap-1.5">
+                                      <span>Notas de Técnica · Ponto de Atenção Fixo</span>
+                                    </strong>
+                                    <p className="text-[#f2e8d2] leading-relaxed whitespace-pre-line">
+                                      {fixedTechNote}
+                                    </p>
+                                  </div>
+                                </div>
+                              )}
+
+                              {/* Progression Instruction Guidance Box */}
+                              <div className="p-2.5 rounded-lg bg-[#191210] border border-[#3b1b18] text-xs flex items-start gap-2.5">
+                                <TrendingUp className="w-4 h-4 text-[#d9ac3c] mt-0.5 flex-none" />
+                                <div className="space-y-0.5">
+                                  <strong className="text-[#d9ac3c] font-bold block">
+                                    Instrução de Progressão
+                                  </strong>
+                                  <span className="text-[#efe6d2]/90 block leading-relaxed">
+                                    {progressionText}
+                                  </span>
+                                </div>
+                              </div>
+
+                              {/* Set execution rows */}
+                              <div className="space-y-1.5 pt-1">
+                                {/* Automatic Warm-Up Routine Suggestion / Header */}
+                                {x.wu ? (
+                                  <div className="space-y-1.5 p-2.5 rounded-xl bg-[#18100d] border border-[#3b1b18]">
+                                    <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
+                                      <div className="flex items-center gap-1.5 text-[11px]">
+                                        <Flame className="w-3.5 h-3.5 text-[#d9ac3c]" />
+                                        <strong className="text-[#d9ac3c]">
+                                          {warmupRoutine.protocolName}
+                                        </strong>
+                                        <span className="text-[#ab9a86]">
+                                          · Base: {targetLoad > 0 ? `${targetLoad} kg` : 'Carga livre'}
+                                        </span>
+                                      </div>
+                                      <div className="flex items-center gap-2 text-[11px]">
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            handleGenerateExerciseWarmup(activeWeekIndex, j, true)
+                                          }
+                                          className="text-[#d9ac3c] hover:underline font-semibold flex items-center gap-1 cursor-pointer"
+                                          title="Recalcular rampa de aquecimento com base na carga de trabalho atual"
+                                        >
+                                          <RotateCcw className="w-3 h-3" />
+                                          <span>Recalcular</span>
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            handleGenerateExerciseWarmup(activeWeekIndex, j, false)
+                                          }
+                                          className="text-[#ab9a86] hover:text-[#f2e8d2] cursor-pointer"
+                                        >
+                                          Ocultar
+                                        </button>
+                                      </div>
+                                    </div>
+
+                                    {warmupSuggestions.map((ws, wIdx) => {
+                                      const setKey = `w${wIdx}`;
+                                      const isDone = doneMap[setKey];
+                                      const setRpe = x.rpe?.[setKey];
+                                      return (
+                                        <div
+                                          key={setKey}
+                                          className={`flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 p-2 rounded-lg text-xs transition-colors ${
+                                            isDone
+                                              ? 'bg-[#2a2008] border border-[#d9ac3c]/50 text-[#f2e8d2]/70'
+                                              : 'bg-[#211312] border border-[#3b1b18] text-[#f2e8d2]'
+                                          }`}
+                                        >
+                                          <div className="flex items-center gap-2 min-w-[92px]">
+                                            <span className="text-[#ab9a86] font-medium">
+                                              Aquec. {wIdx + 1}
+                                            </span>
+                                            <span className="px-1.5 py-0.5 rounded bg-[#150c0c] border border-[#3b1b18] text-[10px] text-[#d9ac3c] font-semibold tabular-nums">
+                                              {ws.pct}%
+                                            </span>
+                                          </div>
+                                          <div className="flex-1 min-w-[140px]">
+                                            <b className="text-[#efe6d2] block tabular-nums">
+                                              {ws.kg ? `${ws.kg} kg` : 'Leve'} × {ws.reps} reps
+                                            </b>
+                                            <span className="text-[10px] text-[#ab9a86] block">
+                                              {ws.cue} · Descanso {ws.restSec}s
+                                            </span>
+                                          </div>
+                                          <div className="flex items-center gap-2 ml-auto">
+                                            <div
+                                              className="flex items-center gap-1 bg-[#150c0c] border border-[#3b1b18] px-2 py-0.5 rounded-lg focus-within:border-[#d9ac3c]"
+                                              title="RPE Percebido nesta série"
+                                            >
+                                              <span className="text-[10px] text-[#ab9a86] font-semibold uppercase">
+                                                RPE
+                                              </span>
+                                              <input
+                                                type="number"
+                                                step="0.5"
+                                                min="1"
+                                                max="10"
+                                                value={setRpe !== undefined ? setRpe : ''}
+                                                placeholder="—"
+                                                onChange={(e) =>
+                                                  handleSetRPE(
+                                                    activeWeekIndex,
+                                                    j,
+                                                    setKey,
+                                                    parseFloat(e.target.value)
+                                                  )
+                                                }
+                                                className="w-10 bg-transparent text-center font-bold text-[#d9ac3c] focus:outline-none"
+                                              />
+                                            </div>
+                                            <button
+                                              onClick={() =>
+                                                handleToggleSet(
+                                                  activeWeekIndex,
+                                                  j,
+                                                  setKey,
+                                                  ws.restSec
+                                                )
+                                              }
+                                              className={`w-9 h-9 rounded-full flex items-center justify-center border font-bold text-sm cursor-pointer ${
+                                                isDone
+                                                  ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
+                                                  : 'border-[#d9ac3c] text-[#d9ac3c]'
+                                              }`}
+                                            >
+                                              {isDone ? '✔' : '○'}
+                                            </button>
+                                          </div>
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                ) : (
+                                  <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#160f0d] border border-dashed border-[#3b1b18] text-xs">
+                                    <span className="text-[#ab9a86] flex items-center gap-1.5">
+                                      <Flame className="w-3.5 h-3.5 text-[#d9ac3c]" />
+                                      <span>
+                                        Sugestão:{' '}
+                                        <strong className="text-[#f2e8d2]">
+                                          {warmupRoutine.protocolName}
+                                        </strong>
+                                        {targetLoad > 0 ? ` (${warmupRoutine.sets.map((s) => `${s.kg}kg`).join(' → ')})` : ''}
+                                      </span>
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handleGenerateExerciseWarmup(activeWeekIndex, j, true)
+                                      }
+                                      className="px-2.5 py-1 rounded-lg bg-[#211312] border border-[#d9ac3c]/50 text-[#d9ac3c] font-bold text-[11px] hover:bg-[#d9ac3c] hover:text-black transition-colors cursor-pointer whitespace-nowrap"
+                                    >
+                                      + Calcular Aquecimento
+                                    </button>
+                                  </div>
+                                )}
+
+                                {/* Main Working Sets */}
+                                {Array.from({ length: setsCount }).map((_, sIdx) => {
+                                  const setKey = `s${sIdx}`;
+                                  const isDone = doneMap[setKey];
+                                  const isFailedSet = failure?.setIndex === sIdx;
+                                  const setRpe = x.rpe?.[setKey];
+                                  const rowRpeValue = isFailedSet ? 10 : setRpe;
+                                  const setRpeStyle =
+                                    typeof rowRpeValue === 'number' && rowRpeValue > 0
+                                      ? getRpeColorStyle(rowRpeValue)
+                                      : null;
+                                  return (
+                                      <div
+                                        key={setKey}
+                                        style={
+                                          setRpeStyle
+                                            ? {
+                                                backgroundImage: setRpeStyle.rowGradient,
+                                                borderColor: setRpeStyle.borderColor,
+                                              }
+                                            : undefined
+                                        }
+                                        className={`flex flex-wrap sm:flex-nowrap items-center justify-between gap-1.5 sm:gap-2 p-2 sm:p-2.5 rounded-lg text-xs transition-colors ${
+                                          isFailedSet
+                                            ? 'bg-[#2a0b09] border border-[#c0261c]/80 text-[#f2e8d2]'
+                                            : isDone
+                                            ? 'bg-[#2a2008] border border-[#d9ac3c]/50 text-[#f2e8d2]/70'
+                                            : 'bg-[#211312] border border-[#3b1b18] text-[#f2e8d2]'
+                                        }`}
+                                      >
+                                        <div className="min-w-[68px] sm:w-24 flex flex-col">
+                                          <span className="font-semibold text-[#f2e8d2]">
+                                            Série {sIdx + 1}
+                                          </span>
+                                          {isFailedSet && failure && (
+                                            <span className="text-[10px] font-bold text-[#c0261c]">
+                                              Falhou ({failure.n}/{failure.t})
+                                            </span>
+                                          )}
+                                        </div>
+                                        <b className="flex-1 min-w-[96px] text-[#d9ac3c] text-xs sm:text-sm tabular-nums whitespace-nowrap">
+                                          {targetLoad ? `${targetLoad} kg` : 'Livre'} × {repsCount} reps
+                                        </b>
+                                        <div className="flex items-center gap-1.5 sm:gap-2 ml-auto flex-none">
+                                          <div
+                                            style={
+                                              setRpeStyle
+                                                ? { borderColor: setRpeStyle.badgeBorder }
+                                                : undefined
+                                            }
+                                            className="flex items-center gap-1 bg-[#150c0c] border border-[#3b1b18] px-1.5 sm:px-2 py-0.5 rounded-lg focus-within:border-[#d9ac3c]"
+                                            title="Registrar RPE percebido nesta série"
+                                          >
+                                            <span className="text-[10px] text-[#ab9a86] font-semibold uppercase">
+                                              RPE
+                                            </span>
+                                            <input
+                                              type="number"
+                                              step="0.5"
+                                              min="1"
+                                              max="10"
+                                              value={setRpe !== undefined ? setRpe : ''}
+                                              placeholder={String(x.r || 8)}
+                                              onChange={(e) =>
+                                                handleSetRPE(
+                                                  activeWeekIndex,
+                                                  j,
+                                                  setKey,
+                                                  parseFloat(e.target.value)
+                                                )
+                                              }
+                                              style={
+                                                setRpeStyle ? { color: setRpeStyle.color } : undefined
+                                              }
+                                              className="w-9 sm:w-10 bg-transparent text-center font-bold text-[#d9ac3c] focus:outline-none tabular-nums"
+                                            />
+                                          </div>
+                                          <button
+                                            onClick={() =>
+                                              handleToggleSet(activeWeekIndex, j, setKey)
+                                            }
+                                            className={`w-9 h-9 flex-none rounded-full flex items-center justify-center border font-bold text-sm cursor-pointer ${
+                                              isDone
+                                                ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
+                                                : 'border-[#d9ac3c] text-[#d9ac3c]'
+                                            }`}
+                                          >
+                                            {isDone ? '✔' : '○'}
+                                          </button>
+                                          <button
+                                            onClick={() =>
+                                              updateStudent((st) => {
+                                                st.weeks[activeWeekIndex].ex[j].fp = sIdx;
+                                              })
+                                            }
+                                            className="w-9 h-9 flex-none rounded-full flex items-center justify-center border border-[#c0261c] text-[#c0261c] hover:bg-[#c0261c] hover:text-white text-xs font-bold cursor-pointer"
+                                            title="Registrar falha nesta série"
+                                          >
+                                            ✕
+                                          </button>
+                                        </div>
+                                      </div>
+                                    );
+                                  })}
+
+                                  {/* Back-Off Sets */}
+                                  {x.bo &&
+                                    [0, 1].map((bIdx) => {
+                                      const setKey = `b${bIdx}`;
+                                      const isDone = doneMap[setKey];
+                                      const setRpe = x.rpe?.[setKey];
+                                      return (
+                                        <div
+                                          key={setKey}
+                                          className={`flex flex-wrap sm:flex-nowrap items-center justify-between gap-1.5 sm:gap-2 p-2 sm:p-2.5 rounded-lg text-xs border border-dashed border-[#c0261c] ${
+                                            isDone
+                                              ? 'bg-[#2a2008] text-[#f2e8d2]/70'
+                                              : 'bg-[#211312] text-[#f2e8d2]'
+                                          }`}
+                                        >
+                                          <span className="min-w-[68px] sm:w-20 text-[#c0261c] font-semibold">
+                                            Back-off {bIdx + 1}
+                                          </span>
+                                          <b className="flex-1 min-w-[96px] text-[#f2e8d2] tabular-nums whitespace-nowrap">
+                                            {x.bo?.k} kg × {x.bo?.n} reps
+                                          </b>
+                                          <div className="flex items-center gap-1.5 sm:gap-2 ml-auto flex-none">
+                                            <div
+                                              className="flex items-center gap-1 bg-[#150c0c] border border-[#3b1b18] px-1.5 sm:px-2 py-0.5 rounded-lg focus-within:border-[#d9ac3c]"
+                                              title="RPE Percebido nesta série"
+                                            >
+                                              <span className="text-[10px] text-[#ab9a86] font-semibold uppercase">
+                                                RPE
+                                              </span>
+                                              <input
+                                                type="number"
+                                                step="0.5"
+                                                min="1"
+                                                max="10"
+                                                value={setRpe !== undefined ? setRpe : ''}
+                                                placeholder="—"
+                                                onChange={(e) =>
+                                                  handleSetRPE(
+                                                    activeWeekIndex,
+                                                    j,
+                                                    setKey,
+                                                    parseFloat(e.target.value)
+                                                  )
+                                                }
+                                                className="w-9 sm:w-10 bg-transparent text-center font-bold text-[#d9ac3c] focus:outline-none tabular-nums"
+                                              />
+                                            </div>
+                                            <button
+                                              onClick={() =>
+                                                handleToggleSet(activeWeekIndex, j, setKey)
+                                              }
+                                              className={`w-9 h-9 flex-none rounded-full flex items-center justify-center border font-bold text-sm cursor-pointer ${
+                                                isDone
+                                                  ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
+                                                  : 'border-[#d9ac3c] text-[#d9ac3c]'
+                                              }`}
+                                            >
+                                              {isDone ? '✔' : '○'}
+                                            </button>
+                                          </div>
+                                        </div>
+                                      );
+                                    })}
+                              </div>
+
+                              {/* Failure Selector prompt */}
+                              {x.fp !== undefined && x.fp !== null && (
+                                <div className="p-3.5 rounded-xl bg-[#2a0b09] border border-[#c0261c] text-xs text-[#f2e8d2] space-y-2.5 animate-fade-in">
+                                  <div className="flex items-center justify-between gap-2">
+                                    <p className="font-bold text-[#c0261c] flex items-center gap-1.5">
+                                      <AlertTriangle className="w-4 h-4 flex-none" />
+                                      <span>
+                                        Falhou na Série {x.fp + 1}. Quantas repetições completas realizou?
+                                      </span>
+                                    </p>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        updateStudent((st) => {
+                                          st.weeks[activeWeekIndex].ex[j].fp = null;
+                                        })
+                                      }
+                                      className="px-2 py-1 rounded border border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2] text-[11px] cursor-pointer"
+                                    >
+                                      Cancelar
+                                    </button>
+                                  </div>
+                                  <div className="flex flex-wrap gap-1.5">
+                                    {Array.from({ length: Math.max(1, repsCount) }).map((_, n) => (
+                                      <button
+                                        key={n}
+                                        type="button"
+                                        onClick={() =>
+                                          handleSetFailureReps(activeWeekIndex, j, x.fp!, n)
+                                        }
+                                        className="px-3 py-1.5 rounded-lg border border-[#3b1b18] bg-[#211312] hover:border-[#d9ac3c] text-[#f2e8d2] font-semibold cursor-pointer tabular-nums"
+                                      >
+                                        {n} {n === 1 ? 'rep' : 'reps'}
+                                      </button>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
+
+                              {/* Failure Analysis, Progression Instructions & Auto Adjustment */}
+                              {failure && failurePlan && (
+                                <div className="p-4 rounded-xl bg-[#230a08] border border-[#c0261c] text-xs text-[#f2e8d2] space-y-3 animate-fade-in">
+                                  <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#c0261c]/30">
+                                    <div className="flex items-center gap-2">
+                                      <AlertTriangle className="w-4 h-4 text-[#c0261c] flex-none" />
+                                      <b className="text-sm font-bold text-[#f2e8d2]">
+                                        Falha na{' '}
+                                        {failure.setIndex !== undefined
+                                          ? `Série ${failure.setIndex + 1}`
+                                          : 'Série'}
+                                        : {failure.n}/{failure.t} reps{' '}
+                                        {failure.k > 0 ? `com ${failure.k} kg` : ''}
+                                      </b>
+                                    </div>
+                                    <div className="flex items-center gap-2">
+                                      <span
+                                        className={`px-2 py-0.5 rounded text-[10px] font-bold border ${
+                                          failurePlan.severity === 'leve'
+                                            ? 'bg-[#d9ac3c]/15 text-[#d9ac3c] border-[#d9ac3c]/50'
+                                            : failurePlan.severity === 'moderada'
+                                            ? 'bg-[#e67e22]/15 text-[#e67e22] border-[#e67e22]/50'
+                                            : 'bg-[#c0261c]/20 text-[#ff6b6b] border-[#c0261c]'
+                                        }`}
+                                      >
+                                        {failurePlan.severityLabel}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleClearFailure(activeWeekIndex, j)}
+                                        className="text-[11px] text-[#ab9a86] hover:text-[#f2e8d2] underline cursor-pointer"
+                                      >
+                                        Limpar
+                                      </button>
+                                    </div>
+                                  </div>
+
+                                  {/* Quick Telemetry Summary */}
+                                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[#ab9a86] tabular-nums">
+                                    <span>
+                                      Execução:{' '}
+                                      <strong className="text-[#f2e8d2]">
+                                        {failurePlan.completionPct}%
+                                      </strong>{' '}
+                                      (faltaram {failurePlan.repsMissed})
+                                    </span>
+                                    {failure.e > 0 && (
+                                      <span>
+                                        1RM Estimado:{' '}
+                                        <strong className="text-[#d9ac3c]">{failure.e} kg</strong>
+                                      </span>
+                                    )}
+                                    {failurePlan.suggestedBackoffKg > 0 && (
+                                      <span>
+                                        Ajuste sugerido (−{failurePlan.suggestedDropPct}%):{' '}
+                                        <strong className="text-[#f2e8d2]">
+                                          {failurePlan.suggestedBackoffKg} kg
+                                        </strong>
+                                      </span>
+                                    )}
+                                  </div>
+
+                                  {/* Actionable Progression Plan Steps */}
+                                  <div className="p-3 rounded-lg bg-[#150c0c]/80 border border-[#3b1b18] space-y-1.5">
+                                    <strong className="text-[#d9ac3c] font-bold flex items-center gap-1.5">
+                                      <TrendingUp className="w-3.5 h-3.5" />
+                                      <span>Instruções de Progressão Pós-Falha</span>
+                                    </strong>
+                                    <ul className="space-y-1 text-[#efe6d2]/90 leading-relaxed">
+                                      {failurePlan.steps.map((step, sIdx) => (
+                                        <li key={sIdx} className="flex items-start gap-1.5">
+                                          <span className="text-[#d9ac3c] font-bold">
+                                            {sIdx + 1}.
+                                          </span>
+                                          <span>{step}</span>
+                                        </li>
+                                      ))}
+                                    </ul>
+                                  </div>
+
+                                  {/* Immediate Action Buttons */}
+                                  <div className="flex flex-wrap gap-2 pt-1">
+                                    {isAccessory &&
+                                      failurePlan.suggestedBackoffKg > 0 &&
+                                      x.k !== failurePlan.suggestedBackoffKg && (
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            handleAdjustAccessoryLoad(
+                                              activeWeekIndex,
+                                              j,
+                                              failurePlan.suggestedBackoffKg
+                                            )
+                                          }
+                                          className="px-3 py-1.5 rounded-lg bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold hover:brightness-110 cursor-pointer"
+                                        >
+                                          Ajustar Acessório → {failurePlan.suggestedBackoffKg} kg (−
+                                          {failurePlan.suggestedDropPct}%)
+                                        </button>
+                                      )}
+
+                                    {!x.bo && failurePlan.suggestedBackoffKg > 0 && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          handleAddBackOff(
+                                            activeWeekIndex,
+                                            j,
+                                            failurePlan.suggestedBackoffKg
+                                          )
+                                        }
+                                        className="px-3 py-1.5 rounded-lg bg-[#d9ac3c] text-black font-bold hover:brightness-110 cursor-pointer"
+                                      >
+                                        + Adicionar Back-off ({failurePlan.suggestedBackoffKg} kg)
+                                      </button>
+                                    )}
+
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        onTriggerRestTimer(failurePlan.recommendedRestSeconds)
+                                      }
+                                      className="px-3 py-1.5 rounded-lg bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#f2e8d2] font-semibold flex items-center gap-1.5 cursor-pointer"
+                                    >
+                                      <Clock className="w-3.5 h-3.5 text-[#d9ac3c]" />
+                                      <span>
+                                        Descansar{' '}
+                                        {Math.round(failurePlan.recommendedRestSeconds / 60)} min
+                                      </span>
+                                    </button>
+
+                                    {!readOnly &&
+                                      resolvedRm.rm > 0 &&
+                                      failure.e > 0 &&
+                                      failure.e < resolvedRm.rm &&
+                                      !failure.ap && (
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            handleApplyRecalculated1RM(
+                                              activeWeekIndex,
+                                              j,
+                                              resolvedRm.sourceLift || x.n
+                                            )
+                                          }
+                                          className="px-3 py-1.5 rounded-lg border border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c] cursor-pointer"
+                                        >
+                                          Recalcular 1RM ({resolvedRm.sourceLift || x.n}) →{' '}
+                                          {failure.e} kg
+                                        </button>
+                                      )}
+
+                                    {failure.ap && (
+                                      <span className="text-[#d9ac3c] font-semibold flex items-center gap-1">
+                                        ✓ 1RM atualizado com sucesso!
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                              )}
+                            </>
+                          )}
+                        </div>
+                      );
+                    };
+
+                    const nextPendingIndex = workoutExercises.findIndex(({ x }) => {
+                      const total = parseInt((x.sr || '3x10').split(/x/i)[0]) || 0;
+                      const dnMap = x.dn || {};
+                      const done = Object.keys(dnMap).filter((k) => k.startsWith('s') && dnMap[k]).length;
+                      return total === 0 || done < total;
+                    });
+
+                    return (
+                      <div className="space-y-3.5">
+                        {/* Professional Mobile-First Mode Switcher Bar */}
+                        <div className="flex flex-wrap items-center justify-between gap-2.5 p-2.5 sm:p-3 rounded-xl bg-[#211312] border border-[#3b1b18] shadow-sm">
+                          <div className="grid grid-cols-3 sm:flex items-center gap-1 bg-[#150c0c] p-1 rounded-lg border border-[#3b1b18] w-full sm:w-auto">
+                            <button
+                              type="button"
+                              onClick={() => changeWorkoutViewMode('focus', workoutExercises)}
+                              className={`px-2.5 py-2 sm:py-1.5 rounded-md text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                                workoutViewMode === 'focus'
+                                  ? 'bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] shadow-md'
+                                  : 'text-[#ab9a86] hover:text-[#f2e8d2]'
+                              }`}
+                            >
+                              <Smartphone className="w-3.5 h-3.5 flex-none" />
+                              <span className="truncate">1 por vez</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => changeWorkoutViewMode('accordion', workoutExercises)}
+                              className={`px-2.5 py-2 sm:py-1.5 rounded-md text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                                workoutViewMode === 'accordion'
+                                  ? 'bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] shadow-md'
+                                  : 'text-[#ab9a86] hover:text-[#f2e8d2]'
+                              }`}
+                            >
+                              <Layers className="w-3.5 h-3.5 flex-none" />
+                              <span className="truncate">Sanfona</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => changeWorkoutViewMode('list', workoutExercises)}
+                              className={`px-2.5 py-2 sm:py-1.5 rounded-md text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                                workoutViewMode === 'list'
+                                  ? 'bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] shadow-md'
+                                  : 'text-[#ab9a86] hover:text-[#f2e8d2]'
+                              }`}
+                            >
+                              <List className="w-3.5 h-3.5 flex-none" />
+                              <span className="truncate">Lista</span>
+                            </button>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2 ml-auto w-full sm:w-auto justify-between sm:justify-end">
+                            {workoutExercises.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleGenerateDayWarmups(activeWeekIndex, activeTab)
+                                }
+                                className="px-3 py-1.5 rounded-lg bg-[#150c0c] border border-[#d9ac3c]/50 hover:border-[#d9ac3c] text-[#d9ac3c] text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                                title="Calcular e sugerir rotina de aquecimento automática para todos os exercícios deste treino com base nas cargas do dia"
+                              >
+                                <Flame className="w-3.5 h-3.5" />
+                                <span>Aquecimento do Dia</span>
+                              </button>
+                            )}
+
+                            {workoutViewMode === 'focus' &&
+                              nextPendingIndex !== -1 &&
+                              nextPendingIndex !== safeExIndex && (
+                                <button
+                                  type="button"
+                                  onClick={() => goToExercise(nextPendingIndex)}
+                                  className="px-2.5 py-1.5 rounded-lg bg-[#d9ac3c]/15 border border-[#d9ac3c]/50 text-[#d9ac3c] text-[11px] font-bold hover:bg-[#d9ac3c] hover:text-black transition-colors cursor-pointer whitespace-nowrap"
+                                >
+                                  Ir p/ Ex. {nextPendingIndex + 1} (pendente) →
+                                </button>
+                              )}
+
+                            {workoutViewMode === 'list' && workoutExercises.length > 1 && (
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => setCollapsedExercises({})}
+                                  className="px-2.5 py-1 rounded-lg bg-[#150c0c] border border-[#3b1b18] hover:border-[#d9ac3c] text-[11px] text-[#ab9a86] hover:text-[#f2e8d2] cursor-pointer"
+                                >
+                                  Expandir
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const allCollapsed: Record<number, boolean> = {};
+                                    workoutExercises.forEach((we) => {
+                                      allCollapsed[we.j] = true;
+                                    });
+                                    setCollapsedExercises(allCollapsed);
+                                  }}
+                                  className="px-2.5 py-1 rounded-lg bg-[#150c0c] border border-[#3b1b18] hover:border-[#d9ac3c] text-[11px] text-[#ab9a86] hover:text-[#f2e8d2] cursor-pointer"
+                                >
+                                  Recolher
+                                </button>
+                              </div>
+                            )}
+
+                            {workoutViewMode === 'focus' && (
+                              <span className="text-xs text-[#d9ac3c] font-semibold tabular-nums">
+                                Exercício {safeExIndex + 1} de {workoutExercises.length}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Subtle RPE Color-Coding Scale Legend */}
+                        {workoutExercises.length > 0 && (
+                          <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#160e0d] border border-[#3b1b18] text-[11px] text-[#ab9a86]">
+                            <span className="font-medium text-[#f2e8d2]/80">
+                              Mapa de Intensidade (RPE Registrado):
+                            </span>
+                            <div className="flex items-center gap-2">
+                              <span className="text-[hsl(132,82%,62%)] font-semibold">
+                                6 Confortável
+                              </span>
+                              <span
+                                className="w-20 sm:w-32 h-2 rounded-full border border-[#3b1b18]"
+                                style={{
+                                  background:
+                                    'linear-gradient(90deg, hsla(138,76%,45%,0.75) 0%, hsla(90,76%,45%,0.75) 35%, hsla(44,78%,48%,0.8) 65%, hsla(2,78%,48%,0.85) 100%)',
+                                }}
+                              />
+                              <span className="text-[hsl(2,82%,62%)] font-semibold">
+                                10 Falha
+                              </span>
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Exercises List / Single Focus Mode (Interactive Swipe Carousel) */}
+                        {singleExerciseMode ? (
+                          workoutExercises.length > 0 ? (() => {
+                            const prevExercise =
+                              safeExIndex > 0 ? workoutExercises[safeExIndex - 1].x : null;
+                            const nextExercise =
+                              safeExIndex < workoutExercises.length - 1
+                                ? workoutExercises[safeExIndex + 1].x
+                                : null;
+
+                            return (
+                              <div className="space-y-3">
+                                {/* Exercise Navigation Stepper Carousel (isolated from card swipe) */}
+                                <div
+                                  ref={stepperContainerRef}
+                                  data-no-swipe="true"
+                                  className="flex gap-2 overflow-x-auto no-scrollbar py-1 scroll-smooth"
+                                >
+                                  {workoutExercises.map(({ x: exItem }, idx) => {
+                                    const parts = (exItem.sr || '3x10').split(/x/i);
+                                    const total = parseInt(parts[0]) || 0;
+                                    const dnMap = exItem.dn || {};
+                                    const done = Object.keys(dnMap).filter(
+                                      (k) => k.startsWith('s') && dnMap[k]
+                                    ).length;
+                                    const isDone = total > 0 && done >= total;
+                                    const isActive = idx === safeExIndex;
+                                    const itemRpeStats = getExerciseRecordedRpeStats(exItem);
+                                    const itemRpeStyle =
+                                      itemRpeStats.effectiveRpe !== null
+                                        ? getRpeColorStyle(itemRpeStats.effectiveRpe)
+                                        : null;
+                                    return (
+                                      <button
+                                        key={idx}
+                                        type="button"
+                                        data-active-step={isActive ? 'true' : 'false'}
+                                        onClick={() => goToExercise(idx)}
+                                        style={
+                                          !isActive && itemRpeStyle
+                                            ? { borderColor: itemRpeStyle.borderColor }
+                                            : undefined
+                                        }
+                                        className={`px-3 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap transition-all cursor-pointer flex-none ${
+                                          isActive
+                                            ? 'bg-[#d9ac3c] text-black font-bold shadow-md ring-2 ring-[#d9ac3c]/50'
+                                            : isDone
+                                            ? 'bg-[#2a2008] border border-[#d9ac3c]/50 text-[#d9ac3c]'
+                                            : 'bg-[#211312] border border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2]'
+                                        }`}
+                                      >
+                                        {itemRpeStyle && (
+                                          <span
+                                            className="w-2 h-2 rounded-full flex-none"
+                                            style={{ backgroundColor: itemRpeStyle.color }}
+                                            title={`RPE ${itemRpeStats.effectiveRpe} (${itemRpeStyle.label})`}
+                                          />
+                                        )}
+                                        <span>
+                                          {idx + 1}.{' '}
+                                          {exItem.n.length > 18
+                                            ? exItem.n.slice(0, 16) + '…'
+                                            : exItem.n}
+                                        </span>
+                                        {isDone && <span className="font-bold">✔</span>}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+
+                                {/* Mobile Pagination Dots & Quick Swipe Bar */}
+                                {workoutExercises.length > 1 && (
+                                  <div className="flex items-center justify-between gap-2 px-1">
+                                    <div className="flex items-center gap-1.5">
+                                      {workoutExercises.map(({ x: dotEx }, dIdx) => {
+                                        const total = parseInt((dotEx.sr || '3x10').split(/x/i)[0]) || 0;
+                                        const dnMap = dotEx.dn || {};
+                                        const done = Object.keys(dnMap).filter(
+                                          (k) => k.startsWith('s') && dnMap[k]
+                                        ).length;
+                                        const dotDone = total > 0 && done >= total;
+                                        const dotActive = dIdx === safeExIndex;
+                                        return (
+                                          <button
+                                            key={dIdx}
+                                            type="button"
+                                            onClick={() => goToExercise(dIdx)}
+                                            aria-label={`Ir para exercício ${dIdx + 1}: ${dotEx.n}`}
+                                            className={`h-2 rounded-full transition-all cursor-pointer ${
+                                              dotActive
+                                                ? 'w-6 bg-[#d9ac3c]'
+                                                : dotDone
+                                                ? 'w-2 bg-emerald-400/80'
+                                                : 'w-2 bg-[#3b1b18] hover:bg-[#ab9a86]'
+                                            }`}
+                                          />
+                                        );
+                                      })}
+                                    </div>
+                                    <div className="flex items-center gap-2 text-[10px] text-[#ab9a86]">
+                                      <span className="sm:hidden">← Deslize no cartão →</span>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          changeWorkoutViewMode('list', workoutExercises)
+                                        }
+                                        className="text-[#d9ac3c] font-semibold underline cursor-pointer"
+                                      >
+                                        Ver lista
+                                      </button>
+                                    </div>
+                                  </div>
+                                )}
+
+                                {/* Interactive Horizontal Touch-Drag Stage */}
+                                <div
+                                  className="relative overflow-hidden touch-pan-y rounded-xl"
+                                  onTouchStart={(e) => {
+                                    if (e.touches.length !== 1) return;
+                                    const target = e.target as HTMLElement | null;
+                                    if (
+                                      target &&
+                                      (target.closest('input, textarea, select, [data-no-swipe="true"]'))
+                                    ) {
+                                      touchStartRef.current = null;
+                                      return;
+                                    }
+                                    touchStartRef.current = {
+                                      x: e.touches[0].clientX,
+                                      y: e.touches[0].clientY,
+                                      time: Date.now(),
+                                      lockedAxis: null,
+                                    };
+                                  }}
+                                  onTouchMove={(e) => {
+                                    if (!touchStartRef.current || e.touches.length !== 1) return;
+                                    const dx = e.touches[0].clientX - touchStartRef.current.x;
+                                    const dy = e.touches[0].clientY - touchStartRef.current.y;
+
+                                    if (!touchStartRef.current.lockedAxis) {
+                                      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+                                      touchStartRef.current.lockedAxis =
+                                        Math.abs(dx) > Math.abs(dy) * 1.2 ? 'x' : 'y';
+                                    }
+
+                                    if (touchStartRef.current.lockedAxis !== 'x') return;
+
+                                    const atStartEdge = safeExIndex === 0 && dx > 0;
+                                    const atEndEdge =
+                                      safeExIndex === workoutExercises.length - 1 && dx < 0;
+                                    const damped =
+                                      atStartEdge || atEndEdge
+                                        ? Math.max(-42, Math.min(42, dx * 0.28))
+                                        : Math.max(-160, Math.min(160, dx * 0.88));
+
+                                    setIsSwiping(true);
+                                    setSwipeOffsetX(damped);
+                                  }}
+                                  onTouchEnd={(e) => {
+                                    if (!touchStartRef.current || e.changedTouches.length === 0) {
+                                      setIsSwiping(false);
+                                      setSwipeOffsetX(0);
+                                      return;
+                                    }
+                                    const dx = e.changedTouches[0].clientX - touchStartRef.current.x;
+                                    const dy = e.changedTouches[0].clientY - touchStartRef.current.y;
+                                    const elapsed = Math.max(1, Date.now() - touchStartRef.current.time);
+                                    const velocity = Math.abs(dx) / elapsed;
+                                    const axis = touchStartRef.current.lockedAxis;
+                                    touchStartRef.current = null;
+
+                                    const isHorizontalSwipe =
+                                      axis === 'x' ||
+                                      (Math.abs(dx) > 55 && Math.abs(dx) > Math.abs(dy) * 1.4);
+                                    const triggered =
+                                      isHorizontalSwipe &&
+                                      (Math.abs(dx) > 52 || (Math.abs(dx) > 26 && velocity > 0.35));
+
+                                    if (triggered) {
+                                      if (dx < 0 && safeExIndex < workoutExercises.length - 1) {
+                                        goToExercise(safeExIndex + 1);
+                                        return;
+                                      }
+                                      if (dx > 0 && safeExIndex > 0) {
+                                        goToExercise(safeExIndex - 1);
+                                        return;
+                                      }
+                                    }
+
+                                    setIsSwiping(false);
+                                    setSwipeOffsetX(0);
+                                  }}
+                                  onTouchCancel={() => {
+                                    touchStartRef.current = null;
+                                    setIsSwiping(false);
+                                    setSwipeOffsetX(0);
+                                  }}
+                                >
+                                  {/* Live Peek Pill for Previous Exercise while dragging right */}
+                                  {swipeOffsetX > 18 && prevExercise && (
+                                    <div className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 z-20 px-3 py-2 rounded-xl bg-[#211312]/95 border border-[#d9ac3c] text-xs font-bold text-[#d9ac3c] shadow-lg flex items-center gap-1.5">
+                                      <ChevronLeft className="w-4 h-4" />
+                                      <span className="max-w-[140px] truncate">{prevExercise.n}</span>
+                                    </div>
+                                  )}
+
+                                  {/* Live Peek Pill for Next Exercise while dragging left */}
+                                  {swipeOffsetX < -18 && nextExercise && (
+                                    <div className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 z-20 px-3 py-2 rounded-xl bg-[#211312]/95 border border-[#d9ac3c] text-xs font-bold text-[#d9ac3c] shadow-lg flex items-center gap-1.5">
+                                      <span className="max-w-[140px] truncate">{nextExercise.n}</span>
+                                      <ChevronRight className="w-4 h-4" />
+                                    </div>
+                                  )}
+
+                                  {/* Animated Active Card Container */}
+                                  <div
+                                    key={`${activeWeekIndex}-${activeTab}-${safeExIndex}`}
+                                    style={{
+                                      transform: swipeOffsetX ? `translateX(${swipeOffsetX}px)` : undefined,
+                                      opacity: isSwiping
+                                        ? Math.max(0.72, 1 - Math.abs(swipeOffsetX) / 420)
+                                        : 1,
+                                      transition: isSwiping
+                                        ? 'none'
+                                        : 'transform 200ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease',
+                                    }}
+                                    className={
+                                      !isSwiping && slideDirection === 'next'
+                                        ? 'animate-slide-next'
+                                        : !isSwiping && slideDirection === 'prev'
+                                        ? 'animate-slide-prev'
+                                        : ''
+                                    }
+                                  >
+                                    {renderExerciseCard(
+                                      workoutExercises[safeExIndex],
+                                      safeExIndex,
+                                      true
+                                    )}
+                                  </div>
+                                </div>
+
+                                {/* Completion Notification if all sets of current exercise are done */}
+                                {(() => {
+                                  const curr = workoutExercises[safeExIndex].x;
+                                  const total =
+                                    parseInt((curr.sr || '3x10').split(/x/i)[0]) || 0;
+                                  const dnMap = curr.dn || {};
+                                  const done = Object.keys(dnMap).filter(
+                                    (k) => k.startsWith('s') && dnMap[k]
+                                  ).length;
+                                  const isCurrentDone = total > 0 && done >= total;
+                                  if (isCurrentDone && safeExIndex < workoutExercises.length - 1) {
+                                    return (
+                                      <div className="p-3.5 rounded-xl bg-gradient-to-r from-[#2a2008] to-[#1e1404] border border-[#d9ac3c] flex flex-wrap items-center justify-between gap-3 text-xs animate-fade-in shadow-md">
+                                        <span className="text-[#d9ac3c] font-bold flex items-center gap-2">
+                                          <span className="text-base">⚡</span>
+                                          <span>
+                                            Todas as séries concluídas! Próximo:{' '}
+                                            <strong className="text-[#f2e8d2]">
+                                              {nextExercise?.n}
+                                            </strong>
+                                          </span>
+                                        </span>
+                                        <button
+                                          type="button"
+                                          onClick={() => goToExercise(safeExIndex + 1)}
+                                          className="px-3.5 py-2 rounded-lg bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold flex items-center gap-1 hover:brightness-110 cursor-pointer shadow-sm"
+                                        >
+                                          <span>Passar p/ Próximo</span>
+                                          <ChevronRight className="w-3.5 h-3.5" />
+                                        </button>
+                                      </div>
+                                    );
+                                  }
+                                  return null;
+                                })()}
+
+                                {/* Desktop Inline Step Navigation Bar */}
+                                <div className="hidden md:flex items-center justify-between gap-3 pt-2">
+                                  <button
+                                    type="button"
+                                    disabled={safeExIndex === 0}
+                                    onClick={() => goToExercise(Math.max(0, safeExIndex - 1))}
+                                    className="px-4 py-2.5 rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] text-xs font-bold disabled:opacity-40 disabled:cursor-not-allowed hover:border-[#d9ac3c] flex items-center gap-1.5 cursor-pointer shadow-sm"
+                                  >
+                                    <ChevronLeft className="w-4 h-4" />
+                                    <span>
+                                      Anterior{prevExercise ? ` (${prevExercise.n})` : ''}
+                                    </span>
+                                  </button>
+
+                                  <span className="text-xs text-[#ab9a86] font-semibold tabular-nums">
+                                    {safeExIndex + 1} de {workoutExercises.length}
+                                  </span>
+
+                                  {safeExIndex < workoutExercises.length - 1 ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => goToExercise(safeExIndex + 1)}
+                                      className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] text-xs font-bold hover:brightness-110 flex items-center gap-1.5 shadow-md cursor-pointer"
+                                    >
+                                      <span>
+                                        Próximo{nextExercise ? ` (${nextExercise.n})` : ''}
+                                      </span>
+                                      <ChevronRight className="w-4 h-4" />
+                                    </button>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleFinishWeek(activeWeekIndex)}
+                                      className="px-4 py-2.5 rounded-xl bg-[#c0261c] text-white text-xs font-bold hover:bg-[#a01f17] flex items-center gap-1.5 shadow-md cursor-pointer"
+                                    >
+                                      <span>Concluir Treino</span>
+                                      <Check className="w-4 h-4" />
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })() : (
+                            <div className="card-viking p-8 text-center text-[#ab9a86] text-xs">
+                              Nenhum exercício cadastrado no Treino {activeTab}.
+                            </div>
+                          )
+                        ) : (
+                          /* Full List or Accordion Mode */
+                          <div className="space-y-3">
+                            {workoutExercises.map((item, idx) =>
+                              renderExerciseCard(item, idx, false)
+                            )}
+                            {workoutExercises.length === 0 && (
+                              <div className="card-viking p-8 text-center text-[#ab9a86] text-xs">
+                                Nenhum exercício cadastrado no Treino {activeTab}.
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
+
+                  {/* Footer Action Buttons */}
+                  <div className="pt-4 space-y-3 border-t border-[#3b1b18]">
+                    <button
+                      onClick={() => handleFinishWeek(activeWeekIndex)}
+                      className={`w-full py-3 rounded-xl font-bold text-sm transition-all shadow-md ${
+                        activeWeek.fin
+                          ? 'bg-[#211312] border border-[#3b1b18] text-[#f2e8d2]'
+                          : 'bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] hover:brightness-110'
+                      }`}
+                    >
+                      {activeWeek.fin ? '↺ Reabrir Semana' : '✔ Terminar Semana'}
+                    </button>
+
+                    {!readOnly && (
+                      <div className="space-y-3 pt-2">
+                        <button
+                          onClick={() => {
+                            setPendingPickerEx(null);
+                            setShowPicker(true);
+                            setSearchQuery('');
+                          }}
+                          className="w-full py-2.5 rounded-xl bg-[#211312] border border-[#d9ac3c] text-[#d9ac3c] font-bold text-xs hover:bg-[#d9ac3c] hover:text-black transition-colors"
+                        >
+                          + Adicionar Exercício da Biblioteca
+                        </button>
+
+                        <div className="flex items-center justify-between p-3 rounded-xl bg-[#211312] border border-[#3b1b18] text-xs">
+                          {activeWeek.pub ? (
+                            <div className="flex items-center gap-2">
+                              <span className="text-[#d9ac3c] font-semibold">
+                                📤 Publicado em {formatDateBR(activeWeek.pub.slice(0, 10))}
+                              </span>
+                              <button
+                                onClick={() => handlePublishWeek(activeWeekIndex, false)}
+                                className="px-3 py-1 rounded bg-[#3b1b18] text-[#f2e8d2]"
+                              >
+                                Despublicar
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              onClick={() => handlePublishWeek(activeWeekIndex, true)}
+                              className="w-full py-2 rounded bg-[#d9ac3c] text-black font-bold"
+                            >
+                              📤 Salvar e Postar para o Aluno
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
+
+            {/* Sticky Mobile Thumb-Zone Bottom Dock for Focus Mode */}
+            {!showPicker && singleExerciseMode && tabExercises.length > 0 && (() => {
+              const clampedIdx = Math.min(Math.max(0, currentExIndex), tabExercises.length - 1);
+              const prevDockEx = clampedIdx > 0 ? tabExercises[clampedIdx - 1] : null;
+              const nextDockEx =
+                clampedIdx < tabExercises.length - 1 ? tabExercises[clampedIdx + 1] : null;
+              return (
+                <div className="md:hidden shrink-0 border-t border-[#3b1b18] bg-[#1a0f0e] px-3 py-2 flex items-center justify-between gap-2 pb-[max(0.625rem,env(safe-area-inset-bottom))]">
+                  <button
+                    type="button"
+                    disabled={clampedIdx === 0}
+                    onClick={() => goToExercise(Math.max(0, clampedIdx - 1))}
+                    className="flex-1 min-w-0 py-2 px-2.5 rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] text-xs font-bold disabled:opacity-40 flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <ChevronLeft className="w-4 h-4 flex-none" />
+                    <div className="min-w-0 text-left">
+                      <span className="block leading-tight">Anterior</span>
+                      {prevDockEx && (
+                        <span className="block text-[9px] font-normal text-[#ab9a86] truncate">
+                          {prevDockEx.n}
+                        </span>
+                      )}
+                    </div>
+                  </button>
+
+                  <span className="px-2 text-xs font-bold text-[#d9ac3c] tabular-nums whitespace-nowrap flex-none">
+                    {clampedIdx + 1} / {tabExercises.length}
+                  </span>
+
+                  {nextDockEx ? (
+                    <button
+                      type="button"
+                      onClick={() => goToExercise(clampedIdx + 1)}
+                      className="flex-1 min-w-0 py-2 px-2.5 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] text-xs font-bold flex items-center justify-center gap-1.5 shadow-md cursor-pointer"
+                    >
+                      <div className="min-w-0 text-right">
+                        <span className="block leading-tight">Próximo</span>
+                        <span className="block text-[9px] font-semibold text-[#17130a]/75 truncate">
+                          {nextDockEx.n}
+                        </span>
+                      </div>
+                      <ChevronRight className="w-4 h-4 flex-none" />
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => handleFinishWeek(activeWeekIndex)}
+                      className="flex-1 py-2.5 px-3 rounded-xl bg-[#c0261c] text-white text-xs font-bold flex items-center justify-center gap-1 shadow-md cursor-pointer"
+                    >
+                      <span>Concluir</span>
+                      <Check className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+              );
+            })()}
+          </div>
+        </div>
+        );
+      })()}
+
+      {/* Floating Quick Note Modal */}
+      {showNoteModal && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-[#150c0c] border border-[#d9ac3c] rounded-2xl w-full max-w-md p-6 space-y-4 shadow-2xl animate-fade-in">
+            <div className="flex justify-between items-center pb-2 border-b border-[#3b1b18]">
+              <h2 className="font-cinzel text-lg font-bold text-[#d9ac3c] flex items-center gap-2">
+                <span>📝 Nota Rápida · Treino {activeTab}</span>
+              </h2>
+              <button onClick={() => setShowNoteModal(false)} className="text-[#ab9a86] hover:text-[#f2e8d2]">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <label className="block text-xs text-[#ab9a86] font-medium">
+                Escreva uma orientação ou feedback rápido direcionado para esta sessão:
+              </label>
+              <textarea
+                rows={4}
+                value={noteInput}
+                onChange={(e) => setNoteInput(e.target.value)}
+                placeholder="Ex: Pausa de 1 segundo no peito no supino. Foco na velocidade de saída no terra!"
+                className="w-full bg-[#211312] border border-[#3b1b18] rounded-xl p-3 text-sm text-[#f2e8d2] focus:outline-none focus:border-[#d9ac3c]"
+                autoFocus
+              />
+
+              <div className="flex gap-2 pt-2">
+                <button
+                  onClick={handleSaveSessionNote}
+                  className="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-sm hover:brightness-110"
+                >
+                  Salvar Nota
+                </button>
+                {activeWeek?.notes?.[activeTab] && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNoteInput('');
+                      handleSaveSessionNote();
+                    }}
+                    className="px-4 py-2.5 rounded-xl bg-[#c0261c]/20 border border-[#c0261c] text-[#c0261c] font-bold text-xs hover:bg-[#c0261c] hover:text-white"
+                  >
+                    Remover
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShowNoteModal(false)}
+                  className="px-4 py-2.5 rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] font-semibold text-sm"
+                >
+                  Cancelar
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

@@ -1,0 +1,647 @@
+import React, { useState } from 'react';
+import { Student, Modality, TeamStore } from '../types';
+import { LIFTS, hashPassword, uid, genWeeks, instantiateTemplateWeeks } from '../utils/calc';
+import { saveStore } from '../utils/storage';
+import { Plus, Camera, Edit, Trash2, Calendar, TrendingUp, X, Target, Layers, AlertTriangle, Clock } from 'lucide-react';
+import { ApplyTemplateModal } from '../components/ApplyTemplateModal';
+
+interface AlunosViewProps {
+  store: TeamStore;
+  readOnly: boolean;
+  onUpdateStore: (newStore: TeamStore) => void;
+  onSelectStudent: (id: string, view: 'per' | 'evol') => void;
+}
+
+export const AlunosView: React.FC<AlunosViewProps> = ({
+  store,
+  readOnly,
+  onUpdateStore,
+  onSelectStudent,
+}) => {
+  const [showCreateModal, setShowCreateModal] = useState(false);
+  const [editingStudent, setEditingStudent] = useState<Student | null>(null);
+
+  // New Student state
+  const [newName, setNewName] = useState('');
+  const [newMod, setNewMod] = useState<Modality>('Powerlifting');
+  const [newRm, setNewRm] = useState<Record<string, number>>({
+    Agachamento: 100,
+    Supino: 70,
+    Terra: 120,
+  });
+  const [newPhoto, setNewPhoto] = useState<string | null>(null);
+  const [newTemplateId, setNewTemplateId] = useState<string>('default');
+  const [templateStudentId, setTemplateStudentId] = useState<string | null>(null);
+
+  // Edit Student state
+  const [editName, setEditName] = useState('');
+  const [editMod, setEditMod] = useState<Modality>('Powerlifting');
+  const [editBw, setEditBw] = useState(80);
+  const [editRm, setEditRm] = useState<Record<string, number>>({
+    Agachamento: 0,
+    Supino: 0,
+    Terra: 0,
+  });
+  const [editRmTargets, setEditRmTargets] = useState<Record<string, number>>({
+    Agachamento: 0,
+    Supino: 0,
+    Terra: 0,
+  });
+  const [editUser, setEditUser] = useState('');
+  const [editPassword, setEditPassword] = useState('');
+
+  const processImage = (file: File, callback: (url: string) => void) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const max = 320;
+        const scale = Math.min(1, max / Math.max(img.width, img.height));
+        const canvas = document.createElement('canvas');
+        canvas.width = img.width * scale;
+        canvas.height = img.height * scale;
+        const ctx = canvas.getContext('2d');
+        ctx?.drawImage(img, 0, 0, canvas.width, canvas.height);
+        callback(canvas.toDataURL('image/jpeg', 0.82));
+      };
+      img.src = reader.result as string;
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleCreateStudent = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newName.trim()) return;
+
+    const username = newName.trim().split(' ')[0].toLowerCase();
+    const selectedTpl =
+      newTemplateId !== 'default'
+        ? (store.templates || []).find((t) => t.id === newTemplateId)
+        : undefined;
+
+    const starterWeeks = selectedTpl
+      ? instantiateTemplateWeeks(selectedTpl, newRm, {
+          cycleName: selectedTpl.name,
+          autoPublish: true,
+        })
+      : genWeeks(4, newRm);
+
+    const newStudent: Student = {
+      id: uid(),
+      name: newName.trim(),
+      user: username,
+      ph: hashPassword('1234'),
+      photo: newPhoto,
+      mod: newMod,
+      bw: 80,
+      rm: { ...newRm },
+      weeks: starterWeeks,
+      logs: [],
+      ps: new Date().toISOString().slice(0, 10),
+      comps: [],
+      pay: {
+        plan: 'Mensal',
+        val: 200,
+        due: new Date().toISOString().slice(0, 10),
+        start: new Date().toISOString().slice(0, 10),
+        hist: [],
+      },
+    };
+
+    const updatedStore = {
+      ...store,
+      students: [...store.students, newStudent],
+    };
+
+    saveStore(updatedStore);
+    onUpdateStore(updatedStore);
+    setShowCreateModal(false);
+    setNewName('');
+    setNewPhoto(null);
+    setNewTemplateId('default');
+  };
+
+  const openEditModal = (student: Student) => {
+    setEditingStudent(student);
+    setEditName(student.name);
+    setEditMod(student.mod);
+    setEditBw(student.bw || 80);
+    setEditRm({
+      Agachamento: student.rm.Agachamento || 0,
+      Supino: student.rm.Supino || 0,
+      Terra: student.rm.Terra || 0,
+    });
+    setEditRmTargets({
+      Agachamento: student.rmTargets?.Agachamento ?? student.rmGoals?.Agachamento?.target ?? Math.round(((student.rm.Agachamento || 0) * 1.1) / 2.5) * 2.5,
+      Supino: student.rmTargets?.Supino ?? student.rmGoals?.Supino?.target ?? Math.round(((student.rm.Supino || 0) * 1.1) / 2.5) * 2.5,
+      Terra: student.rmTargets?.Terra ?? student.rmGoals?.Terra?.target ?? Math.round(((student.rm.Terra || 0) * 1.1) / 2.5) * 2.5,
+    });
+    setEditUser(student.user);
+    setEditPassword('');
+  };
+
+  const handleSaveEdit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingStudent || !editName.trim() || !editUser.trim()) return;
+
+    const u = editUser.trim().toLowerCase();
+    const exists = store.students.some((s) => s.id !== editingStudent.id && s.user === u);
+    if (exists) {
+      alert('Este nome de usuário já está sendo usado por outro aluno.');
+      return;
+    }
+
+    const updatedStudents = store.students.map((s) => {
+      if (s.id === editingStudent.id) {
+        const updatedGoals: NonNullable<Student['rmGoals']> = { ...(s.rmGoals || {}) };
+        LIFTS.forEach((L) => {
+          updatedGoals[L] = {
+            ...(updatedGoals[L] || {}),
+            target: editRmTargets[L] || 0,
+            updatedAt: new Date().toISOString().slice(0, 10),
+          };
+        });
+        return {
+          ...s,
+          name: editName.trim(),
+          mod: editMod,
+          bw: editBw,
+          rm: { ...editRm },
+          rmTargets: { ...editRmTargets },
+          rmGoals: updatedGoals,
+          user: u,
+          ph: editPassword.length >= 4 ? hashPassword(editPassword) : s.ph,
+        };
+      }
+      return s;
+    });
+
+    const updatedStore = { ...store, students: updatedStudents };
+    saveStore(updatedStore);
+    onUpdateStore(updatedStore);
+    setEditingStudent(null);
+  };
+
+  const handleDelete = (id: string) => {
+    if (confirm('Deseja realmente remover este aluno? Todos os treinos serão apagados.')) {
+      const updatedStudents = store.students.filter((s) => s.id !== id);
+      const updatedStore = { ...store, students: updatedStudents };
+      saveStore(updatedStore);
+      onUpdateStore(updatedStore);
+    }
+  };
+
+  const handleUpdatePhoto = (id: string, file: File) => {
+    processImage(file, (url) => {
+      const updatedStudents = store.students.map((s) => (s.id === id ? { ...s, photo: url } : s));
+      const updatedStore = { ...store, students: updatedStudents };
+      saveStore(updatedStore);
+      onUpdateStore(updatedStore);
+    });
+  };
+
+  const getDaysInactive = (s: Student): number => {
+    let lastDate: Date;
+    if (s.lastWorkoutTime) {
+      lastDate = new Date(s.lastWorkoutTime);
+    } else if (s.lastWorkoutDate) {
+      lastDate = new Date(s.lastWorkoutDate + 'T12:00:00');
+    } else if (s.logs && s.logs.length > 0) {
+      const sorted = [...s.logs].sort((a, b) => (a.d > b.d ? -1 : 1));
+      lastDate = new Date(sorted[0].d + 'T12:00:00');
+    } else {
+      lastDate = new Date((s.ps || new Date().toISOString().slice(0, 10)) + 'T12:00:00');
+    }
+    return Math.max(0, Math.floor((Date.now() - lastDate.getTime()) / 864e5));
+  };
+
+  const inactiveStudents = store.students.filter((s) => getDaysInactive(s) > 7);
+
+  return (
+    <div className="space-y-6 animate-fade-in">
+      {inactiveStudents.length > 0 && (
+        <div className="p-4 rounded-xl bg-amber-950/40 border border-amber-500/60 flex flex-wrap items-center justify-between gap-3 text-xs shadow-md">
+          <div className="flex items-center gap-2.5">
+            <AlertTriangle className="w-5 h-5 text-amber-400 flex-none" />
+            <span className="text-amber-200">
+              Alerta de Inatividade: <strong>{inactiveStudents.length} aluno(s)</strong> sem registrar treinos há mais de 7 dias (destacados abaixo com borda de atenção).
+            </span>
+          </div>
+        </div>
+      )}
+
+      {!readOnly && (
+        <div className="flex justify-end">
+          <button
+            onClick={() => setShowCreateModal(true)}
+            className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-sm hover:brightness-110 flex items-center gap-2 shadow-md"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Novo Aluno</span>
+          </button>
+        </div>
+      )}
+
+      {/* Grid */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+        {store.students.map((s) => {
+          const totalRm = LIFTS.reduce((acc, L) => acc + (s.rm[L] || 0), 0);
+          const totalTargetRm = LIFTS.reduce(
+            (acc, L) => acc + (s.rmTargets?.[L] ?? s.rmGoals?.[L]?.target ?? s.rm[L] ?? 0),
+            0
+          );
+          const targetPct = totalTargetRm > 0 ? Math.min(100, Math.round((totalRm / totalTargetRm) * 100)) : 0;
+          const daysInactive = getDaysInactive(s);
+          const isInactive = daysInactive > 7;
+          return (
+            <div
+              key={s.id}
+              className={`card-viking p-5 flex flex-col justify-between transition-all ${
+                isInactive ? 'border-amber-500/80 bg-gradient-to-br from-[#211210] to-[#150c0c] shadow-lg' : ''
+              }`}
+            >
+              <div className="space-y-3">
+                {isInactive && (
+                  <div className="px-3 py-1.5 rounded-lg bg-amber-950/70 border border-amber-500/50 text-[11px] font-semibold text-amber-300 flex items-center justify-between gap-2">
+                    <span className="flex items-center gap-1.5">
+                      <Clock className="w-3.5 h-3.5 text-amber-400 flex-none" />
+                      <span>Sem registrar treinos há {daysInactive} dias</span>
+                    </span>
+                    <span className="px-1.5 py-0.5 rounded text-[9px] font-bold uppercase bg-amber-500/20 text-amber-300">
+                      Inativo (&gt;7d)
+                    </span>
+                  </div>
+                )}
+                <div className="flex items-center gap-4">
+                  <div className="w-16 h-16 rounded-full border-2 border-[#d9ac3c] bg-[#211312] overflow-hidden flex items-center justify-center font-cinzel text-2xl font-bold text-[#d9ac3c] flex-none">
+                    {s.photo ? (
+                      <img src={s.photo} alt={s.name} className="w-full h-full object-cover" />
+                    ) : (
+                      s.name[0] || '?'
+                    )}
+                  </div>
+                  <div>
+                    <h3 className="font-cinzel text-base font-bold text-[#f2e8d2] leading-tight">
+                      {s.name}
+                    </h3>
+                    <span className="text-xs text-[#ab9a86] block">{s.mod}</span>
+                    <div className="text-xs text-[#d9ac3c] font-semibold mt-1 tabular-nums">
+                      Total 1RM: {totalRm} kg
+                    </div>
+                  </div>
+                </div>
+
+                {/* RM Target Progress Mini Comparison */}
+                <div className="pt-2 border-t border-[#3b1b18]/60 space-y-1.5 text-xs">
+                  <div className="flex items-center justify-between text-[#ab9a86]">
+                    <span className="flex items-center gap-1">
+                      <Target className="w-3.5 h-3.5 text-[#d9ac3c]" /> Meta Total 1RM
+                    </span>
+                    <span className="font-mono tabular-nums text-[#f2e8d2]">
+                      {totalRm} / <strong className="text-[#d9ac3c]">{totalTargetRm} kg</strong> ({targetPct}%)
+                    </span>
+                  </div>
+                  <div className="w-full h-1.5 rounded-full bg-[#241312] overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-[#d9ac3c] to-[#e8c056]"
+                      style={{ width: `${targetPct}%` }}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-2 mt-5 pt-4 border-t border-[#3b1b18]">
+                <button
+                  onClick={() => onSelectStudent(s.id, 'per')}
+                  className="px-3 py-1.5 rounded-lg bg-[#d9ac3c] text-black font-semibold text-xs flex items-center gap-1 hover:brightness-110"
+                >
+                  <Calendar className="w-3.5 h-3.5" /> Semanas
+                </button>
+                <button
+                  onClick={() => onSelectStudent(s.id, 'evol')}
+                  className="px-3 py-1.5 rounded-lg border border-[#3b1b18] text-[#f2e8d2] font-semibold text-xs flex items-center gap-1 hover:border-[#d9ac3c]"
+                >
+                  <TrendingUp className="w-3.5 h-3.5" /> Evolução
+                </button>
+
+                {!readOnly && (
+                  <>
+                    <label className="p-1.5 rounded-lg border border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c] cursor-pointer flex items-center justify-center">
+                      <Camera className="w-4 h-4 text-[#d9ac3c]" />
+                      <input
+                        type="file"
+                        accept="image/*"
+                        hidden
+                        onChange={(e) => {
+                          if (e.target.files?.[0]) handleUpdatePhoto(s.id, e.target.files[0]);
+                        }}
+                      />
+                    </label>
+
+                    <button
+                      onClick={() => setTemplateStudentId(s.id)}
+                      className="p-1.5 rounded-lg border border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c] cursor-pointer"
+                      title="Aplicar estrutura (template)"
+                    >
+                      <Layers className="w-4 h-4 text-[#d9ac3c]" />
+                    </button>
+
+                    <button
+                      onClick={() => openEditModal(s)}
+                      className="p-1.5 rounded-lg border border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c]"
+                      title="Editar aluno"
+                    >
+                      <Edit className="w-4 h-4 text-[#d9ac3c]" />
+                    </button>
+
+                    <button
+                      onClick={() => handleDelete(s.id)}
+                      className="p-1.5 rounded-lg border border-[#3b1b18] text-[#c0261c] hover:bg-[#c0261c] hover:text-white"
+                      title="Excluir aluno"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Create Modal */}
+      {showCreateModal && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-[#150c0c] border border-[#d9ac3c] rounded-2xl w-full max-w-md p-6 space-y-4">
+            <div className="flex justify-between items-center pb-2 border-b border-[#3b1b18]">
+              <h2 className="font-cinzel text-lg font-bold text-[#d9ac3c]">Novo Aluno</h2>
+              <button onClick={() => setShowCreateModal(false)} className="text-[#ab9a86]">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleCreateStudent} className="space-y-4">
+              <div>
+                <label className="block text-xs text-[#ab9a86] mb-1 font-medium">Nome completo</label>
+                <input
+                  type="text"
+                  value={newName}
+                  onChange={(e) => setNewName(e.target.value)}
+                  placeholder="Nome do guerreiro"
+                  className="w-full bg-[#211312] border border-[#3b1b18] rounded-xl px-4 py-2.5 text-sm text-[#f2e8d2] focus:outline-none focus:border-[#d9ac3c]"
+                  required
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs text-[#ab9a86] mb-1 font-medium">Modalidade</label>
+                <select
+                  value={newMod}
+                  onChange={(e) => setNewMod(e.target.value as Modality)}
+                  className="w-full bg-[#211312] border border-[#3b1b18] rounded-xl px-4 py-2.5 text-sm text-[#f2e8d2]"
+                >
+                  <option value="Powerlifting">Powerlifting</option>
+                  <option value="Hipertrofia">Hipertrofia</option>
+                  <option value="Funcional">Funcional</option>
+                  <option value="Emagrecimento">Emagrecimento</option>
+                  <option value="Crossfit">Crossfit</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs text-[#ab9a86] mb-1 font-medium">
+                  1RM Agachamento / Supino / Terra (kg)
+                </label>
+                <div className="grid grid-cols-3 gap-2">
+                  <input
+                    type="number"
+                    value={newRm.Agachamento}
+                    onChange={(e) =>
+                      setNewRm({ ...newRm, Agachamento: +e.target.value || 0 })
+                    }
+                    className="bg-[#211312] border border-[#3b1b18] rounded-xl px-3 py-2 text-sm text-[#f2e8d2] text-center"
+                  />
+                  <input
+                    type="number"
+                    value={newRm.Supino}
+                    onChange={(e) => setNewRm({ ...newRm, Supino: +e.target.value || 0 })}
+                    className="bg-[#211312] border border-[#3b1b18] rounded-xl px-3 py-2 text-sm text-[#f2e8d2] text-center"
+                  />
+                  <input
+                    type="number"
+                    value={newRm.Terra}
+                    onChange={(e) => setNewRm({ ...newRm, Terra: +e.target.value || 0 })}
+                    className="bg-[#211312] border border-[#3b1b18] rounded-xl px-3 py-2 text-sm text-[#f2e8d2] text-center"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs text-[#d9ac3c] mb-1 font-medium">
+                  Estrutura Inicial de Treino (Template)
+                </label>
+                <select
+                  value={newTemplateId}
+                  onChange={(e) => setNewTemplateId(e.target.value)}
+                  className="w-full bg-[#211312] border border-[#3b1b18] rounded-xl px-4 py-2.5 text-sm text-[#f2e8d2]"
+                >
+                  <option value="default">Padrão 4 Semanas (Automático)</option>
+                  {(store.templates || []).map((tpl) => (
+                    <option key={tpl.id} value={tpl.id}>
+                      {tpl.name} ({tpl.weeks.length} sem · {tpl.modality})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs text-[#ab9a86] mb-1 font-medium">Foto</label>
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={(e) => {
+                    if (e.target.files?.[0]) processImage(e.target.files[0], setNewPhoto);
+                  }}
+                  className="w-full text-xs text-[#ab9a86] file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-[#3b1b18] file:text-[#f2e8d2]"
+                />
+              </div>
+
+              <div className="flex gap-2 pt-2">
+                <button
+                  type="submit"
+                  className="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-sm hover:brightness-110"
+                >
+                  Criar Aluno
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowCreateModal(false)}
+                  className="px-4 py-2.5 rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] font-semibold text-sm"
+                >
+                  Cancelar
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Modal */}
+      {editingStudent && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-[#150c0c] border border-[#d9ac3c] rounded-2xl w-full max-w-md p-6 space-y-4">
+            <div className="flex justify-between items-center pb-2 border-b border-[#3b1b18]">
+              <h2 className="font-cinzel text-lg font-bold text-[#d9ac3c]">Editar Aluno</h2>
+              <button onClick={() => setEditingStudent(null)} className="text-[#ab9a86]">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveEdit} className="space-y-4">
+              <div>
+                <label className="block text-xs text-[#ab9a86] mb-1 font-medium">Nome</label>
+                <input
+                  type="text"
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                  className="w-full bg-[#211312] border border-[#3b1b18] rounded-xl px-4 py-2.5 text-sm text-[#f2e8d2]"
+                  required
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs text-[#ab9a86] mb-1 font-medium">Modalidade</label>
+                <select
+                  value={editMod}
+                  onChange={(e) => setEditMod(e.target.value as Modality)}
+                  className="w-full bg-[#211312] border border-[#3b1b18] rounded-xl px-4 py-2.5 text-sm text-[#f2e8d2]"
+                >
+                  <option value="Powerlifting">Powerlifting</option>
+                  <option value="Hipertrofia">Hipertrofia</option>
+                  <option value="Funcional">Funcional</option>
+                  <option value="Emagrecimento">Emagrecimento</option>
+                  <option value="Crossfit">Crossfit</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs text-[#ab9a86] mb-1 font-medium">Peso Corporal (kg)</label>
+                <input
+                  type="number"
+                  value={editBw}
+                  onChange={(e) => setEditBw(+e.target.value || 0)}
+                  className="w-full bg-[#211312] border border-[#3b1b18] rounded-xl px-4 py-2.5 text-sm text-[#f2e8d2]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs text-[#ab9a86] mb-1 font-medium">
+                  1RM Atual — Agachamento / Supino / Terra (kg)
+                </label>
+                <div className="grid grid-cols-3 gap-2">
+                  <input
+                    type="number"
+                    value={editRm.Agachamento}
+                    onChange={(e) =>
+                      setEditRm({ ...editRm, Agachamento: +e.target.value || 0 })
+                    }
+                    className="bg-[#211312] border border-[#3b1b18] rounded-xl px-3 py-2 text-sm text-[#f2e8d2] text-center tabular-nums"
+                  />
+                  <input
+                    type="number"
+                    value={editRm.Supino}
+                    onChange={(e) => setEditRm({ ...editRm, Supino: +e.target.value || 0 })}
+                    className="bg-[#211312] border border-[#3b1b18] rounded-xl px-3 py-2 text-sm text-[#f2e8d2] text-center tabular-nums"
+                  />
+                  <input
+                    type="number"
+                    value={editRm.Terra}
+                    onChange={(e) => setEditRm({ ...editRm, Terra: +e.target.value || 0 })}
+                    className="bg-[#211312] border border-[#3b1b18] rounded-xl px-3 py-2 text-sm text-[#f2e8d2] text-center tabular-nums"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs text-[#d9ac3c] mb-1 font-medium">
+                  Meta de 1RM (Alvo) — Agachamento / Supino / Terra (kg)
+                </label>
+                <div className="grid grid-cols-3 gap-2">
+                  <input
+                    type="number"
+                    value={editRmTargets.Agachamento}
+                    onChange={(e) =>
+                      setEditRmTargets({ ...editRmTargets, Agachamento: +e.target.value || 0 })
+                    }
+                    className="bg-[#211312] border border-[#d9ac3c]/50 rounded-xl px-3 py-2 text-sm text-[#d9ac3c] font-bold text-center tabular-nums"
+                  />
+                  <input
+                    type="number"
+                    value={editRmTargets.Supino}
+                    onChange={(e) => setEditRmTargets({ ...editRmTargets, Supino: +e.target.value || 0 })}
+                    className="bg-[#211312] border border-[#d9ac3c]/50 rounded-xl px-3 py-2 text-sm text-[#d9ac3c] font-bold text-center tabular-nums"
+                  />
+                  <input
+                    type="number"
+                    value={editRmTargets.Terra}
+                    onChange={(e) => setEditRmTargets({ ...editRmTargets, Terra: +e.target.value || 0 })}
+                    className="bg-[#211312] border border-[#d9ac3c]/50 rounded-xl px-3 py-2 text-sm text-[#d9ac3c] font-bold text-center tabular-nums"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs text-[#ab9a86] mb-1 font-medium">Usuário</label>
+                <input
+                  type="text"
+                  value={editUser}
+                  onChange={(e) => setEditUser(e.target.value)}
+                  className="w-full bg-[#211312] border border-[#3b1b18] rounded-xl px-4 py-2.5 text-sm text-[#f2e8d2]"
+                  required
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs text-[#ab9a86] mb-1 font-medium">
+                  Nova senha (deixe em branco para manter a atual)
+                </label>
+                <input
+                  type="password"
+                  value={editPassword}
+                  onChange={(e) => setEditPassword(e.target.value)}
+                  className="w-full bg-[#211312] border border-[#3b1b18] rounded-xl px-4 py-2.5 text-sm text-[#f2e8d2]"
+                />
+              </div>
+
+              <div className="flex gap-2 pt-2">
+                <button
+                  type="submit"
+                  className="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-sm hover:brightness-110"
+                >
+                  Salvar Alterações
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditingStudent(null)}
+                  className="px-4 py-2.5 rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] font-semibold text-sm"
+                >
+                  Cancelar
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Quick Apply Template Modal for Existing Student */}
+      <ApplyTemplateModal
+        isOpen={Boolean(templateStudentId)}
+        store={store}
+        template={null}
+        preselectedStudentId={templateStudentId || undefined}
+        onClose={() => setTemplateStudentId(null)}
+        onUpdateStore={onUpdateStore}
+      />
+    </div>
+  );
+};

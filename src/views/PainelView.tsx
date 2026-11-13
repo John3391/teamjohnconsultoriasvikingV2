@@ -1,0 +1,863 @@
+import React, { useState, useRef } from 'react';
+import { Student, TeamStore } from '../types';
+import { LIFTS, getPaymentStatus, formatDateBR, formatBRL, iso } from '../utils/calc';
+import { exportBackupJSON } from '../utils/storage';
+import {
+  Check,
+  X,
+  Camera,
+  Edit,
+  Trash2,
+  Calendar,
+  TrendingUp,
+  AlertTriangle,
+  Trophy,
+  Download,
+  FileDown,
+  Loader2,
+  Target,
+  Clock,
+  ArrowUpRight,
+  BarChart2,
+  MessageSquare,
+} from 'lucide-react';
+import jsPDF from 'jspdf';
+import html2canvas from 'html2canvas';
+import { MonthlyPerformanceReportModal } from '../components/MonthlyPerformanceReportModal';
+import { TrainingCalendar } from '../components/TrainingCalendar';
+import { GoalsSection } from '../components/GoalsSection';
+
+interface PainelViewProps {
+  store: TeamStore;
+  onSelectStudent: (id: string, view: 'per' | 'evol') => void;
+  onOpenWorkoutSheet?: (studentId: string, weekIndex: number, tab: string) => void;
+  onAcceptPending: (id: string) => void;
+  onRejectPending: (id: string) => void;
+  onEditStudent: (student: Student) => void;
+  onDeleteStudent: (id: string) => void;
+  onUpdatePhoto: (id: string, file: File) => void;
+  onNavigateToFinancial: () => void;
+  onUpdateStore?: (newStore: TeamStore) => void;
+}
+
+export const PainelView: React.FC<PainelViewProps> = ({
+  store,
+  onSelectStudent,
+  onOpenWorkoutSheet,
+  onAcceptPending,
+  onRejectPending,
+  onEditStudent,
+  onDeleteStudent,
+  onUpdatePhoto,
+  onNavigateToFinancial,
+  onUpdateStore,
+}) => {
+  const { students, pending } = store;
+  const [isGeneratingPDF, setIsGeneratingPDF] = useState(false);
+  const [isMonthlyReportModalOpen, setIsMonthlyReportModalOpen] = useState(false);
+  const [goalStudentFilter, setGoalStudentFilter] = useState<string>('all');
+  const pdfReportRef = useRef<HTMLDivElement>(null);
+
+  const totalWeeks = students.reduce((acc, s) => acc + s.weeks.length, 0);
+  const totalLogs = students.reduce((acc, s) => acc + s.logs.length, 0);
+
+  // Overdue financial accounts
+  const overdueStudents = students.filter((s) => getPaymentStatus(s).k === 'atr');
+  const totalExpectedRev = students.reduce((acc, s) => acc + (s.pay?.val || 0), 0);
+  let totalOkRev = 0;
+  let totalOverdueRev = 0;
+  students.forEach((s) => {
+    const status = getPaymentStatus(s);
+    const val = s.pay?.val || 0;
+    if (status.k === 'ok') totalOkRev += val;
+    else if (status.k === 'atr') totalOverdueRev += val;
+  });
+
+  // Unread Student Exercise Feedbacks (synced with HTML prototype fbAll / fbOpen / fbRead)
+  const unreadFeedbacks: {
+    date: string;
+    student: Student;
+    weekIndex: number;
+    exIndex: number;
+    exName: string;
+    tab: string;
+    text: string;
+  }[] = [];
+  students.forEach((s) => {
+    s.weeks.forEach((w, wi) => {
+      w.ex.forEach((x, ei) => {
+        if (x.fb?.t && x.fbn) {
+          unreadFeedbacks.push({
+            date: x.fb.d || '',
+            student: s,
+            weekIndex: wi,
+            exIndex: ei,
+            exName: x.n,
+            tab: x.d,
+            text: x.fb.t,
+          });
+        }
+      });
+    });
+  });
+  unreadFeedbacks.sort((a, b) => (a.date < b.date ? 1 : -1));
+
+  const handleMarkFeedbackRead = (studentId: string, weekIdx: number, exIdx: number) => {
+    const updatedStudents = store.students.map((s) => {
+      if (s.id !== studentId) return s;
+      const cloned: Student = JSON.parse(JSON.stringify(s));
+      if (cloned.weeks[weekIdx]?.ex[exIdx]) {
+        cloned.weeks[weekIdx].ex[exIdx].fbn = 0;
+      }
+      return cloned;
+    });
+    onUpdateStore?.({ ...store, students: updatedStudents });
+  };
+
+  const handleExportFinancialPDF = async () => {
+    if (!pdfReportRef.current) return;
+    setIsGeneratingPDF(true);
+    try {
+      const canvas = await html2canvas(pdfReportRef.current, {
+        scale: 2,
+        backgroundColor: '#0d0707',
+        useCORS: true,
+        logging: false,
+      });
+      const imgData = canvas.toDataURL('image/jpeg', 0.95);
+      const pdf = new jsPDF('p', 'mm', 'a4');
+      const pdfWidth = pdf.internal.pageSize.getWidth();
+      const pdfHeight = (canvas.height * pdfWidth) / canvas.width;
+      pdf.addImage(imgData, 'JPEG', 0, 0, pdfWidth, pdfHeight);
+      pdf.save(`relatorio_financeiro_consolidado_${iso(new Date())}.pdf`);
+    } catch (err) {
+      console.error('Erro ao gerar PDF financeiro:', err);
+      alert('Ocorreu um erro ao gerar o relatório em PDF.');
+    } finally {
+      setIsGeneratingPDF(false);
+    }
+  };
+
+  const formatRelativeActivity = (lastWorkoutTime?: string, lastWorkoutDate?: string) => {
+    if (!lastWorkoutTime && !lastWorkoutDate) {
+      return {
+        text: 'Sem atividade registrada',
+        category: 'inactive' as const,
+        toneClass: 'text-[#ab9a86]',
+        dotClass: 'bg-[#ab9a86]',
+      };
+    }
+
+    const timestamp = lastWorkoutTime
+      ? new Date(lastWorkoutTime).getTime()
+      : new Date((lastWorkoutDate || '') + 'T12:00:00').getTime();
+    const diffMs = Date.now() - timestamp;
+    const diffMinutes = Math.floor(diffMs / (60 * 1000));
+    const diffHours = Math.floor(diffMs / (3600 * 1000));
+    const diffDays = Math.floor(diffMs / 864e5);
+
+    if (diffMinutes < 60) {
+      const mins = Math.max(1, diffMinutes);
+      return {
+        text: `Último treino há ${mins} min`,
+        category: 'today' as const,
+        toneClass: 'text-emerald-400',
+        dotClass: 'bg-emerald-400',
+      };
+    }
+
+    if (diffHours < 24) {
+      return {
+        text: `Último treino há ${diffHours}h`,
+        category: 'today' as const,
+        toneClass: 'text-emerald-400',
+        dotClass: 'bg-emerald-400',
+      };
+    }
+
+    if (diffDays === 1) {
+      return {
+        text: 'Último treino ontem',
+        category: 'recent' as const,
+        toneClass: 'text-amber-300',
+        dotClass: 'bg-amber-400',
+      };
+    }
+
+    if (diffDays <= 3) {
+      return {
+        text: `Último treino há ${diffDays}d`,
+        category: 'recent' as const,
+        toneClass: 'text-amber-300',
+        dotClass: 'bg-amber-400',
+      };
+    }
+
+    return {
+      text: `Sem atividade há ${diffDays}d`,
+      category: 'inactive' as const,
+      toneClass: 'text-[#f87171]',
+      dotClass: 'bg-[#c0261c]',
+    };
+  };
+
+  const recentActivityCounts = students.reduce(
+    (acc, s) => {
+      const act = formatRelativeActivity(s.lastWorkoutTime, s.lastWorkoutDate);
+      if (act.category === 'today') acc.activeToday++;
+      if (act.category === 'inactive') acc.inactiveOver3Days++;
+      return acc;
+    },
+    { activeToday: 0, inactiveOver3Days: 0 }
+  );
+
+  // Inactive students (>= 3 days)
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const inactiveStudents = students.filter((s) => {
+    let lastDate: Date;
+    if (s.lastWorkoutDate) {
+      lastDate = new Date(s.lastWorkoutDate + 'T12:00:00');
+    } else if (s.logs && s.logs.length > 0) {
+      const sorted = [...s.logs].sort((a, b) => (a.d > b.d ? -1 : 1));
+      lastDate = new Date(sorted[0].d + 'T12:00:00');
+    } else {
+      lastDate = new Date((s.ps || todayIso) + 'T12:00:00');
+    }
+    const days = Math.max(0, Math.floor((Date.now() - lastDate.getTime()) / 864e5));
+    return days >= 3;
+  });
+
+  // Load updates logged by students
+  const loadUpdates: { date: string; studentName: string; exercise: string; weight: number; week: number }[] = [];
+  students.forEach((s) => {
+    s.weeks.forEach((w, i) => {
+      w.ex.forEach((x) => {
+        if (x.ku) {
+          loadUpdates.push({
+            date: x.ku,
+            studentName: s.name,
+            exercise: x.n,
+            weight: x.k,
+            week: i + 1,
+          });
+        }
+      });
+    });
+  });
+  loadUpdates.sort((a, b) => (a.date < b.date ? 1 : -1));
+
+  // Upcoming competitions
+  const upcomingComps: { date: string; studentName: string; compName: string }[] = [];
+  students.forEach((s) => {
+    (s.comps || []).forEach((c) => {
+      if (c.d >= todayIso) {
+        upcomingComps.push({ date: c.d, studentName: s.name, compName: c.n });
+      }
+    });
+  });
+  upcomingComps.sort((a, b) => (a.date > b.date ? 1 : -1));
+
+  return (
+    <div className="space-y-6 animate-fade-in">
+      {/* 1. Pending Registrations */}
+      {pending.length > 0 && (
+        <div className="card-viking p-5 border-[#d9ac3c]">
+          <h3 className="font-cinzel text-base md:text-lg font-bold text-[#d9ac3c] mb-3 tabular-nums">
+            Solicitações de Cadastro ({pending.length})
+          </h3>
+          <div className="space-y-3">
+            {pending.map((p) => (
+              <div
+                key={p.id}
+                className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl bg-[#211312] border border-[#3b1b18]"
+              >
+                <div className="flex items-center gap-3">
+                  <div className="w-11 h-11 rounded-full border-2 border-[#d9ac3c] bg-[#150c0c] overflow-hidden flex items-center justify-center font-cinzel text-lg font-bold text-[#d9ac3c] flex-none">
+                    {p.photo ? (
+                      <img src={p.photo} alt={p.name} className="w-full h-full object-cover" />
+                    ) : (
+                      p.name[0] || '?'
+                    )}
+                  </div>
+                  <div>
+                    <strong className="text-[#f2e8d2] text-sm block">{p.name}</strong>
+                    <span className="text-xs text-[#ab9a86]">
+                      {p.mod} · @{p.user}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex gap-2">
+                  <button
+                    onClick={() => onAcceptPending(p.id)}
+                    className="px-3.5 py-1.5 rounded-lg bg-[#d9ac3c] text-black font-semibold text-xs flex items-center gap-1 hover:brightness-110 cursor-pointer"
+                  >
+                    <Check className="w-4 h-4" /> Aceitar
+                  </button>
+                  <button
+                    onClick={() => onRejectPending(p.id)}
+                    className="px-3.5 py-1.5 rounded-lg bg-[#c0261c] text-white font-semibold text-xs flex items-center gap-1 hover:bg-[#a01f17] cursor-pointer"
+                  >
+                    <X className="w-4 h-4" /> Recusar
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* 2. Unread Student Feedbacks Inbox (Synced with HTML prototype) */}
+      {unreadFeedbacks.length > 0 && (
+        <div className="card-viking p-5 border-[#d9ac3c]/80 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="font-cinzel text-base md:text-lg font-bold text-[#d9ac3c] flex items-center gap-2 tabular-nums">
+              <MessageSquare className="w-5 h-5" />
+              <span>Feedbacks dos Alunos ({unreadFeedbacks.length})</span>
+            </h3>
+          </div>
+
+          <div className="space-y-2.5">
+            {unreadFeedbacks.slice(0, 8).map((fb, idx) => (
+              <div
+                key={`${fb.student.id}-${fb.weekIndex}-${fb.exIndex}-${idx}`}
+                className="p-3.5 rounded-xl bg-[#211312] border border-[#3b1b18] space-y-2"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <strong className="text-sm text-[#f2e8d2]">{fb.student.name}</strong>
+                  <span className="text-[#ab9a86] tabular-nums">
+                    S{fb.weekIndex + 1} · Treino {fb.tab} · {fb.exName} ·{' '}
+                    {formatDateBR(fb.date)}
+                  </span>
+                </div>
+                <p className="text-xs text-[#efe6d2] leading-relaxed bg-[#150c0c] p-2.5 rounded-lg border border-[#3b1b18]/80">
+                  "{fb.text}"
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (onOpenWorkoutSheet) {
+                        onOpenWorkoutSheet(fb.student.id, fb.weekIndex, fb.tab);
+                      } else {
+                        onSelectStudent(fb.student.id, 'per');
+                      }
+                    }}
+                    className="px-3.5 py-1.5 rounded-lg bg-[#d9ac3c] text-black font-bold text-xs hover:brightness-110 cursor-pointer whitespace-nowrap"
+                  >
+                    Abrir e responder
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleMarkFeedbackRead(fb.student.id, fb.weekIndex, fb.exIndex)
+                    }
+                    className="px-3.5 py-1.5 rounded-lg bg-[#150c0c] border border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2] hover:border-[#d9ac3c] font-semibold text-xs cursor-pointer whitespace-nowrap"
+                  >
+                    Marcar lido
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* 3. Priority Alerts Grid (Overdue + Inactivity) */}
+      {(overdueStudents.length > 0 || inactiveStudents.length > 0) && (
+        <div
+          className={`grid grid-cols-1 ${
+            overdueStudents.length > 0 && inactiveStudents.length > 0 ? 'lg:grid-cols-2' : ''
+          } gap-4`}
+        >
+          {overdueStudents.length > 0 && (
+            <div className="card-viking p-5 border-[#c0261c]">
+              <div className="flex items-center justify-between mb-3">
+                <h3 className="font-cinzel text-base font-bold text-[#c0261c] flex items-center gap-2 tabular-nums">
+                  <AlertTriangle className="w-5 h-5" />
+                  <span>Pagamentos em Atraso ({overdueStudents.length})</span>
+                </h3>
+                <button
+                  onClick={onNavigateToFinancial}
+                  className="px-3 py-1 rounded-lg bg-[#c0261c] text-white text-xs font-semibold hover:bg-[#a01f17] cursor-pointer whitespace-nowrap"
+                >
+                  Ver Financeiro
+                </button>
+              </div>
+              <div className="space-y-2">
+                {overdueStudents.map((s) => (
+                  <div
+                    key={s.id}
+                    className="flex items-center justify-between p-2.5 rounded-lg bg-[#211312] border border-[#3b1b18] text-xs tabular-nums"
+                  >
+                    <span className="font-bold text-[#f2e8d2]">{s.name}</span>
+                    <span className="text-[#ab9a86]">{formatBRL(s.pay?.val || 0)}</span>
+                    <span className="text-[#c0261c] font-semibold">{getPaymentStatus(s).t}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {inactiveStudents.length > 0 && (
+            <div className="card-viking p-5 border-[#d9ac3c]/60">
+              <h3 className="font-cinzel text-base font-bold text-[#d9ac3c] mb-3 tabular-nums">
+                Alertas de Inatividade · +3 dias ({inactiveStudents.length})
+              </h3>
+              <div className="space-y-2">
+                {inactiveStudents.map((s) => (
+                  <div
+                    key={s.id}
+                    className="flex items-center justify-between p-2.5 rounded-xl bg-[#211312] border border-[#3b1b18] text-xs"
+                  >
+                    <div>
+                      <strong className="text-sm font-bold text-[#f2e8d2] block">{s.name}</strong>
+                      <span className="text-[#ab9a86]">{s.mod}</span>
+                    </div>
+                    <button
+                      onClick={() => onSelectStudent(s.id, 'per')}
+                      className="px-3 py-1.5 rounded-lg bg-[#d9ac3c] text-black font-bold text-xs hover:brightness-110 cursor-pointer whitespace-nowrap"
+                    >
+                      Abrir Treinos
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* 4. Top KPI Summary & Quick Exports */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <h2 className="font-cinzel text-xl font-bold text-[#d9ac3c]">Visão Geral do Clã</h2>
+        <div className="flex flex-wrap gap-2">
+          <button
+            onClick={() => setIsMonthlyReportModalOpen(true)}
+            className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#d9ac3c] to-[#b88a22] text-[#17130a] font-bold text-xs hover:brightness-110 flex items-center gap-2 shadow-md transition-all cursor-pointer whitespace-nowrap"
+          >
+            <BarChart2 className="w-4 h-4" />
+            <span>Relatório RPE & Cargas (PDF)</span>
+          </button>
+
+          <button
+            onClick={handleExportFinancialPDF}
+            disabled={isGeneratingPDF}
+            className="px-3.5 py-2 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#f2e8d2] font-bold text-xs flex items-center gap-2 disabled:opacity-50 transition-all cursor-pointer whitespace-nowrap"
+          >
+            {isGeneratingPDF ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin" />
+                <span>Gerando PDF...</span>
+              </>
+            ) : (
+              <>
+                <FileDown className="w-4 h-4 text-[#d9ac3c]" />
+                <span>Financeiro (PDF)</span>
+              </>
+            )}
+          </button>
+
+          <button
+            onClick={() => exportBackupJSON(store)}
+            className="px-3.5 py-2 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#f2e8d2] font-bold text-xs flex items-center gap-2 transition-all cursor-pointer whitespace-nowrap"
+          >
+            <Download className="w-4 h-4 text-[#d9ac3c]" />
+            <span>Backup (JSON)</span>
+          </button>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="card-viking p-4 text-center">
+          <b className="font-cinzel text-2xl sm:text-3xl font-bold text-[#d9ac3c] block tabular-nums">
+            {students.length}
+          </b>
+          <span className="text-[11px] text-[#ab9a86] uppercase tracking-wider">Guerreiros</span>
+        </div>
+        <div className="card-viking p-4 text-center">
+          <b className="font-cinzel text-2xl sm:text-3xl font-bold text-[#d9ac3c] block tabular-nums">
+            {totalWeeks}
+          </b>
+          <span className="text-[11px] text-[#ab9a86] uppercase tracking-wider">
+            Semanas Prescritas
+          </span>
+        </div>
+        <div className="card-viking p-4 text-center">
+          <b className="font-cinzel text-2xl sm:text-3xl font-bold text-[#d9ac3c] block tabular-nums">
+            {totalLogs}
+          </b>
+          <span className="text-[11px] text-[#ab9a86] uppercase tracking-wider">
+            Registros de Carga
+          </span>
+        </div>
+        <div className="card-viking p-4 text-center">
+          <b className="font-cinzel text-2xl sm:text-3xl font-bold text-[#d9ac3c] block tabular-nums">
+            {(store.templates || []).length}
+          </b>
+          <span className="text-[11px] text-[#ab9a86] uppercase tracking-wider">
+            Templates Salvos
+          </span>
+        </div>
+      </div>
+
+      {/* 5. Recent Activity & Engagement */}
+      <div className="card-viking p-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+          <div className="flex items-center gap-2.5">
+            <span className="p-2 rounded-xl bg-[#d9ac3c]/15 text-[#d9ac3c]">
+              <Clock className="w-5 h-5" />
+            </span>
+            <div>
+              <h3 className="font-cinzel text-base md:text-lg font-bold text-[#f2e8d2]">
+                Atividade Recente & Engajamento
+              </h3>
+              <p className="text-xs text-[#ab9a86] tabular-nums">
+                {students.length} atletas · {recentActivityCounts.activeToday} ativo(s) hoje ·{' '}
+                {recentActivityCounts.inactiveOver3Days} inativo(s)
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          {students.map((s) => {
+            const act = formatRelativeActivity(s.lastWorkoutTime, s.lastWorkoutDate);
+            return (
+              <div
+                key={s.id}
+                className="p-3 rounded-xl bg-[#170e0e] border border-[#3b1b18] flex items-center justify-between gap-3 hover:border-[#d9ac3c]/50 transition-colors"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="relative flex-none">
+                    <div className="w-10 h-10 rounded-full border border-[#d9ac3c] bg-[#140b0b] overflow-hidden flex items-center justify-center font-cinzel text-sm font-bold text-[#d9ac3c]">
+                      {s.photo ? (
+                        <img src={s.photo} alt={s.name} className="w-full h-full object-cover" />
+                      ) : (
+                        s.name[0] || '?'
+                      )}
+                    </div>
+                    <span
+                      className={`absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full border-2 border-[#170e0e] ${act.dotClass}`}
+                    />
+                  </div>
+                  <div className="min-w-0">
+                    <strong className="text-xs font-bold text-[#f2e8d2] block truncate">
+                      {s.name}
+                    </strong>
+                    <span className={`text-[11px] font-semibold block truncate ${act.toneClass}`}>
+                      {act.text}
+                    </span>
+                  </div>
+                </div>
+
+                <button
+                  onClick={() => onSelectStudent(s.id, 'per')}
+                  className="px-2.5 py-1.5 rounded-lg bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[11px] font-semibold text-[#f2e8d2] hover:text-[#d9ac3c] transition-colors cursor-pointer flex-none"
+                >
+                  Treino
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* 6. Training Calendar */}
+      <TrainingCalendar
+        students={students}
+        store={store}
+        onUpdateStore={onUpdateStore}
+        onOpenWorkout={(studentId, weekIndex, tab) => {
+          if (onOpenWorkoutSheet) {
+            onOpenWorkoutSheet(studentId, weekIndex, tab);
+          } else {
+            onSelectStudent(studentId, 'per');
+          }
+        }}
+        onOpenStudentView={(studentId, view) => onSelectStudent(studentId, view)}
+      />
+
+      {/* 7. Clan Performance Goals (Modularized) */}
+      <GoalsSection
+        store={store}
+        studentFilter={goalStudentFilter}
+        onChangeStudentFilter={setGoalStudentFilter}
+        onUpdateStore={onUpdateStore}
+        onOpenMonthlyReport={() => setIsMonthlyReportModalOpen(true)}
+      />
+
+      {/* 8. Load Updates & Upcoming Competitions */}
+      {(loadUpdates.length > 0 || upcomingComps.length > 0) && (
+        <div
+          className={`grid grid-cols-1 ${
+            loadUpdates.length > 0 && upcomingComps.length > 0 ? 'lg:grid-cols-2' : ''
+          } gap-4`}
+        >
+          {loadUpdates.length > 0 && (
+            <div className="card-viking p-5">
+              <h3 className="font-cinzel text-base font-bold text-[#d9ac3c] mb-3">
+                Cargas Atualizadas pelos Alunos
+              </h3>
+              <div className="space-y-2">
+                {loadUpdates.slice(0, 6).map((u, idx) => (
+                  <div
+                    key={idx}
+                    className="p-2.5 rounded-lg bg-[#211312] border border-[#3b1b18] text-xs flex items-center justify-between tabular-nums"
+                  >
+                    <div>
+                      <strong className="text-[#f2e8d2] block">{u.studentName}</strong>
+                      <span className="text-[#ab9a86]">{u.exercise}</span>
+                    </div>
+                    <div className="text-right">
+                      <span className="text-[#d9ac3c] font-bold block">{u.weight} kg</span>
+                      <span className="text-[10px] text-[#ab9a86]">
+                        S{u.week} · {formatDateBR(u.date.slice(0, 10))}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {upcomingComps.length > 0 && (
+            <div className="card-viking p-5">
+              <h3 className="font-cinzel text-base font-bold text-[#d9ac3c] mb-3 flex items-center gap-2">
+                <Trophy className="w-5 h-5 text-[#d9ac3c]" />
+                <span>Próximas Competições do Clã</span>
+              </h3>
+              <div className="space-y-2">
+                {upcomingComps.slice(0, 6).map((c, idx) => (
+                  <div
+                    key={idx}
+                    className="flex items-center justify-between p-2.5 rounded-lg bg-[#211312] border border-[#3b1b18] text-xs tabular-nums"
+                  >
+                    <div>
+                      <strong className="text-[#f2e8d2] block">{c.studentName}</strong>
+                      <span className="text-[#ab9a86]">{c.compName}</span>
+                    </div>
+                    <span className="text-[#d9ac3c] font-semibold">{formatDateBR(c.date)}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* 9. Clan Warriors Directory */}
+      <div>
+        <div className="flex items-center justify-between mb-4">
+          <h2 className="font-cinzel text-xl font-bold text-[#d9ac3c]">Seu Clã</h2>
+          <span className="text-xs text-[#ab9a86] tabular-nums">
+            {students.length} Guerreiros Cadastrados
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          {students.map((s) => {
+            const totalRm = LIFTS.reduce((acc, L) => acc + (s.rm[L] || 0), 0);
+            const activeCount = (s.goals || []).filter((g) => g.status === 'em_andamento').length;
+
+            return (
+              <div key={s.id} className="card-viking p-5 flex flex-col justify-between">
+                <div>
+                  <div className="flex items-center gap-4">
+                    <div className="w-14 h-14 rounded-full border-2 border-[#d9ac3c] bg-[#211312] overflow-hidden flex items-center justify-center font-cinzel text-xl font-bold text-[#d9ac3c] flex-none">
+                      {s.photo ? (
+                        <img src={s.photo} alt={s.name} className="w-full h-full object-cover" />
+                      ) : (
+                        s.name[0] || '?'
+                      )}
+                    </div>
+                    <div className="min-w-0">
+                      <h3 className="font-cinzel text-base font-bold text-[#f2e8d2] leading-tight truncate">
+                        {s.name}
+                      </h3>
+                      <span className="text-xs text-[#ab9a86] block">{s.mod}</span>
+                      <div className="text-xs text-[#d9ac3c] font-semibold mt-0.5 tabular-nums">
+                        Total 1RM: {totalRm} kg
+                      </div>
+                    </div>
+                  </div>
+
+                  <button
+                    onClick={() => {
+                      setGoalStudentFilter(s.id);
+                      document
+                        .getElementById('clan-goals-section')
+                        ?.scrollIntoView({ behavior: 'smooth' });
+                    }}
+                    className="mt-3.5 w-full p-2.5 rounded-lg bg-[#190e0e] border border-[#3b1b18] hover:border-[#d9ac3c] text-left transition-all group cursor-pointer"
+                  >
+                    <div className="flex items-center justify-between text-xs tabular-nums">
+                      <span className="text-[#f2e8d2] flex items-center gap-1.5 font-semibold group-hover:text-[#d9ac3c]">
+                        <Target className="w-3.5 h-3.5 text-[#d9ac3c]" />
+                        <span>
+                          {activeCount} {activeCount === 1 ? 'Meta Ativa' : 'Metas Ativas'}
+                        </span>
+                      </span>
+                      <span className="text-[10px] text-[#ab9a86] group-hover:text-[#f2e8d2] flex items-center gap-1">
+                        Ver metas <ArrowUpRight className="w-3 h-3" />
+                      </span>
+                    </div>
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap gap-2 mt-4 pt-4 border-t border-[#3b1b18]">
+                  <button
+                    onClick={() => onSelectStudent(s.id, 'per')}
+                    className="px-3 py-1.5 rounded-lg bg-[#d9ac3c] text-black font-semibold text-xs flex items-center gap-1 hover:brightness-110 cursor-pointer"
+                  >
+                    <Calendar className="w-3.5 h-3.5" /> Semanas
+                  </button>
+                  <button
+                    onClick={() => onSelectStudent(s.id, 'evol')}
+                    className="px-3 py-1.5 rounded-lg border border-[#3b1b18] text-[#f2e8d2] font-semibold text-xs flex items-center gap-1 hover:border-[#d9ac3c] cursor-pointer"
+                  >
+                    <TrendingUp className="w-3.5 h-3.5" /> Evolução
+                  </button>
+
+                  <label className="p-1.5 rounded-lg border border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c] cursor-pointer flex items-center justify-center">
+                    <Camera className="w-4 h-4 text-[#d9ac3c]" />
+                    <input
+                      type="file"
+                      accept="image/*"
+                      hidden
+                      onChange={(e) => {
+                        if (e.target.files?.[0]) onUpdatePhoto(s.id, e.target.files[0]);
+                      }}
+                    />
+                  </label>
+
+                  <button
+                    onClick={() => onEditStudent(s)}
+                    className="p-1.5 rounded-lg border border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c] cursor-pointer"
+                    title="Editar aluno"
+                  >
+                    <Edit className="w-4 h-4 text-[#d9ac3c]" />
+                  </button>
+
+                  <button
+                    onClick={() => onDeleteStudent(s.id)}
+                    className="p-1.5 rounded-lg border border-[#3b1b18] text-[#c0261c] hover:bg-[#c0261c] hover:text-white cursor-pointer"
+                    title="Excluir aluno"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Hidden Template for PDF Financial Report */}
+      <div className="overflow-hidden h-0 w-0 opacity-0 pointer-events-none absolute -left-[9999px] top-0">
+        <div
+          ref={pdfReportRef}
+          className="p-8 bg-[#0d0707] text-[#f2e8d2] font-sans w-[800px] space-y-6 border-4 border-[#d9ac3c]"
+        >
+          <div className="flex items-center justify-between border-b-2 border-[#d9ac3c] pb-4">
+            <div>
+              <h1 className="font-cinzel text-2xl font-bold text-[#d9ac3c] uppercase tracking-wider">
+                {store.name}
+              </h1>
+              <p className="text-xs text-[#ab9a86] uppercase tracking-widest mt-1">
+                Relatório Consolidado de Status Financeiro do Clã
+              </p>
+            </div>
+            <div className="text-right text-xs text-[#ab9a86]">
+              <div>
+                Data de Emissão: <strong className="text-[#f2e8d2]">{formatDateBR(iso(new Date()))}</strong>
+              </div>
+              <div>
+                Guerreiros Ativos: <strong className="text-[#f2e8d2]">{students.length}</strong>
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-4 gap-3 text-center">
+            <div className="p-3 rounded-xl bg-[#211312] border border-[#3b1b18]">
+              <span className="text-[10px] text-[#ab9a86] uppercase font-bold block">
+                Receita Prevista
+              </span>
+              <b className="text-base text-[#d9ac3c] font-cinzel block mt-0.5">
+                {formatBRL(totalExpectedRev)}
+              </b>
+            </div>
+            <div className="p-3 rounded-xl bg-[#211312] border border-[#3b1b18]">
+              <span className="text-[10px] text-[#ab9a86] uppercase font-bold block">
+                Em Dia / Recebido
+              </span>
+              <b className="text-base text-[#6fa8bf] font-cinzel block mt-0.5">
+                {formatBRL(totalOkRev)}
+              </b>
+            </div>
+            <div className="p-3 rounded-xl bg-[#211312] border border-[#3b1b18]">
+              <span className="text-[10px] text-[#ab9a86] uppercase font-bold block">Atrasos</span>
+              <b className="text-base text-[#c0261c] font-cinzel block mt-0.5">
+                {formatBRL(totalOverdueRev)}
+              </b>
+            </div>
+            <div className="p-3 rounded-xl bg-[#211312] border border-[#3b1b18]">
+              <span className="text-[10px] text-[#ab9a86] uppercase font-bold block">
+                Atrasados
+              </span>
+              <b className="text-base text-[#c0261c] font-cinzel block mt-0.5">
+                {overdueStudents.length} alunos
+              </b>
+            </div>
+          </div>
+
+          <table className="w-full text-left text-xs border-collapse">
+            <thead>
+              <tr className="border-b border-[#3b1b18] text-[#ab9a86] uppercase">
+                <th className="py-2 px-2">Aluno</th>
+                <th className="py-2 px-2">Modalidade</th>
+                <th className="py-2 px-2">Plano</th>
+                <th className="py-2 px-2">Valor Mensal</th>
+                <th className="py-2 px-2">Vencimento</th>
+                <th className="py-2 px-2 text-right">Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {students.map((s, idx) => {
+                const st = getPaymentStatus(s);
+                return (
+                  <tr
+                    key={s.id}
+                    className={`border-b border-[#211312] ${
+                      idx % 2 === 0 ? 'bg-[#150c0c]' : 'bg-[#1a0f0e]'
+                    }`}
+                  >
+                    <td className="py-2 px-2 font-bold text-[#f2e8d2]">{s.name}</td>
+                    <td className="py-2 px-2 text-[#ab9a86]">{s.mod}</td>
+                    <td className="py-2 px-2 text-[#f2e8d2]">{s.pay?.plan || 'Mensal'}</td>
+                    <td className="py-2 px-2 font-bold text-[#d9ac3c]">
+                      {formatBRL(s.pay?.val || 0)}
+                    </td>
+                    <td className="py-2 px-2 text-[#ab9a86]">
+                      {s.pay?.due ? formatDateBR(s.pay.due) : 'Sem data'}
+                    </td>
+                    <td className="py-2 px-2 text-right font-bold" style={{ color: st.c }}>
+                      {st.t}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Monthly Performance & RPE Evolution Report Modal */}
+      <MonthlyPerformanceReportModal
+        isOpen={isMonthlyReportModalOpen}
+        store={store}
+        onClose={() => setIsMonthlyReportModalOpen(false)}
+      />
+    </div>
+  );
+};

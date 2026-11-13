@@ -1,0 +1,8 @@
+{
+  "name": "Remix Team John Consultorias",
+  "description": "Plataforma completa de consultoria de treino, periodização de força, gestão de alunos e acompanhamento financeiro.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

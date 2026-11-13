@@ -1,0 +1,238 @@
+{
+  "entities": {
+    "Student": {
+      "title": "Student",
+      "description": "Student strength periodization profile and workout logs",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "user": {
+          "type": "string",
+          "maxLength": 50
+        },
+        "photo": {
+          "type": "string"
+        },
+        "mod": {
+          "type": "string",
+          "maxLength": 50
+        },
+        "bw": {
+          "type": "number"
+        },
+        "rm": {
+          "type": "object"
+        },
+        "rmTargets": {
+          "type": "object"
+        },
+        "rmGoals": {
+          "type": "object"
+        },
+        "weeks": {
+          "type": "array"
+        },
+        "logs": {
+          "type": "array"
+        },
+        "bwLogs": {
+          "type": "array"
+        },
+        "comps": {
+          "type": "array"
+        },
+        "pay": {
+          "type": "object"
+        },
+        "seen": {
+          "type": "string"
+        },
+        "goals": {
+          "type": "array"
+        },
+        "techniqueNotes": {
+          "type": "object"
+        },
+        "activityDates": {
+          "type": "array"
+        },
+        "badges": {
+          "type": "array"
+        },
+        "macroGoal": {
+          "type": "object"
+        },
+        "lastWorkoutDate": {
+          "type": "string"
+        },
+        "lastWorkoutTime": {
+          "type": "string"
+        }
+      },
+      "required": ["id", "name", "user", "mod", "rm"]
+    },
+    "PendingStudent": {
+      "title": "PendingStudent",
+      "description": "Pending student registration request",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "user": {
+          "type": "string",
+          "maxLength": 50
+        },
+        "mod": {
+          "type": "string",
+          "maxLength": 50
+        },
+        "rm": {
+          "type": "object"
+        },
+        "photo": {
+          "type": "string"
+        }
+      },
+      "required": ["id", "name", "user", "mod", "rm"]
+    },
+    "ExerciseLibraryItem": {
+      "title": "ExerciseLibraryItem",
+      "description": "Exercise reference item in library",
+      "type": "object",
+      "properties": {
+        "n": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "g": {
+          "type": "string",
+          "maxLength": 50
+        },
+        "im": {
+          "type": "string"
+        },
+        "v": {
+          "type": "string"
+        },
+        "vf": {
+          "type": "string"
+        },
+        "defaultMethod": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "defaultMethodDetail": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "methodOptions": {
+          "type": "array"
+        }
+      },
+      "required": ["n", "g"]
+    },
+    "WorkoutTemplate": {
+      "title": "WorkoutTemplate",
+      "description": "Reusable multi-week or single-week workout template structure",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "modality": {
+          "type": "string",
+          "maxLength": 50
+        },
+        "phase": {
+          "type": "string",
+          "maxLength": 50
+        },
+        "objective": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "weeksCount": {
+          "type": "number"
+        },
+        "weeks": {
+          "type": "array"
+        },
+        "tags": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "updatedAt": {
+          "type": "string"
+        }
+      },
+      "required": ["id", "name", "modality", "phase", "weeksCount", "weeks"]
+    },
+    "TeamConfig": {
+      "title": "TeamConfig",
+      "description": "Consulting team branding and configuration",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "logo": {
+          "type": "string"
+        },
+        "pubm": {
+          "type": "number"
+        },
+        "templates": {
+          "type": "array"
+        }
+      },
+      "required": ["name"]
+    }
+  },
+  "firestore": {
+    "/students/{studentId}": {
+      "schema": "Student",
+      "description": "Registered students collection"
+    },
+    "/pending_students/{pendingId}": {
+      "schema": "PendingStudent",
+      "description": "Pending registration requests collection"
+    },
+    "/exercise_library/{exerciseId}": {
+      "schema": "ExerciseLibraryItem",
+      "description": "Exercise library items collection"
+    },
+    "/workout_templates/{templateId}": {
+      "schema": "WorkoutTemplate",
+      "description": "Saved reusable workout structure templates"
+    },
+    "/team_config/{configId}": {
+      "schema": "TeamConfig",
+      "description": "Team brand configuration document"
+    }
+  }
+}

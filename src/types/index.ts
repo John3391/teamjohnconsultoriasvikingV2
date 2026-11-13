@@ -1,0 +1,238 @@
+export type Modality = 'Powerlifting' | 'Hipertrofia' | 'Funcional' | 'Emagrecimento' | 'Crossfit';
+export type PhaseType = 'Acumulação' | 'Intensificação' | 'Realização' | 'Deload';
+export type LiftName = 'Agachamento' | 'Supino' | 'Terra' | string;
+export type MuscleGroup = 'Pernas' | 'Peito' | 'Costas' | 'Ombros' | 'Braços' | 'Core' | 'Cardio';
+export type PaymentPlan = 'Mensal' | 'Trimestral' | 'Semestral' | 'Anual';
+export type PaymentMethod = 'Pix' | 'Cartão' | 'Dinheiro' | 'Transferência';
+
+export type TrainingMethodology =
+  | 'Tradicional'
+  | 'Drop Set'
+  | 'Cluster Set'
+  | 'Rest-Pause'
+  | 'Myo-Reps'
+  | 'Top Set + Back-off'
+  | 'Bi-Set / Super-Set'
+  | 'Tri-Set'
+  | 'Pré-Exaustão'
+  | 'AMRAP'
+  | 'Tempo Controlado'
+  | 'Pausa Isométrica'
+  | 'Wave Loading';
+
+export interface BackOffSet {
+  k: number; // weight kg
+  n: number; // reps
+}
+
+export interface SetFailure {
+  n: number; // reps achieved
+  k: number; // weight kg
+  e: number; // estimated 1RM calculated
+  t: number; // target reps
+  ap?: number; // 1RM applied
+  setIndex?: number; // Index of failed working set (0-based)
+  date?: string; // ISO date of recorded failure
+}
+
+export interface ExerciseFeedback {
+  t: string; // Feedback text from student
+  d: string; // YYYY-MM-DD
+}
+
+export interface ExerciseSetItem {
+  d: string; // Workout label (e.g. 'A', 'B', 'C', 'Seg', 'Qua')
+  n: string; // Exercise name
+  sr: string; // Sets x Reps string (e.g. '5x5')
+  p: number; // % 1RM
+  k: number; // Manual weight kg
+  r: number; // RPE
+  rmRef?: string; // Linked 1RM lift name (e.g. 'Agachamento', 'Supino', 'Terra', or 'manual')
+  rmFactor?: number; // Optional variation multiplier against base 1RM (e.g. 0.85 for SSB)
+  method?: TrainingMethodology | string; // Execution methodology
+  methodDetail?: string; // Specific protocol note (e.g. '2 drops de -20% sem descanso')
+  methodPair?: string; // Paired exercise name for Bi-Set / Super-Set / Tri-Set / Pré-Exaustão
+  progression?: string; // Coach or automatic progression guidance for this exercise
+  wu?: number; // 1 if warmup enabled
+  wl?: [number, number][]; // Warmup sets array [kg, reps]
+  dn?: Record<string, boolean>; // Done status per set key ('s0', 'w0', 'b0')
+  rpe?: Record<string, number>; // Registered perceived RPE per set key ('s0': 8.5, 'w0': 6, etc.)
+  fp?: number | null; // Failed set index
+  fl?: SetFailure | null;
+  bo?: BackOffSet | null;
+  ku?: string; // Date updated by student
+  fin?: string | null; // ISO date when this exercise was finalized
+  fb?: ExerciseFeedback | null; // Student feedback on this exercise
+  fbn?: number; // 1 if unread student feedback for coach
+  fr?: string; // Coach reply to student feedback
+}
+
+export interface WeekPeriod {
+  ph: PhaseType;
+  p: number; // base % 1RM
+  r: number; // RPE
+  tr: string[]; // Workout labels ['A', 'B', 'C']
+  ex: ExerciseSetItem[];
+  notes?: Record<string, string>; // Coach per-session quick notes {'A': '...', 'B': '...'}
+  cy?: string; // Cycle name (e.g. "Ciclo 1")
+  ct?: 'b' | 'f' | 'p'; // Cycle objective
+  fin?: string | null; // ISO date completed
+  pub?: string | null; // ISO date published
+}
+
+export interface LogEntry {
+  d: string; // YYYY-MM-DD
+  l: string; // Lift name
+  k: number; // weight kg
+  r: number; // reps
+}
+
+export interface PaymentItem {
+  id: string;
+  d: string; // YYYY-MM-DD
+  v: number; // amount BRL
+  m: PaymentMethod;
+}
+
+export interface StudentPayment {
+  plan: PaymentPlan;
+  val: number;
+  due: string; // YYYY-MM-DD
+  start: string; // YYYY-MM-DD
+  hist: PaymentItem[];
+}
+
+export interface Competition {
+  id: string;
+  n: string; // Name
+  d: string; // YYYY-MM-DD
+  l?: string; // Location
+}
+
+export interface BodyWeightLog {
+  d: string; // YYYY-MM-DD
+  bw: number; // weight in kg
+}
+
+export type GoalTerm = 'curto' | 'longo'; // Curto Prazo vs Longo Prazo
+export type GoalType = '1rm' | 'peso_corporal' | 'volume' | 'consistencia' | 'outro';
+export type GoalStatus = 'em_andamento' | 'concluida' | 'expirada';
+
+export interface StudentGoal {
+  id: string;
+  title: string; // Ex: "Bater recorde de 1RM no supino até o fim do mês"
+  term: GoalTerm; // 'curto' | 'longo'
+  type: GoalType; // '1rm' | 'peso_corporal' | 'volume' | 'consistencia' | 'outro'
+  targetLift?: string; // e.g. "Supino", "Agachamento", "Terra", etc.
+  currentVal: number; // e.g. 80 (kg)
+  targetVal: number; // e.g. 90 (kg)
+  startVal?: number; // e.g. 75 (kg) at goal creation
+  unit: string; // "kg", "reps", "treinos", "%", etc.
+  deadline: string; // YYYY-MM-DD
+  createdAt: string; // YYYY-MM-DD
+  status: GoalStatus; // 'em_andamento' | 'concluida' | 'expirada'
+  notes?: string; // Coach notes/strategy
+  achievedAt?: string; // YYYY-MM-DD when achieved
+}
+
+export type BadgeCategory = 'pr' | 'sequencia';
+export type BadgeTier = 'bronze' | 'prata' | 'ouro' | 'lendario';
+
+export interface StudentBadgeRecord {
+  id: string;
+  unlockedAt: string; // YYYY-MM-DD
+}
+
+export type ActivityLevel = 'sedentario' | 'leve' | 'moderado' | 'intenso' | 'atleta';
+export type MacroObjective = 'cutting' | 'manutencao' | 'bulking';
+
+export interface StudentMacroGoal {
+  bw: number; // bodyweight used (kg)
+  activityLevel: ActivityLevel;
+  objective: MacroObjective;
+  calories: number; // suggested daily kcal
+  proteinG: number; // grams/day
+  carbsG: number; // grams/day
+  fatG: number; // grams/day
+  updatedAt: string; // YYYY-MM-DD
+}
+
+export interface Student {
+  id: string;
+  name: string;
+  user: string;
+  ph: string; // Password hash
+  photo: string | null;
+  mod: Modality;
+  bw: number; // Bodyweight kg
+  bwLogs?: BodyWeightLog[]; // History of bodyweight over time
+  rm: Record<string, number>; // 1RM map: { Agachamento: 140, Supino: 90, Terra: 160 }
+  rmTargets?: Record<string, number>; // Target 1RM map: { Agachamento: 155, Supino: 100, Terra: 175 }
+  rmGoals?: Record<string, { target: number; deadline?: string; notes?: string; updatedAt?: string }>; // Extended RM target metadata
+  weeks: WeekPeriod[];
+  logs: LogEntry[];
+  goals?: StudentGoal[]; // Short and long term performance goals
+  techniqueNotes?: Record<string, string>; // Fixed technique cues per exercise name (e.g. 'Agachamento': 'Foco em profundidade')
+  activityDates?: string[]; // Deduplicated YYYY-MM-DD dates of workout sessions
+  badges?: StudentBadgeRecord[]; // Persisted unlock timestamps for automatic medals
+  macroGoal?: StudentMacroGoal; // Saved daily macro targets from macro calculator
+  checkInDates?: string[]; // YYYY-MM-DD scheduled check-in dates
+  checkInDayOfWeek?: number; // 0 (Sun) to 6 (Sat) for weekly check-in
+  ps?: string; // Plan start date YYYY-MM-DD
+  comps?: Competition[];
+  pay?: StudentPayment;
+  seen?: string; // ISO date of last seen updates
+  remindedAt?: string; // ISO date when coach sent workout reminder
+  lastWorkoutDate?: string; // YYYY-MM-DD date of last recorded workout set
+  lastWorkoutTime?: string; // ISO string with precise time (e.g. 2026-11-12T03:30:00Z) of last recorded activity
+}
+
+export interface PendingStudent {
+  id: string;
+  name: string;
+  user: string;
+  ph: string;
+  mod: Modality;
+  rm: Record<string, number>;
+  photo: string | null;
+}
+
+export interface ExerciseLibraryItem {
+  n: string; // Exercise name
+  g: MuscleGroup;
+  im?: string | null; // Image Data URL
+  v?: string | null; // Video URL (YouTube, Vimeo, mp4)
+  vf?: string | null; // Video IndexedDB Key
+  defaultMethod?: TrainingMethodology; // Default methodology when adding this exercise
+  defaultMethodDetail?: string; // Default protocol instruction
+  methodOptions?: TrainingMethodology[]; // Recommended/enabled methodologies inside this exercise
+}
+
+export interface WorkoutTemplate {
+  id: string;
+  name: string;
+  description?: string;
+  modality: Modality;
+  phase: PhaseType;
+  objective?: 'b' | 'f' | 'p';
+  weeksCount: number;
+  weeks: WeekPeriod[];
+  tags?: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TeamStore {
+  name: string;
+  logo: string | null;
+  students: Student[];
+  pending: PendingStudent[];
+  lib: ExerciseLibraryItem[];
+  templates?: WorkoutTemplate[];
+  pubm?: number;
+}
+
+export interface UserSession {
+  r: 'c' | 'a'; // 'c' = coach/treinador, 'a' = aluno
+  id?: string; // student ID if r === 'a'
+}

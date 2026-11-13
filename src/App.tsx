@@ -1,0 +1,502 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import React, { useState, useEffect } from 'react';
+import { TeamStore, UserSession, Student, ExerciseLibraryItem } from './types';
+import {
+  loadStore,
+  saveStore,
+  loadSession,
+  saveSession,
+  loadSidebarCollapsed,
+  saveSidebarCollapsed,
+  subscribeToFirebaseStore,
+} from './utils/storage';
+
+import { Header } from './components/Header';
+import { Sidebar, ViewType } from './components/Sidebar';
+import { MobileNav } from './components/MobileNav';
+import { RestTimer } from './components/RestTimer';
+import { AIConsultantModal } from './components/AIConsultantModal';
+import { MediaModal } from './components/MediaModal';
+
+import { LoginView } from './views/LoginView';
+import { PainelView } from './views/PainelView';
+import { AlunosView } from './views/AlunosView';
+import { PeriodizacaoView } from './views/PeriodizacaoView';
+import { EvolucaoView } from './views/EvolucaoView';
+import { BibliotecaView } from './views/BibliotecaView';
+import { FinanceiroView } from './views/FinanceiroView';
+import { MarcaView } from './views/MarcaView';
+import { InicioView } from './views/InicioView';
+import { PerfilView } from './views/PerfilView';
+
+export default function App() {
+  const [store, setStore] = useState<TeamStore>(loadStore);
+  const [session, setSession] = useState<UserSession | null>(loadSession);
+  const [readOnlyMode, setReadOnlyMode] = useState<boolean>(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(loadSidebarCollapsed);
+  const [mobileOpen, setMobileOpen] = useState<boolean>(false);
+
+  // Selected Student state
+  const [selectedStudentId, setSelectedStudentId] = useState<string | null>(null);
+
+  // Navigation state history
+  const [currentView, setCurrentView] = useState<ViewType>('painel');
+  const [historyStack, setHistoryStack] = useState<{ v: ViewType; s: string | null }[]>([
+    { v: 'painel', s: null },
+  ]);
+  const [historyIndex, setHistoryIndex] = useState<number>(0);
+
+  // Modals state
+  const [restTargetTime, setRestTargetTime] = useState<number | null>(null);
+  const [showAICoach, setShowAICoach] = useState<boolean>(false);
+
+  // Media Modal state
+  const [mediaType, setMediaType] = useState<'zoom' | 'video_player' | 'video_edit' | null>(null);
+  const [selectedMediaExercise, setSelectedMediaExercise] = useState<ExerciseLibraryItem | null>(
+    null
+  );
+
+  // Quick workout launcher config (e.g. from InicioView)
+  const [workoutSheetConfig, setWorkoutSheetConfig] = useState<{
+    weekIndex: number;
+    tab: string;
+    singleExerciseMode?: boolean;
+    initialExerciseIndex?: number;
+  } | null>(null);
+
+  // Subscribe to real-time Firebase Firestore database updates
+  useEffect(() => {
+    const unsubscribe = subscribeToFirebaseStore((remoteStore) => {
+      setStore(remoteStore);
+    });
+    return () => unsubscribe();
+  }, []);
+
+  // Sync initial views upon login/session changes
+  useEffect(() => {
+    if (session) {
+      if (session.r === 'a') {
+        setReadOnlyMode(true);
+        const initView = 'inicio';
+        setCurrentView(initView);
+        setHistoryStack([{ v: initView, s: session.id || null }]);
+        setHistoryIndex(0);
+      } else {
+        setReadOnlyMode(false);
+        const initView = 'painel';
+        setCurrentView(initView);
+        setHistoryStack([{ v: initView, s: null }]);
+        setHistoryIndex(0);
+      }
+    }
+  }, [session?.r, session?.id]);
+
+  // Handle browser popstate history buttons
+  useEffect(() => {
+    const handlePopState = () => {
+      if (historyIndex > 0) {
+        const prevIdx = historyIndex - 1;
+        setHistoryIndex(prevIdx);
+        const target = historyStack[prevIdx];
+        if (target) {
+          setCurrentView(target.v);
+          if (target.s) setSelectedStudentId(target.s);
+        }
+      }
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, [historyIndex, historyStack]);
+
+  const getCurrentStudent = (): Student => {
+    if (session && session.r === 'a') {
+      const student = store.students.find((s) => s.id === session.id);
+      if (student) return student;
+    }
+    if (selectedStudentId) {
+      const student = store.students.find((s) => s.id === selectedStudentId);
+      if (student) return student;
+    }
+    return store.students[0] || {
+      id: 'default',
+      name: 'Guerreiro',
+      user: 'guerreiro',
+      ph: '',
+      photo: null,
+      mod: 'Powerlifting',
+      bw: 80,
+      rm: { Agachamento: 100, Supino: 70, Terra: 120 },
+      weeks: [],
+      logs: [],
+    };
+  };
+
+  const currentStudent = getCurrentStudent();
+
+  // View navigation helper
+  const navigateTo = (view: ViewType, studentId?: string) => {
+    setMobileOpen(false);
+    const newStudentId = studentId || selectedStudentId;
+
+    if (studentId) {
+      setSelectedStudentId(studentId);
+    }
+
+    const currentEntry = historyStack[historyIndex];
+    if (currentEntry.v !== view || currentEntry.s !== newStudentId) {
+      const newStack = historyStack.slice(0, historyIndex + 1);
+      newStack.push({ v: view, s: newStudentId });
+      setHistoryStack(newStack);
+      setHistoryIndex(newStack.length - 1);
+      try {
+        window.history.pushState({}, '');
+      } catch (e) {}
+    }
+
+    setCurrentView(view);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleStepHistory = (delta: number) => {
+    const nextIdx = historyIndex + delta;
+    if (nextIdx >= 0 && nextIdx < historyStack.length) {
+      setHistoryIndex(nextIdx);
+      const target = historyStack[nextIdx];
+      setCurrentView(target.v);
+      if (target.s) setSelectedStudentId(target.s);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
+  const handleLoginSuccess = (newSession: UserSession) => {
+    setSession(newSession);
+    saveSession(newSession);
+  };
+
+  const handleLogout = () => {
+    setSession(null);
+    saveSession(null);
+  };
+
+  const handleToggleSidebar = () => {
+    if (window.innerWidth <= 820) {
+      setMobileOpen(!mobileOpen);
+    } else {
+      const nextCollapsed = !sidebarCollapsed;
+      setSidebarCollapsed(nextCollapsed);
+      saveSidebarCollapsed(nextCollapsed);
+    }
+  };
+
+  // Media Modal triggers
+  const openMediaModal = (
+    name: string,
+    type: 'zoom' | 'video_player' | 'video_edit'
+  ) => {
+    const item = store.lib.find((e) => e.n === name) || {
+      n: name,
+      g: 'Pernas',
+    };
+    setSelectedMediaExercise(item);
+    setMediaType(type);
+  };
+
+  const handleUpdateExerciseLibraryItem = (updatedItem: ExerciseLibraryItem) => {
+    const exists = store.lib.some((e) => e.n === updatedItem.n);
+    let updatedLib: ExerciseLibraryItem[];
+    if (exists) {
+      updatedLib = store.lib.map((e) => (e.n === updatedItem.n ? updatedItem : e));
+    } else {
+      updatedLib = [...store.lib, updatedItem];
+    }
+    const updatedStore = { ...store, lib: updatedLib };
+    saveStore(updatedStore);
+    setStore(updatedStore);
+  };
+
+  // Page titles map
+  const TITLES: Record<ViewType, string> = {
+    inicio: 'Início',
+    painel: 'Painel do Treinador',
+    alunos: 'Alunos',
+    per: session?.r === 'a' ? 'Meus Treinos' : 'Periodização',
+    evol: 'Evolução de Força',
+    lib: 'Biblioteca de Exercícios',
+    fin: 'Financeiro',
+    marca: 'Marca e Logo',
+    perfil: 'Meu Perfil',
+  };
+
+  if (!session) {
+    return (
+      <LoginView
+        store={store}
+        onUpdateStore={setStore}
+        onLoginSuccess={handleLoginSuccess}
+        teamLogoUrl={store.logo}
+        teamName={store.name}
+      />
+    );
+  }
+
+  return (
+    <div className="flex min-h-screen bg-[#080505] text-[#f2e8d2]">
+      {/* Sidebar */}
+      <Sidebar
+        currentView={currentView}
+        session={session}
+        teamName={store.name}
+        logoUrl={store.logo}
+        pendingCount={store.pending.length}
+        collapsed={sidebarCollapsed}
+        isOpenMobile={mobileOpen}
+        onNavigate={navigateTo}
+        onCloseMobile={() => setMobileOpen(false)}
+        onLogout={handleLogout}
+      />
+
+      {/* Main Content Area */}
+      <div
+        className={`flex-1 min-w-0 transition-all duration-300 ${
+          sidebarCollapsed ? 'md:ml-20' : 'md:ml-68'
+        }`}
+      >
+        {/* Top Header */}
+        <Header
+          title={TITLES[currentView] || 'Team John Consultorias'}
+          session={session}
+          readOnlyMode={readOnlyMode}
+          canNavigateBack={historyIndex > 0}
+          canNavigateForward={historyIndex < historyStack.length - 1}
+          pendingStudents={store.pending}
+          onToggleSidebar={handleToggleSidebar}
+          onNavigateBack={() => handleStepHistory(-1)}
+          onNavigateForward={() => handleStepHistory(1)}
+          onToggleReadOnly={() => setReadOnlyMode(!readOnlyMode)}
+          onLogout={handleLogout}
+          onOpenAICoach={() => setShowAICoach(true)}
+          onAcceptPending={(id) => {
+            const p = store.pending.find((x) => x.id === id);
+            if (!p) return;
+            const updatedPending = store.pending.filter((x) => x.id !== id);
+            const newStudent = {
+              id: p.id,
+              name: p.name,
+              user: p.user,
+              ph: p.ph,
+              photo: p.photo,
+              mod: p.mod,
+              bw: 80,
+              rm: p.rm,
+              weeks: [],
+              logs: [],
+              ps: new Date().toISOString().slice(0, 10),
+            };
+            const updatedStore = {
+              ...store,
+              pending: updatedPending,
+              students: [...store.students, newStudent],
+            };
+            saveStore(updatedStore);
+            setStore(updatedStore);
+          }}
+          onRejectPending={(id) => {
+            const updatedPending = store.pending.filter((x) => x.id !== id);
+            const updatedStore = { ...store, pending: updatedPending };
+            saveStore(updatedStore);
+            setStore(updatedStore);
+          }}
+          onGoToPanel={() => navigateTo('painel')}
+        />
+
+        {/* View Main Wrapper */}
+        <main className="p-4 md:p-8 max-w-6xl mx-auto pb-24 md:pb-12 space-y-4">
+          <div className="text-[#d9ac3c]/50 text-xs tracking-[0.5em] font-mono mb-3">
+            ᛒ ᛖ ᛗ ᛚ ᛜ ᛞ ᛟ
+          </div>
+
+          {currentView === 'painel' && (
+            <PainelView
+              store={store}
+              onSelectStudent={(id, view) => navigateTo(view, id)}
+              onOpenWorkoutSheet={(studentId, weekIdx, tab) => {
+                setWorkoutSheetConfig({
+                  weekIndex: weekIdx,
+                  tab,
+                });
+                navigateTo('per', studentId);
+              }}
+              onAcceptPending={(id) => {
+                const p = store.pending.find((x) => x.id === id);
+                if (!p) return;
+                const updatedPending = store.pending.filter((x) => x.id !== id);
+                const newStudent: Student = {
+                  id: p.id,
+                  name: p.name,
+                  user: p.user,
+                  ph: p.ph,
+                  photo: p.photo,
+                  mod: p.mod,
+                  bw: 80,
+                  rm: p.rm,
+                  weeks: [],
+                  logs: [],
+                  ps: new Date().toISOString().slice(0, 10),
+                };
+                const updatedStore = {
+                  ...store,
+                  pending: updatedPending,
+                  students: [...store.students, newStudent],
+                };
+                saveStore(updatedStore);
+                setStore(updatedStore);
+              }}
+              onRejectPending={(id) => {
+                const updatedPending = store.pending.filter((x) => x.id !== id);
+                const updatedStore = { ...store, pending: updatedPending };
+                saveStore(updatedStore);
+                setStore(updatedStore);
+              }}
+              onEditStudent={(s) => navigateTo('alunos', s.id)}
+              onDeleteStudent={(id) => {
+                if (confirm('Remover aluno?')) {
+                  const updatedStudents = store.students.filter((s) => s.id !== id);
+                  const updatedStore = { ...store, students: updatedStudents };
+                  saveStore(updatedStore);
+                  setStore(updatedStore);
+                }
+              }}
+              onUpdatePhoto={(id, file) => {
+                const reader = new FileReader();
+                reader.onload = () => {
+                  const updatedStudents = store.students.map((s) =>
+                    s.id === id ? { ...s, photo: reader.result as string } : s
+                  );
+                  const updatedStore = { ...store, students: updatedStudents };
+                  saveStore(updatedStore);
+                  setStore(updatedStore);
+                };
+                reader.readAsDataURL(file);
+              }}
+              onNavigateToFinancial={() => navigateTo('fin')}
+              onUpdateStore={(updatedStore) => {
+                saveStore(updatedStore);
+                setStore(updatedStore);
+              }}
+            />
+          )}
+
+          {currentView === 'alunos' && (
+            <AlunosView
+              store={store}
+              readOnly={readOnlyMode}
+              onUpdateStore={setStore}
+              onSelectStudent={(id, view) => navigateTo(view, id)}
+            />
+          )}
+
+          {currentView === 'per' && (
+            <PeriodizacaoView
+              store={store}
+              student={currentStudent}
+              readOnly={readOnlyMode}
+              onUpdateStore={setStore}
+              onSelectStudentId={(id) => setSelectedStudentId(id)}
+              onTriggerRestTimer={(seconds) => setRestTargetTime(Date.now() + seconds * 1000)}
+              onOpenVideoPlayer={(name) => openMediaModal(name, 'video_player')}
+              onOpenVideoEdit={(name) => openMediaModal(name, 'video_edit')}
+              onOpenImageZoom={(name) => openMediaModal(name, 'zoom')}
+              initialWorkoutConfig={workoutSheetConfig}
+              onClearWorkoutConfig={() => setWorkoutSheetConfig(null)}
+            />
+          )}
+
+          {currentView === 'evol' && (
+            <EvolucaoView
+              store={store}
+              student={currentStudent}
+              readOnly={readOnlyMode}
+              onUpdateStore={setStore}
+              onSelectStudentId={(id) => setSelectedStudentId(id)}
+            />
+          )}
+
+          {currentView === 'lib' && (
+            <BibliotecaView
+              store={store}
+              readOnly={readOnlyMode}
+              onUpdateStore={setStore}
+              onOpenVideoPlayer={(name) => openMediaModal(name, 'video_player')}
+              onOpenVideoEdit={(name) => openMediaModal(name, 'video_edit')}
+              onOpenImageZoom={(name) => openMediaModal(name, 'zoom')}
+            />
+          )}
+
+          {currentView === 'fin' && (
+            <FinanceiroView store={store} onUpdateStore={setStore} />
+          )}
+
+          {currentView === 'marca' && (
+            <MarcaView store={store} onUpdateStore={setStore} />
+          )}
+
+          {currentView === 'inicio' && (
+            <InicioView
+              store={store}
+              student={currentStudent}
+              onUpdateStore={setStore}
+              onOpenWorkoutSheet={(weekIdx, tab, singleExercise, exIdx) => {
+                setWorkoutSheetConfig({
+                  weekIndex: weekIdx,
+                  tab,
+                  singleExerciseMode: singleExercise,
+                  initialExerciseIndex: exIdx,
+                });
+                navigateTo('per');
+              }}
+              onOpenVideoPlayer={(name) => openMediaModal(name, 'video_player')}
+            />
+          )}
+
+          {currentView === 'perfil' && (
+            <PerfilView
+              store={store}
+              student={currentStudent}
+              readOnly={readOnlyMode}
+              onUpdateStore={setStore}
+              onLogout={handleLogout}
+            />
+          )}
+        </main>
+      </div>
+
+      {/* Mobile Bottom Navigation Bar */}
+      <MobileNav currentView={currentView} session={session} onNavigate={navigateTo} />
+
+      {/* Floating Rest Timer Pill */}
+      <RestTimer targetEndTime={restTargetTime} onClear={() => setRestTargetTime(null)} />
+
+      {/* AI Viking Coach Modal */}
+      <AIConsultantModal
+        isOpen={showAICoach}
+        student={currentStudent}
+        onClose={() => setShowAICoach(false)}
+      />
+
+      {/* Exercise Media Modal */}
+      <MediaModal
+        type={mediaType}
+        exercise={selectedMediaExercise}
+        onClose={() => {
+          setMediaType(null);
+          setSelectedMediaExercise(null);
+        }}
+        onUpdateExercise={handleUpdateExerciseLibraryItem}
+      />
+    </div>
+  );
+}

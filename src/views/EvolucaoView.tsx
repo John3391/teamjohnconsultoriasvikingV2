@@ -1,0 +1,1477 @@
+import React, { useState, useRef, useMemo, useEffect } from 'react';
+import { Student, TeamStore } from '../types';
+import { LIFTS, e1, iso, formatDateBR, getExerciseLoad } from '../utils/calc';
+import { saveStore } from '../utils/storage';
+import {
+  Plus,
+  Edit,
+  Trash2,
+  LineChart as LineChartIcon,
+  Scale,
+  FileDown,
+  Loader2,
+  TrendingUp,
+  Target,
+  ArrowLeftRight,
+  GitCompare,
+} from 'lucide-react';
+import {
+  ResponsiveContainer,
+  LineChart,
+  Line,
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  Legend,
+  ReferenceLine,
+} from 'recharts';
+import jsPDF from 'jspdf';
+import html2canvas from 'html2canvas';
+
+interface EvolucaoViewProps {
+  store: TeamStore;
+  student: Student;
+  readOnly: boolean;
+  onUpdateStore: (newStore: TeamStore) => void;
+  onSelectStudentId: (id: string) => void;
+}
+
+export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
+  store,
+  student,
+  readOnly,
+  onUpdateStore,
+  onSelectStudentId,
+}) => {
+  const [periodFilter, setPeriodFilter] = useState<'w' | 'm' | 'y'>('m');
+  const [gainMode, setGainMode] = useState<'kg' | 'pct'>('kg');
+  const [focusedLift, setFocusedLift] = useState<'all' | 'Agachamento' | 'Supino' | 'Terra'>('all');
+  const [isGeneratingPDF, setIsGeneratingPDF] = useState(false);
+  const reportRef = useRef<HTMLDivElement>(null);
+
+  // Load logger state
+  const [logDate, setLogDate] = useState<string>(iso(new Date()));
+  const [logLift, setLogLift] = useState<string>(LIFTS[0]);
+  const [logWeight, setLogWeight] = useState<string>('');
+  const [logReps, setLogReps] = useState<string>('');
+
+  // Bodyweight logger state
+  const [bwDate, setBwDate] = useState<string>(iso(new Date()));
+  const [bwWeight, setBwWeight] = useState<string>(String(student.bw || ''));
+
+  // Side-by-side two-exercise comparison state
+  const [compareExA, setCompareExA] = useState<string>('Agachamento');
+  const [compareExB, setCompareExB] = useState<string>('Supino');
+  const [compareMode, setCompareMode] = useState<'kg' | 'pct'>('kg');
+
+  const getISOWeek = (d: Date): string => {
+    const t = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+    const dayNum = t.getUTCDay() || 7;
+    t.setUTCDate(t.getUTCDate() + 4 - dayNum);
+    const year = t.getUTCFullYear();
+    const weekNo = Math.ceil(((t.getTime() - Date.UTC(year, 0, 1)) / 864e5 + 1) / 7);
+    return `${year}-W${String(weekNo).padStart(2, '0')}`;
+  };
+
+  // Aggregation of logs into period buckets
+  const aggregateLogs = () => {
+    const map: Record<string, { e: Record<string, number>; v: number }> = {};
+
+    student.logs.forEach((x) => {
+      const dateObj = new Date(x.d + 'T12:00:00');
+      let key = x.d.slice(0, 7); // monthly default
+      if (periodFilter === 'w') key = getISOWeek(dateObj);
+      if (periodFilter === 'y') key = x.d.slice(0, 4);
+
+      if (!map[key]) map[key] = { e: {}, v: 0 };
+      const currentE1RM = e1(x.k, x.r);
+      map[key].e[x.l] = Math.max(map[key].e[x.l] || 0, currentE1RM);
+      map[key].v += x.k * x.r;
+    });
+
+    let keys = Object.keys(map).sort();
+    if (periodFilter !== 'y') keys = keys.slice(-12);
+
+    const labels = keys.map((k) => {
+      if (periodFilter === 'w') return 'S' + k.slice(-2);
+      if (periodFilter === 'm') return k.slice(5) + '/' + k.slice(2, 4);
+      return k;
+    });
+
+    const series = LIFTS.map((L) => ({
+      name: L,
+      values: keys.map((k) => (map[k].e[L] ? Math.round(map[k].e[L]) : null)),
+    }));
+
+    const volumeValues = keys.map((k) => Math.round(map[k].v / 1000)); // Tons
+
+    // Prepare unified array for Recharts (both absolute e1RM and cumulative load gain curve)
+    const baselines: Record<string, number | null> = {};
+    series.forEach((s) => {
+      const firstValid = s.values.find((v): v is number => v !== null && v > 0) ?? null;
+      baselines[s.name] = firstValid;
+    });
+
+    const chartData = labels.map((label, idx) => {
+      const item: Record<string, any> = { period: label };
+      let totalCurrent = 0;
+      let totalBase = 0;
+      let hasAllBase = true;
+
+      series.forEach((s) => {
+        const val = s.values[idx];
+        const base = baselines[s.name];
+        item[s.name] = val;
+
+        if (val !== null && base !== null && base > 0) {
+          const gainKg = Math.round((val - base) * 10) / 10;
+          const gainPct = Math.round(((val - base) / base) * 1000) / 10;
+          item[`${s.name}_gainKg`] = gainKg;
+          item[`${s.name}_gainPct`] = gainPct;
+          totalCurrent += val;
+          totalBase += base;
+        } else {
+          item[`${s.name}_gainKg`] = null;
+          item[`${s.name}_gainPct`] = null;
+          if (base === null) hasAllBase = false;
+        }
+      });
+
+      item.Total_gainKg = hasAllBase && totalBase > 0 ? Math.round((totalCurrent - totalBase) * 10) / 10 : null;
+      item.Total_gainPct = hasAllBase && totalBase > 0 ? Math.round(((totalCurrent - totalBase) / totalBase) * 1000) / 10 : null;
+      item.volume = volumeValues[idx];
+      return item;
+    });
+
+    return { labels, series, volumeValues, chartData, baselines };
+  };
+
+  const aggData = aggregateLogs();
+
+  // Build side-by-side comparison dataset across all logged exercises & performed week exercises
+  const comparisonModel = useMemo(() => {
+    const exercisePointsMap: Record<string, { date: string; val: number }[]> = {};
+
+    const addPoint = (name: string, date: string, val: number) => {
+      if (!name || !date || !val || val <= 0) return;
+      if (!exercisePointsMap[name]) exercisePointsMap[name] = [];
+      exercisePointsMap[name].push({ date: date.slice(0, 10), val });
+    };
+
+    // 1. From student 1RM/load logs
+    (student.logs || []).forEach((l) => {
+      addPoint(l.l, l.d, Math.round(e1(l.k, l.r || 1)));
+    });
+
+    // 2. From performed prescribed week exercises
+    const planStart = (student.ps || iso(new Date())).slice(0, 10);
+    (student.weeks || []).forEach((w, wIdx) => {
+      (w.ex || []).forEach((ex) => {
+        const hasDone = Object.values(ex.dn || {}).some(Boolean);
+        if (!ex.ku && !hasDone) return;
+        const load = getExerciseLoad(student, ex);
+        if (load <= 0) return;
+        let dateStr = ex.ku ? ex.ku.slice(0, 10) : '';
+        if (!dateStr) {
+          const [y, m, d] = planStart.split('-').map(Number);
+          const dt = new Date(Date.UTC(y || 2026, (m || 1) - 1, (d || 1) + wIdx * 7));
+          dateStr = dt.toISOString().slice(0, 10);
+        }
+        addPoint(ex.n, dateStr, Math.round(load * 10) / 10);
+      });
+    });
+
+    const availableExercises = Object.keys(exercisePointsMap).sort((a, b) => {
+      const idxA = LIFTS.indexOf(a as any);
+      const idxB = LIFTS.indexOf(b as any);
+      if (idxA !== -1 && idxB !== -1) return idxA - idxB;
+      if (idxA !== -1) return -1;
+      if (idxB !== -1) return 1;
+      return a.localeCompare(b);
+    });
+
+    const bucketOf = (dateStr: string) => {
+      if (periodFilter === 'w') return getISOWeek(new Date(dateStr + 'T12:00:00'));
+      if (periodFilter === 'y') return dateStr.slice(0, 4);
+      return dateStr.slice(0, 7);
+    };
+
+    const formatBucket = (k: string) => {
+      if (periodFilter === 'w') return 'S' + k.slice(-2);
+      if (periodFilter === 'm') return k.slice(5) + '/' + k.slice(2, 4);
+      return k;
+    };
+
+    const buildSeriesMap = (exName: string) => {
+      const m: Record<string, number> = {};
+      (exercisePointsMap[exName] || []).forEach((pt) => {
+        const bk = bucketOf(pt.date);
+        m[bk] = Math.max(m[bk] || 0, pt.val);
+      });
+      return m;
+    };
+
+    const mapA = buildSeriesMap(compareExA);
+    const mapB = buildSeriesMap(compareExB);
+
+    let keys = Array.from(new Set([...Object.keys(mapA), ...Object.keys(mapB)])).sort();
+    if (periodFilter !== 'y') keys = keys.slice(-12);
+
+    const valsA = keys.map((k) => mapA[k] ?? null);
+    const valsB = keys.map((k) => mapB[k] ?? null);
+    const baseA = valsA.find((v): v is number => v !== null && v > 0) ?? null;
+    const baseB = valsB.find((v): v is number => v !== null && v > 0) ?? null;
+
+    const chartData = keys.map((k, idx) => {
+      const a = valsA[idx];
+      const b = valsB[idx];
+      return {
+        period: formatBucket(k),
+        exA: a,
+        exB: b,
+        exA_pct:
+          a !== null && baseA !== null && baseA > 0
+            ? Math.round(((a - baseA) / baseA) * 1000) / 10
+            : null,
+        exB_pct:
+          b !== null && baseB !== null && baseB > 0
+            ? Math.round(((b - baseB) / baseB) * 1000) / 10
+            : null,
+      };
+    });
+
+    const validA = valsA.filter((v): v is number => v !== null);
+    const validB = valsB.filter((v): v is number => v !== null);
+    const latestA = validA.length > 0 ? validA[validA.length - 1] : null;
+    const latestB = validB.length > 0 ? validB[validB.length - 1] : null;
+
+    return {
+      availableExercises,
+      chartData,
+      baseA,
+      baseB,
+      latestA,
+      latestB,
+      deltaAKg: latestA !== null && baseA !== null ? Math.round((latestA - baseA) * 10) / 10 : null,
+      deltaBKg: latestB !== null && baseB !== null ? Math.round((latestB - baseB) * 10) / 10 : null,
+      deltaAPct:
+        latestA !== null && baseA !== null && baseA > 0
+          ? Math.round(((latestA - baseA) / baseA) * 1000) / 10
+          : null,
+      deltaBPct:
+        latestB !== null && baseB !== null && baseB > 0
+          ? Math.round(((latestB - baseB) / baseB) * 1000) / 10
+          : null,
+    };
+  }, [student, periodFilter, compareExA, compareExB]);
+
+  useEffect(() => {
+    const list = comparisonModel.availableExercises;
+    if (list.length === 0) return;
+    if (!list.includes(compareExA)) {
+      setCompareExA(list[0]);
+    }
+    if (!list.includes(compareExB)) {
+      setCompareExB(list[1] || list[0]);
+    }
+  }, [comparisonModel.availableExercises, compareExA, compareExB]);
+
+  // Prepare Bodyweight Chart Data for Recharts
+  const bwLogsList = [...(student.bwLogs || [])].sort((a, b) => (a.d < b.d ? -1 : 1));
+  const bwChartData = bwLogsList.map((item) => ({
+    date: formatDateBR(item.d),
+    bw: item.bw,
+  }));
+
+  const initialBw = bwLogsList.length > 0 ? bwLogsList[0].bw : student.bw || 0;
+  const currentBw = bwLogsList.length > 0 ? bwLogsList[bwLogsList.length - 1].bw : student.bw || 0;
+  const bwDiff = Math.round((currentBw - initialBw) * 10) / 10;
+
+  // PDF Export Handler
+  const handleExportPDF = async () => {
+    if (!reportRef.current || isGeneratingPDF) return;
+    setIsGeneratingPDF(true);
+
+    try {
+      const element = reportRef.current;
+      const canvas = await html2canvas(element, {
+        scale: 2,
+        backgroundColor: '#080505',
+        useCORS: true,
+        logging: false,
+      });
+
+      const imgData = canvas.toDataURL('image/png');
+      const pdf = new jsPDF({
+        orientation: 'portrait',
+        unit: 'mm',
+        format: 'a4',
+      });
+
+      const pdfWidth = pdf.internal.pageSize.getWidth();
+      const pdfHeight = pdf.internal.pageSize.getHeight();
+      const imgWidth = pdfWidth - 20; // 10mm margins
+      const imgHeight = (canvas.height * imgWidth) / canvas.width;
+
+      let heightLeft = imgHeight;
+      let position = 10; // 10mm top margin
+
+      pdf.addImage(imgData, 'PNG', 10, position, imgWidth, imgHeight);
+      heightLeft -= pdfHeight - 20;
+
+      while (heightLeft >= 0) {
+        position = heightLeft - imgHeight + 10;
+        pdf.addPage();
+        pdf.addImage(imgData, 'PNG', 10, position, imgWidth, imgHeight);
+        heightLeft -= pdfHeight;
+      }
+
+      const dateStr = iso(new Date());
+      const fileName = `relatorio_evolucao_${student.name.toLowerCase().replace(/\s+/g, '_')}_${dateStr}.pdf`;
+      pdf.save(fileName);
+    } catch (err) {
+      console.error('Failed generating PDF:', err);
+      alert('Erro ao gerar relatório PDF.');
+    } finally {
+      setIsGeneratingPDF(false);
+    }
+  };
+
+  // Handlers for Load Logs
+  const handleAddLog = (e: React.FormEvent) => {
+    e.preventDefault();
+    const k = parseFloat(logWeight);
+    const r = parseInt(logReps);
+
+    if (!k || !r || k <= 0 || r <= 0) return;
+
+    const updatedStudents = store.students.map((s) => {
+      if (s.id === student.id) {
+        const newLogs = [...s.logs, { d: logDate, l: logLift, k, r }];
+        newLogs.sort((a, b) => (a.d < b.d ? -1 : 1));
+        const newRM = { ...s.rm };
+        newRM[logLift] = Math.max(newRM[logLift] || 0, Math.round(e1(k, r)));
+
+        return { ...s, logs: newLogs, rm: newRM };
+      }
+      return s;
+    });
+
+    const updatedStore = { ...store, students: updatedStudents };
+    saveStore(updatedStore);
+    onUpdateStore(updatedStore);
+
+    setLogWeight('');
+    setLogReps('');
+  };
+
+  const handleDeleteLog = (index: number) => {
+    if (confirm('Deseja excluir este registro de carga?')) {
+      const updatedStudents = store.students.map((s) => {
+        if (s.id === student.id) {
+          const newLogs = [...s.logs];
+          newLogs.splice(index, 1);
+          return { ...s, logs: newLogs };
+        }
+        return s;
+      });
+
+      const updatedStore = { ...store, students: updatedStudents };
+      saveStore(updatedStore);
+      onUpdateStore(updatedStore);
+    }
+  };
+
+  const handleEditLog = (index: number) => {
+    const log = student.logs[index];
+    const newK = prompt('Nova Carga (kg):', String(log.k));
+    if (newK === null) return;
+    const newR = prompt('Novas Repetições:', String(log.r));
+    if (newR === null) return;
+
+    const k = parseFloat(newK) || log.k;
+    const r = parseInt(newR) || log.r;
+
+    const updatedStudents = store.students.map((s) => {
+      if (s.id === student.id) {
+        const newLogs = [...s.logs];
+        newLogs[index] = { ...log, k, r };
+        return { ...s, logs: newLogs };
+      }
+      return s;
+    });
+
+    const updatedStore = { ...store, students: updatedStudents };
+    saveStore(updatedStore);
+    onUpdateStore(updatedStore);
+  };
+
+  // Handlers for Bodyweight Logs
+  const handleAddBwLog = (e: React.FormEvent) => {
+    e.preventDefault();
+    const w = parseFloat(bwWeight);
+    if (!w || w <= 0) return;
+
+    const updatedStudents = store.students.map((s) => {
+      if (s.id === student.id) {
+        const logs = [...(s.bwLogs || [])];
+        const existingIdx = logs.findIndex((item) => item.d === bwDate);
+        if (existingIdx >= 0) {
+          logs[existingIdx].bw = w;
+        } else {
+          logs.push({ d: bwDate, bw: w });
+        }
+        logs.sort((a, b) => (a.d < b.d ? -1 : 1));
+        const latestBw = logs[logs.length - 1]?.bw || w;
+
+        return { ...s, bw: latestBw, bwLogs: logs };
+      }
+      return s;
+    });
+
+    const updatedStore = { ...store, students: updatedStudents };
+    saveStore(updatedStore);
+    onUpdateStore(updatedStore);
+
+    setBwWeight('');
+  };
+
+  const handleDeleteBwLog = (index: number) => {
+    if (confirm('Deseja excluir esta medição de peso corporal?')) {
+      const updatedStudents = store.students.map((s) => {
+        if (s.id === student.id) {
+          const logs = [...(s.bwLogs || [])];
+          logs.splice(index, 1);
+          const latestBw = logs.length > 0 ? logs[logs.length - 1].bw : s.bw;
+          return { ...s, bw: latestBw, bwLogs: logs };
+        }
+        return s;
+      });
+
+      const updatedStore = { ...store, students: updatedStudents };
+      saveStore(updatedStore);
+      onUpdateStore(updatedStore);
+    }
+  };
+
+  return (
+    <div className="space-y-6 animate-fade-in">
+      {/* Top Header Bar & Actions */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        {/* Student Selector (Coach mode) */}
+        {!readOnly ? (
+          <div className="flex-1 flex items-center gap-3 bg-[#211312] border border-[#3b1b18] p-3 rounded-xl">
+            <span className="text-xs text-[#ab9a86] font-semibold uppercase tracking-wider">
+              Aluno Selecionado:
+            </span>
+            <select
+              value={student.id}
+              onChange={(e) => onSelectStudentId(e.target.value)}
+              className="flex-1 bg-[#150c0c] border border-[#3b1b18] rounded-lg px-3 py-1.5 text-sm font-semibold text-[#f2e8d2] focus:outline-none focus:border-[#d9ac3c]"
+            >
+              {store.students.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name} ({s.mod})
+                </option>
+              ))}
+            </select>
+          </div>
+        ) : (
+          <div className="text-[#d9ac3c] font-cinzel text-lg font-bold">
+            Relatório de {student.name}
+          </div>
+        )}
+
+        {/* PDF Export Button */}
+        <button
+          onClick={handleExportPDF}
+          disabled={isGeneratingPDF}
+          className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-xs hover:brightness-110 flex items-center gap-2 shadow-md disabled:opacity-50 transition-all flex-none"
+        >
+          {isGeneratingPDF ? (
+            <>
+              <Loader2 className="w-4 h-4 animate-spin" />
+              <span>Gerando PDF...</span>
+            </>
+          ) : (
+            <>
+              <FileDown className="w-4 h-4" />
+              <span>Exportar PDF</span>
+            </>
+          )}
+        </button>
+      </div>
+
+      {/* Period Filter Buttons */}
+      <div className="flex gap-2">
+        {(
+          [
+            ['w', 'Semanal'],
+            ['m', 'Mensal'],
+            ['y', 'Anual'],
+          ] as const
+        ).map(([key, label]) => (
+          <button
+            key={key}
+            onClick={() => setPeriodFilter(key)}
+            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all ${
+              periodFilter === key
+                ? 'bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] shadow-md'
+                : 'bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c]'
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {/* Printable Report Wrapper Container */}
+      <div ref={reportRef} className="space-y-6 p-2 rounded-2xl bg-[#080505]">
+        {/* PDF Header Card */}
+        <div className="card-viking p-5 border-[#d9ac3c] flex items-center justify-between">
+          <div>
+            <h2 className="font-cinzel text-xl font-bold text-[#d9ac3c]">
+              {store.name} · Relatório de Evolução
+            </h2>
+            <p className="text-xs text-[#ab9a86] mt-0.5">
+              Atleta: <strong className="text-[#f2e8d2]">{student.name}</strong> ({student.mod}) · Emitido em {formatDateBR(iso(new Date()))}
+            </p>
+          </div>
+          <div className="text-right text-xs">
+            <span className="text-[#ab9a86] block">Peso Corporal Atual:</span>
+            <strong className="text-[#34d399] text-base">{currentBw} kg</strong>
+          </div>
+        </div>
+
+        {/* Stat Cards for Main Lifts */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          {aggData.series.map((s) => {
+            const valid = s.values.filter((v): v is number => v !== null);
+            const current = valid.length ? valid[valid.length - 1] : student.rm[s.name] || 0;
+            const diff = valid.length > 1 ? current - valid[0] : 0;
+            const target = student.rmTargets?.[s.name] ?? student.rmGoals?.[s.name]?.target ?? 0;
+            const pctTarget = target > 0 ? Math.min(100, Math.round((current / target) * 100)) : 0;
+
+            return (
+              <div key={s.name} className="card-viking p-4 space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs text-[#ab9a86] uppercase tracking-wider">
+                    {s.name} e1RM
+                  </span>
+                  {target > 0 && (
+                    <span className="text-[11px] font-mono tabular-nums text-[#d9ac3c] inline-flex items-center gap-1">
+                      <Target className="w-3 h-3" /> Meta: {target} kg
+                    </span>
+                  )}
+                </div>
+                <b className="font-cinzel text-2xl font-bold text-[#d9ac3c] block tabular-nums">
+                  {current ? `${current} kg` : '—'}
+                </b>
+                <div className="flex items-center justify-between text-xs">
+                  <span
+                    className={`font-semibold tabular-nums ${
+                      diff >= 0 ? 'text-emerald-400' : 'text-[#c0261c]'
+                    }`}
+                  >
+                    {diff >= 0 ? '▲ +' : '▼ -'}{Math.abs(diff)} kg no período
+                  </span>
+                  {target > 0 && (
+                    <span className="text-[11px] text-[#ab9a86] font-mono tabular-nums">
+                      {pctTarget}% da meta
+                    </span>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Recharts Line Chart Card - Strength Evolution (Absolute 1RM + Target Line) */}
+        <div className="card-viking p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="font-cinzel text-base md:text-lg font-bold text-[#d9ac3c] flex items-center gap-2">
+                <LineChartIcon className="w-5 h-5 text-[#d9ac3c]" />
+                <span>Evolução de 1RM ao Longo do Tempo</span>
+              </h3>
+              <span className="text-xs text-[#ab9a86]">
+                Curva de força máxima estimada (kg) — selecione um exercício para exibir a linha da meta de RM
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#150c0c] border border-[#3b1b18]">
+              {(['all', 'Agachamento', 'Supino', 'Terra'] as const).map((liftKey) => (
+                <button
+                  key={liftKey}
+                  type="button"
+                  onClick={() => setFocusedLift(liftKey)}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                    focusedLift === liftKey
+                      ? 'bg-[#d9ac3c] text-black'
+                      : 'text-[#ab9a86] hover:text-[#f2e8d2]'
+                  }`}
+                >
+                  {liftKey === 'all' ? 'Todos' : liftKey}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="pt-1">
+            {aggData.chartData.length > 0 ? (
+              <ResponsiveContainer width="100%" height={320}>
+                <LineChart data={aggData.chartData} margin={{ top: 14, right: 20, left: -10, bottom: 5 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#3b1b18" />
+                  <XAxis dataKey="period" stroke="#ab9a86" fontSize={12} tickLine={false} />
+                  <YAxis
+                    stroke="#ab9a86"
+                    fontSize={12}
+                    tickLine={false}
+                    domain={['auto', 'auto']}
+                    unit="kg"
+                  />
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: '#150c0c',
+                      borderColor: '#d9ac3c',
+                      borderRadius: '12px',
+                      color: '#f2e8d2',
+                      fontSize: '12px',
+                      fontWeight: 'bold',
+                    }}
+                    itemStyle={{ color: '#f2e8d2' }}
+                    formatter={(value: any, name: any) => [`${value} kg`, `${name} e1RM`]}
+                  />
+                  <Legend wrapperStyle={{ paddingTop: '10px', fontSize: '12px', fontWeight: 'bold' }} />
+                  {focusedLift !== 'all' &&
+                    (student.rmTargets?.[focusedLift] ?? student.rmGoals?.[focusedLift]?.target) && (
+                      <ReferenceLine
+                        y={student.rmTargets?.[focusedLift] ?? student.rmGoals?.[focusedLift]?.target}
+                        stroke="#34d399"
+                        strokeDasharray="6 4"
+                        strokeWidth={2}
+                        label={{
+                          value: `Meta ${focusedLift}: ${student.rmTargets?.[focusedLift] ?? student.rmGoals?.[focusedLift]?.target}kg`,
+                          position: 'insideTopRight',
+                          fill: '#34d399',
+                          fontSize: 11,
+                          fontWeight: 'bold',
+                        }}
+                      />
+                    )}
+                  {(focusedLift === 'all' || focusedLift === 'Agachamento') && (
+                    <Line
+                      type="monotone"
+                      dataKey="Agachamento"
+                      name="Agachamento"
+                      stroke="#d9ac3c"
+                      strokeWidth={3}
+                      dot={{ fill: '#d9ac3c', r: 4 }}
+                      activeDot={{ r: 7 }}
+                      connectNulls
+                    />
+                  )}
+                  {(focusedLift === 'all' || focusedLift === 'Supino') && (
+                    <Line
+                      type="monotone"
+                      dataKey="Supino"
+                      name="Supino"
+                      stroke="#c0261c"
+                      strokeWidth={3}
+                      dot={{ fill: '#c0261c', r: 4 }}
+                      activeDot={{ r: 7 }}
+                      connectNulls
+                    />
+                  )}
+                  {(focusedLift === 'all' || focusedLift === 'Terra') && (
+                    <Line
+                      type="monotone"
+                      dataKey="Terra"
+                      name="Terra"
+                      stroke="#6fa8bf"
+                      strokeWidth={3}
+                      dot={{ fill: '#6fa8bf', r: 4 }}
+                      activeDot={{ r: 7 }}
+                      connectNulls
+                    />
+                  )}
+                </LineChart>
+              </ResponsiveContainer>
+            ) : (
+              <div className="p-8 text-center text-[#ab9a86] bg-[#211312] rounded-xl border border-[#3b1b18]">
+                Nenhum registro de carga no período selecionado.
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Recharts Line Chart Card - Cumulative Load Gain Curve (RM Progression Delta) */}
+        <div className="card-viking p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="font-cinzel text-base md:text-lg font-bold text-[#d9ac3c] flex items-center gap-2">
+                <TrendingUp className="w-5 h-5 text-emerald-400" />
+                <span>Curva de Ganho de Carga das RMs</span>
+              </h3>
+              <span className="text-xs text-[#ab9a86]">
+                Evolução acumulada desde o início do período selecionado ({gainMode === 'kg' ? 'ganho líquido em kg' : 'ganho percentual %'})
+              </span>
+            </div>
+
+            <div className="flex items-center gap-1 p-1 rounded-xl bg-[#150c0c] border border-[#3b1b18]">
+              <button
+                type="button"
+                onClick={() => setGainMode('kg')}
+                className={`px-3 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  gainMode === 'kg'
+                    ? 'bg-[#d9ac3c] text-black'
+                    : 'text-[#ab9a86] hover:text-[#f2e8d2]'
+                }`}
+              >
+                Ganho (+kg)
+              </button>
+              <button
+                type="button"
+                onClick={() => setGainMode('pct')}
+                className={`px-3 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  gainMode === 'pct'
+                    ? 'bg-[#d9ac3c] text-black'
+                    : 'text-[#ab9a86] hover:text-[#f2e8d2]'
+                }`}
+              >
+                Ganho (+%)
+              </button>
+            </div>
+          </div>
+
+          {/* Summary Gain Row */}
+          {aggData.chartData.length > 0 && (
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+              {(['Agachamento', 'Supino', 'Terra', 'Total'] as const).map((key) => {
+                const lastPoint = aggData.chartData[aggData.chartData.length - 1];
+                const val =
+                  gainMode === 'kg'
+                    ? lastPoint?.[`${key}_gainKg`]
+                    : lastPoint?.[`${key}_gainPct`];
+                const colorText =
+                  key === 'Agachamento'
+                    ? 'text-[#d9ac3c]'
+                    : key === 'Supino'
+                    ? 'text-[#f87171]'
+                    : key === 'Terra'
+                    ? 'text-[#6fa8bf]'
+                    : 'text-emerald-400';
+
+                return (
+                  <div
+                    key={key}
+                    className="p-2.5 rounded-xl bg-[#150c0c] border border-[#3b1b18] flex items-center justify-between"
+                  >
+                    <span className="text-[#ab9a86] font-medium">
+                      {key === 'Total' ? 'Total SBD' : key}
+                    </span>
+                    <strong className={`font-mono tabular-nums font-bold ${colorText}`}>
+                      {val !== null && val !== undefined
+                        ? `${val >= 0 ? '+' : ''}${val}${gainMode === 'kg' ? ' kg' : '%'}`
+                        : '—'}
+                    </strong>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          <div className="pt-1">
+            {aggData.chartData.length > 0 ? (
+              <ResponsiveContainer width="100%" height={300}>
+                <LineChart data={aggData.chartData} margin={{ top: 10, right: 20, left: -10, bottom: 5 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#3b1b18" />
+                  <XAxis dataKey="period" stroke="#ab9a86" fontSize={12} tickLine={false} />
+                  <YAxis
+                    stroke="#ab9a86"
+                    fontSize={12}
+                    tickLine={false}
+                    domain={['auto', 'auto']}
+                    unit={gainMode === 'kg' ? 'kg' : '%'}
+                  />
+                  <ReferenceLine y={0} stroke="#57463e" strokeDasharray="4 4" />
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: '#150c0c',
+                      borderColor: '#34d399',
+                      borderRadius: '12px',
+                      color: '#f2e8d2',
+                      fontSize: '12px',
+                      fontWeight: 'bold',
+                    }}
+                    itemStyle={{ color: '#f2e8d2' }}
+                    formatter={(value: any, name: any) => {
+                      const num = Number(value);
+                      const prefix = num >= 0 ? '+' : '';
+                      return [`${prefix}${num} ${gainMode === 'kg' ? 'kg' : '%'}`, name];
+                    }}
+                  />
+                  <Legend wrapperStyle={{ paddingTop: '10px', fontSize: '12px', fontWeight: 'bold' }} />
+                  <Line
+                    type="monotone"
+                    dataKey={gainMode === 'kg' ? 'Agachamento_gainKg' : 'Agachamento_gainPct'}
+                    name="Agachamento"
+                    stroke="#d9ac3c"
+                    strokeWidth={2.5}
+                    dot={{ fill: '#d9ac3c', r: 3.5 }}
+                    activeDot={{ r: 6.5 }}
+                    connectNulls
+                  />
+                  <Line
+                    type="monotone"
+                    dataKey={gainMode === 'kg' ? 'Supino_gainKg' : 'Supino_gainPct'}
+                    name="Supino"
+                    stroke="#c0261c"
+                    strokeWidth={2.5}
+                    dot={{ fill: '#c0261c', r: 3.5 }}
+                    activeDot={{ r: 6.5 }}
+                    connectNulls
+                  />
+                  <Line
+                    type="monotone"
+                    dataKey={gainMode === 'kg' ? 'Terra_gainKg' : 'Terra_gainPct'}
+                    name="Terra"
+                    stroke="#6fa8bf"
+                    strokeWidth={2.5}
+                    dot={{ fill: '#6fa8bf', r: 3.5 }}
+                    activeDot={{ r: 6.5 }}
+                    connectNulls
+                  />
+                  <Line
+                    type="monotone"
+                    dataKey={gainMode === 'kg' ? 'Total_gainKg' : 'Total_gainPct'}
+                    name="Total SBD"
+                    stroke="#34d399"
+                    strokeWidth={3}
+                    strokeDasharray="5 3"
+                    dot={{ fill: '#34d399', r: 4 }}
+                    activeDot={{ r: 7 }}
+                    connectNulls
+                  />
+                </LineChart>
+              </ResponsiveContainer>
+            ) : (
+              <div className="p-8 text-center text-[#ab9a86] bg-[#211312] rounded-xl border border-[#3b1b18]">
+                Registre cargas de treino para visualizar a curva de ganho das RMs.
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Side-by-Side Comparison Chart: Two Selected Exercises */}
+        <div className="card-viking p-5 space-y-4 border-[#3b1b18] hover:border-[#d9ac3c]/50 transition-all">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div>
+              <h3 className="font-cinzel text-base md:text-lg font-bold text-[#d9ac3c] flex items-center gap-2">
+                <GitCompare className="w-5 h-5 text-[#6fa8bf]" />
+                <span>Comparação Lado a Lado Entre Exercícios</span>
+              </h3>
+              <span className="text-xs text-[#ab9a86]">
+                Selecione dois exercícios diferentes para comparar suas curvas de evolução em um único gráfico
+              </span>
+            </div>
+
+            {/* Metric Mode Switcher (Absolute kg vs Relative %) */}
+            <div className="flex items-center gap-1 p-1 rounded-xl bg-[#150c0c] border border-[#3b1b18] self-start lg:self-auto">
+              <button
+                type="button"
+                onClick={() => setCompareMode('kg')}
+                className={`px-3 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                  compareMode === 'kg'
+                    ? 'bg-[#d9ac3c] text-black'
+                    : 'text-[#ab9a86] hover:text-[#f2e8d2]'
+                }`}
+              >
+                Carga (kg)
+              </button>
+              <button
+                type="button"
+                onClick={() => setCompareMode('pct')}
+                className={`px-3 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                  compareMode === 'pct'
+                    ? 'bg-[#d9ac3c] text-black'
+                    : 'text-[#ab9a86] hover:text-[#f2e8d2]'
+                }`}
+              >
+                Evolução (%)
+              </button>
+            </div>
+          </div>
+
+          {/* Exercise Pair Selectors & Quick Presets */}
+          <div className="space-y-2.5 p-3.5 rounded-xl bg-[#150c0c] border border-[#3b1b18]">
+            <div className="grid grid-cols-1 sm:grid-cols-11 gap-2 items-center">
+              <div className="sm:col-span-5">
+                <label className="text-[10px] uppercase tracking-wider font-bold text-[#d9ac3c] block mb-1">
+                  Exercício A (Curva Dourada)
+                </label>
+                <select
+                  value={compareExA}
+                  onChange={(e) => setCompareExA(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-[#211312] border border-[#d9ac3c]/60 text-xs font-bold text-[#f2e8d2] focus:outline-none focus:border-[#d9ac3c] cursor-pointer"
+                >
+                  {comparisonModel.availableExercises.map((exName) => (
+                    <option key={exName} value={exName}>
+                      {exName}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="sm:col-span-1 flex justify-center sm:pt-4">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const prevA = compareExA;
+                    setCompareExA(compareExB);
+                    setCompareExB(prevA);
+                  }}
+                  className="p-2 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#d9ac3c] cursor-pointer transition-colors"
+                  title="Inverter exercícios"
+                >
+                  <ArrowLeftRight className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="sm:col-span-5">
+                <label className="text-[10px] uppercase tracking-wider font-bold text-[#6fa8bf] block mb-1">
+                  Exercício B (Curva Azul)
+                </label>
+                <select
+                  value={compareExB}
+                  onChange={(e) => setCompareExB(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-[#211312] border border-[#6fa8bf]/60 text-xs font-bold text-[#f2e8d2] focus:outline-none focus:border-[#6fa8bf] cursor-pointer"
+                >
+                  {comparisonModel.availableExercises.map((exName) => (
+                    <option key={exName} value={exName}>
+                      {exName}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {/* Quick Pair Chips */}
+            <div className="flex flex-wrap items-center gap-1.5 pt-1">
+              <span className="text-[10px] text-[#ab9a86] font-semibold mr-1">Pares rápidos:</span>
+              {[
+                ['Agachamento', 'Supino'],
+                ['Agachamento', 'Terra'],
+                ['Supino', 'Terra'],
+              ]
+                .filter(
+                  ([a, b]) =>
+                    comparisonModel.availableExercises.includes(a) &&
+                    comparisonModel.availableExercises.includes(b)
+                )
+                .map(([a, b]) => {
+                  const isActivePair = compareExA === a && compareExB === b;
+                  return (
+                    <button
+                      key={`${a}-${b}`}
+                      type="button"
+                      onClick={() => {
+                        setCompareExA(a);
+                        setCompareExB(b);
+                      }}
+                      className={`px-2.5 py-1 rounded-lg text-[10px] font-bold border transition-colors cursor-pointer ${
+                        isActivePair
+                          ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
+                          : 'bg-[#211312] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2]'
+                      }`}
+                    >
+                      {a} × {b}
+                    </button>
+                  );
+                })}
+            </div>
+          </div>
+
+          {/* Side-by-Side KPI Cards for Exercício A vs Exercício B */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="p-3.5 rounded-xl bg-[#160d0d] border border-[#d9ac3c]/50 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <span className="text-[10px] uppercase tracking-wider font-bold text-[#d9ac3c] block truncate">
+                  {compareExA}
+                </span>
+                <strong className="font-cinzel text-xl font-bold text-[#f2e8d2] tabular-nums">
+                  {comparisonModel.latestA !== null ? `${comparisonModel.latestA} kg` : '—'}
+                </strong>
+                <span className="text-[11px] text-[#ab9a86] block tabular-nums">
+                  Início: {comparisonModel.baseA !== null ? `${comparisonModel.baseA} kg` : '—'}
+                </span>
+              </div>
+              {comparisonModel.deltaAKg !== null && (
+                <div className="text-right tabular-nums flex-none">
+                  <span
+                    className={`text-xs font-bold block ${
+                      comparisonModel.deltaAKg >= 0 ? 'text-emerald-400' : 'text-[#f87171]'
+                    }`}
+                  >
+                    {comparisonModel.deltaAKg >= 0 ? '+' : ''}
+                    {comparisonModel.deltaAKg} kg
+                  </span>
+                  {comparisonModel.deltaAPct !== null && (
+                    <span className="text-[11px] text-[#d9ac3c] font-semibold">
+                      ({comparisonModel.deltaAPct >= 0 ? '+' : ''}
+                      {comparisonModel.deltaAPct}%)
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-[#160d0d] border border-[#6fa8bf]/50 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <span className="text-[10px] uppercase tracking-wider font-bold text-[#6fa8bf] block truncate">
+                  {compareExB}
+                </span>
+                <strong className="font-cinzel text-xl font-bold text-[#f2e8d2] tabular-nums">
+                  {comparisonModel.latestB !== null ? `${comparisonModel.latestB} kg` : '—'}
+                </strong>
+                <span className="text-[11px] text-[#ab9a86] block tabular-nums">
+                  Início: {comparisonModel.baseB !== null ? `${comparisonModel.baseB} kg` : '—'}
+                </span>
+              </div>
+              {comparisonModel.deltaBKg !== null && (
+                <div className="text-right tabular-nums flex-none">
+                  <span
+                    className={`text-xs font-bold block ${
+                      comparisonModel.deltaBKg >= 0 ? 'text-emerald-400' : 'text-[#f87171]'
+                    }`}
+                  >
+                    {comparisonModel.deltaBKg >= 0 ? '+' : ''}
+                    {comparisonModel.deltaBKg} kg
+                  </span>
+                  {comparisonModel.deltaBPct !== null && (
+                    <span className="text-[11px] text-[#6fa8bf] font-semibold">
+                      ({comparisonModel.deltaBPct >= 0 ? '+' : ''}
+                      {comparisonModel.deltaBPct}%)
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Unified Single Chart Comparing Both Exercises */}
+          <div className="pt-1">
+            {compareExA === compareExB && (
+              <div className="mb-3 p-2.5 rounded-xl bg-amber-950/50 border border-amber-500/40 text-xs text-amber-200">
+                Selecione dois exercícios distintos acima para visualizar o comparativo lado a lado.
+              </div>
+            )}
+
+            {comparisonModel.chartData.length > 0 ? (
+              <ResponsiveContainer width="100%" height={300}>
+                <LineChart
+                  data={comparisonModel.chartData}
+                  margin={{ top: 10, right: 20, left: -10, bottom: 5 }}
+                >
+                  <CartesianGrid strokeDasharray="3 3" stroke="#3b1b18" />
+                  <XAxis dataKey="period" stroke="#ab9a86" fontSize={12} tickLine={false} />
+                  <YAxis
+                    stroke="#ab9a86"
+                    fontSize={12}
+                    tickLine={false}
+                    domain={['auto', 'auto']}
+                    unit={compareMode === 'kg' ? 'kg' : '%'}
+                  />
+                  {compareMode === 'pct' && (
+                    <ReferenceLine y={0} stroke="#57463e" strokeDasharray="4 4" />
+                  )}
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: '#150c0c',
+                      borderColor: '#d9ac3c',
+                      borderRadius: '12px',
+                      color: '#f2e8d2',
+                      fontSize: '12px',
+                      fontWeight: 'bold',
+                    }}
+                    itemStyle={{ color: '#f2e8d2' }}
+                    formatter={(value: any, name: any) => {
+                      const num = Number(value);
+                      if (compareMode === 'pct') {
+                        const prefix = num >= 0 ? '+' : '';
+                        return [`${prefix}${num}%`, name];
+                      }
+                      return [`${num} kg`, name];
+                    }}
+                  />
+                  <Legend
+                    wrapperStyle={{ paddingTop: '10px', fontSize: '12px', fontWeight: 'bold' }}
+                  />
+                  <Line
+                    type="monotone"
+                    dataKey={compareMode === 'kg' ? 'exA' : 'exA_pct'}
+                    name={compareExA}
+                    stroke="#d9ac3c"
+                    strokeWidth={3}
+                    dot={{ fill: '#d9ac3c', r: 4 }}
+                    activeDot={{ r: 7 }}
+                    connectNulls
+                  />
+                  {compareExB !== compareExA && (
+                    <Line
+                      type="monotone"
+                      dataKey={compareMode === 'kg' ? 'exB' : 'exB_pct'}
+                      name={compareExB}
+                      stroke="#6fa8bf"
+                      strokeWidth={3}
+                      dot={{ fill: '#6fa8bf', r: 4 }}
+                      activeDot={{ r: 7 }}
+                      connectNulls
+                    />
+                  )}
+                </LineChart>
+              </ResponsiveContainer>
+            ) : (
+              <div className="p-8 text-center text-[#ab9a86] bg-[#211312] rounded-xl border border-[#3b1b18]">
+                Registre cargas nos exercícios para comparar a evolução lado a lado.
+              </div>
+            )}
+          </div>
+
+          {/* Relative Ratio Insight Strip */}
+          {comparisonModel.latestA !== null &&
+            comparisonModel.latestB !== null &&
+            comparisonModel.latestA > 0 &&
+            compareExA !== compareExB && (
+              <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-[#160d0d] border border-[#3b1b18] text-xs text-[#ab9a86] tabular-nums">
+                <span>
+                  Diferença atual:{' '}
+                  <strong className="text-[#f2e8d2]">
+                    {Math.round(Math.abs(comparisonModel.latestA - comparisonModel.latestB) * 10) / 10} kg
+                  </strong>
+                </span>
+                <span>
+                  Proporção ({compareExB} / {compareExA}):{' '}
+                  <strong className="text-[#d9ac3c]">
+                    {Math.round((comparisonModel.latestB / comparisonModel.latestA) * 100)}%
+                  </strong>
+                </span>
+              </div>
+            )}
+        </div>
+
+        {/* Recharts Bodyweight (bw) Line Chart Card */}
+        <div className="card-viking p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="font-cinzel text-base md:text-lg font-bold text-[#d9ac3c] flex items-center gap-2">
+                <Scale className="w-5 h-5 text-[#34d399]" />
+                <span>Evolução do Peso Corporal (BW)</span>
+              </h3>
+              <span className="text-xs text-[#ab9a86]">
+                Monitoramento de ganho ou perda de massa muscular/gordura
+              </span>
+            </div>
+
+            <div className="px-3 py-1.5 rounded-xl bg-[#211312] border border-[#3b1b18] text-xs">
+              <span className="text-[#ab9a86]">Peso Atual: </span>
+              <strong className="text-[#34d399] font-bold">{currentBw} kg</strong>
+              <span className={`ml-2 font-bold ${bwDiff >= 0 ? 'text-[#34d399]' : 'text-[#c0261c]'}`}>
+                ({bwDiff >= 0 ? '+' : ''}{bwDiff} kg)
+              </span>
+            </div>
+          </div>
+
+          <div className="pt-2">
+            {bwChartData.length > 0 ? (
+              <ResponsiveContainer width="100%" height={260}>
+                <LineChart data={bwChartData} margin={{ top: 10, right: 20, left: -10, bottom: 5 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#3b1b18" />
+                  <XAxis dataKey="date" stroke="#ab9a86" fontSize={12} tickLine={false} />
+                  <YAxis
+                    stroke="#ab9a86"
+                    fontSize={12}
+                    tickLine={false}
+                    domain={['dataMin - 2', 'dataMax + 2']}
+                    unit="kg"
+                  />
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: '#150c0c',
+                      borderColor: '#34d399',
+                      borderRadius: '12px',
+                      color: '#f2e8d2',
+                      fontSize: '12px',
+                      fontWeight: 'bold',
+                    }}
+                    itemStyle={{ color: '#f2e8d2' }}
+                    formatter={(value: any) => [`${value} kg`, 'Peso Corporal']}
+                  />
+                  <Line
+                    type="monotone"
+                    dataKey="bw"
+                    name="Peso Corporal (kg)"
+                    stroke="#34d399"
+                    strokeWidth={3}
+                    dot={{ fill: '#34d399', r: 5 }}
+                    activeDot={{ r: 8 }}
+                  />
+                </LineChart>
+              </ResponsiveContainer>
+            ) : (
+              <div className="p-8 text-center text-[#ab9a86] bg-[#211312] rounded-xl border border-[#3b1b18]">
+                Nenhuma medição de peso corporal registrada.
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Recharts Volume Tonnage Bar Chart */}
+        <div className="card-viking p-5 space-y-3">
+          <h3 className="font-cinzel text-base md:text-lg font-bold text-[#d9ac3c]">
+            Volume Total Levantado (Toneladas)
+          </h3>
+          <div className="pt-2">
+            {aggData.chartData.length > 0 ? (
+              <ResponsiveContainer width="100%" height={220}>
+                <BarChart data={aggData.chartData} margin={{ top: 10, right: 20, left: -10, bottom: 5 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#3b1b18" />
+                  <XAxis dataKey="period" stroke="#ab9a86" fontSize={12} tickLine={false} />
+                  <YAxis stroke="#ab9a86" fontSize={12} tickLine={false} unit="t" />
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: '#150c0c',
+                      borderColor: '#d9ac3c',
+                      borderRadius: '12px',
+                      color: '#f2e8d2',
+                      fontSize: '12px',
+                    }}
+                    formatter={(value: any) => [`${value} Toneladas`, 'Volume Total']}
+                  />
+                  <Bar dataKey="volume" name="Volume Total (t)" fill="#d9ac3c" radius={[4, 4, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            ) : (
+              <div className="p-8 text-center text-[#ab9a86] bg-[#211312] rounded-xl border border-[#3b1b18]">
+                Nenhum registro de volume no período selecionado.
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Log History Table Summary */}
+        <div className="card-viking p-5 space-y-3">
+          <h3 className="font-cinzel text-base font-bold text-[#d9ac3c]">Histórico de Cargas Recentes</h3>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs border-collapse">
+              <thead>
+                <tr className="text-[#ab9a86] border-b border-[#3b1b18] uppercase tracking-wider text-[10px]">
+                  <th className="py-2 px-2">Data</th>
+                  <th className="py-2 px-2">Exercício</th>
+                  <th className="py-2 px-2">Carga × Reps</th>
+                  <th className="py-2 px-2">e1RM</th>
+                </tr>
+              </thead>
+              <tbody>
+                {student.logs
+                  .slice(-8)
+                  .reverse()
+                  .map((log, idx) => {
+                    const est1RM = Math.round(e1(log.k, log.r));
+                    return (
+                      <tr key={idx} className="border-b border-[#3b1b18]/50">
+                        <td className="py-2 px-2 text-[#f2e8d2]">{formatDateBR(log.d)}</td>
+                        <td className="py-2 px-2 font-semibold text-[#f2e8d2]">{log.l}</td>
+                        <td className="py-2 px-2 text-[#d9ac3c] font-bold">
+                          {log.k} kg × {log.r}
+                        </td>
+                        <td className="py-2 px-2 text-[#ab9a86]">{est1RM} kg</td>
+                      </tr>
+                    );
+                  })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      {/* Bodyweight Registration Form & Log List */}
+      <div className="card-viking p-5 space-y-3">
+        <h4 className="text-xs font-bold text-[#d9ac3c] uppercase tracking-wider">
+          Registrar Nova Medição de Peso Corporal
+        </h4>
+        <form onSubmit={handleAddBwLog} className="flex flex-wrap items-center gap-2">
+          <input
+            type="date"
+            value={bwDate}
+            onChange={(e) => setBwDate(e.target.value)}
+            className="bg-[#211312] border border-[#3b1b18] rounded-xl px-3 py-2 text-xs text-[#f2e8d2]"
+            required
+          />
+          <input
+            type="number"
+            step="0.1"
+            placeholder="Peso Corporal (kg)"
+            value={bwWeight}
+            onChange={(e) => setBwWeight(e.target.value)}
+            className="bg-[#211312] border border-[#3b1b18] rounded-xl px-3 py-2 text-xs text-[#f2e8d2] w-36"
+            required
+          />
+          <button
+            type="submit"
+            className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-xs hover:brightness-110 flex items-center gap-1"
+          >
+            <Plus className="w-4 h-4" /> Registrar Peso
+          </button>
+        </form>
+
+        {/* BW Log History Table */}
+        {bwLogsList.length > 0 && (
+          <div className="overflow-x-auto pt-2">
+            <table className="w-full text-left text-xs border-collapse">
+              <thead>
+                <tr className="text-[#ab9a86] border-b border-[#3b1b18] uppercase tracking-wider text-[10px]">
+                  <th className="py-2 px-2">Data</th>
+                  <th className="py-2 px-2">Peso Corporal</th>
+                  <th className="py-2 px-2 text-right">Ação</th>
+                </tr>
+              </thead>
+              <tbody>
+                {[...bwLogsList].reverse().map((item, idx) => {
+                  const actualIdx = bwLogsList.indexOf(item);
+                  return (
+                    <tr key={idx} className="border-b border-[#3b1b18]/50 hover:bg-[#211312]">
+                      <td className="py-2 px-2 text-[#f2e8d2]">{formatDateBR(item.d)}</td>
+                      <td className="py-2 px-2 text-[#34d399] font-bold">{item.bw} kg</td>
+                      <td className="py-2 px-2 text-right">
+                        <button
+                          onClick={() => handleDeleteBwLog(actualIdx)}
+                          className="p-1 text-[#c0261c] hover:bg-[#c0261c]/20 rounded"
+                          title="Excluir medição"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* Manual Load Logger */}
+      <div className="card-viking p-5 space-y-3">
+        <h3 className="font-cinzel text-base font-bold text-[#d9ac3c]">
+          Registrar Carga de Treino
+        </h3>
+        <form onSubmit={handleAddLog} className="flex flex-wrap items-center gap-2">
+          <input
+            type="date"
+            value={logDate}
+            onChange={(e) => setLogDate(e.target.value)}
+            className="bg-[#211312] border border-[#3b1b18] rounded-xl px-3 py-2 text-xs text-[#f2e8d2]"
+          />
+          <select
+            value={logLift}
+            onChange={(e) => setLogLift(e.target.value)}
+            className="bg-[#211312] border border-[#3b1b18] rounded-xl px-3 py-2 text-xs text-[#f2e8d2]"
+          >
+            {Array.from(
+              new Set([
+                ...LIFTS,
+                ...store.lib.map((item) => item.n),
+              ])
+            ).map((l) => (
+              <option key={l} value={l}>
+                {l}
+              </option>
+            ))}
+          </select>
+          <input
+            type="number"
+            step="0.5"
+            placeholder="Carga (kg)"
+            value={logWeight}
+            onChange={(e) => setLogWeight(e.target.value)}
+            className="bg-[#211312] border border-[#3b1b18] rounded-xl px-3 py-2 text-xs text-[#f2e8d2] w-28"
+            required
+          />
+          <input
+            type="number"
+            placeholder="Reps"
+            value={logReps}
+            onChange={(e) => setLogReps(e.target.value)}
+            className="bg-[#211312] border border-[#3b1b18] rounded-xl px-3 py-2 text-xs text-[#f2e8d2] w-20"
+            required
+          />
+          <button
+            type="submit"
+            className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-xs hover:brightness-110 flex items-center gap-1"
+          >
+            <Plus className="w-4 h-4" /> Salvar Carga
+          </button>
+        </form>
+      </div>
+
+      {/* Log History Table (Full Management) */}
+      <div className="card-viking p-5 space-y-3">
+        <h3 className="font-cinzel text-base font-bold text-[#d9ac3c]">Todos os Registros de Carga</h3>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs border-collapse">
+            <thead>
+              <tr className="text-[#ab9a86] border-b border-[#3b1b18] uppercase tracking-wider text-[10px]">
+                <th className="py-2 px-2">Data</th>
+                <th className="py-2 px-2">Exercício</th>
+                <th className="py-2 px-2">Carga × Reps</th>
+                <th className="py-2 px-2">e1RM</th>
+                <th className="py-2 px-2 text-right">Ações</th>
+              </tr>
+            </thead>
+            <tbody>
+              {student.logs
+                .slice(-12)
+                .reverse()
+                .map((log, idx) => {
+                  const actualIdx = student.logs.indexOf(log);
+                  const est1RM = Math.round(e1(log.k, log.r));
+                  return (
+                    <tr key={idx} className="border-b border-[#3b1b18]/50 hover:bg-[#211312]">
+                      <td className="py-2 px-2 text-[#f2e8d2]">{formatDateBR(log.d)}</td>
+                      <td className="py-2 px-2 font-semibold text-[#f2e8d2]">{log.l}</td>
+                      <td className="py-2 px-2 text-[#d9ac3c] font-bold">
+                        {log.k} kg × {log.r}
+                      </td>
+                      <td className="py-2 px-2 text-[#ab9a86]">{est1RM} kg</td>
+                      <td className="py-2 px-2 text-right">
+                        <div className="flex justify-end gap-1">
+                          <button
+                            onClick={() => handleEditLog(actualIdx)}
+                            className="p-1 text-[#d9ac3c] hover:bg-[#3b1b18] rounded"
+                            title="Editar"
+                          >
+                            <Edit className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            onClick={() => handleDeleteLog(actualIdx)}
+                            className="p-1 text-[#c0261c] hover:bg-[#c0261c]/20 rounded"
+                            title="Excluir"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+};

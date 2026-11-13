@@ -1,0 +1,119 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --bg: #0a0606;
+    --pn: #150c0c;
+    --pn2: #211312;
+    --ln: #3b1b18;
+    --tx: #f2e8d2;
+    --mu: #ab9a86;
+    --go: #d9ac3c;
+    --rd: #c0261c;
+    --ic: #efe6d2;
+  }
+
+  body {
+    background: radial-gradient(ellipse 80% 50% at 50% -10%, #5a0f0a 0%, transparent 70%),
+                radial-gradient(ellipse 60% 40% at 100% 100%, #3d2a06 0%, transparent 70%),
+                repeating-linear-gradient(135deg, rgba(255, 255, 255, 0.02) 0 2px, transparent 2px 16px),
+                #080505;
+    background-attachment: fixed;
+    color: var(--tx);
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    min-height: 100vh;
+  }
+
+  h1, h2, h3, h4, .font-cinzel {
+    font-family: 'Cinzel', Georgia, serif;
+    letter-spacing: 0.04em;
+  }
+}
+
+/* Custom scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #0a0606;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #3b1b18;
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #d9ac3c;
+}
+
+/* Animation utilities */
+@keyframes pulseRune {
+  0%, 100% { opacity: 0.4; }
+  50% { opacity: 0.8; }
+}
+
+.animate-pulse-rune {
+  animation: pulseRune 3s ease-in-out infinite;
+}
+
+/* Custom golden card top accent */
+.card-viking {
+  position: relative;
+  background: linear-gradient(160deg, #1e0f0d, #0f0808);
+  border: 1px solid #4a2420;
+  border-radius: 12px;
+}
+
+.card-viking::before {
+  content: "";
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  top: 0;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, #c0261c, #d9ac3c, #c0261c, transparent);
+  border-radius: 2px;
+}
+
+/* Hide scrollbar for tabs */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Smooth directional slide animations for mobile exercise swipe */
+@keyframes slideInFromRight {
+  0% {
+    opacity: 0.45;
+    transform: translateX(42px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes slideInFromLeft {
+  0% {
+    opacity: 0.45;
+    transform: translateX(-42px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.animate-slide-next {
+  animation: slideInFromRight 220ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-slide-prev {
+  animation: slideInFromLeft 220ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}

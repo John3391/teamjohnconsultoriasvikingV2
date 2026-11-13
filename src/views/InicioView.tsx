@@ -1,0 +1,359 @@
+import React from 'react';
+import { Student, TeamStore } from '../types';
+import { LIFTS, formatBRL, formatDateBR, getPaymentStatus, getExerciseLoad, getMethodologyMeta, getRpeColorStyle, getExerciseRecordedRpeStats } from '../utils/calc';
+import { saveStore } from '../utils/storage';
+import { Bell, CheckCircle, Calendar, Play, Smartphone, ChevronRight, Pin } from 'lucide-react';
+
+interface InicioViewProps {
+  store: TeamStore;
+  student: Student;
+  onUpdateStore: (newStore: TeamStore) => void;
+  onOpenWorkoutSheet: (weekIndex: number, tabLabel: string, singleExercise?: boolean, exerciseIndex?: number) => void;
+  onOpenVideoPlayer: (exerciseName: string) => void;
+}
+
+export const InicioView: React.FC<InicioViewProps> = ({
+  store,
+  student,
+  onUpdateStore,
+  onOpenWorkoutSheet,
+  onOpenVideoPlayer,
+}) => {
+  const { weeks, rm } = student;
+  const totalRm = LIFTS.reduce((acc, L) => acc + (rm[L] || 0), 0);
+
+  // Calculate published & active week
+  const publishedWeeks = weeks.filter((w) => !!w.pub);
+  let activeWeekIndex = weeks.findIndex((w) => w.pub && !w.fin);
+  if (activeWeekIndex < 0) {
+    activeWeekIndex = weeks.map((w) => !!w.pub).lastIndexOf(true);
+  }
+
+  const activeWeek = activeWeekIndex >= 0 ? weeks[activeWeekIndex] : null;
+
+  // Calculate new published weeks count since student last seen
+  const unseenNewCount = weeks.filter(
+    (w) => w.pub && w.pub > (student.seen || '')
+  ).length;
+
+  const handleMarkSeen = () => {
+    const updatedStudents = store.students.map((s) => {
+      if (s.id === student.id) {
+        return { ...s, seen: new Date().toISOString() };
+      }
+      return s;
+    });
+    const updatedStore = { ...store, students: updatedStudents };
+    saveStore(updatedStore);
+    onUpdateStore(updatedStore);
+  };
+
+  // Progress percentage calculation
+  let doneSets = 0;
+  let totalSets = 0;
+  if (activeWeek) {
+    activeWeek.ex.forEach((x) => {
+      const parts = (x.sr || '3x5').split(/x/i);
+      const s = parseInt(parts[0]) || 0;
+      totalSets += s;
+      const dnMap = x.dn || {};
+      doneSets += Object.keys(dnMap).filter((k) => k.startsWith('s') && dnMap[k]).length;
+    });
+  }
+
+  const progressPercent = totalSets > 0 ? Math.round((doneSets / totalSets) * 100) : 0;
+  const paymentStat = getPaymentStatus(student);
+
+  return (
+    <div className="space-y-6 animate-fade-in">
+      {/* Hero Welcome Card */}
+      <div className="card-viking p-6 flex items-center gap-5">
+        <div className="w-20 h-20 md:w-24 md:h-24 rounded-full border-2 border-[#d9ac3c] bg-[#211312] overflow-hidden flex items-center justify-center font-cinzel text-3xl font-bold text-[#d9ac3c] flex-none shadow-md">
+          {student.photo ? (
+            <img src={student.photo} alt={student.name} className="w-full h-full object-cover" />
+          ) : (
+            student.name[0] || '?'
+          )}
+        </div>
+        <div>
+          <h2 className="font-cinzel text-xl md:text-2xl font-bold text-[#f2e8d2]">
+            Olá, {student.name.split(' ')[0]}!
+          </h2>
+          <span className="text-xs text-[#ab9a86] block font-semibold uppercase tracking-wider">
+            {student.mod}
+          </span>
+          <div className="text-sm text-[#d9ac3c] font-bold mt-1">
+            Total 1RM: {totalRm} kg
+          </div>
+        </div>
+      </div>
+
+      {/* New Workout Notification Banner */}
+      {unseenNewCount > 0 && (
+        <div className="card-viking p-4 border-[#d9ac3c] flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <Bell className="w-6 h-6 text-[#d9ac3c] animate-bounce" />
+            <div>
+              <strong className="text-sm text-[#f2e8d2] block">Novo Treino Postado!</strong>
+              <span className="text-xs text-[#ab9a86]">
+                Seu treinador postou {unseenNewCount} nova(s) semana(s) de periodização.
+              </span>
+            </div>
+          </div>
+          <button
+            onClick={handleMarkSeen}
+            className="px-4 py-2 rounded-xl bg-[#d9ac3c] text-black font-bold text-xs hover:brightness-110"
+          >
+            Entendido
+          </button>
+        </div>
+      )}
+
+      {/* My Plan Card */}
+      <div className="card-viking p-5">
+        <div className="flex items-center justify-between">
+          <h3 className="font-cinzel text-base font-bold text-[#d9ac3c]">Meu Plano</h3>
+          <span
+            className="px-3 py-1 rounded-full text-xs font-bold border"
+            style={{ color: paymentStat.c, borderColor: paymentStat.c }}
+          >
+            {paymentStat.t}
+          </span>
+        </div>
+        <div className="flex items-center justify-between mt-2 text-xs">
+          <span className="text-[#f2e8d2] font-semibold">
+            {student.pay?.plan || 'Mensal'} · {formatBRL(student.pay?.val || 0)}
+          </span>
+          <span className="text-[#ab9a86]">
+            {student.pay?.due ? `Vencimento: ${formatDateBR(student.pay.due)}` : 'Sem vencimento'}
+          </span>
+        </div>
+      </div>
+
+      {/* Active Week & Workouts */}
+      {activeWeek ? (
+        <div className="space-y-4">
+          <div className="card-viking p-5 space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <h3 className="font-cinzel text-lg font-bold text-[#f2e8d2]">
+                  Semana {activeWeekIndex + 1}
+                </h3>
+                <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold border border-[#d9ac3c] text-[#d9ac3c]">
+                  {activeWeek.ph}
+                </span>
+              </div>
+              <span className="text-xs text-[#ab9a86] font-semibold">
+                {progressPercent}% concluído
+              </span>
+            </div>
+
+            {/* Progress Bar */}
+            <div className="w-full h-2.5 rounded-full bg-[#211312] overflow-hidden">
+              <div
+                className="h-full bg-gradient-to-r from-[#c0261c] to-[#d9ac3c] transition-all duration-300"
+                style={{ width: `${progressPercent}%` }}
+              />
+            </div>
+
+            {/* Workout Tabs Buttons — Mobile-friendly launcher */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 pt-2">
+              {activeWeek.tr.map((L) => {
+                const dayEx = activeWeek.ex.filter((x) => x.d === L);
+                const dayTotalSets = dayEx.reduce(
+                  (acc, exItem) => acc + (parseInt((exItem.sr || '3x5').split(/x/i)[0]) || 0),
+                  0
+                );
+                const dayDoneSets = dayEx.reduce((acc, exItem) => {
+                  const dnMap = exItem.dn || {};
+                  return acc + Object.keys(dnMap).filter((k) => k.startsWith('s') && dnMap[k]).length;
+                }, 0);
+                return (
+                  <div
+                    key={L}
+                    className="p-2.5 rounded-xl bg-[#180f0e] border border-[#3b1b18] space-y-2"
+                  >
+                    <div className="flex items-center justify-between px-0.5">
+                      <div className="flex items-center gap-1.5">
+                        <Calendar className="w-3.5 h-3.5 text-[#d9ac3c]" />
+                        <span className="font-cinzel text-xs font-bold text-[#f2e8d2]">
+                          Treino {L}
+                        </span>
+                      </div>
+                      <span className="text-[10px] text-[#ab9a86] font-semibold tabular-nums">
+                        {dayEx.length} ex · {dayDoneSets}/{dayTotalSets} séries
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => onOpenWorkoutSheet(activeWeekIndex, L, true, 0)}
+                        className="py-2 px-2.5 rounded-lg bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-xs flex items-center justify-center gap-1.5 hover:brightness-110 transition-all cursor-pointer shadow-sm"
+                        title="Abrir 1 exercício por vez (foco no celular)"
+                      >
+                        <Smartphone className="w-3.5 h-3.5 flex-none" />
+                        <span>1 por vez</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onOpenWorkoutSheet(activeWeekIndex, L, false)}
+                        className="py-2 px-2.5 rounded-lg bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c] hover:text-[#d9ac3c] font-bold text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+                        title="Abrir treino em lista completa"
+                      >
+                        <span>Abrir Lista</span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Workout Summaries */}
+          {activeWeek.tr.map((L) => (
+            <div key={L} className="card-viking p-4 sm:p-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="font-cinzel text-base font-bold text-[#d9ac3c]">Treino {L}</h3>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => onOpenWorkoutSheet(activeWeekIndex, L, true, 0)}
+                    className="px-2.5 py-1 rounded-lg bg-[#211312] border border-[#d9ac3c]/60 text-[#d9ac3c] text-[11px] font-bold flex items-center gap-1 hover:bg-[#d9ac3c] hover:text-black transition-colors cursor-pointer"
+                  >
+                    <Smartphone className="w-3 h-3" />
+                    <span>1 por vez</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onOpenWorkoutSheet(activeWeekIndex, L, false)}
+                    className="px-2.5 py-1 rounded-lg bg-[#211312] border border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2] hover:border-[#d9ac3c]/50 text-[11px] font-semibold transition-colors cursor-pointer"
+                  >
+                    Lista
+                  </button>
+                </div>
+              </div>
+              <div className="space-y-2">
+                {activeWeek.ex
+                  .filter((x) => x.d === L)
+                  .map((x, idx) => {
+                    const targetKg = getExerciseLoad(student, x);
+                    const methodMeta = getMethodologyMeta(x.method);
+                    const rpeStats = getExerciseRecordedRpeStats(x);
+                    const rpeStyle =
+                      rpeStats.effectiveRpe !== null
+                        ? getRpeColorStyle(rpeStats.effectiveRpe)
+                        : null;
+                    const hasVideo = store.lib.some(
+                      (e) => e.n === x.n && (e.v || e.vf)
+                    );
+                    const parts = (x.sr || '3x10').split(/x/i);
+                    const totalSets = parseInt(parts[0]) || 0;
+                    const dnMap = x.dn || {};
+                    const doneSets = Object.keys(dnMap).filter((k) => k.startsWith('s') && dnMap[k]).length;
+                    const isAllDone = totalSets > 0 && doneSets >= totalSets;
+
+                    return (
+                      <div
+                        key={idx}
+                        style={
+                          rpeStyle
+                            ? {
+                                backgroundImage: rpeStyle.rowGradient,
+                                borderColor: rpeStyle.borderColor,
+                              }
+                            : undefined
+                        }
+                        className={`flex items-center justify-between p-3 rounded-xl border text-xs transition-colors ${
+                          isAllDone
+                            ? 'bg-[#2a2008] border-[#d9ac3c]/50'
+                            : 'bg-[#211312] border-[#3b1b18] hover:border-[#d9ac3c]/60'
+                        }`}
+                      >
+                        <div
+                          onClick={() => onOpenWorkoutSheet(activeWeekIndex, L, true, idx)}
+                          className="flex-1 cursor-pointer pr-2"
+                        >
+                          <div className="flex flex-wrap items-center gap-2">
+                            <strong className="text-sm font-bold text-[#f2e8d2] block">{x.n}</strong>
+                            {methodMeta && (
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${methodMeta.badgeBg} ${methodMeta.badgeBorder}`}
+                                style={{ color: methodMeta.color }}
+                              >
+                                {methodMeta.shortLabel}
+                                {x.methodPair ? ` · ${x.methodPair}` : ''}
+                              </span>
+                            )}
+                            {rpeStats.avgRpe !== null && rpeStyle && (
+                              <span
+                                style={{
+                                  backgroundColor: rpeStyle.badgeBg,
+                                  borderColor: rpeStyle.badgeBorder,
+                                  color: rpeStyle.color,
+                                }}
+                                className="px-1.5 py-0.5 rounded text-[10px] font-bold border"
+                              >
+                                RPE {rpeStats.avgRpe} · {rpeStyle.label}
+                              </span>
+                            )}
+                            {isAllDone && (
+                              <span className="px-1.5 py-0.5 rounded text-[10px] bg-[#d9ac3c] text-black font-bold">
+                                Concluído
+                              </span>
+                            )}
+                          </div>
+                          <span className="text-[#ab9a86] block mt-0.5">
+                            {x.sr} {targetKg ? `· ${targetKg} kg` : ''} · RPE {x.r || 8}
+                            {totalSets > 0 && (
+                              <span className="text-[#d9ac3c] ml-1.5 font-semibold">
+                                ({doneSets}/{totalSets} séries)
+                              </span>
+                            )}
+                          </span>
+                          {methodMeta && (x.methodDetail || methodMeta.defaultDetail) && (
+                            <span
+                              className="mt-1 inline-block text-[11px] leading-snug"
+                              style={{ color: methodMeta.color }}
+                            >
+                              {methodMeta.shortLabel}: {x.methodDetail || methodMeta.defaultDetail}
+                            </span>
+                          )}
+                          {student.techniqueNotes?.[x.n]?.trim() && (
+                            <span className="mt-1 inline-flex items-center gap-1 text-[11px] text-[#e8c056] bg-[#18100c] border border-[#d9ac3c]/35 rounded-md px-2 py-0.5">
+                              <Pin className="w-3 h-3 flex-none text-[#d9ac3c]" />
+                              <span className="line-clamp-1">{student.techniqueNotes[x.n]}</span>
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2 flex-none">
+                          {hasVideo && (
+                            <button
+                              onClick={() => onOpenVideoPlayer(x.n)}
+                              className="px-2.5 py-1 rounded-lg bg-[#d9ac3c] text-black text-xs font-semibold flex items-center gap-1 cursor-pointer hover:brightness-110"
+                            >
+                              <Play className="w-3.5 h-3.5" /> Vídeo
+                            </button>
+                          )}
+                          <button
+                            onClick={() => onOpenWorkoutSheet(activeWeekIndex, L, true, idx)}
+                            className="p-1.5 rounded-lg text-[#ab9a86] hover:text-[#d9ac3c] hover:bg-[#3b1b18] cursor-pointer"
+                            title="Abrir este exercício no celular"
+                          >
+                            <ChevronRight className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className="card-viking p-8 text-center text-[#ab9a86]">
+          Aguardando seu treinador prescrever o ciclo de treinos.
+        </div>
+      )}
+    </div>
+  );
+};
