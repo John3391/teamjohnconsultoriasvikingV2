@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { TeamStore, UserSession, Modality } from '../types';
 import { hashPassword, COACH_HASH, uid } from '../utils/calc';
 import { saveStore } from '../utils/storage';
-import { signInWithPopup, GoogleAuthProvider, signInWithEmailAndPassword, createUserWithEmailAndPassword } from 'firebase/auth';
+import { signInWithPopup, GoogleAuthProvider } from 'firebase/auth';
 import { auth } from '../utils/firebase';
 
 interface LoginViewProps {
@@ -22,7 +22,6 @@ export const LoginView: React.FC<LoginViewProps> = ({
 }) => {
   const [tab, setTab] = useState<'c' | 'a' | 'n'>('c'); // 'c'=Coach, 'a'=Student, 'n'=Register
   const [coachAuthMode, setCoachAuthMode] = useState<'firebase' | 'local'>('firebase');
-  const [email, setEmail] = useState('');
   const [user, setUser] = useState('');
   const [password, setPassword] = useState('');
   const [regName, setRegName] = useState('');
@@ -53,37 +52,6 @@ export const LoginView: React.FC<LoginViewProps> = ({
     }
   };
 
-  const handleFirebaseEmailLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!email || !password) {
-      setMessage('Informe o email e senha do Firebase.');
-      return;
-    }
-    setLoading(true);
-    setMessage('');
-    try {
-      const result = await signInWithEmailAndPassword(auth, email, password);
-      if (result.user) {
-        onLoginSuccess({ r: 'c' });
-      }
-    } catch (err: any) {
-      if (err.code === 'auth/user-not-found' || err.code === 'auth/invalid-credential') {
-        try {
-          const createResult = await createUserWithEmailAndPassword(auth, email, password);
-          if (createResult.user) {
-            onLoginSuccess({ r: 'c' });
-            return;
-          }
-        } catch (createErr: any) {
-          setMessage(`Erro ao registrar no Firebase Auth: ${createErr.message || 'Credenciais inválidas'}`);
-        }
-      } else {
-        setMessage(`Erro Firebase Auth: ${err.message || 'Falha na autenticação'}`);
-      }
-    } finally {
-      setLoading(false);
-    }
-  };
 
   const handleLogin = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -266,7 +234,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                     : 'text-[#ab9a86] hover:text-[#f2e8d2]'
                 }`}
               >
-                🔥 Firebase Auth (Recomendado)
+                🔥 Conta Google (Recomendado)
               </button>
               <button
                 type="button"
@@ -282,13 +250,13 @@ export const LoginView: React.FC<LoginViewProps> = ({
             </div>
 
             {coachAuthMode === 'firebase' ? (
-              <div className="space-y-3">
+              <div className="space-y-3 py-2">
                 {/* Google Sign In Button */}
                 <button
                   type="button"
                   onClick={handleFirebaseGoogleLogin}
                   disabled={loading}
-                  className="w-full py-2.5 px-4 rounded-xl bg-[#211312] border border-[#d9ac3c] text-[#f2e8d2] font-bold text-xs hover:bg-[#d9ac3c] hover:text-black transition-all flex items-center justify-center gap-2.5 shadow-md disabled:opacity-50"
+                  className="w-full py-3 px-4 rounded-xl bg-[#211312] border border-[#d9ac3c] text-[#f2e8d2] font-bold text-sm hover:bg-[#d9ac3c] hover:text-black transition-all flex items-center justify-center gap-2.5 shadow-md disabled:opacity-50 cursor-pointer"
                 >
                   <svg className="w-4 h-4" viewBox="0 0 24 24">
                     <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
@@ -296,43 +264,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
                     <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z" />
                     <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z" />
                   </svg>
-                  <span>Entrar com Conta Google (Firebase)</span>
+                  <span>{loading ? 'Autenticando...' : 'Entrar com Conta Google'}</span>
                 </button>
-
-                <div className="relative flex items-center justify-center my-2">
-                  <div className="border-t border-[#3b1b18] w-full" />
-                  <span className="bg-[#120a09] px-2 text-[10px] text-[#ab9a86] uppercase">ou Email & Senha Firebase</span>
-                </div>
-
-                <form onSubmit={handleFirebaseEmailLogin} className="space-y-3">
-                  <div>
-                    <label className="block text-xs text-[#ab9a86] mb-1 font-medium">Email Firebase</label>
-                    <input
-                      type="email"
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="treinador@teamjohn.com"
-                      className="w-full bg-[#211312] border border-[#3b1b18] rounded-xl px-4 py-2.5 text-sm text-[#f2e8d2] focus:outline-none focus:border-[#d9ac3c]"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs text-[#ab9a86] mb-1 font-medium">Senha Firebase</label>
-                    <input
-                      type="password"
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="Sua senha do Firebase Auth"
-                      className="w-full bg-[#211312] border border-[#3b1b18] rounded-xl px-4 py-2.5 text-sm text-[#f2e8d2] focus:outline-none focus:border-[#d9ac3c]"
-                    />
-                  </div>
-                  <button
-                    type="submit"
-                    disabled={loading}
-                    className="w-full py-3 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-sm hover:brightness-110 transition-all shadow-md disabled:opacity-50"
-                  >
-                    {loading ? 'Autenticando...' : 'Entrar com Firebase Auth'}
-                  </button>
-                </form>
               </div>
             ) : (
               <form onSubmit={handleLogin} className="space-y-4">

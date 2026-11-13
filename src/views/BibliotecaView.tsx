@@ -1,8 +1,25 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { ExerciseLibraryItem, MuscleGroup, TeamStore, TrainingMethodology } from '../types';
 import { saveStore } from '../utils/storage';
 import { METHODOLOGIES, getRecommendedMethodologies } from '../utils/calc';
-import { Plus, Play, Camera, Film, Edit, Trash2, Flame, X, Check, Dumbbell, Layers } from 'lucide-react';
+import {
+  Plus,
+  Play,
+  Camera,
+  Film,
+  Edit,
+  Trash2,
+  Flame,
+  X,
+  Check,
+  Dumbbell,
+  Layers,
+  Search,
+  ListPlus,
+  SlidersHorizontal,
+  Video,
+  Sparkles,
+} from 'lucide-react';
 import { TemplateManager } from '../components/TemplateManager';
 
 interface BibliotecaViewProps {
@@ -24,6 +41,13 @@ const MUSCLE_GROUPS: MuscleGroup[] = [
   'Cardio',
 ];
 
+const DEFAULT_SELECTED_METHODS: TrainingMethodology[] = [
+  'Tradicional',
+  'Drop Set',
+  'Cluster Set',
+  'Bi-Set / Super-Set',
+];
+
 export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
   store,
   readOnly,
@@ -33,53 +57,40 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
   onOpenImageZoom,
 }) => {
   const [activeSubTab, setActiveSubTab] = useState<'exercicios' | 'templates'>('exercicios');
+
+  // Search & filter across 500+ exercises
+  const [searchQuery, setSearchQuery] = useState('');
+  const [filterGroup, setFilterGroup] = useState<'all' | MuscleGroup>('all');
+  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
+  const [recentAddedNames, setRecentAddedNames] = useState<string[]>([]);
+  const [feedbackBanner, setFeedbackBanner] = useState<{ msg: string; editName?: string } | null>(
+    null
+  );
+
+  // Create Exercise Form state (Single & Batch)
+  const [createMode, setCreateMode] = useState<'single' | 'batch'>('single');
+  const [showAdvancedCreate, setShowAdvancedCreate] = useState<boolean>(false);
   const [newExName, setNewExName] = useState('');
   const [newExGroup, setNewExGroup] = useState<MuscleGroup>('Pernas');
-  const [newExMethods, setNewExMethods] = useState<TrainingMethodology[]>([
-    'Tradicional',
-    'Drop Set',
-    'Cluster Set',
-    'Bi-Set / Super-Set',
-  ]);
-  const [editingMethodEx, setEditingMethodEx] = useState<ExerciseLibraryItem | null>(null);
-  const [draftDefaultMethod, setDraftDefaultMethod] = useState<TrainingMethodology>('Tradicional');
+  const [newExDefaultMethod, setNewExDefaultMethod] =
+    useState<TrainingMethodology>('Tradicional');
+  const [newExDefaultDetail, setNewExDefaultDetail] = useState<string>('');
+  const [newExMethods, setNewExMethods] =
+    useState<TrainingMethodology[]>(DEFAULT_SELECTED_METHODS);
+  const [newExVideoUrl, setNewExVideoUrl] = useState<string>('');
+  const [newExPhoto, setNewExPhoto] = useState<string | null>(null);
+  const [batchText, setBatchText] = useState<string>('');
+
+  // Unified Full Exercise Editor Modal state
+  const [editingEx, setEditingEx] = useState<ExerciseLibraryItem | null>(null);
+  const [draftName, setDraftName] = useState<string>('');
+  const [draftGroup, setDraftGroup] = useState<MuscleGroup>('Pernas');
+  const [draftPhoto, setDraftPhoto] = useState<string | null>(null);
+  const [draftVideoUrl, setDraftVideoUrl] = useState<string>('');
+  const [draftDefaultMethod, setDraftDefaultMethod] =
+    useState<TrainingMethodology>('Tradicional');
   const [draftDefaultDetail, setDraftDefaultDetail] = useState<string>('');
   const [draftMethodOptions, setDraftMethodOptions] = useState<TrainingMethodology[]>([]);
-
-  const openMethodModal = (ex: ExerciseLibraryItem) => {
-    const rec = getRecommendedMethodologies(ex);
-    const defMethod = ex.defaultMethod || 'Tradicional';
-    const defMeta = METHODOLOGIES.find((m) => m.id === defMethod);
-    setEditingMethodEx(ex);
-    setDraftDefaultMethod(defMethod);
-    setDraftDefaultDetail(ex.defaultMethodDetail ?? defMeta?.defaultDetail ?? '');
-    setDraftMethodOptions(rec);
-  };
-
-  const handleSaveExerciseMethods = () => {
-    if (!editingMethodEx) return;
-    const ensuredOptions = draftMethodOptions.includes(draftDefaultMethod)
-      ? draftMethodOptions
-      : [draftDefaultMethod, ...draftMethodOptions];
-
-    const updatedLib = store.lib.map((ex) => {
-      if (ex.n !== editingMethodEx.n) return ex;
-      const { defaultMethodDetail: _removed, ...rest } = ex;
-      return {
-        ...rest,
-        defaultMethod: draftDefaultMethod,
-        ...(draftDefaultDetail.trim()
-          ? { defaultMethodDetail: draftDefaultDetail.trim() }
-          : {}),
-        methodOptions: ensuredOptions,
-      };
-    });
-
-    const updatedStore = { ...store, lib: updatedLib };
-    saveStore(updatedStore);
-    onUpdateStore(updatedStore);
-    setEditingMethodEx(null);
-  };
 
   const processImage = (file: File, callback: (url: string) => void) => {
     const reader = new FileReader();
@@ -100,26 +111,179 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
     reader.readAsDataURL(file);
   };
 
-  const handleAddExercise = (e: React.FormEvent) => {
-    e.preventDefault();
-    const name = newExName.replace(/['"<>]/g, '').trim();
-    if (!name || store.lib.some((ex) => ex.n === name)) return;
+  const openUnifiedEditor = (ex: ExerciseLibraryItem) => {
+    const rec = getRecommendedMethodologies(ex);
+    const defMethod = ex.defaultMethod || 'Tradicional';
+    const defMeta = METHODOLOGIES.find((m) => m.id === defMethod);
+    setEditingEx(ex);
+    setDraftName(ex.n);
+    setDraftGroup(ex.g);
+    setDraftPhoto(ex.im || null);
+    setDraftVideoUrl(ex.v || '');
+    setDraftDefaultMethod(defMethod);
+    setDraftDefaultDetail(ex.defaultMethodDetail ?? defMeta?.defaultDetail ?? '');
+    setDraftMethodOptions(rec);
+  };
 
-    const newItem: ExerciseLibraryItem = {
+  const buildNewExerciseItem = (name: string): ExerciseLibraryItem => {
+    const ensuredMethods = newExMethods.includes(newExDefaultMethod)
+      ? newExMethods
+      : [newExDefaultMethod, ...newExMethods];
+
+    return {
       n: name,
       g: newExGroup,
-      defaultMethod: 'Tradicional',
-      methodOptions: newExMethods.length > 0 ? newExMethods : ['Tradicional'],
+      defaultMethod: newExDefaultMethod,
+      ...(newExDefaultDetail.trim() ? { defaultMethodDetail: newExDefaultDetail.trim() } : {}),
+      methodOptions: ensuredMethods.length > 0 ? ensuredMethods : ['Tradicional'],
+      ...(newExPhoto ? { im: newExPhoto } : {}),
+      ...(newExVideoUrl.trim() ? { v: newExVideoUrl.trim() } : {}),
     };
+  };
 
-    const updatedStore = {
+  const handleAddExercise = (openEditorAfter = false) => {
+    const name = newExName.replace(/['"<>]/g, '').trim();
+    if (!name) return;
+
+    const existing = store.lib.find((ex) => ex.n.toLowerCase() === name.toLowerCase());
+    if (existing) {
+      setFeedbackBanner({
+        msg: `"${existing.n}" já existe na biblioteca. Você pode editar suas funções agora.`,
+        editName: existing.n,
+      });
+      if (openEditorAfter) {
+        openUnifiedEditor(existing);
+      }
+      return;
+    }
+
+    const newItem = buildNewExerciseItem(name);
+    const updatedStore: TeamStore = {
       ...store,
-      lib: [...store.lib, newItem],
+      lib: [newItem, ...store.lib],
     };
 
     saveStore(updatedStore);
     onUpdateStore(updatedStore);
+    setRecentAddedNames((prev) => [newItem.n, ...prev.filter((n) => n !== newItem.n)].slice(0, 12));
     setNewExName('');
+    setNewExVideoUrl('');
+    setNewExPhoto(null);
+
+    if (openEditorAfter) {
+      openUnifiedEditor(newItem);
+    } else {
+      setFeedbackBanner({
+        msg: `Exercício "${newItem.n}" adicionado em ${newItem.g}!`,
+        editName: newItem.n,
+      });
+    }
+  };
+
+  const handleBatchAddExercises = (e: React.FormEvent) => {
+    e.preventDefault();
+    const rawNames = batchText
+      .split(/[\n,;]+/)
+      .map((item) => item.replace(/['"<>]/g, '').trim())
+      .filter(Boolean);
+
+    if (rawNames.length === 0) return;
+
+    const existingLower = new Set(store.lib.map((ex) => ex.n.toLowerCase()));
+    const uniqueNewItems: ExerciseLibraryItem[] = [];
+
+    rawNames.forEach((name) => {
+      const lower = name.toLowerCase();
+      if (!existingLower.has(lower)) {
+        existingLower.add(lower);
+        uniqueNewItems.push(buildNewExerciseItem(name));
+      }
+    });
+
+    if (uniqueNewItems.length === 0) {
+      setFeedbackBanner({ msg: 'Todos os exercícios digitados já existem na biblioteca.' });
+      return;
+    }
+
+    const updatedStore: TeamStore = {
+      ...store,
+      lib: [...uniqueNewItems, ...store.lib],
+    };
+
+    saveStore(updatedStore);
+    onUpdateStore(updatedStore);
+    setRecentAddedNames((prev) =>
+      [...uniqueNewItems.map((i) => i.n), ...prev].slice(0, 15)
+    );
+    setBatchText('');
+    setFeedbackBanner({
+      msg: `${uniqueNewItems.length} exercício(s) inserido(s) de uma vez em ${newExGroup}!`,
+      editName: uniqueNewItems[0].n,
+    });
+  };
+
+  const handleSaveUnifiedExercise = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingEx) return;
+
+    const isCoreLift = ['Agachamento', 'Supino', 'Terra'].includes(editingEx.n);
+    const cleanedName = isCoreLift
+      ? editingEx.n
+      : draftName.replace(/['"<>]/g, '').trim() || editingEx.n;
+
+    if (
+      cleanedName !== editingEx.n &&
+      store.lib.some((ex) => ex.n.toLowerCase() === cleanedName.toLowerCase())
+    ) {
+      alert(`Já existe um exercício chamado "${cleanedName}".`);
+      return;
+    }
+
+    const ensuredOptions = draftMethodOptions.includes(draftDefaultMethod)
+      ? draftMethodOptions
+      : [draftDefaultMethod, ...draftMethodOptions];
+
+    const updatedLib = store.lib.map((ex) => {
+      if (ex.n !== editingEx.n) return ex;
+      const { defaultMethodDetail: _removedDetail, im: _removedIm, v: _removedV, ...rest } = ex;
+      return {
+        ...rest,
+        n: cleanedName,
+        g: draftGroup,
+        defaultMethod: draftDefaultMethod,
+        ...(draftDefaultDetail.trim()
+          ? { defaultMethodDetail: draftDefaultDetail.trim() }
+          : {}),
+        methodOptions: ensuredOptions,
+        ...(draftPhoto ? { im: draftPhoto } : {}),
+        ...(draftVideoUrl.trim() ? { v: draftVideoUrl.trim() } : {}),
+      };
+    });
+
+    const updatedStudents =
+      cleanedName !== editingEx.n
+        ? store.students.map((s) => ({
+            ...s,
+            weeks: s.weeks.map((w) => ({
+              ...w,
+              ex: w.ex.map((x) => (x.n === editingEx.n ? { ...x, n: cleanedName } : x)),
+            })),
+          }))
+        : store.students;
+
+    const updatedStore: TeamStore = {
+      ...store,
+      lib: updatedLib,
+      students: updatedStudents,
+    };
+
+    saveStore(updatedStore);
+    onUpdateStore(updatedStore);
+    setEditingEx(null);
+    setFeedbackBanner({
+      msg: `Funções e dados de "${cleanedName}" salvos!`,
+      editName: cleanedName,
+    });
   };
 
   const handleSetImage = (name: string, file: File) => {
@@ -131,33 +295,6 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
     });
   };
 
-  const handleRenameExercise = (name: string) => {
-    if (['Agachamento', 'Supino', 'Terra'].includes(name)) {
-      alert('Os exercícios principais de competição não podem ser renomeados.');
-      return;
-    }
-
-    const newName = prompt('Novo nome do exercício:', name);
-    if (!newName) return;
-    const cleanName = newName.replace(/['"<>]/g, '').trim();
-    if (!cleanName || store.lib.some((ex) => ex.n === cleanName)) return;
-
-    const updatedLib = store.lib.map((ex) => (ex.n === name ? { ...ex, n: cleanName } : ex));
-
-    // Update in all student workout weeks
-    const updatedStudents = store.students.map((s) => ({
-      ...s,
-      weeks: s.weeks.map((w) => ({
-        ...w,
-        ex: w.ex.map((x) => (x.n === name ? { ...x, n: cleanName } : x)),
-      })),
-    }));
-
-    const updatedStore = { ...store, lib: updatedLib, students: updatedStudents };
-    saveStore(updatedStore);
-    onUpdateStore(updatedStore);
-  };
-
   const handleDeleteExercise = (name: string) => {
     if (confirm(`Remover "${name}" da biblioteca de exercícios?`)) {
       const updatedLib = store.lib.filter((ex) => ex.n !== name);
@@ -166,6 +303,19 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
       onUpdateStore(updatedStore);
     }
   };
+
+  const filteredExercises = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return store.lib.filter((e) => {
+      if (filterGroup !== 'all' && e.g !== filterGroup) return false;
+      if (q) {
+        return e.n.toLowerCase().includes(q) || e.g.toLowerCase().includes(q);
+      }
+      return true;
+    });
+  }, [store.lib, searchQuery, filterGroup]);
+
+  const isSearchingOrFiltering = searchQuery.trim().length > 0 || filterGroup !== 'all';
 
   return (
     <div className="space-y-6 animate-fade-in">
@@ -212,460 +362,973 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
         />
       ) : (
         <>
-          {/* Create Exercise Form */}
+          {/* Create Exercise Card (Fast Single + All-at-Once Batch Mode) */}
           {!readOnly && (
-            <div className="card-viking p-5 space-y-3">
-              <h3 className="font-cinzel text-base md:text-lg font-bold text-[#d9ac3c]">
-                Novo Exercício na Biblioteca
-              </h3>
-          <form onSubmit={handleAddExercise} className="space-y-3">
-            <div className="flex flex-wrap items-center gap-3">
-              <input
-                type="text"
-                placeholder="Nome do exercício (ex: Cadeira Adutora)"
-                value={newExName}
-                onChange={(e) => setNewExName(e.target.value)}
-                className="flex-1 min-w-[200px] bg-[#211312] border border-[#3b1b18] rounded-xl px-4 py-2.5 text-sm text-[#f2e8d2] focus:outline-none focus:border-[#d9ac3c]"
-                required
-              />
-              <select
-                value={newExGroup}
-                onChange={(e) => setNewExGroup(e.target.value as MuscleGroup)}
-                className="bg-[#211312] border border-[#3b1b18] rounded-xl px-4 py-2.5 text-sm text-[#f2e8d2] focus:outline-none focus:border-[#d9ac3c]"
-              >
-                {MUSCLE_GROUPS.map((g) => (
-                  <option key={g} value={g}>
-                    {g}
-                  </option>
-                ))}
-              </select>
-              <button
-                type="submit"
-                className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-sm hover:brightness-110 flex items-center gap-1 shadow-md cursor-pointer"
-              >
-                <Plus className="w-4 h-4" /> Adicionar
-              </button>
-            </div>
+            <div className="card-viking p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="font-cinzel text-base md:text-lg font-bold text-[#d9ac3c]">
+                    Adicionar Exercício na Biblioteca
+                  </h3>
+                  <p className="text-xs text-[#ab9a86]">
+                    Cadastre com todas as funções de uma vez ou insira vários exercícios em lote.
+                  </p>
+                </div>
 
-            <div className="space-y-1.5 pt-1">
-              <span className="text-[11px] text-[#ab9a86] font-semibold flex items-center gap-1.5">
-                <Flame className="w-3.5 h-3.5 text-[#d9ac3c]" />
-                Metodologias disponíveis neste exercício:
-              </span>
-              <div className="flex flex-wrap gap-1.5">
-                {METHODOLOGIES.map((m) => {
-                  const selected = newExMethods.includes(m.id);
-                  return (
+                <div className="flex items-center gap-1 p-1 rounded-xl bg-[#150c0c] border border-[#3b1b18]">
+                  <button
+                    type="button"
+                    onClick={() => setCreateMode('single')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors ${
+                      createMode === 'single'
+                        ? 'bg-[#d9ac3c] text-black'
+                        : 'text-[#ab9a86] hover:text-[#f2e8d2]'
+                    }`}
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Um Exercício</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCreateMode('batch')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors ${
+                      createMode === 'batch'
+                        ? 'bg-[#d9ac3c] text-black'
+                        : 'text-[#ab9a86] hover:text-[#f2e8d2]'
+                    }`}
+                  >
+                    <ListPlus className="w-3.5 h-3.5" />
+                    <span>Vários de uma vez</span>
+                  </button>
+                </div>
+              </div>
+
+              {createMode === 'single' ? (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    handleAddExercise(false);
+                  }}
+                  className="space-y-3"
+                >
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <input
+                      type="text"
+                      placeholder="Nome do exercício (ex: Cadeira Adutora)"
+                      value={newExName}
+                      onChange={(e) => setNewExName(e.target.value)}
+                      className="flex-1 min-w-[200px] bg-[#211312] border border-[#3b1b18] rounded-xl px-4 py-2.5 text-sm text-[#f2e8d2] focus:outline-none focus:border-[#d9ac3c]"
+                      required
+                    />
+                    <select
+                      value={newExGroup}
+                      onChange={(e) => setNewExGroup(e.target.value as MuscleGroup)}
+                      className="bg-[#211312] border border-[#3b1b18] rounded-xl px-3.5 py-2.5 text-sm text-[#f2e8d2] focus:outline-none focus:border-[#d9ac3c]"
+                    >
+                      {MUSCLE_GROUPS.map((g) => (
+                        <option key={g} value={g}>
+                          {g}
+                        </option>
+                      ))}
+                    </select>
                     <button
-                      key={m.id}
                       type="button"
-                      onClick={() =>
-                        setNewExMethods((prev) =>
-                          prev.includes(m.id)
-                            ? prev.length > 1
-                              ? prev.filter((item) => item !== m.id)
-                              : prev
-                            : [...prev, m.id]
-                        )
-                      }
-                      style={selected ? { borderColor: m.color, color: m.color } : undefined}
-                      className={`px-2 py-1 rounded-lg border text-[11px] font-bold cursor-pointer transition-all ${
-                        selected
-                          ? `${m.badgeBg} ring-1 ring-current`
-                          : 'bg-[#150c0c] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2]'
+                      onClick={() => setShowAdvancedCreate((prev) => !prev)}
+                      className={`px-3 py-2.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors ${
+                        showAdvancedCreate
+                          ? 'bg-[#2a2008] border-[#d9ac3c] text-[#d9ac3c]'
+                          : 'bg-[#211312] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2]'
                       }`}
                     >
-                      {m.shortLabel}
+                      <SlidersHorizontal className="w-3.5 h-3.5" />
+                      <span>{showAdvancedCreate ? 'Ocultar Mídia/Protocolo' : 'Mídia e Protocolo'}</span>
                     </button>
-                  );
-                })}
-              </div>
-            </div>
-          </form>
-          <p className="text-xs text-[#ab9a86]">
-            Clique em <strong className="text-[#d9ac3c]">Metodologias</strong> em qualquer exercício para definir método padrão, variações permitidas e protocolo.
-          </p>
-        </div>
-      )}
+                  </div>
 
-      {/* Muscle Group Sections */}
-      {MUSCLE_GROUPS.map((g) => {
-        const groupExercises = store.lib.filter((e) => e.g === g);
-        if (!groupExercises.length) return null;
-
-        return (
-          <div key={g} className="space-y-3">
-            <h3 className="font-cinzel text-lg font-bold text-[#d9ac3c] flex items-center gap-2 border-b border-[#3b1b18] pb-1">
-              <span>{g}</span>
-              <span className="text-xs text-[#ab9a86] font-normal">
-                ({groupExercises.length} exercícios)
-              </span>
-            </h3>
-
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3">
-              {groupExercises.map((e) => {
-                const methodsForEx = getRecommendedMethodologies(e);
-                const nonTradMethods = methodsForEx.filter((m) => m !== 'Tradicional');
-                const previewMethods = (nonTradMethods.length > 0 ? nonTradMethods : methodsForEx).slice(0, 2);
-                const extraCount = Math.max(0, methodsForEx.length - previewMethods.length);
-
-                return (
-                  <div key={e.n} className="card-viking p-3 flex flex-col justify-between space-y-2">
-                    {/* Aspect Ratio Box */}
-                    <div
-                      onClick={() => e.im && onOpenImageZoom(e.n)}
-                      className="aspect-4/3 rounded-lg bg-[#211312] border border-[#3b1b18] overflow-hidden flex items-center justify-center cursor-pointer group"
-                    >
-                      {e.im ? (
-                        <img
-                          src={e.im}
-                          alt={e.n}
-                          className="w-full h-full object-cover group-hover:scale-105 transition-transform"
-                        />
-                      ) : (
-                        <span className="font-cinzel text-3xl text-[#d9ac3c] opacity-60">
-                          ᚠ
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="space-y-1.5">
-                      <strong className="text-xs font-bold text-[#f2e8d2] truncate block" title={e.n}>
-                        {e.n}
-                      </strong>
-
-                      {/* Methodology Options Inside Exercise Card */}
-                      <button
-                        type="button"
-                        onClick={() => openMethodModal(e)}
-                        className="w-full text-left flex flex-wrap items-center gap-1 group cursor-pointer"
-                        title="Ver ou configurar metodologias deste exercício"
-                      >
-                        {previewMethods.map((mId) => {
-                          const meta = METHODOLOGIES.find((m) => m.id === mId);
-                          const isDef = e.defaultMethod === mId;
-                          return (
-                            <span
-                              key={mId}
-                              style={
-                                meta && mId !== 'Tradicional'
-                                  ? { borderColor: `${meta.color}66`, color: meta.color }
-                                  : undefined
-                              }
-                              className={`px-1.5 py-0.5 rounded text-[9px] font-bold border leading-tight ${
-                                meta && mId !== 'Tradicional'
-                                  ? meta.badgeBg
-                                  : 'bg-[#150c0c] border-[#3b1b18] text-[#ab9a86]'
-                              } ${isDef ? 'ring-1 ring-[#d9ac3c]/60' : ''}`}
-                            >
-                              {meta?.shortLabel || mId}
-                            </span>
-                          );
-                        })}
-                        {extraCount > 0 && (
-                          <span className="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-[#150c0c] border border-[#3b1b18] text-[#d9ac3c] group-hover:border-[#d9ac3c]">
-                            +{extraCount}
-                          </span>
-                        )}
-                      </button>
-                    </div>
-
-                    {/* Action Controls */}
-                    <div className="flex flex-wrap items-center gap-1 pt-1 border-t border-[#3b1b18]">
-                      {(e.v || e.vf) && (
-                        <button
-                          onClick={() => onOpenVideoPlayer(e.n)}
-                          className="p-1.5 rounded bg-[#d9ac3c] text-black font-bold text-xs cursor-pointer"
-                          title="Ver vídeo"
+                  {/* Expanded inline fields to fill everything at once */}
+                  {showAdvancedCreate && (
+                    <div className="grid grid-cols-1 md:grid-cols-12 gap-3 p-3.5 rounded-xl bg-[#1a0f0e] border border-[#3b1b18] text-xs">
+                      <div className="md:col-span-4 space-y-1">
+                        <label className="text-[#d9ac3c] font-bold block">Metodologia Padrão</label>
+                        <select
+                          value={newExDefaultMethod}
+                          onChange={(e) => {
+                            const nextM = e.target.value as TrainingMethodology;
+                            setNewExDefaultMethod(nextM);
+                            if (!newExMethods.includes(nextM)) {
+                              setNewExMethods((prev) => [nextM, ...prev]);
+                            }
+                            const meta = METHODOLOGIES.find((m) => m.id === nextM);
+                            if (meta?.defaultDetail && !newExDefaultDetail.trim()) {
+                              setNewExDefaultDetail(meta.defaultDetail);
+                            }
+                          }}
+                          className="w-full bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-3 py-2 text-[#f2e8d2] focus:outline-none"
                         >
-                          <Play className="w-3.5 h-3.5" />
-                        </button>
-                      )}
+                          {METHODOLOGIES.map((m) => (
+                            <option key={m.id} value={m.id}>
+                              {m.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
 
-                      <button
-                        type="button"
-                        onClick={() => openMethodModal(e)}
-                        className="p-1.5 rounded border border-[#3b1b18] text-[#d9ac3c] hover:border-[#d9ac3c] cursor-pointer flex items-center gap-1 text-[10px] font-semibold"
-                        title={
-                          readOnly
-                            ? 'Ver opções de metodologias deste exercício'
-                            : 'Configurar metodologias deste exercício'
-                        }
-                      >
-                        <Flame className="w-3.5 h-3.5" />
-                        {readOnly && <span>Métodos</span>}
-                      </button>
+                      <div className="md:col-span-8 space-y-1">
+                        <label className="text-[#ab9a86] font-semibold block">
+                          Protocolo / Instrução Padrão (Opcional)
+                        </label>
+                        <input
+                          type="text"
+                          value={newExDefaultDetail}
+                          onChange={(e) => setNewExDefaultDetail(e.target.value)}
+                          placeholder={
+                            METHODOLOGIES.find((m) => m.id === newExDefaultMethod)?.defaultDetail ||
+                            'Ex: 2 drops (-20%), pausa de 2s no fundo...'
+                          }
+                          className="w-full bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-3 py-2 text-[#f2e8d2] focus:outline-none"
+                        />
+                      </div>
 
-                      {!readOnly && (
-                        <>
-                          <label
-                            className="p-1.5 rounded border border-[#3b1b18] text-[#d9ac3c] hover:border-[#d9ac3c] cursor-pointer"
-                            title="Carregar foto"
-                          >
+                      <div className="md:col-span-7 space-y-1">
+                        <label className="text-[#ab9a86] font-semibold flex items-center gap-1.5">
+                          <Video className="w-3.5 h-3.5 text-[#d9ac3c]" />
+                          <span>URL do Vídeo Demonstrativo (YouTube/MP4 - Opcional)</span>
+                        </label>
+                        <input
+                          type="url"
+                          value={newExVideoUrl}
+                          onChange={(e) => setNewExVideoUrl(e.target.value)}
+                          placeholder="https://youtube.com/watch?v=..."
+                          className="w-full bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-3 py-2 text-[#f2e8d2] focus:outline-none"
+                        />
+                      </div>
+
+                      <div className="md:col-span-5 space-y-1">
+                        <label className="text-[#ab9a86] font-semibold block">
+                          Foto / Thumbnail (Opcional)
+                        </label>
+                        <div className="flex items-center gap-2">
+                          <label className="flex-1 px-3 py-2 rounded-lg bg-[#150c0c] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#d9ac3c] font-semibold cursor-pointer flex items-center justify-center gap-1.5">
                             <Camera className="w-3.5 h-3.5" />
+                            <span>{newExPhoto ? 'Trocar Foto' : 'Carregar Foto'}</span>
                             <input
                               type="file"
                               accept="image/*"
                               hidden
                               onChange={(ev) => {
-                                if (ev.target.files?.[0]) handleSetImage(e.n, ev.target.files[0]);
+                                if (ev.target.files?.[0]) {
+                                  processImage(ev.target.files[0], (url) => setNewExPhoto(url));
+                                }
                               }}
                             />
                           </label>
+                          {newExPhoto && (
+                            <button
+                              type="button"
+                              onClick={() => setNewExPhoto(null)}
+                              className="px-2.5 py-2 rounded-lg border border-[#3b1b18] text-[#c0261c] hover:bg-[#c0261c]/20 cursor-pointer"
+                            >
+                              Remover
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  )}
 
+                  {/* Quick Methodology Chips */}
+                  <div className="space-y-1.5 pt-1">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] text-[#ab9a86] font-semibold flex items-center gap-1.5">
+                        <Flame className="w-3.5 h-3.5 text-[#d9ac3c]" />
+                        Metodologias liberadas neste exercício:
+                      </span>
+                      <div className="flex items-center gap-2 text-[10px]">
+                        <button
+                          type="button"
+                          onClick={() => setNewExMethods(METHODOLOGIES.map((m) => m.id))}
+                          className="text-[#d9ac3c] hover:underline font-semibold cursor-pointer"
+                        >
+                          Selecionar todas
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setNewExMethods(DEFAULT_SELECTED_METHODS)}
+                          className="text-[#ab9a86] hover:text-[#f2e8d2] cursor-pointer"
+                        >
+                          Padrão
+                        </button>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {METHODOLOGIES.map((m) => {
+                        const selected = newExMethods.includes(m.id);
+                        return (
                           <button
-                            onClick={() => onOpenVideoEdit(e.n)}
-                            className="p-1.5 rounded border border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c] cursor-pointer"
-                            title="Editar vídeo"
+                            key={m.id}
+                            type="button"
+                            onClick={() =>
+                              setNewExMethods((prev) =>
+                                prev.includes(m.id)
+                                  ? prev.length > 1
+                                    ? prev.filter((item) => item !== m.id)
+                                    : prev
+                                  : [...prev, m.id]
+                              )
+                            }
+                            style={selected ? { borderColor: m.color, color: m.color } : undefined}
+                            className={`px-2 py-1 rounded-lg border text-[11px] font-bold cursor-pointer transition-all ${
+                              selected
+                                ? `${m.badgeBg} ring-1 ring-current`
+                                : 'bg-[#150c0c] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2]'
+                            }`}
                           >
-                            <Film className="w-3.5 h-3.5" />
+                            {m.shortLabel}
                           </button>
-
-                          <button
-                            onClick={() => handleRenameExercise(e.n)}
-                            className="p-1.5 rounded border border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c] cursor-pointer"
-                            title="Renomear"
-                          >
-                            <Edit className="w-3.5 h-3.5" />
-                          </button>
-
-                          <button
-                            onClick={() => handleDeleteExercise(e.n)}
-                            className="p-1.5 rounded border border-[#3b1b18] text-[#c0261c] hover:bg-[#c0261c] hover:text-white ml-auto cursor-pointer"
-                            title="Excluir"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </>
-                      )}
+                        );
+                      })}
                     </div>
                   </div>
+
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <button
+                      type="submit"
+                      className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-xs sm:text-sm hover:brightness-110 flex items-center gap-1.5 shadow-md cursor-pointer"
+                    >
+                      <Plus className="w-4 h-4" />
+                      <span>Adicionar na Biblioteca</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleAddExercise(true)}
+                      className="px-4 py-2.5 rounded-xl bg-[#211312] border border-[#d9ac3c]/60 text-[#d9ac3c] hover:bg-[#d9ac3c] hover:text-black font-bold text-xs sm:text-sm flex items-center gap-1.5 cursor-pointer transition-colors"
+                    >
+                      <SlidersHorizontal className="w-4 h-4" />
+                      <span>Adicionar e Editar Funções Agora</span>
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <form onSubmit={handleBatchAddExercises} className="space-y-3">
+                  <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
+                    <div className="md:col-span-8">
+                      <label className="block text-xs text-[#ab9a86] font-semibold mb-1">
+                        Lista de Exercícios (1 por linha ou separados por vírgula)
+                      </label>
+                      <textarea
+                        value={batchText}
+                        onChange={(e) => setBatchText(e.target.value)}
+                        rows={4}
+                        placeholder={`Ex:\nCadeira Adutora Máquina\nElevação Pélvica Unilateral\nPanturrilha no Smith`}
+                        className="w-full bg-[#211312] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-xl p-3 text-sm text-[#f2e8d2] focus:outline-none"
+                        required
+                      />
+                    </div>
+                    <div className="md:col-span-4 space-y-2.5">
+                      <div>
+                        <label className="block text-xs text-[#ab9a86] font-semibold mb-1">
+                          Grupo Muscular do Lote
+                        </label>
+                        <select
+                          value={newExGroup}
+                          onChange={(e) => setNewExGroup(e.target.value as MuscleGroup)}
+                          className="w-full bg-[#211312] border border-[#3b1b18] rounded-xl px-3 py-2 text-sm text-[#f2e8d2] focus:outline-none focus:border-[#d9ac3c]"
+                        >
+                          {MUSCLE_GROUPS.map((g) => (
+                            <option key={g} value={g}>
+                              {g}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-xs text-[#ab9a86] font-semibold mb-1">
+                          Metodologia Padrão do Lote
+                        </label>
+                        <select
+                          value={newExDefaultMethod}
+                          onChange={(e) =>
+                            setNewExDefaultMethod(e.target.value as TrainingMethodology)
+                          }
+                          className="w-full bg-[#211312] border border-[#3b1b18] rounded-xl px-3 py-2 text-sm text-[#f2e8d2] focus:outline-none focus:border-[#d9ac3c]"
+                        >
+                          {METHODOLOGIES.map((m) => (
+                            <option key={m.id} value={m.id}>
+                              {m.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <button
+                        type="submit"
+                        className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-xs sm:text-sm hover:brightness-110 flex items-center justify-center gap-1.5 shadow-md cursor-pointer"
+                      >
+                        <ListPlus className="w-4 h-4" />
+                        <span>Inserir Todos de Uma Vez</span>
+                      </button>
+                    </div>
+                  </div>
+                </form>
+              )}
+
+              {/* Quick Feedback Toast with Instant "Edit Functions" Button */}
+              {feedbackBanner && (
+                <div className="p-3 rounded-xl bg-[#2a2008] border border-[#d9ac3c]/60 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="flex items-center gap-2 text-[#f2e8d2] font-semibold">
+                    <Sparkles className="w-4 h-4 text-[#d9ac3c] flex-none" />
+                    <span>{feedbackBanner.msg}</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {feedbackBanner.editName && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const target = store.lib.find((x) => x.n === feedbackBanner.editName);
+                          if (target) openUnifiedEditor(target);
+                        }}
+                        className="px-3 py-1 rounded-lg bg-[#d9ac3c] text-black font-bold hover:brightness-110 cursor-pointer flex items-center gap-1"
+                      >
+                        <SlidersHorizontal className="w-3.5 h-3.5" />
+                        <span>Editar Funções & Mídia</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setFeedbackBanner(null)}
+                      className="text-[#ab9a86] hover:text-[#f2e8d2] cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Recently Added / Edited Quick Strip */}
+          {!readOnly && recentAddedNames.length > 0 && (
+            <div className="card-viking p-4 space-y-2 border-[#d9ac3c]/40">
+              <span className="text-xs font-bold text-[#d9ac3c] block">
+                ⚡ Adicionados Agora (clique para editar funções rapidamente):
+              </span>
+              <div className="flex flex-wrap gap-1.5">
+                {recentAddedNames.map((name) => {
+                  const item = store.lib.find((x) => x.n === name);
+                  if (!item) return null;
+                  return (
+                    <button
+                      key={name}
+                      type="button"
+                      onClick={() => openUnifiedEditor(item)}
+                      className="px-3 py-1.5 rounded-xl bg-[#211312] border border-[#d9ac3c]/50 hover:bg-[#d9ac3c] hover:text-black text-xs font-bold text-[#f2e8d2] flex items-center gap-1.5 cursor-pointer transition-colors"
+                    >
+                      <Edit className="w-3 h-3" />
+                      <span>{item.n}</span>
+                      <span className="opacity-70 text-[10px]">({item.g})</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Fast Search & Muscle Group Filter Bar (for 500+ exercises) */}
+          <div className="card-viking p-4 space-y-3">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="relative flex-1 min-w-[220px]">
+                <Search className="w-4 h-4 text-[#ab9a86] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder={`Buscar entre ${store.lib.length} exercícios...`}
+                  className="w-full bg-[#211312] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-xl pl-10 pr-8 py-2 text-sm text-[#f2e8d2] focus:outline-none"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#ab9a86] hover:text-[#f2e8d2] cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+              <span className="text-xs text-[#ab9a86] font-semibold tabular-nums">
+                {filteredExercises.length} encontrado(s)
+              </span>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => setFilterGroup('all')}
+                className={`px-3 py-1 rounded-lg text-xs font-bold border cursor-pointer transition-colors ${
+                  filterGroup === 'all'
+                    ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
+                    : 'bg-[#211312] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2]'
+                }`}
+              >
+                Todos ({store.lib.length})
+              </button>
+              {MUSCLE_GROUPS.map((g) => {
+                const count = store.lib.filter((e) => e.g === g).length;
+                return (
+                  <button
+                    key={g}
+                    type="button"
+                    onClick={() => setFilterGroup(g)}
+                    className={`px-3 py-1 rounded-lg text-xs font-bold border cursor-pointer transition-colors ${
+                      filterGroup === g
+                        ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
+                        : 'bg-[#211312] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2]'
+                    }`}
+                  >
+                    {g} ({count})
+                  </button>
                 );
               })}
             </div>
           </div>
-        );
-      })}
 
-      {/* Per-Exercise Methodologies Modal */}
-      {editingMethodEx && (
-        <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
-          <div className="card-viking w-full max-w-xl max-h-[90vh] overflow-y-auto p-5 space-y-4">
-            <div className="flex items-center justify-between border-b border-[#3b1b18] pb-3">
-              <div>
-                <h3 className="font-cinzel text-base sm:text-lg font-bold text-[#d9ac3c] flex items-center gap-2">
-                  <Flame className="w-4 h-4" />
-                  <span>Metodologias · {editingMethodEx.n}</span>
-                </h3>
-                <p className="text-xs text-[#ab9a86] mt-0.5">
-                  {readOnly
-                    ? 'Protocolos e opções de execução recomendadas para este exercício'
-                    : 'Defina o método padrão e as metodologias disponíveis ao prescrever este exercício'}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setEditingMethodEx(null)}
-                className="p-1.5 rounded-lg text-[#ab9a86] hover:text-[#f2e8d2] hover:bg-[#3b1b18] cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
+          {/* Muscle Group Sections */}
+          {MUSCLE_GROUPS.map((g) => {
+            if (filterGroup !== 'all' && filterGroup !== g) return null;
+            const groupExercises = filteredExercises.filter((e) => e.g === g);
+            if (!groupExercises.length) return null;
 
-            {!readOnly ? (
-              <div className="space-y-4 text-xs">
-                {/* Default Method */}
-                <div className="space-y-1.5">
-                  <label className="text-[#d9ac3c] font-bold block">
-                    Metodologia Padrão ao Adicionar no Treino
-                  </label>
-                  <div className="flex flex-wrap gap-1.5">
-                    {METHODOLOGIES.map((m) => {
-                      const isSelected = draftDefaultMethod === m.id;
-                      return (
-                        <button
-                          key={m.id}
-                          type="button"
-                          onClick={() => {
-                            setDraftDefaultMethod(m.id);
-                            if (!draftMethodOptions.includes(m.id)) {
-                              setDraftMethodOptions((prev) => [m.id, ...prev]);
-                            }
-                            const allKnown = METHODOLOGIES.flatMap((x) => [
-                              x.defaultDetail,
-                              ...x.protocolPresets,
-                            ]);
-                            if (!draftDefaultDetail || allKnown.includes(draftDefaultDetail)) {
-                              setDraftDefaultDetail(m.defaultDetail || '');
-                            }
-                          }}
-                          style={isSelected ? { borderColor: m.color, color: m.color } : undefined}
-                          className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-bold cursor-pointer transition-all ${
-                            isSelected
-                              ? `${m.badgeBg} ring-1 ring-current shadow-sm`
-                              : 'bg-[#150c0c] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2]'
-                          }`}
-                        >
-                          {m.shortLabel}
-                        </button>
-                      );
-                    })}
-                  </div>
+            const isExpanded = isSearchingOrFiltering || !!expandedGroups[g];
+            const visibleExercises = isExpanded ? groupExercises : groupExercises.slice(0, 18);
+            const hiddenCount = groupExercises.length - visibleExercises.length;
+
+            return (
+              <div key={g} className="space-y-3">
+                <div className="flex items-center justify-between border-b border-[#3b1b18] pb-1.5">
+                  <h3 className="font-cinzel text-lg font-bold text-[#d9ac3c] flex items-center gap-2">
+                    <span>{g}</span>
+                    <span className="text-xs text-[#ab9a86] font-normal">
+                      ({groupExercises.length} exercícios)
+                    </span>
+                  </h3>
+                  {!isSearchingOrFiltering && groupExercises.length > 18 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExpandedGroups((prev) => ({ ...prev, [g]: !prev[g] }))
+                      }
+                      className="text-xs font-bold text-[#d9ac3c] hover:underline cursor-pointer"
+                    >
+                      {isExpanded
+                        ? 'Recolher lista'
+                        : `Mostrar todos os ${groupExercises.length}`}
+                    </button>
+                  )}
                 </div>
 
-                {/* Available Methodologies Toggle */}
-                <div className="space-y-1.5 pt-2 border-t border-[#3b1b18]">
-                  <div className="flex items-center justify-between">
-                    <label className="text-[#d9ac3c] font-bold">
-                      Opções de Metodologias neste Exercício
-                    </label>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setDraftMethodOptions(METHODOLOGIES.map((m) => m.id))}
-                        className="text-[10px] text-[#d9ac3c] hover:underline cursor-pointer font-semibold"
-                      >
-                        Selecionar todas
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setDraftMethodOptions(
-                            getRecommendedMethodologies({
-                              n: editingMethodEx.n,
-                              g: editingMethodEx.g,
-                            })
-                          )
-                        }
-                        className="text-[10px] text-[#ab9a86] hover:text-[#f2e8d2] cursor-pointer"
-                      >
-                        Sugeridas
-                      </button>
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
-                    {METHODOLOGIES.map((m) => {
-                      const active = draftMethodOptions.includes(m.id);
-                      return (
-                        <button
-                          key={m.id}
-                          type="button"
-                          onClick={() =>
-                            setDraftMethodOptions((prev) =>
-                              prev.includes(m.id)
-                                ? prev.length > 1
-                                  ? prev.filter((id) => id !== m.id)
-                                  : prev
-                                : [...prev, m.id]
-                            )
-                          }
-                          className={`px-2.5 py-2 rounded-lg border text-left text-[11px] font-semibold flex items-center justify-between gap-1.5 cursor-pointer transition-colors ${
-                            active
-                              ? 'bg-[#241610] border-[#d9ac3c]/70 text-[#f2e8d2]'
-                              : 'bg-[#150c0c] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2]'
-                          }`}
-                        >
-                          <span className="truncate">{m.shortLabel}</span>
-                          {active && <Check className="w-3.5 h-3.5 text-[#d9ac3c] flex-none" />}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3">
+                  {visibleExercises.map((e) => {
+                    const methodsForEx = getRecommendedMethodologies(e);
+                    const nonTradMethods = methodsForEx.filter((m) => m !== 'Tradicional');
+                    const previewMethods = (
+                      nonTradMethods.length > 0 ? nonTradMethods : methodsForEx
+                    ).slice(0, 2);
+                    const extraCount = Math.max(0, methodsForEx.length - previewMethods.length);
 
-                {/* Default Protocol Instruction */}
-                <div className="space-y-1.5 pt-2 border-t border-[#3b1b18]">
-                  <label className="text-[#ab9a86] font-semibold block">
-                    Protocolo Padrão ({draftDefaultMethod})
-                  </label>
-                  <input
-                    type="text"
-                    value={draftDefaultDetail}
-                    onChange={(e) => setDraftDefaultDetail(e.target.value)}
-                    placeholder={
-                      METHODOLOGIES.find((m) => m.id === draftDefaultMethod)?.defaultDetail ||
-                      'Instrução de execução padrão...'
-                    }
-                    className="w-full bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-3 py-2 text-[#f2e8d2] focus:outline-none"
-                  />
-                  {(() => {
-                    const meta = METHODOLOGIES.find((m) => m.id === draftDefaultMethod);
-                    if (!meta || meta.protocolPresets.length === 0) return null;
                     return (
-                      <div className="flex flex-wrap gap-1 pt-1">
-                        {meta.protocolPresets.map((preset) => (
-                          <button
-                            key={preset}
-                            type="button"
-                            onClick={() => setDraftDefaultDetail(preset)}
-                            className={`px-2 py-0.5 rounded text-[10px] border cursor-pointer text-left ${
-                              draftDefaultDetail === preset
-                                ? 'bg-[#d9ac3c]/20 border-[#d9ac3c] text-[#d9ac3c] font-semibold'
-                                : 'bg-[#150c0c] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2]'
-                            }`}
+                      <div
+                        key={e.n}
+                        className="card-viking p-3 flex flex-col justify-between space-y-2"
+                      >
+                        {/* Aspect Ratio Box */}
+                        <div
+                          onClick={() => (e.im ? onOpenImageZoom(e.n) : !readOnly && openUnifiedEditor(e))}
+                          className="aspect-4/3 rounded-lg bg-[#211312] border border-[#3b1b18] overflow-hidden flex items-center justify-center cursor-pointer group"
+                        >
+                          {e.im ? (
+                            <img
+                              src={e.im}
+                              alt={e.n}
+                              className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                            />
+                          ) : (
+                            <span className="font-cinzel text-3xl text-[#d9ac3c] opacity-60">
+                              ᚠ
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <strong
+                            className="text-xs font-bold text-[#f2e8d2] truncate block"
+                            title={e.n}
                           >
-                            {preset}
+                            {e.n}
+                          </strong>
+
+                          {/* Methodology Options Inside Exercise Card */}
+                          <button
+                            type="button"
+                            onClick={() => openUnifiedEditor(e)}
+                            className="w-full text-left flex flex-wrap items-center gap-1 group cursor-pointer"
+                            title={
+                              readOnly
+                                ? 'Ver metodologias deste exercício'
+                                : 'Editar funções e metodologias deste exercício'
+                            }
+                          >
+                            {previewMethods.map((mId) => {
+                              const meta = METHODOLOGIES.find((m) => m.id === mId);
+                              const isDef = e.defaultMethod === mId;
+                              return (
+                                <span
+                                  key={mId}
+                                  style={
+                                    meta && mId !== 'Tradicional'
+                                      ? { borderColor: `${meta.color}66`, color: meta.color }
+                                      : undefined
+                                  }
+                                  className={`px-1.5 py-0.5 rounded text-[9px] font-bold border leading-tight ${
+                                    meta && mId !== 'Tradicional'
+                                      ? meta.badgeBg
+                                      : 'bg-[#150c0c] border-[#3b1b18] text-[#ab9a86]'
+                                  } ${isDef ? 'ring-1 ring-[#d9ac3c]/60' : ''}`}
+                                >
+                                  {meta?.shortLabel || mId}
+                                </span>
+                              );
+                            })}
+                            {extraCount > 0 && (
+                              <span className="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-[#150c0c] border border-[#3b1b18] text-[#d9ac3c] group-hover:border-[#d9ac3c]">
+                                +{extraCount}
+                              </span>
+                            )}
                           </button>
-                        ))}
+                        </div>
+
+                        {/* Action Controls */}
+                        <div className="flex flex-wrap items-center gap-1 pt-1 border-t border-[#3b1b18]">
+                          {(e.v || e.vf) && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenVideoPlayer(e.n)}
+                              className="p-1.5 rounded bg-[#d9ac3c] text-black font-bold text-xs cursor-pointer"
+                              title="Ver vídeo"
+                            >
+                              <Play className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+
+                          {readOnly ? (
+                            <button
+                              type="button"
+                              onClick={() => openUnifiedEditor(e)}
+                              className="p-1.5 rounded border border-[#3b1b18] text-[#d9ac3c] hover:border-[#d9ac3c] cursor-pointer flex items-center gap-1 text-[10px] font-semibold"
+                              title="Ver opções de metodologias deste exercício"
+                            >
+                              <Flame className="w-3.5 h-3.5" />
+                              <span>Métodos</span>
+                            </button>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => openUnifiedEditor(e)}
+                                className="flex-1 px-2 py-1 rounded border border-[#3b1b18] bg-[#211312] text-[#d9ac3c] hover:border-[#d9ac3c] cursor-pointer flex items-center justify-center gap-1 text-[10px] font-bold"
+                                title="Editar nome, grupo, métodos, protocolo, foto e vídeo"
+                              >
+                                <Edit className="w-3 h-3" />
+                                <span>Editar</span>
+                              </button>
+
+                              <label
+                                className="p-1.5 rounded border border-[#3b1b18] text-[#d9ac3c] hover:border-[#d9ac3c] cursor-pointer"
+                                title="Carregar foto rápida"
+                              >
+                                <Camera className="w-3.5 h-3.5" />
+                                <input
+                                  type="file"
+                                  accept="image/*"
+                                  hidden
+                                  onChange={(ev) => {
+                                    if (ev.target.files?.[0]) handleSetImage(e.n, ev.target.files[0]);
+                                  }}
+                                />
+                              </label>
+
+                              <button
+                                type="button"
+                                onClick={() => onOpenVideoEdit(e.n)}
+                                className="p-1.5 rounded border border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c] cursor-pointer"
+                                title="Upload / Editar vídeo"
+                              >
+                                <Film className="w-3.5 h-3.5" />
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteExercise(e.n)}
+                                className="p-1.5 rounded border border-[#3b1b18] text-[#c0261c] hover:bg-[#c0261c] hover:text-white cursor-pointer"
+                                title="Excluir"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </>
+                          )}
+                        </div>
                       </div>
                     );
-                  })()}
+                  })}
                 </div>
 
-                <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#3b1b18]">
+                {hiddenCount > 0 && (
+                  <div className="pt-1 flex justify-center">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExpandedGroups((prev) => ({ ...prev, [g]: true }))
+                      }
+                      className="px-4 py-2 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-xs font-bold text-[#d9ac3c] cursor-pointer"
+                    >
+                      + Mostrar mais {hiddenCount} exercícios de {g}
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+
+          {filteredExercises.length === 0 && (
+            <div className="card-viking p-8 text-center text-sm text-[#ab9a86]">
+              Nenhum exercício encontrado para "{searchQuery}". Use o formulário acima para adicioná-lo!
+            </div>
+          )}
+
+          {/* Unified Full Exercise & Functions Editor Modal */}
+          {editingEx && (
+            <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4">
+              <div className="card-viking w-full max-w-2xl max-h-[92vh] overflow-y-auto p-5 space-y-4">
+                <div className="flex items-center justify-between border-b border-[#3b1b18] pb-3">
+                  <div>
+                    <h3 className="font-cinzel text-base sm:text-lg font-bold text-[#d9ac3c] flex items-center gap-2">
+                      <SlidersHorizontal className="w-4 h-4" />
+                      <span>
+                        {readOnly
+                          ? `Metodologias · ${editingEx.n}`
+                          : `Editar Funções do Exercício`}
+                      </span>
+                    </h3>
+                    <p className="text-xs text-[#ab9a86] mt-0.5">
+                      {readOnly
+                        ? 'Protocolos e opções de execução recomendadas para este exercício'
+                        : 'Configure nome, grupo muscular, mídias, método padrão e metodologias permitidas de uma vez só'}
+                    </p>
+                  </div>
                   <button
                     type="button"
-                    onClick={() => setEditingMethodEx(null)}
-                    className="px-4 py-2 rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] text-xs font-semibold cursor-pointer"
+                    onClick={() => setEditingEx(null)}
+                    className="p-1.5 rounded-lg text-[#ab9a86] hover:text-[#f2e8d2] hover:bg-[#3b1b18] cursor-pointer"
                   >
-                    Cancelar
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleSaveExerciseMethods}
-                    className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] text-xs font-bold hover:brightness-110 cursor-pointer"
-                  >
-                    ✔ Salvar Metodologias
+                    <X className="w-5 h-5" />
                   </button>
                 </div>
-              </div>
-            ) : (
-              <div className="space-y-2.5 text-xs">
-                {getRecommendedMethodologies(editingMethodEx).map((mId) => {
-                  const meta = METHODOLOGIES.find((m) => m.id === mId);
-                  if (!meta) return null;
-                  const isDef = editingMethodEx.defaultMethod === mId;
-                  return (
-                    <div
-                      key={mId}
-                      className={`p-3 rounded-xl border space-y-1 ${meta.badgeBg} ${meta.badgeBorder}`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <strong className="font-bold text-sm" style={{ color: meta.color }}>
-                          {meta.name}
-                        </strong>
-                        {isDef && (
-                          <span className="px-2 py-0.5 rounded bg-[#d9ac3c] text-black text-[10px] font-bold">
-                            Padrão
+
+                {!readOnly ? (
+                  <form onSubmit={handleSaveUnifiedExercise} className="space-y-4 text-xs">
+                    {/* Name & Group */}
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                      <div className="sm:col-span-8">
+                        <label className="block text-[#ab9a86] font-semibold mb-1">
+                          Nome do Exercício
+                        </label>
+                        <input
+                          type="text"
+                          value={draftName}
+                          onChange={(e) => setDraftName(e.target.value)}
+                          disabled={['Agachamento', 'Supino', 'Terra'].includes(editingEx.n)}
+                          className="w-full bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-3 py-2 text-sm text-[#f2e8d2] focus:outline-none disabled:opacity-60"
+                          required
+                        />
+                        {['Agachamento', 'Supino', 'Terra'].includes(editingEx.n) && (
+                          <span className="text-[10px] text-[#ab9a86] mt-0.5 block">
+                            Exercícios base de competição mantêm o nome fixo.
                           </span>
                         )}
                       </div>
-                      <p className="text-[#efe6d2]/90 leading-relaxed">
-                        {(isDef && editingMethodEx.defaultMethodDetail) ||
-                          meta.defaultDetail ||
-                          meta.protocolPresets[0]}
-                      </p>
+
+                      <div className="sm:col-span-4">
+                        <label className="block text-[#ab9a86] font-semibold mb-1">
+                          Grupo Muscular
+                        </label>
+                        <select
+                          value={draftGroup}
+                          onChange={(e) => setDraftGroup(e.target.value as MuscleGroup)}
+                          className="w-full bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-3 py-2 text-sm text-[#f2e8d2] focus:outline-none"
+                        >
+                          {MUSCLE_GROUPS.map((g) => (
+                            <option key={g} value={g}>
+                              {g}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
                     </div>
-                  );
-                })}
+
+                    {/* Photo & Video */}
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 pt-2 border-t border-[#3b1b18]">
+                      <div className="sm:col-span-5 space-y-1.5">
+                        <label className="block text-[#ab9a86] font-semibold">Imagem / Foto</label>
+                        <div className="flex items-center gap-2">
+                          {draftPhoto && (
+                            <img
+                              src={draftPhoto}
+                              alt=""
+                              className="w-10 h-10 rounded-lg object-cover border border-[#3b1b18] flex-none"
+                            />
+                          )}
+                          <label className="flex-1 px-3 py-2 rounded-lg bg-[#150c0c] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#d9ac3c] font-semibold cursor-pointer flex items-center justify-center gap-1.5">
+                            <Camera className="w-3.5 h-3.5" />
+                            <span>{draftPhoto ? 'Trocar' : 'Enviar Foto'}</span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              hidden
+                              onChange={(ev) => {
+                                if (ev.target.files?.[0]) {
+                                  processImage(ev.target.files[0], (url) => setDraftPhoto(url));
+                                }
+                              }}
+                            />
+                          </label>
+                          {draftPhoto && (
+                            <button
+                              type="button"
+                              onClick={() => setDraftPhoto(null)}
+                              className="p-2 rounded-lg border border-[#3b1b18] text-[#c0261c] hover:bg-[#c0261c]/20 cursor-pointer"
+                              title="Remover foto"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="sm:col-span-7 space-y-1.5">
+                        <div className="flex items-center justify-between">
+                          <label className="text-[#ab9a86] font-semibold">
+                            URL do Vídeo (YouTube / MP4)
+                          </label>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const name = editingEx.n;
+                              setEditingEx(null);
+                              onOpenVideoEdit(name);
+                            }}
+                            className="text-[10px] text-[#d9ac3c] hover:underline font-semibold cursor-pointer"
+                          >
+                            Ou enviar arquivo MP4
+                          </button>
+                        </div>
+                        <input
+                          type="url"
+                          value={draftVideoUrl}
+                          onChange={(e) => setDraftVideoUrl(e.target.value)}
+                          placeholder="https://youtube.com/watch?v=..."
+                          className="w-full bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-3 py-2 text-[#f2e8d2] focus:outline-none"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Default Method */}
+                    <div className="space-y-1.5 pt-2 border-t border-[#3b1b18]">
+                      <label className="text-[#d9ac3c] font-bold block">
+                        Metodologia Padrão ao Adicionar no Treino
+                      </label>
+                      <div className="flex flex-wrap gap-1.5">
+                        {METHODOLOGIES.map((m) => {
+                          const isSelected = draftDefaultMethod === m.id;
+                          return (
+                            <button
+                              key={m.id}
+                              type="button"
+                              onClick={() => {
+                                setDraftDefaultMethod(m.id);
+                                if (!draftMethodOptions.includes(m.id)) {
+                                  setDraftMethodOptions((prev) => [m.id, ...prev]);
+                                }
+                                const allKnown = METHODOLOGIES.flatMap((x) => [
+                                  x.defaultDetail,
+                                  ...x.protocolPresets,
+                                ]);
+                                if (!draftDefaultDetail || allKnown.includes(draftDefaultDetail)) {
+                                  setDraftDefaultDetail(m.defaultDetail || '');
+                                }
+                              }}
+                              style={isSelected ? { borderColor: m.color, color: m.color } : undefined}
+                              className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-bold cursor-pointer transition-all ${
+                                isSelected
+                                  ? `${m.badgeBg} ring-1 ring-current shadow-sm`
+                                  : 'bg-[#150c0c] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2]'
+                              }`}
+                            >
+                              {m.shortLabel}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* Available Methodologies Toggle */}
+                    <div className="space-y-1.5 pt-2 border-t border-[#3b1b18]">
+                      <div className="flex items-center justify-between">
+                        <label className="text-[#d9ac3c] font-bold">
+                          Opções de Metodologias neste Exercício
+                        </label>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setDraftMethodOptions(METHODOLOGIES.map((m) => m.id))}
+                            className="text-[10px] text-[#d9ac3c] hover:underline cursor-pointer font-semibold"
+                          >
+                            Selecionar todas
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setDraftMethodOptions(
+                                getRecommendedMethodologies({
+                                  n: draftName || editingEx.n,
+                                  g: draftGroup,
+                                })
+                              )
+                            }
+                            className="text-[10px] text-[#ab9a86] hover:text-[#f2e8d2] cursor-pointer"
+                          >
+                            Sugeridas
+                          </button>
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                        {METHODOLOGIES.map((m) => {
+                          const active = draftMethodOptions.includes(m.id);
+                          return (
+                            <button
+                              key={m.id}
+                              type="button"
+                              onClick={() =>
+                                setDraftMethodOptions((prev) =>
+                                  prev.includes(m.id)
+                                    ? prev.length > 1
+                                      ? prev.filter((id) => id !== m.id)
+                                      : prev
+                                    : [...prev, m.id]
+                                )
+                              }
+                              className={`px-2.5 py-2 rounded-lg border text-left text-[11px] font-semibold flex items-center justify-between gap-1.5 cursor-pointer transition-colors ${
+                                active
+                                  ? 'bg-[#241610] border-[#d9ac3c]/70 text-[#f2e8d2]'
+                                  : 'bg-[#150c0c] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2]'
+                              }`}
+                            >
+                              <span className="truncate">{m.shortLabel}</span>
+                              {active && <Check className="w-3.5 h-3.5 text-[#d9ac3c] flex-none" />}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* Default Protocol Instruction */}
+                    <div className="space-y-1.5 pt-2 border-t border-[#3b1b18]">
+                      <label className="text-[#ab9a86] font-semibold block">
+                        Protocolo Padrão ({draftDefaultMethod})
+                      </label>
+                      <input
+                        type="text"
+                        value={draftDefaultDetail}
+                        onChange={(e) => setDraftDefaultDetail(e.target.value)}
+                        placeholder={
+                          METHODOLOGIES.find((m) => m.id === draftDefaultMethod)?.defaultDetail ||
+                          'Instrução de execução padrão...'
+                        }
+                        className="w-full bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-3 py-2 text-[#f2e8d2] focus:outline-none"
+                      />
+                      {(() => {
+                        const meta = METHODOLOGIES.find((m) => m.id === draftDefaultMethod);
+                        if (!meta || meta.protocolPresets.length === 0) return null;
+                        return (
+                          <div className="flex flex-wrap gap-1 pt-1">
+                            {meta.protocolPresets.map((preset) => (
+                              <button
+                                key={preset}
+                                type="button"
+                                onClick={() => setDraftDefaultDetail(preset)}
+                                className={`px-2 py-0.5 rounded text-[10px] border cursor-pointer text-left ${
+                                  draftDefaultDetail === preset
+                                    ? 'bg-[#d9ac3c]/20 border-[#d9ac3c] text-[#d9ac3c] font-semibold'
+                                    : 'bg-[#150c0c] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2]'
+                                }`}
+                              >
+                                {preset}
+                              </button>
+                            ))}
+                          </div>
+                        );
+                      })()}
+                    </div>
+
+                    <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#3b1b18]">
+                      <button
+                        type="button"
+                        onClick={() => setEditingEx(null)}
+                        className="px-4 py-2 rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] text-xs font-semibold cursor-pointer"
+                      >
+                        Cancelar
+                      </button>
+                      <button
+                        type="submit"
+                        className="px-5 py-2 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] text-xs font-bold hover:brightness-110 cursor-pointer"
+                      >
+                        ✔ Salvar Todas as Funções
+                      </button>
+                    </div>
+                  </form>
+                ) : (
+                  <div className="space-y-2.5 text-xs">
+                    {getRecommendedMethodologies(editingEx).map((mId) => {
+                      const meta = METHODOLOGIES.find((m) => m.id === mId);
+                      if (!meta) return null;
+                      const isDef = editingEx.defaultMethod === mId;
+                      return (
+                        <div
+                          key={mId}
+                          className={`p-3 rounded-xl border space-y-1 ${meta.badgeBg} ${meta.badgeBorder}`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <strong className="font-bold text-sm" style={{ color: meta.color }}>
+                              {meta.name}
+                            </strong>
+                            {isDef && (
+                              <span className="px-2 py-0.5 rounded bg-[#d9ac3c] text-black text-[10px] font-bold">
+                                Padrão
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[#efe6d2]/90 leading-relaxed">
+                            {(isDef && editingEx.defaultMethodDetail) ||
+                              meta.defaultDetail ||
+                              meta.protocolPresets[0]}
+                          </p>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
-            )}
-          </div>
-        </div>
-      )}
+            </div>
+          )}
         </>
       )}
     </div>
   );
 };
-

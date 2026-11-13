@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Student, WeekPeriod, ExerciseSetItem, TeamStore, Competition, TrainingMethodology } from '../types';
+import { Student, WeekPeriod, ExerciseSetItem, TeamStore, Competition, TrainingMethodology, MuscleGroup } from '../types';
 import {
   LIFTS,
   e1,
@@ -305,6 +305,12 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
   const [showPicker, setShowPicker] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [pickerFilter, setPickerFilter] = useState<'all' | 'powerlifting' | 'acessorios'>('all');
+  const [pickerGroupFilter, setPickerGroupFilter] = useState<'all' | MuscleGroup>('all');
+  const [pickerShowAll, setPickerShowAll] = useState<boolean>(false);
+  const [batchSelectedEx, setBatchSelectedEx] = useState<string[]>([]);
+  const [batchSrPreset, setBatchSrPreset] = useState<string>('');
+  const [batchMethod, setBatchMethod] = useState<'lib_default' | TrainingMethodology>('lib_default');
+  const [quickNewGroup, setQuickNewGroup] = useState<MuscleGroup>('Peito');
   const [pendingPickerEx, setPendingPickerEx] = useState<{
     name: string;
     sr: string;
@@ -834,8 +840,10 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
     const chosenDetail =
       customConfig !== undefined ? customConfig.methodDetail : libDefaultDetail;
 
+    let insertedGlobalIdx = -1;
     updateStudent((st) => {
       const w = st.weeks[activeWeekIndex];
+      insertedGlobalIdx = w.ex.length;
       w.ex.push({
         d: activeTab,
         n: exerciseName,
@@ -859,9 +867,114 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
         }
       }
     });
+    if (insertedGlobalIdx >= 0) {
+      setCollapsedExercises((prev) => {
+        const next = { ...prev };
+        delete next[insertedGlobalIdx];
+        return next;
+      });
+    }
     setCurrentExIndex(nextTabExCount);
     setPendingPickerEx(null);
     setShowPicker(false);
+  };
+
+  const handleAddBatchExercisesToWorkout = (names: string[]) => {
+    if (activeWeekIndex === null || names.length === 0) return;
+    const activeWk = student.weeks[activeWeekIndex];
+    const firstNewTabIdx = activeWk
+      ? activeWk.ex.filter((item) => item.d === activeTab).length
+      : 0;
+    const newGlobalIndices: number[] = [];
+
+    updateStudent((st) => {
+      const w = st.weeks[activeWeekIndex];
+      names.forEach((exerciseName) => {
+        const isPwr = isPowerliftingExercise(exerciseName);
+        const variation = POWERLIFTING_VARIATIONS[exerciseName];
+        const libItem = getLibItem(exerciseName);
+        const libDefaultMethod = libItem?.defaultMethod || 'Tradicional';
+        const chosenMethod: TrainingMethodology =
+          batchMethod === 'lib_default' ? libDefaultMethod : batchMethod;
+        const chosenMeta = METHODOLOGIES.find((m) => m.id === chosenMethod);
+        const chosenDetail =
+          batchMethod === 'lib_default'
+            ? libItem?.defaultMethodDetail || chosenMeta?.defaultDetail || ''
+            : chosenMeta?.defaultDetail || '';
+        const chosenSr = batchSrPreset || (isPwr ? '4x5' : '3x12');
+
+        newGlobalIndices.push(w.ex.length);
+        w.ex.push({
+          d: activeTab,
+          n: exerciseName,
+          sr: chosenSr,
+          p: isPwr ? w.p : 0,
+          k: isPwr ? 0 : 20,
+          r: w.r || 8.5,
+          wu: isPwr ? 1 : 0,
+          method: chosenMethod,
+          ...(chosenDetail ? { methodDetail: chosenDetail } : {}),
+          ...(variation ? { rmFactor: variation.defaultFactor } : {}),
+        });
+      });
+    });
+
+    if (newGlobalIndices.length > 0) {
+      setCollapsedExercises((prev) => {
+        const next = { ...prev };
+        newGlobalIndices.forEach((idx) => {
+          delete next[idx];
+        });
+        return next;
+      });
+      if (names.length > 1 && workoutViewMode === 'accordion') {
+        changeWorkoutViewMode('list');
+      }
+    }
+
+    setCurrentExIndex(firstNewTabIdx);
+    setBatchSelectedEx([]);
+    setPendingPickerEx(null);
+    setShowPicker(false);
+  };
+
+  const handleToggleBatchSelect = (exerciseName: string) => {
+    setBatchSelectedEx((prev) =>
+      prev.includes(exerciseName)
+        ? prev.filter((n) => n !== exerciseName)
+        : [...prev, exerciseName]
+    );
+  };
+
+  const handleQuickCreateAndSelectInPicker = (rawName: string, group: MuscleGroup) => {
+    const trimmed = rawName.trim();
+    if (!trimmed) return;
+    const existing = store.lib.find(
+      (item) => item.n.trim().toLowerCase() === trimmed.toLowerCase()
+    );
+    if (existing) {
+      setBatchSelectedEx((prev) =>
+        prev.includes(existing.n) ? prev : [...prev, existing.n]
+      );
+      setSearchQuery('');
+      return;
+    }
+
+    const updatedStore: TeamStore = {
+      ...store,
+      lib: [
+        {
+          n: trimmed,
+          g: group,
+          defaultMethod: 'Tradicional',
+        },
+        ...store.lib,
+      ],
+    };
+    saveStore(updatedStore);
+    onUpdateStore(updatedStore);
+    setBatchSelectedEx((prev) => (prev.includes(trimmed) ? prev : [...prev, trimmed]));
+    setSearchQuery('');
   };
 
   const handleSelectExerciseInPicker = (exerciseName: string) => {
@@ -2201,142 +2314,383 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                     </div>
                   </div>
                 ) : (
-                <div className="space-y-3">
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="text"
-                      value={searchQuery}
-                      onChange={(e) => setSearchQuery(e.target.value)}
-                      placeholder="Buscar exercício (ex: Tríceps corda, Low Bar, Deadlift)..."
-                      className="flex-1 bg-[#211312] border border-[#3b1b18] rounded-xl px-4 py-2.5 text-sm text-[#f2e8d2] focus:outline-none focus:border-[#d9ac3c]"
-                      autoFocus
-                    />
-                    <button
-                      onClick={() => setShowPicker(false)}
-                      className="px-4 py-2.5 rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] text-xs font-semibold cursor-pointer"
-                    >
-                      Voltar
-                    </button>
-                  </div>
+                (() => {
+                  const trimmedQuery = searchQuery.trim();
+                  const qLower = trimmedQuery.toLowerCase();
+                  const filteredLib = store.lib.filter((e) => {
+                    if (qLower && !e.n.toLowerCase().includes(qLower) && !e.g.toLowerCase().includes(qLower)) {
+                      return false;
+                    }
+                    if (pickerFilter === 'powerlifting' && !isPowerliftingExercise(e.n)) return false;
+                    if (pickerFilter === 'acessorios' && isPowerliftingExercise(e.n)) return false;
+                    if (pickerGroupFilter !== 'all' && e.g !== pickerGroupFilter) return false;
+                    return true;
+                  });
+                  const hasExactMatch =
+                    trimmedQuery.length > 0 &&
+                    store.lib.some((e) => e.n.trim().toLowerCase() === qLower);
+                  const limit =
+                    pickerShowAll || qLower.length > 0 || pickerGroupFilter !== 'all' || pickerFilter !== 'all'
+                      ? filteredLib.length
+                      : 60;
+                  const visibleLib = filteredLib.slice(0, limit);
+                  const muscleGroups: MuscleGroup[] = [
+                    'Pernas',
+                    'Peito',
+                    'Costas',
+                    'Ombros',
+                    'Braços',
+                    'Core',
+                    'Cardio',
+                  ];
 
-                  {/* Quick filter tabs inside picker */}
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setPickerFilter('all')}
-                      className={`px-3 py-1 rounded-lg text-xs font-semibold border cursor-pointer transition-colors ${
-                        pickerFilter === 'all'
-                          ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
-                          : 'bg-[#211312] text-[#ab9a86] border-[#3b1b18] hover:text-[#f2e8d2]'
-                      }`}
-                    >
-                      Todos ({store.lib.length})
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setPickerFilter('acessorios')}
-                      className={`px-3 py-1 rounded-lg text-xs font-semibold border cursor-pointer transition-colors ${
-                        pickerFilter === 'acessorios'
-                          ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
-                          : 'bg-[#211312] text-[#ab9a86] border-[#3b1b18] hover:text-[#f2e8d2]'
-                      }`}
-                    >
-                      Acessórios & Hipertrofia
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setPickerFilter('powerlifting')}
-                      className={`px-3 py-1 rounded-lg text-xs font-semibold border cursor-pointer transition-colors flex items-center gap-1.5 ${
-                        pickerFilter === 'powerlifting'
-                          ? 'bg-[#c0261c] text-white border-[#c0261c]'
-                          : 'bg-[#211312] text-[#ab9a86] border-[#3b1b18] hover:text-[#f2e8d2]'
-                      }`}
-                    >
-                      <Dumbbell className="w-3.5 h-3.5" />
-                      <span>Powerlifting & Variações</span>
-                    </button>
-                  </div>
-
-                  <p className="text-[11px] text-[#ab9a86]">
-                    Toque no exercício para escolher método (Drop Set, Cluster Set, Bi-Set, etc.) ou clique em <strong className="text-[#d9ac3c]">+ Rápido</strong>.
-                  </p>
-
-                  <div className="space-y-1.5 max-h-[52vh] overflow-y-auto pr-1">
-                    {store.lib
-                      .filter((e) => {
-                        const matchSearch = e.n.toLowerCase().includes(searchQuery.toLowerCase());
-                        if (!matchSearch) return false;
-                        if (pickerFilter === 'powerlifting') return isPowerliftingExercise(e.n);
-                        if (pickerFilter === 'acessorios') return !isPowerliftingExercise(e.n);
-                        return true;
-                      })
-                      .map((e) => {
-                        const pwrInfo = POWERLIFTING_VARIATIONS[e.n];
-                        return (
-                          <div
-                            key={e.n}
-                            className="w-full flex items-center justify-between gap-2 p-2.5 sm:p-3 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-left text-sm text-[#f2e8d2] transition-colors"
-                          >
+                  return (
+                    <div className="space-y-3">
+                      <div className="flex items-center gap-2">
+                        <div className="relative flex-1">
+                          <Search className="w-4 h-4 text-[#ab9a86] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                          <input
+                            type="text"
+                            value={searchQuery}
+                            onChange={(e) => setSearchQuery(e.target.value)}
+                            placeholder="Buscar ou criar exercício na hora (ex: Tríceps corda, Low Bar)..."
+                            className="w-full bg-[#211312] border border-[#3b1b18] rounded-xl pl-9 pr-8 py-2.5 text-sm text-[#f2e8d2] focus:outline-none focus:border-[#d9ac3c]"
+                            autoFocus
+                          />
+                          {searchQuery && (
                             <button
                               type="button"
-                              onClick={() => handleSelectExerciseInPicker(e.n)}
-                              className="flex-1 flex items-center gap-3 text-left cursor-pointer min-w-0"
+                              onClick={() => setSearchQuery('')}
+                              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#ab9a86] hover:text-[#f2e8d2] cursor-pointer"
                             >
-                              {e.im && (
-                                <img src={e.im} alt="" className="w-9 h-9 rounded-lg object-cover flex-none" />
-                              )}
-                              <div className="min-w-0">
-                                <span className="font-semibold block truncate">{e.n}</span>
-                                {pwrInfo ? (
-                                  <span className="text-[11px] text-[#d9ac3c] block">
-                                    Base Powerlifting: {pwrInfo.baseLift} ({Math.round(pwrInfo.defaultFactor * 100)}%)
-                                  </span>
-                                ) : (
-                                  <span className="text-[11px] text-[#ab9a86] block">
-                                    {e.g}
-                                  </span>
-                                )}
-                                <div className="flex flex-wrap gap-1 mt-1">
-                                  {getRecommendedMethodologies(e)
-                                    .filter((mId) => mId !== 'Tradicional')
-                                    .slice(0, 4)
-                                    .map((mId) => {
-                                      const meta = METHODOLOGIES.find((m) => m.id === mId);
-                                      return (
-                                        <span
-                                          key={mId}
-                                          style={meta ? { color: meta.color } : undefined}
-                                          className="px-1.5 py-0.5 rounded bg-[#150c0c] border border-[#3b1b18] text-[9px] font-semibold"
-                                        >
-                                          {meta?.shortLabel || mId}
-                                        </span>
-                                      );
-                                    })}
-                                </div>
-                              </div>
+                              <X className="w-4 h-4" />
                             </button>
-                            <div className="flex items-center gap-1.5 flex-none">
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowPicker(false);
+                            setBatchSelectedEx([]);
+                          }}
+                          className="px-4 py-2.5 rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] text-xs font-semibold cursor-pointer"
+                        >
+                          Voltar
+                        </button>
+                      </div>
+
+                      {/* Inline Quick Create in Library when searching */}
+                      {trimmedQuery.length >= 2 && !hasExactMatch && (
+                        <div className="p-2.5 rounded-xl bg-[#1c130a] border border-[#d9ac3c]/60 flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <div className="text-[#efe6d2]">
+                            Não encontrou exatamente? Crie{' '}
+                            <strong className="text-[#d9ac3c]">"{trimmedQuery}"</strong> direto na biblioteca e já deixe selecionado:
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <select
+                              value={quickNewGroup}
+                              onChange={(e) => setQuickNewGroup(e.target.value as MuscleGroup)}
+                              className="bg-[#150c0c] border border-[#3b1b18] rounded-lg px-2 py-1 text-xs text-[#f2e8d2]"
+                            >
+                              {muscleGroups.map((mg) => (
+                                <option key={mg} value={mg}>
+                                  {mg}
+                                </option>
+                              ))}
+                            </select>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleQuickCreateAndSelectInPicker(trimmedQuery, quickNewGroup)
+                              }
+                              className="px-3 py-1 rounded-lg bg-[#d9ac3c] text-black font-bold text-xs hover:brightness-110 cursor-pointer flex items-center gap-1"
+                            >
+                              <Plus className="w-3.5 h-3.5" /> Criar e Selecionar
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Quick filter tabs inside picker */}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setPickerFilter('all')}
+                          className={`px-3 py-1 rounded-lg text-xs font-semibold border cursor-pointer transition-colors ${
+                            pickerFilter === 'all'
+                              ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
+                              : 'bg-[#211312] text-[#ab9a86] border-[#3b1b18] hover:text-[#f2e8d2]'
+                          }`}
+                        >
+                          Todos ({store.lib.length})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setPickerFilter('acessorios')}
+                          className={`px-3 py-1 rounded-lg text-xs font-semibold border cursor-pointer transition-colors ${
+                            pickerFilter === 'acessorios'
+                              ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
+                              : 'bg-[#211312] text-[#ab9a86] border-[#3b1b18] hover:text-[#f2e8d2]'
+                          }`}
+                        >
+                          Acessórios & Hipertrofia
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setPickerFilter('powerlifting')}
+                          className={`px-3 py-1 rounded-lg text-xs font-semibold border cursor-pointer transition-colors flex items-center gap-1.5 ${
+                            pickerFilter === 'powerlifting'
+                              ? 'bg-[#c0261c] text-white border-[#c0261c]'
+                              : 'bg-[#211312] text-[#ab9a86] border-[#3b1b18] hover:text-[#f2e8d2]'
+                          }`}
+                        >
+                          <Dumbbell className="w-3.5 h-3.5" />
+                          <span>Powerlifting & Variações</span>
+                        </button>
+                      </div>
+
+                      {/* Muscle Group Filter Pills */}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setPickerGroupFilter('all')}
+                          className={`px-2.5 py-0.5 rounded-lg text-[11px] font-semibold border cursor-pointer transition-colors ${
+                            pickerGroupFilter === 'all'
+                              ? 'bg-[#d9ac3c]/20 text-[#d9ac3c] border-[#d9ac3c]'
+                              : 'bg-[#150c0c] text-[#ab9a86] border-[#3b1b18] hover:text-[#f2e8d2]'
+                          }`}
+                        >
+                          Todos os grupos
+                        </button>
+                        {muscleGroups.map((mg) => (
+                          <button
+                            key={mg}
+                            type="button"
+                            onClick={() => setPickerGroupFilter(mg)}
+                            className={`px-2.5 py-0.5 rounded-lg text-[11px] font-semibold border cursor-pointer transition-colors ${
+                              pickerGroupFilter === mg
+                                ? 'bg-[#d9ac3c]/20 text-[#d9ac3c] border-[#d9ac3c]'
+                                : 'bg-[#150c0c] text-[#ab9a86] border-[#3b1b18] hover:text-[#f2e8d2]'
+                            }`}
+                          >
+                            {mg}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#ab9a86]">
+                        <span>
+                          Marque <strong className="text-[#d9ac3c]">✓ Selecionar</strong> em vários exercícios para inserir todos de uma vez, ou toque no nome para configurar um por um.
+                        </span>
+                        {batchSelectedEx.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setBatchSelectedEx([])}
+                            className="text-[#c0261c] hover:underline font-semibold cursor-pointer"
+                          >
+                            Limpar selecionados ({batchSelectedEx.length})
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="space-y-1.5 max-h-[44vh] overflow-y-auto pr-1">
+                        {visibleLib.map((e) => {
+                          const pwrInfo = POWERLIFTING_VARIATIONS[e.n];
+                          const isBatchSelected = batchSelectedEx.includes(e.n);
+                          return (
+                            <div
+                              key={e.n}
+                              className={`w-full flex items-center justify-between gap-2 p-2.5 sm:p-3 rounded-xl border text-left text-sm text-[#f2e8d2] transition-colors ${
+                                isBatchSelected
+                                  ? 'bg-[#2a1a08] border-[#d9ac3c]'
+                                  : 'bg-[#211312] border-[#3b1b18] hover:border-[#d9ac3c]/70'
+                              }`}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => handleToggleBatchSelect(e.n)}
+                                className={`w-6 h-6 rounded-md border flex items-center justify-center flex-none cursor-pointer transition-colors ${
+                                  isBatchSelected
+                                    ? 'bg-[#d9ac3c] border-[#d9ac3c] text-black'
+                                    : 'bg-[#150c0c] border-[#3b1b18] text-transparent hover:border-[#d9ac3c]'
+                                }`}
+                                title="Selecionar para inserção em lote"
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                              </button>
+
                               <button
                                 type="button"
                                 onClick={() => handleSelectExerciseInPicker(e.n)}
-                                className="px-2.5 py-1.5 rounded-lg bg-[#150c0c] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#d9ac3c] text-[11px] font-bold cursor-pointer"
+                                className="flex-1 flex items-center gap-3 text-left cursor-pointer min-w-0"
                               >
-                                Configurar
+                                {e.im && (
+                                  <img
+                                    src={e.im}
+                                    alt=""
+                                    className="w-9 h-9 rounded-lg object-cover flex-none"
+                                  />
+                                )}
+                                <div className="min-w-0">
+                                  <span className="font-semibold block truncate">{e.n}</span>
+                                  {pwrInfo ? (
+                                    <span className="text-[11px] text-[#d9ac3c] block">
+                                      Base Powerlifting: {pwrInfo.baseLift} (
+                                      {Math.round(pwrInfo.defaultFactor * 100)}%)
+                                    </span>
+                                  ) : (
+                                    <span className="text-[11px] text-[#ab9a86] block">
+                                      {e.g}
+                                      {e.defaultMethod && e.defaultMethod !== 'Tradicional'
+                                        ? ` · Padrão: ${e.defaultMethod}`
+                                        : ''}
+                                    </span>
+                                  )}
+                                  <div className="flex flex-wrap gap-1 mt-1">
+                                    {getRecommendedMethodologies(e)
+                                      .filter((mId) => mId !== 'Tradicional')
+                                      .slice(0, 4)
+                                      .map((mId) => {
+                                        const meta = METHODOLOGIES.find((m) => m.id === mId);
+                                        return (
+                                          <span
+                                            key={mId}
+                                            style={meta ? { color: meta.color } : undefined}
+                                            className="px-1.5 py-0.5 rounded bg-[#150c0c] border border-[#3b1b18] text-[9px] font-semibold"
+                                          >
+                                            {meta?.shortLabel || mId}
+                                          </span>
+                                        );
+                                      })}
+                                  </div>
+                                </div>
                               </button>
-                              <button
-                                type="button"
-                                onClick={() => handleAddExerciseToWorkout(e.n)}
-                                className="px-2.5 py-1.5 rounded-lg bg-[#d9ac3c]/15 border border-[#d9ac3c]/50 text-[#d9ac3c] hover:bg-[#d9ac3c] hover:text-black text-[11px] font-bold cursor-pointer"
-                                title="Adicionar direto com padrão Tradicional"
+                              <div className="flex items-center gap-1.5 flex-none">
+                                <button
+                                  type="button"
+                                  onClick={() => handleSelectExerciseInPicker(e.n)}
+                                  className="px-2.5 py-1.5 rounded-lg bg-[#150c0c] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#d9ac3c] text-[11px] font-bold cursor-pointer"
+                                >
+                                  Configurar
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleAddExerciseToWorkout(e.n)}
+                                  className="px-2.5 py-1.5 rounded-lg bg-[#d9ac3c]/15 border border-[#d9ac3c]/50 text-[#d9ac3c] hover:bg-[#d9ac3c] hover:text-black text-[11px] font-bold cursor-pointer"
+                                  title="Adicionar este exercício direto no treino"
+                                >
+                                  + Rápido
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+
+                        {visibleLib.length === 0 && (
+                          <div className="p-6 text-center text-xs text-[#ab9a86] bg-[#150c0c] rounded-xl border border-[#3b1b18]">
+                            Nenhum exercício encontrado com este filtro.
+                          </div>
+                        )}
+
+                        {filteredLib.length > visibleLib.length && (
+                          <button
+                            type="button"
+                            onClick={() => setPickerShowAll(true)}
+                            className="w-full py-2 rounded-xl bg-[#150c0c] border border-[#3b1b18] hover:border-[#d9ac3c] text-xs font-semibold text-[#d9ac3c] cursor-pointer"
+                          >
+                            Mostrar todos os {filteredLib.length} exercícios
+                          </button>
+                        )}
+                      </div>
+
+                      {/* Batch Insert Sticky Footer */}
+                      {batchSelectedEx.length > 0 && (
+                        <div className="p-3 rounded-xl bg-gradient-to-r from-[#211312] to-[#2a1a08] border border-[#d9ac3c] space-y-2.5 shadow-lg">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-xs font-bold text-[#d9ac3c]">
+                              ⚡ {batchSelectedEx.length} exercício(s) prontos para inserir no Treino{' '}
+                              {activeTab}
+                            </span>
+                            <span className="text-[10px] text-[#ab9a86]">
+                              Ao inserir, todos ficam abertos para editar carga, séries e métodos na hora.
+                            </span>
+                          </div>
+
+                          <div className="flex flex-wrap gap-1.5 max-h-16 overflow-y-auto">
+                            {batchSelectedEx.map((name) => (
+                              <span
+                                key={name}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#150c0c] border border-[#d9ac3c]/40 text-[11px] text-[#f2e8d2]"
                               >
-                                + Rápido
-                              </button>
+                                <span>{name}</span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleBatchSelect(name)}
+                                  className="text-[#c0261c] hover:text-white cursor-pointer"
+                                >
+                                  <X className="w-3 h-3" />
+                                </button>
+                              </span>
+                            ))}
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                            <div>
+                              <label className="block text-[10px] text-[#ab9a86] mb-1">
+                                Séries × Reps padrão para o lote
+                              </label>
+                              <select
+                                value={batchSrPreset}
+                                onChange={(e) => setBatchSrPreset(e.target.value)}
+                                className="w-full bg-[#150c0c] border border-[#3b1b18] rounded-lg px-2.5 py-1.5 text-xs text-[#f2e8d2]"
+                              >
+                                <option value="">Automático (4x5 Power / 3x12 Acessório)</option>
+                                <option value="3x10">3x10</option>
+                                <option value="3x12">3x12</option>
+                                <option value="3x15">3x15</option>
+                                <option value="4x8">4x8</option>
+                                <option value="4x10">4x10</option>
+                                <option value="4x12">4x12</option>
+                                <option value="5x5">5x5</option>
+                              </select>
+                            </div>
+                            <div>
+                              <label className="block text-[10px] text-[#ab9a86] mb-1">
+                                Metodologia inicial para o lote
+                              </label>
+                              <select
+                                value={batchMethod}
+                                onChange={(e) =>
+                                  setBatchMethod(
+                                    e.target.value as 'lib_default' | TrainingMethodology
+                                  )
+                                }
+                                className="w-full bg-[#150c0c] border border-[#3b1b18] rounded-lg px-2.5 py-1.5 text-xs text-[#f2e8d2]"
+                              >
+                                <option value="lib_default">
+                                  Padrão de cada exercício na Biblioteca
+                                </option>
+                                {METHODOLOGIES.map((m) => (
+                                  <option key={m.id} value={m.id}>
+                                    {m.name}
+                                  </option>
+                                ))}
+                              </select>
                             </div>
                           </div>
-                        );
-                      })}
-                  </div>
-                </div>
+
+                          <button
+                            type="button"
+                            onClick={() => handleAddBatchExercisesToWorkout(batchSelectedEx)}
+                            className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-sm hover:brightness-110 shadow-md cursor-pointer"
+                          >
+                            ✔ Inserir Todos de Uma Vez no Treino {activeTab} ({batchSelectedEx.length})
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()
                 )
               ) : (
                 <>
@@ -2568,37 +2922,49 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                     {x.n}
                                   </strong>
                                   {methodMeta ? (
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        setOpenMethodPanels((prev) => ({
-                                          ...prev,
-                                          [j]: !prev[j],
-                                        }));
-                                      }}
-                                      className={`px-2 py-0.5 rounded-md text-[10px] font-bold border cursor-pointer hover:brightness-110 transition-all ${methodMeta.badgeBg} ${methodMeta.badgeBorder}`}
-                                      style={{ color: methodMeta.color }}
-                                      title="Abrir ou alterar opções de metodologia deste exercício"
-                                    >
-                                      {methodMeta.shortLabel}
-                                      {x.methodPair ? ` · ${x.methodPair}` : ''}
-                                    </button>
+                                    readOnly ? (
+                                      <span
+                                        className={`px-2 py-0.5 rounded-md text-[10px] font-bold border ${methodMeta.badgeBg} ${methodMeta.badgeBorder}`}
+                                        style={{ color: methodMeta.color }}
+                                      >
+                                        {methodMeta.shortLabel}
+                                        {x.methodPair ? ` · ${x.methodPair}` : ''}
+                                      </span>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          setOpenMethodPanels((prev) => ({
+                                            ...prev,
+                                            [j]: !prev[j],
+                                          }));
+                                        }}
+                                        className={`px-2 py-0.5 rounded-md text-[10px] font-bold border cursor-pointer hover:brightness-110 transition-all ${methodMeta.badgeBg} ${methodMeta.badgeBorder}`}
+                                        style={{ color: methodMeta.color }}
+                                        title="Abrir ou alterar opções de metodologia deste exercício"
+                                      >
+                                        {methodMeta.shortLabel}
+                                        {x.methodPair ? ` · ${x.methodPair}` : ''}
+                                      </button>
+                                    )
                                   ) : (
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        setOpenMethodPanels((prev) => ({
-                                          ...prev,
-                                          [j]: !prev[j],
-                                        }));
-                                      }}
-                                      className="px-2 py-0.5 rounded-md text-[10px] font-semibold border border-[#3b1b18] bg-[#1a110e] text-[#ab9a86] hover:text-[#d9ac3c] hover:border-[#d9ac3c]/60 cursor-pointer transition-colors"
-                                      title="Escolher metodologia (Drop Set, Cluster, Bi-Set, etc.)"
-                                    >
-                                      Tradicional · Metodologias
-                                    </button>
+                                    !readOnly && (
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          setOpenMethodPanels((prev) => ({
+                                            ...prev,
+                                            [j]: !prev[j],
+                                          }));
+                                        }}
+                                        className="px-2 py-0.5 rounded-md text-[10px] font-semibold border border-[#3b1b18] bg-[#1a110e] text-[#ab9a86] hover:text-[#d9ac3c] hover:border-[#d9ac3c]/60 cursor-pointer transition-colors"
+                                        title="Escolher metodologia (Drop Set, Cluster, Bi-Set, etc.)"
+                                      >
+                                        Tradicional · Metodologias
+                                      </button>
+                                    )
                                   )}
                                   {fixedTechNote.trim() && (
                                     <span
@@ -3384,7 +3750,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                       )}
                                     </div>
 
-                                    {isPanelOpen && (
+                                    {isPanelOpen && !readOnly && (
                                       <div className="pt-2.5 border-t border-[#3b1b18]/80 space-y-2.5">
                                         <div className="flex flex-wrap items-center justify-between gap-2">
                                           <span className="text-[11px] text-[#d9ac3c] font-bold">
@@ -4561,12 +4927,15 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                         <button
                           onClick={() => {
                             setPendingPickerEx(null);
+                            setBatchSelectedEx([]);
+                            setPickerGroupFilter('all');
+                            setPickerShowAll(false);
                             setShowPicker(true);
                             setSearchQuery('');
                           }}
                           className="w-full py-2.5 rounded-xl bg-[#211312] border border-[#d9ac3c] text-[#d9ac3c] font-bold text-xs hover:bg-[#d9ac3c] hover:text-black transition-colors"
                         >
-                          + Adicionar Exercício da Biblioteca
+                          + Adicionar Exercícios da Biblioteca (Individual ou Vários)
                         </button>
 
                         <div className="flex items-center justify-between p-3 rounded-xl bg-[#211312] border border-[#3b1b18] text-xs">
