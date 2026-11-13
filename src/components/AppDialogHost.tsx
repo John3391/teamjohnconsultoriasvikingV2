@@ -125,10 +125,23 @@ export const AppDialogHost: React.FC = () => {
         setPromptQueue((prev) => [...prev, req]);
       },
     };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (confirmQueue.length > 0) {
+          finishConfirm(false);
+        } else if (promptQueue.length > 0) {
+          finishPrompt(null);
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+
     return () => {
       activeListener = null;
+      window.removeEventListener('keydown', handleKeyDown);
     };
-  }, []);
+  }, [confirmQueue.length, promptQueue.length]);
 
   const currentConfirm = confirmQueue[0] || null;
   const currentPrompt = !currentConfirm ? promptQueue[0] || null : null;
@@ -208,7 +221,12 @@ export const AppDialogHost: React.FC = () => {
           }}
           className="fixed inset-0 z-[95] bg-black/80 backdrop-blur-xs flex items-center justify-center p-4"
         >
-          <div className="bg-[#150c0c] border border-[#d9ac3c] rounded-2xl w-full max-w-sm p-5 space-y-4 shadow-2xl animate-fade-in">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="confirm-modal-title"
+            className="bg-[#150c0c] border border-[#d9ac3c] rounded-2xl w-full max-w-sm p-5 space-y-4 shadow-2xl animate-fade-in"
+          >
             <div className="flex items-start gap-3">
               <div
                 className={`p-2 rounded-xl flex-none border ${
@@ -220,7 +238,7 @@ export const AppDialogHost: React.FC = () => {
                 <HelpCircle className="w-5 h-5" />
               </div>
               <div className="space-y-1 min-w-0">
-                <h3 className="font-cinzel text-sm font-bold text-[#d9ac3c]">
+                <h3 id="confirm-modal-title" className="font-cinzel text-sm font-bold text-[#d9ac3c]">
                   {currentConfirm.title}
                 </h3>
                 <p className="text-xs text-[#f2e8d2] leading-relaxed">{currentConfirm.message}</p>
@@ -264,11 +282,14 @@ export const AppDialogHost: React.FC = () => {
               e.preventDefault();
               finishPrompt({ ...promptValues });
             }}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="prompt-modal-title"
             className="bg-[#150c0c] border border-[#d9ac3c] rounded-2xl w-full max-w-sm p-5 space-y-4 shadow-2xl animate-fade-in"
           >
             <div className="flex items-center justify-between pb-2 border-b border-[#3b1b18]">
               <div>
-                <h3 className="font-cinzel text-sm font-bold text-[#d9ac3c]">
+                <h3 id="prompt-modal-title" className="font-cinzel text-sm font-bold text-[#d9ac3c]">
                   {currentPrompt.title}
                 </h3>
                 {currentPrompt.subtitle && (
@@ -278,6 +299,7 @@ export const AppDialogHost: React.FC = () => {
               <button
                 type="button"
                 onClick={() => finishPrompt(null)}
+                aria-label="Fechar"
                 className="text-[#ab9a86] hover:text-[#f2e8d2] cursor-pointer"
               >
                 <X className="w-4 h-4" />
