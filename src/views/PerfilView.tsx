@@ -11,7 +11,7 @@ import {
   calculateDailyMacros,
 } from '../utils/calc';
 import { saveStore } from '../utils/storage';
-import { appConfirm } from '../components/AppDialogHost';
+import { appConfirm, appToast } from '../components/AppDialogHost';
 import {
   Camera,
   LogOut,
@@ -33,6 +33,7 @@ import {
   Activity,
   Droplets,
   Utensils,
+  Trash2,
 } from 'lucide-react';
 
 interface PerfilViewProps {
@@ -69,6 +70,10 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
   const [syncProfileBw, setSyncProfileBw] = useState<boolean>(true);
   const [macroSavedFeedback, setMacroSavedFeedback] = useState<boolean>(false);
 
+  // Bodyweight settings states
+  const [profileBwInput, setProfileBwInput] = useState<string>(() => String(student.bw || ''));
+  const [profileBwDate, setProfileBwDate] = useState<string>(() => iso(new Date()));
+
   const macroResult = useMemo(
     () => calculateDailyMacros(macroBw, macroActivity, macroObjective),
     [macroBw, macroActivity, macroObjective]
@@ -81,7 +86,13 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
     setMacroActivity(student.macroGoal?.activityLevel || 'moderado');
     setMacroObjective(student.macroGoal?.objective || 'manutencao');
     setMacroSavedFeedback(false);
+    setProfileBwInput(student.bw ? String(student.bw) : '');
+    setProfileBwDate(iso(new Date()));
   }, [student.id]);
+
+  useEffect(() => {
+    setProfileBwInput(student.bw ? String(student.bw) : '');
+  }, [student.bw]);
 
   useEffect(() => {
     const t: Record<string, number> = {};
@@ -210,6 +221,66 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
     setTimeout(() => setMacroSavedFeedback(false), 3500);
   };
 
+  const handleSaveProfileBodyweight = (e: React.FormEvent) => {
+    e.preventDefault();
+    const parsedBw = Math.round(parseFloat(profileBwInput.replace(',', '.')) * 10) / 10;
+    if (!Number.isFinite(parsedBw) || parsedBw < 25 || parsedBw > 350) {
+      appToast('Informe um peso corporal válido entre 25 kg e 350 kg.', 'error');
+      return;
+    }
+
+    const entryDate = profileBwDate || iso(new Date());
+    const updatedStudents = store.students.map((s) => {
+      if (s.id !== student.id) return s;
+      const nextBwLogs = [...(s.bwLogs || [])];
+      const existingIdx = nextBwLogs.findIndex((b) => b.d === entryDate);
+      if (existingIdx >= 0) {
+        nextBwLogs[existingIdx] = { d: entryDate, bw: parsedBw };
+      } else {
+        nextBwLogs.push({ d: entryDate, bw: parsedBw });
+      }
+      nextBwLogs.sort((a, b) => a.d.localeCompare(b.d));
+      const latestEntry = nextBwLogs[nextBwLogs.length - 1];
+      return {
+        ...s,
+        bw: latestEntry ? latestEntry.bw : parsedBw,
+        bwLogs: nextBwLogs,
+      };
+    });
+
+    const updatedStore = { ...store, students: updatedStudents };
+    saveStore(updatedStore);
+    onUpdateStore(updatedStore);
+    setMacroBw(parsedBw);
+    appToast(`Peso corporal atualizado para ${parsedBw} kg!`, 'success');
+  };
+
+  const handleDeleteProfileBwLog = async (entryDate: string) => {
+    const ok = await appConfirm(
+      `Remover registro de peso do dia ${formatDateBR(entryDate)}?`,
+      { title: 'Excluir Pesagem', confirmLabel: 'Excluir', danger: true }
+    );
+    if (!ok) return;
+
+    const updatedStudents = store.students.map((s) => {
+      if (s.id !== student.id) return s;
+      const nextBwLogs = (s.bwLogs || [])
+        .filter((b) => b.d !== entryDate)
+        .sort((a, b) => a.d.localeCompare(b.d));
+      const latestBw = nextBwLogs.length > 0 ? nextBwLogs[nextBwLogs.length - 1].bw : s.bw;
+      return {
+        ...s,
+        bw: latestBw,
+        bwLogs: nextBwLogs,
+      };
+    });
+
+    const updatedStore = { ...store, students: updatedStudents };
+    saveStore(updatedStore);
+    onUpdateStore(updatedStore);
+    appToast('Registro de peso removido.', 'info');
+  };
+
   const totalCurrentRm = LIFTS.reduce((acc, L) => acc + (student.rm[L] || 0), 0);
   const totalTargetRm = LIFTS.reduce(
     (acc, L) => acc + (student.rmTargets?.[L] ?? student.rmGoals?.[L]?.target ?? student.rm[L] ?? 0),
@@ -290,6 +361,130 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
 
       {activeProfileTab === 'geral' ? (
         <>
+          {/* Peso Corporal & Configurações do Aluno */}
+          <div className="card-viking p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#3b1b18]">
+              <div className="flex items-center gap-2.5">
+                <span className="p-2 rounded-xl bg-[#d9ac3c]/15 text-[#d9ac3c] border border-[#d9ac3c]/40">
+                  <Scale className="w-4 h-4" />
+                </span>
+                <div>
+                  <h3 className="font-cinzel text-sm md:text-base font-bold text-[#d9ac3c]">
+                    Configurações · Peso Corporal
+                  </h3>
+                  <p className="text-xs text-[#ab9a86]">
+                    Atualize seu peso corporal atual para acompanhar evolução e cálculo de macros.
+                  </p>
+                </div>
+              </div>
+              <span className="text-xs font-bold text-[#f2e8d2] tabular-nums">
+                Atual: <strong className="text-[#d9ac3c]">{student.bw || 0} kg</strong>
+              </span>
+            </div>
+
+            <form onSubmit={handleSaveProfileBodyweight} className="space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 items-end">
+                <div className="sm:col-span-2 space-y-1.5">
+                  <label htmlFor="perfil-bw-input" className="block text-xs font-semibold text-[#ab9a86]">
+                    Peso Corporal (kg)
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const cur = parseFloat(profileBwInput.replace(',', '.')) || student.bw || 70;
+                        setProfileBwInput(String(Math.max(25, Math.round((cur - 0.5) * 10) / 10)));
+                      }}
+                      className="px-3 py-2.5 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-xs font-bold text-[#f2e8d2] cursor-pointer flex-none"
+                    >
+                      −0.5
+                    </button>
+                    <input
+                      id="perfil-bw-input"
+                      type="number"
+                      step="0.1"
+                      min={25}
+                      max={350}
+                      value={profileBwInput}
+                      onChange={(e) => setProfileBwInput(e.target.value)}
+                      placeholder="Ex: 82.5"
+                      className="w-full bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-xl px-3 py-2.5 text-sm font-bold text-[#d9ac3c] text-center tabular-nums focus:outline-none"
+                      required
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const cur = parseFloat(profileBwInput.replace(',', '.')) || student.bw || 70;
+                        setProfileBwInput(String(Math.min(350, Math.round((cur + 0.5) * 10) / 10)));
+                      }}
+                      className="px-3 py-2.5 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-xs font-bold text-[#f2e8d2] cursor-pointer flex-none"
+                    >
+                      +0.5
+                    </button>
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label htmlFor="perfil-bw-date" className="block text-xs font-semibold text-[#ab9a86]">
+                    Data
+                  </label>
+                  <input
+                    id="perfil-bw-date"
+                    type="date"
+                    value={profileBwDate}
+                    max={iso(new Date())}
+                    onChange={(e) => setProfileBwDate(e.target.value || iso(new Date()))}
+                    className="w-full bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-xl px-3 py-2.5 text-xs text-[#f2e8d2] focus:outline-none tabular-nums"
+                    required
+                  />
+                </div>
+              </div>
+
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-xs hover:brightness-110 flex items-center gap-1.5 shadow-md cursor-pointer transition-all"
+                >
+                  <Check className="w-4 h-4" />
+                  <span>Atualizar Peso</span>
+                </button>
+              </div>
+            </form>
+
+            {student.bwLogs && student.bwLogs.length > 0 && (
+              <div className="pt-2 border-t border-[#3b1b18]/70 space-y-1.5">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-[#ab9a86] block">
+                  Últimas Pesagens
+                </span>
+                <div className="divide-y divide-[#3b1b18]/50">
+                  {[...student.bwLogs]
+                    .sort((a, b) => b.d.localeCompare(a.d))
+                    .slice(0, 4)
+                    .map((entry) => (
+                      <div
+                        key={entry.d}
+                        className="py-1.5 flex items-center justify-between text-xs tabular-nums"
+                      >
+                        <span className="text-[#ab9a86]">
+                          {formatDateBR(entry.d)} ·{' '}
+                          <strong className="text-[#f2e8d2]">{entry.bw} kg</strong>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteProfileBwLog(entry.d)}
+                          className="p-1.5 rounded-lg text-[#c0261c] hover:bg-[#c0261c]/15 cursor-pointer"
+                          title="Excluir pesagem"
+                          aria-label={`Excluir pesagem de ${formatDateBR(entry.d)}`}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                </div>
+              </div>
+            )}
+          </div>
+
           {/* 1RM Lift Cards */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             {LIFTS.map((L) => (

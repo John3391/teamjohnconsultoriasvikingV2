@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Menu, ChevronLeft, ChevronRight, Eye, Sword, LogOut, Bot, Bell, Check, X, UserPlus, MessageSquare, Calculator } from 'lucide-react';
+import { Menu, ChevronLeft, ChevronRight, Eye, Sword, LogOut, Bot, Bell, Check, X, UserPlus, MessageSquare, Calculator, RefreshCw } from 'lucide-react';
 import { UserSession, PendingStudent } from '../types';
 import { appConfirm } from './AppDialogHost';
 
@@ -11,6 +11,7 @@ interface HeaderProps {
   canNavigateForward: boolean;
   pendingStudents: PendingStudent[];
   unreadChatCount?: number;
+  isSyncing?: boolean;
   onToggleSidebar: () => void;
   onNavigateBack: () => void;
   onNavigateForward: () => void;
@@ -19,6 +20,7 @@ interface HeaderProps {
   onOpenAICoach: () => void;
   onOpenChat: () => void;
   onOpen1RMCalculator: () => void;
+  onRefreshSync?: () => void;
   onAcceptPending: (id: string) => void;
   onRejectPending: (id: string) => void;
   onGoToPanel: () => void;
@@ -32,6 +34,7 @@ export const Header: React.FC<HeaderProps> = ({
   canNavigateForward,
   pendingStudents,
   unreadChatCount = 0,
+  isSyncing = false,
   onToggleSidebar,
   onNavigateBack,
   onNavigateForward,
@@ -40,6 +43,7 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenAICoach,
   onOpenChat,
   onOpen1RMCalculator,
+  onRefreshSync,
   onAcceptPending,
   onRejectPending,
   onGoToPanel,
@@ -192,6 +196,21 @@ export const Header: React.FC<HeaderProps> = ({
             </div>
           )}
         </div>
+      )}
+
+      {/* Sync / Atualizar Button */}
+      {onRefreshSync && (
+        <button
+          type="button"
+          onClick={onRefreshSync}
+          disabled={isSyncing}
+          className="flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-lg bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c] hover:text-[#d9ac3c] disabled:opacity-60 transition-colors text-xs md:text-sm font-semibold cursor-pointer"
+          title="Atualizar dados e treinos do servidor"
+          aria-label="Atualizar dados e treinos"
+        >
+          <RefreshCw className={`w-4 h-4 text-[#d9ac3c] ${isSyncing ? 'animate-spin' : ''}`} />
+          <span className="hidden md:inline">{isSyncing ? 'Atualizando...' : 'Atualizar'}</span>
+        </button>
       )}
 
       {/* Chat Quick Button */}

@@ -16,6 +16,7 @@ import {
   subscribeToFirebaseStore,
   loadCachedChatMessages,
   subscribeToChatMessages,
+  refreshStoreFromServer,
 } from './utils/storage';
 
 import { Header } from './components/Header';
@@ -25,7 +26,7 @@ import { RestTimer } from './components/RestTimer';
 import { AIConsultantModal } from './components/AIConsultantModal';
 import { MediaModal } from './components/MediaModal';
 import { Powerlifting1RMCalculatorModal } from './components/Powerlifting1RMCalculatorModal';
-import { AppDialogHost, appConfirm } from './components/AppDialogHost';
+import { AppDialogHost, appConfirm, appToast } from './components/AppDialogHost';
 
 import { LoginView } from './views/LoginView';
 import { PainelView } from './views/PainelView';
@@ -78,10 +79,14 @@ export default function App() {
   // Real-time chat messages & pre-selected exercise tag
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>(loadCachedChatMessages);
   const [chatExerciseRef, setChatExerciseRef] = useState<string | null>(null);
+  const [isSyncing, setIsSyncing] = useState<boolean>(false);
 
-  // Subscribe to real-time Firebase Firestore database updates
+  // Subscribe to real-time Firebase Firestore database updates & pull fresh server state on mount
   useEffect(() => {
     const unsubscribe = subscribeToFirebaseStore((remoteStore) => {
+      setStore(remoteStore);
+    });
+    void refreshStoreFromServer((remoteStore) => {
       setStore(remoteStore);
     });
     return () => unsubscribe();
@@ -208,6 +213,32 @@ export default function App() {
       const nextCollapsed = !sidebarCollapsed;
       setSidebarCollapsed(nextCollapsed);
       saveSidebarCollapsed(nextCollapsed);
+    }
+  };
+
+  const handleRefreshSync = async () => {
+    if (isSyncing) return;
+    setIsSyncing(true);
+    try {
+      const result = await refreshStoreFromServer((remoteStore) => {
+        setStore(remoteStore);
+      });
+      if (result.ok) {
+        appToast(
+          result.updated
+            ? 'Dados e treinos atualizados com sucesso!'
+            : 'Tudo já está atualizado com o servidor.',
+          'success'
+        );
+      } else if (result.reason === 'offline') {
+        appToast('Sem conexão com o servidor no momento. Exibindo dados salvos no dispositivo.', 'error');
+      } else if (result.reason === 'quota') {
+        appToast('Limite diário da nuvem atingido. Exibindo dados salvos localmente.', 'info');
+      } else {
+        appToast('Não foi possível conectar agora. Tente novamente em instantes.', 'error');
+      }
+    } finally {
+      setIsSyncing(false);
     }
   };
 
@@ -358,6 +389,7 @@ export default function App() {
           canNavigateForward={historyIndex < historyStack.length - 1}
           pendingStudents={store.pending}
           unreadChatCount={unreadChatCount}
+          isSyncing={isSyncing}
           onToggleSidebar={handleToggleSidebar}
           onNavigateBack={() => handleStepHistory(-1)}
           onNavigateForward={() => handleStepHistory(1)}
@@ -366,6 +398,7 @@ export default function App() {
           onOpenAICoach={() => setShowAICoach(true)}
           onOpenChat={() => navigateTo('chat')}
           onOpen1RMCalculator={() => setShow1RMCalculator(true)}
+          onRefreshSync={handleRefreshSync}
           onAcceptPending={handleAcceptPendingStudent}
           onRejectPending={handleRejectPendingStudent}
           onGoToPanel={() => navigateTo('painel')}

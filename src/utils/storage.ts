@@ -3,6 +3,7 @@ import { e1, iso, uid, hashPassword, genWeeks, COACH_HASH, isPowerliftingExercis
 import {
   doc,
   setDoc,
+  getDocFromServer,
   deleteDoc,
   collection,
   query,
@@ -809,7 +810,7 @@ export const normalizeStore = (raw: Partial<TeamStore> | null | undefined): Team
 
 const QUOTA_BLOCK_STORAGE_KEY = 'tj_firestore_quota_blocked_until';
 const UNSYNCED_FLAG_KEY = 'tj_local_unsynced_v1';
-const REMOTE_SYNC_DEBOUNCE_MS = 2000;
+const REMOTE_SYNC_DEBOUNCE_MS = 800;
 const QUOTA_COOLDOWN_MS = 30 * 60 * 1000; // 30 minutes cooldown after resource-exhausted
 
 let lastSyncedRemoteJson: string | null = null;
@@ -817,6 +818,7 @@ let pendingRemoteStore: TeamStore | null = null;
 let remoteSyncTimer: number | null = null;
 let remoteSyncInFlight = false;
 let quotaToastShown = false;
+let lastServerRefreshAt = 0;
 const inFlightReadMessageIds = new Set<string>();
 
 export const isQuotaExceededError = (err: unknown): boolean => {
@@ -828,6 +830,20 @@ export const isQuotaExceededError = (err: unknown): boolean => {
     combined.includes('resource-exhausted') ||
     combined.includes('quota limit exceeded') ||
     combined.includes('quota exceeded')
+  );
+};
+
+export const isConnectionError = (err: unknown): boolean => {
+  if (!err) return false;
+  const code = typeof err === 'object' && err !== null ? String((err as any).code || '') : '';
+  const msg = err instanceof Error ? err.message : String(err);
+  const combined = `${code} ${msg}`.toLowerCase();
+  return (
+    combined.includes('unavailable') ||
+    combined.includes('offline') ||
+    combined.includes('network') ||
+    combined.includes('failed-precondition') ||
+    combined.includes('deadline-exceeded')
   );
 };
 
@@ -906,13 +922,13 @@ export const loadStore = (): TeamStore => {
   return createSeedData();
 };
 
-export const syncStoreToFirebase = async (store: TeamStore) => {
-  if (isRemoteSyncQuotaBlocked()) return;
+export const syncStoreToFirebase = async (store: TeamStore): Promise<boolean> => {
+  if (isRemoteSyncQuotaBlocked()) return false;
   const compacted = compactStoreForRemote(store);
   const compactedJson = JSON.stringify(compacted);
   if (compactedJson === lastSyncedRemoteJson) {
     try { localStorage.removeItem(UNSYNCED_FLAG_KEY); } catch {}
-    return;
+    return true;
   }
 
   remoteSyncInFlight = true;
@@ -920,52 +936,138 @@ export const syncStoreToFirebase = async (store: TeamStore) => {
     await setDoc(doc(db, 'team_config', 'main_store'), compacted);
     lastSyncedRemoteJson = compactedJson;
     try { localStorage.removeItem(UNSYNCED_FLAG_KEY); } catch {}
+    return true;
   } catch (err) {
     if (isQuotaExceededError(err)) {
       tripQuotaCircuitBreaker();
       console.warn('Firestore daily write quota exceeded; remote sync paused (local backup active).');
-      return;
+      return false;
     }
     const code = typeof err === 'object' && err !== null ? String((err as any).code || '') : '';
     if (code === 'permission-denied') {
       handleFirestoreError(err, OperationType.WRITE, 'team_config/main_store');
     }
     logFirestoreError(err, OperationType.WRITE, 'team_config/main_store');
+    return false;
   } finally {
     remoteSyncInFlight = false;
   }
 };
 
-export const flushPendingStoreSync = async () => {
+export const flushPendingStoreSync = async (): Promise<boolean> => {
   if (remoteSyncTimer !== null) {
     window.clearTimeout(remoteSyncTimer);
     remoteSyncTimer = null;
   }
-  if (!pendingRemoteStore || remoteSyncInFlight || isRemoteSyncQuotaBlocked()) return;
+  if (!pendingRemoteStore || remoteSyncInFlight || isRemoteSyncQuotaBlocked()) return false;
   const storeToSync = pendingRemoteStore;
   pendingRemoteStore = null;
-  await syncStoreToFirebase(storeToSync);
-  if (pendingRemoteStore && !isRemoteSyncQuotaBlocked() && remoteSyncTimer === null) {
+  const ok = await syncStoreToFirebase(storeToSync);
+  if (!ok && !isRemoteSyncQuotaBlocked()) {
+    // Preserve unsynced state so it can retry when connection recovers
+    if (!pendingRemoteStore) {
+      pendingRemoteStore = storeToSync;
+    }
+  }
+  if (pendingRemoteStore && ok && !isRemoteSyncQuotaBlocked() && remoteSyncTimer === null) {
     remoteSyncTimer = window.setTimeout(() => {
       remoteSyncTimer = null;
       void flushPendingStoreSync();
     }, REMOTE_SYNC_DEBOUNCE_MS);
   }
+  return ok;
 };
+
+export interface RefreshStoreResult {
+  ok: boolean;
+  updated?: boolean;
+  store?: TeamStore;
+  reason?: 'quota' | 'offline' | 'error';
+}
+
+export const refreshStoreFromServer = async (
+  onUpdate?: (store: TeamStore) => void
+): Promise<RefreshStoreResult> => {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return { ok: false, reason: 'offline' };
+  }
+
+  // First try flushing any unsaved local changes if allowed
+  if (pendingRemoteStore && !isRemoteSyncQuotaBlocked()) {
+    await flushPendingStoreSync();
+  }
+
+  try {
+    const snap = await getDocFromServer(doc(db, 'team_config', 'main_store'));
+    lastServerRefreshAt = Date.now();
+    if (!snap.exists()) {
+      return { ok: true, updated: false };
+    }
+
+    const normalized = normalizeStore(snap.data() as Partial<TeamStore>);
+    const compactedJson = JSON.stringify(compactStoreForRemote(normalized));
+    const changed = compactedJson !== lastSyncedRemoteJson;
+    lastSyncedRemoteJson = compactedJson;
+
+    // Only replace local state if there are no unsaved pending edits
+    if (!pendingRemoteStore && remoteSyncTimer === null) {
+      try {
+        const jsonStr = JSON.stringify(normalized);
+        localStorage.setItem(STORAGE_KEY, jsonStr);
+        localStorage.setItem(STORAGE_BACKUP_KEY, jsonStr);
+        localStorage.removeItem(UNSYNCED_FLAG_KEY);
+      } catch {}
+      onUpdate?.(normalized);
+    }
+
+    return { ok: true, updated: changed, store: normalized };
+  } catch (err) {
+    if (isQuotaExceededError(err)) {
+      tripQuotaCircuitBreaker();
+      return { ok: false, reason: 'quota' };
+    }
+    if (isConnectionError(err)) {
+      return { ok: false, reason: 'offline' };
+    }
+    logFirestoreError(err, OperationType.GET, 'team_config/main_store');
+    return { ok: false, reason: 'error' };
+  }
+};
+
+let activeStoreListenerCallback: ((store: TeamStore) => void) | null = null;
 
 if (typeof window !== 'undefined') {
   window.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') {
       void flushPendingStoreSync();
+    } else if (document.visibilityState === 'visible') {
+      if (pendingRemoteStore && !isRemoteSyncQuotaBlocked()) {
+        void flushPendingStoreSync();
+      } else if (
+        activeStoreListenerCallback &&
+        Date.now() - lastServerRefreshAt > 15000 &&
+        !isRemoteSyncQuotaBlocked()
+      ) {
+        void refreshStoreFromServer(activeStoreListenerCallback);
+      }
     }
   });
   window.addEventListener('pagehide', () => {
     void flushPendingStoreSync();
   });
+  window.addEventListener('online', () => {
+    if (pendingRemoteStore && !isRemoteSyncQuotaBlocked()) {
+      void flushPendingStoreSync();
+    }
+    if (activeStoreListenerCallback) {
+      void refreshStoreFromServer(activeStoreListenerCallback);
+    }
+  });
 }
 
 export const subscribeToFirebaseStore = (onUpdate: (store: TeamStore) => void) => {
-  return onSnapshot(
+  activeStoreListenerCallback = onUpdate;
+  const unsub = onSnapshot(
     doc(db, 'team_config', 'main_store'),
     (snapshot) => {
       if (!snapshot.exists()) return;
@@ -996,9 +1098,17 @@ export const subscribeToFirebaseStore = (onUpdate: (store: TeamStore) => void) =
         tripQuotaCircuitBreaker();
         return;
       }
-      logFirestoreError(error, OperationType.GET, 'team_config/main_store');
+      if (!isConnectionError(error)) {
+        logFirestoreError(error, OperationType.GET, 'team_config/main_store');
+      }
     }
   );
+  return () => {
+    if (activeStoreListenerCallback === onUpdate) {
+      activeStoreListenerCallback = null;
+    }
+    unsub();
+  };
 };
 
 export const saveStore = (store: TeamStore) => {
@@ -1062,7 +1172,9 @@ export const subscribeToChatMessages = (onUpdate: (messages: ChatMessage[]) => v
         tripQuotaCircuitBreaker();
         return;
       }
-      logFirestoreError(error, OperationType.LIST, 'chat_messages');
+      if (!isConnectionError(error)) {
+        logFirestoreError(error, OperationType.LIST, 'chat_messages');
+      }
     }
   );
 };
