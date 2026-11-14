@@ -823,6 +823,8 @@ const compactStoreForRemote = (store: TeamStore): TeamStore => {
   );
 };
 
+const STORAGE_BACKUP_KEY = 'tj_team_store_backup_v2';
+
 export const loadStore = (): TeamStore => {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -833,6 +835,13 @@ export const loadStore = (): TeamStore => {
   } catch (e) {
     console.error('Failed loading store from localStorage:', e);
   }
+  try {
+    const rawBackup = localStorage.getItem(STORAGE_BACKUP_KEY);
+    if (rawBackup) {
+      const parsedBackup: Partial<TeamStore> = JSON.parse(rawBackup);
+      return normalizeStore(parsedBackup);
+    }
+  } catch (e) {}
   return createSeedData();
 };
 
@@ -852,7 +861,9 @@ export const subscribeToFirebaseStore = (onUpdate: (store: TeamStore) => void) =
       if (snapshot.exists()) {
         const normalized = normalizeStore(snapshot.data() as Partial<TeamStore>);
         try {
-          localStorage.setItem(STORAGE_KEY, JSON.stringify(normalized));
+          const jsonStr = JSON.stringify(normalized);
+          localStorage.setItem(STORAGE_KEY, jsonStr);
+          localStorage.setItem(STORAGE_BACKUP_KEY, jsonStr);
         } catch (e) {}
         onUpdate(normalized);
       }
@@ -865,9 +876,11 @@ export const subscribeToFirebaseStore = (onUpdate: (store: TeamStore) => void) =
 
 export const saveStore = (store: TeamStore) => {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
+    const jsonStr = JSON.stringify(store);
+    localStorage.setItem(STORAGE_KEY, jsonStr);
+    localStorage.setItem(STORAGE_BACKUP_KEY, jsonStr);
   } catch (e) {
-    console.error('Failed saving store to localStorage:', e);
+    console.error('Failed saving store to localStorage/backup:', e);
   }
   syncStoreToFirebase(store).catch((err) => console.error('Firebase sync failed:', err));
 };

@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Menu, ChevronLeft, ChevronRight, Eye, Sword, LogOut, Bot, Bell, Check, X, UserPlus, MessageSquare } from 'lucide-react';
+import { Menu, ChevronLeft, ChevronRight, Eye, Sword, LogOut, Bot, Bell, Check, X, UserPlus, MessageSquare, Calculator } from 'lucide-react';
 import { UserSession, PendingStudent } from '../types';
 import { appConfirm } from './AppDialogHost';
 
@@ -18,6 +18,7 @@ interface HeaderProps {
   onLogout: () => void;
   onOpenAICoach: () => void;
   onOpenChat: () => void;
+  onOpen1RMCalculator: () => void;
   onAcceptPending: (id: string) => void;
   onRejectPending: (id: string) => void;
   onGoToPanel: () => void;
@@ -38,6 +39,7 @@ export const Header: React.FC<HeaderProps> = ({
   onLogout,
   onOpenAICoach,
   onOpenChat,
+  onOpen1RMCalculator,
   onAcceptPending,
   onRejectPending,
   onGoToPanel,
@@ -221,6 +223,16 @@ export const Header: React.FC<HeaderProps> = ({
             {unreadChatCount > 99 ? '99+' : unreadChatCount}
           </span>
         )}
+      </button>
+
+      {/* 1RM Calculator Button */}
+      <button
+        onClick={onOpen1RMCalculator}
+        className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#211312] border border-[#d9ac3c] text-[#d9ac3c] hover:border-[#e8c056] hover:bg-[#d9ac3c]/15 transition-all text-xs md:text-sm font-semibold shadow-md cursor-pointer"
+        title="Calculadora de 1RM & RPE"
+      >
+        <Calculator className="w-4 h-4 text-[#d9ac3c]" />
+        <span className="hidden sm:inline">Calc 1RM</span>
       </button>
 
       {/* AI Coach Button */}

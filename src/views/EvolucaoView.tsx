@@ -302,7 +302,9 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
         scale: 2,
         backgroundColor: '#080505',
         useCORS: true,
+        allowTaint: true,
         logging: false,
+        windowWidth: 1200,
       });
 
       const imgData = canvas.toDataURL('image/png');
@@ -323,16 +325,17 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
       pdf.addImage(imgData, 'PNG', 10, position, imgWidth, imgHeight);
       heightLeft -= pdfHeight - 20;
 
-      while (heightLeft >= 0) {
+      while (heightLeft > 0) {
         position = heightLeft - imgHeight + 10;
         pdf.addPage();
         pdf.addImage(imgData, 'PNG', 10, position, imgWidth, imgHeight);
-        heightLeft -= pdfHeight;
+        heightLeft -= pdfHeight - 20;
       }
 
       const dateStr = iso(new Date());
       const fileName = `relatorio_evolucao_${student.name.toLowerCase().replace(/\s+/g, '_')}_${dateStr}.pdf`;
       pdf.save(fileName);
+      appToast('Relatório PDF exportado com sucesso!', 'success');
     } catch (err) {
       console.error('Failed generating PDF:', err);
       appToast('Erro ao gerar relatório PDF.', 'error');

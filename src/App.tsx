@@ -24,6 +24,7 @@ import { MobileNav } from './components/MobileNav';
 import { RestTimer } from './components/RestTimer';
 import { AIConsultantModal } from './components/AIConsultantModal';
 import { MediaModal } from './components/MediaModal';
+import { Powerlifting1RMCalculatorModal } from './components/Powerlifting1RMCalculatorModal';
 import { AppDialogHost, appConfirm } from './components/AppDialogHost';
 
 import { LoginView } from './views/LoginView';
@@ -58,6 +59,7 @@ export default function App() {
   // Modals state
   const [restTargetTime, setRestTargetTime] = useState<number | null>(null);
   const [showAICoach, setShowAICoach] = useState<boolean>(false);
+  const [show1RMCalculator, setShow1RMCalculator] = useState<boolean>(false);
 
   // Media Modal state
   const [mediaType, setMediaType] = useState<'zoom' | 'video_player' | 'video_edit' | null>(null);
@@ -363,6 +365,7 @@ export default function App() {
           onLogout={handleLogout}
           onOpenAICoach={() => setShowAICoach(true)}
           onOpenChat={() => navigateTo('chat')}
+          onOpen1RMCalculator={() => setShow1RMCalculator(true)}
           onAcceptPending={handleAcceptPendingStudent}
           onRejectPending={handleRejectPendingStudent}
           onGoToPanel={() => navigateTo('painel')}
@@ -539,6 +542,27 @@ export default function App() {
         isOpen={showAICoach}
         student={currentStudent}
         onClose={() => setShowAICoach(false)}
+      />
+
+      {/* Powerlifting 1RM Calculator Modal */}
+      <Powerlifting1RMCalculatorModal
+        isOpen={show1RMCalculator}
+        student={currentStudent}
+        onClose={() => setShow1RMCalculator(false)}
+        onApplyRM={(liftName, calculatedRm) => {
+          const updatedStudents = store.students.map((s) => {
+            if (s.id === currentStudent.id) {
+              const clone = JSON.parse(JSON.stringify(s));
+              clone.rm = clone.rm || {};
+              clone.rm[liftName] = calculatedRm;
+              return clone;
+            }
+            return s;
+          });
+          const updatedStore = { ...store, students: updatedStudents };
+          saveStore(updatedStore);
+          setStore(updatedStore);
+        }}
       />
 
       {/* Exercise Media Modal */}
