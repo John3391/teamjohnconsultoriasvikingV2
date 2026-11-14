@@ -63,7 +63,10 @@ export const PainelView: React.FC<PainelViewProps> = ({
   const pdfReportRef = useRef<HTMLDivElement>(null);
 
   const totalWeeks = students.reduce((acc, s) => acc + s.weeks.length, 0);
-  const totalLogs = students.reduce((acc, s) => acc + s.logs.length, 0);
+  const totalLogs = students.reduce(
+    (acc, s) => acc + (s.logs || []).filter((l) => l.kind !== 'diario' && l.l !== 'Diário de Bordo' && l.k > 0).length,
+    0
+  );
 
   // Active students (trained in last 7 days)
   const sevenDaysAgoIso = new Date(Date.now() - 7 * 864e5).toISOString().slice(0, 10);
@@ -300,8 +303,10 @@ export const PainelView: React.FC<PainelViewProps> = ({
     let lastDate: Date;
     if (s.lastWorkoutDate) {
       lastDate = new Date(s.lastWorkoutDate + 'T12:00:00');
-    } else if (s.logs && s.logs.length > 0) {
-      const sorted = [...s.logs].sort((a, b) => (a.d > b.d ? -1 : 1));
+    } else if (s.logs && s.logs.some((l) => l.kind !== 'diario' && l.l !== 'Diário de Bordo' && l.k > 0)) {
+      const sorted = s.logs
+        .filter((l) => l.kind !== 'diario' && l.l !== 'Diário de Bordo' && l.k > 0)
+        .sort((a, b) => (a.d > b.d ? -1 : 1));
       lastDate = new Date(sorted[0].d + 'T12:00:00');
     } else {
       lastDate = new Date((s.ps || todayIso) + 'T12:00:00');

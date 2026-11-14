@@ -32,6 +32,7 @@ import {
 } from '../utils/calc';
 import { saveStore } from '../utils/storage';
 import { appConfirm, appToast } from '../components/AppDialogHost';
+import { DiarioBordo } from '../components/DiarioBordo';
 import {
   Plus,
   Trash2,
@@ -1206,8 +1207,10 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
     if (student.lastWorkoutDate) {
       return new Date(student.lastWorkoutDate + 'T12:00:00');
     }
-    if (student.logs && student.logs.length > 0) {
-      const sortedLogs = [...student.logs].sort((a, b) => (a.d > b.d ? -1 : 1));
+    if (student.logs && student.logs.some((l) => l.kind !== 'diario' && l.l !== 'Diário de Bordo' && l.k > 0)) {
+      const sortedLogs = student.logs
+        .filter((l) => l.kind !== 'diario' && l.l !== 'Diário de Bordo' && l.k > 0)
+        .sort((a, b) => (a.d > b.d ? -1 : 1));
       return new Date(sortedLogs[0].d + 'T12:00:00');
     }
     let latestKu: string | null = null;
@@ -3397,6 +3400,17 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                         </button>
                       </div>
                     )
+                  )}
+
+                  {/* Diário de Bordo Pré-Treino (Student mode) */}
+                  {readOnly && (
+                    <DiarioBordo
+                      store={store}
+                      student={student}
+                      onUpdateStore={onUpdateStore}
+                      canEdit={true}
+                      compact={true}
+                    />
                   )}
 
                   {/* Mode Switcher Bar (Todos vs 1 por vez) */}

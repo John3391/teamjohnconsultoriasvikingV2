@@ -260,7 +260,7 @@ export const TrainingCalendar: React.FC<TrainingCalendarProps> = ({
       // 3. Historical 1RM / load logs grouped by date
       const logsByDay: Record<string, { lift: string; kg: number; reps: number; est1rm: number }[]> = {};
       (student.logs || []).forEach((l) => {
-        if (!l.d) return;
+        if (!l.d || l.kind === 'diario' || l.l === 'Diário de Bordo' || !l.k || l.k <= 0) return;
         const dKey = l.d.slice(0, 10);
         if (!logsByDay[dKey]) logsByDay[dKey] = [];
         logsByDay[dKey].push({

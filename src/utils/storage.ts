@@ -11,6 +11,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, logFirestoreError, OperationType } from './firebase';
+import { appToast } from '../components/AppDialogHost';
 
 const STORAGE_KEY = 'teamjohn_v1';
 const CHAT_STORAGE_KEY = 'teamjohn_chat_v1';
@@ -806,6 +807,66 @@ export const normalizeStore = (raw: Partial<TeamStore> | null | undefined): Team
   return parsed;
 };
 
+const QUOTA_BLOCK_STORAGE_KEY = 'tj_firestore_quota_blocked_until';
+const UNSYNCED_FLAG_KEY = 'tj_local_unsynced_v1';
+const REMOTE_SYNC_DEBOUNCE_MS = 2000;
+const QUOTA_COOLDOWN_MS = 30 * 60 * 1000; // 30 minutes cooldown after resource-exhausted
+
+let lastSyncedRemoteJson: string | null = null;
+let pendingRemoteStore: TeamStore | null = null;
+let remoteSyncTimer: number | null = null;
+let remoteSyncInFlight = false;
+let quotaToastShown = false;
+const inFlightReadMessageIds = new Set<string>();
+
+export const isQuotaExceededError = (err: unknown): boolean => {
+  if (!err) return false;
+  const code = typeof err === 'object' && err !== null ? String((err as any).code || '') : '';
+  const msg = err instanceof Error ? err.message : String(err);
+  const combined = `${code} ${msg}`.toLowerCase();
+  return (
+    combined.includes('resource-exhausted') ||
+    combined.includes('quota limit exceeded') ||
+    combined.includes('quota exceeded')
+  );
+};
+
+const getQuotaBlockedUntil = (): number => {
+  try {
+    const raw = sessionStorage.getItem(QUOTA_BLOCK_STORAGE_KEY);
+    if (!raw) return 0;
+    const ts = Number(raw);
+    if (!Number.isFinite(ts) || ts <= Date.now()) {
+      sessionStorage.removeItem(QUOTA_BLOCK_STORAGE_KEY);
+      return 0;
+    }
+    return ts;
+  } catch {
+    return 0;
+  }
+};
+
+export const isRemoteSyncQuotaBlocked = (): boolean => getQuotaBlockedUntil() > Date.now();
+
+const tripQuotaCircuitBreaker = () => {
+  const until = Date.now() + QUOTA_COOLDOWN_MS;
+  try {
+    sessionStorage.setItem(QUOTA_BLOCK_STORAGE_KEY, String(until));
+  } catch {}
+  if (remoteSyncTimer !== null) {
+    window.clearTimeout(remoteSyncTimer);
+    remoteSyncTimer = null;
+  }
+  pendingRemoteStore = null;
+  if (!quotaToastShown) {
+    quotaToastShown = true;
+    appToast(
+      'Limite diário de gravações na nuvem atingido. Seus treinos continuam salvos localmente e a sincronização será retomada após a renovação da cota.',
+      'info'
+    );
+  }
+};
+
 const compactStoreForRemote = (store: TeamStore): TeamStore => {
   const libNames = new Set((store.lib || []).map((ex) => ex.n));
   const customOrModifiedLib = (store.lib || []).filter((ex) => !isUnmodifiedDefaultLibItem(ex));
@@ -846,29 +907,95 @@ export const loadStore = (): TeamStore => {
 };
 
 export const syncStoreToFirebase = async (store: TeamStore) => {
+  if (isRemoteSyncQuotaBlocked()) return;
+  const compacted = compactStoreForRemote(store);
+  const compactedJson = JSON.stringify(compacted);
+  if (compactedJson === lastSyncedRemoteJson) {
+    try { localStorage.removeItem(UNSYNCED_FLAG_KEY); } catch {}
+    return;
+  }
+
+  remoteSyncInFlight = true;
   try {
-    const compacted = compactStoreForRemote(store);
     await setDoc(doc(db, 'team_config', 'main_store'), compacted);
+    lastSyncedRemoteJson = compactedJson;
+    try { localStorage.removeItem(UNSYNCED_FLAG_KEY); } catch {}
   } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, 'team_config/main_store');
+    if (isQuotaExceededError(err)) {
+      tripQuotaCircuitBreaker();
+      console.warn('Firestore daily write quota exceeded; remote sync paused (local backup active).');
+      return;
+    }
+    const code = typeof err === 'object' && err !== null ? String((err as any).code || '') : '';
+    if (code === 'permission-denied') {
+      handleFirestoreError(err, OperationType.WRITE, 'team_config/main_store');
+    }
+    logFirestoreError(err, OperationType.WRITE, 'team_config/main_store');
+  } finally {
+    remoteSyncInFlight = false;
   }
 };
+
+export const flushPendingStoreSync = async () => {
+  if (remoteSyncTimer !== null) {
+    window.clearTimeout(remoteSyncTimer);
+    remoteSyncTimer = null;
+  }
+  if (!pendingRemoteStore || remoteSyncInFlight || isRemoteSyncQuotaBlocked()) return;
+  const storeToSync = pendingRemoteStore;
+  pendingRemoteStore = null;
+  await syncStoreToFirebase(storeToSync);
+  if (pendingRemoteStore && !isRemoteSyncQuotaBlocked() && remoteSyncTimer === null) {
+    remoteSyncTimer = window.setTimeout(() => {
+      remoteSyncTimer = null;
+      void flushPendingStoreSync();
+    }, REMOTE_SYNC_DEBOUNCE_MS);
+  }
+};
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') {
+      void flushPendingStoreSync();
+    }
+  });
+  window.addEventListener('pagehide', () => {
+    void flushPendingStoreSync();
+  });
+}
 
 export const subscribeToFirebaseStore = (onUpdate: (store: TeamStore) => void) => {
   return onSnapshot(
     doc(db, 'team_config', 'main_store'),
     (snapshot) => {
-      if (snapshot.exists()) {
-        const normalized = normalizeStore(snapshot.data() as Partial<TeamStore>);
-        try {
-          const jsonStr = JSON.stringify(normalized);
-          localStorage.setItem(STORAGE_KEY, jsonStr);
-          localStorage.setItem(STORAGE_BACKUP_KEY, jsonStr);
-        } catch (e) {}
-        onUpdate(normalized);
-      }
+      if (!snapshot.exists()) return;
+      if (snapshot.metadata.hasPendingWrites) return;
+
+      const normalized = normalizeStore(snapshot.data() as Partial<TeamStore>);
+      try {
+        lastSyncedRemoteJson = JSON.stringify(compactStoreForRemote(normalized));
+      } catch {}
+
+      // Do not clobber unsaved local edits while a debounced write is pending or quota-blocked
+      if (pendingRemoteStore !== null || remoteSyncTimer !== null) return;
+      try {
+        if (isRemoteSyncQuotaBlocked() && localStorage.getItem(UNSYNCED_FLAG_KEY) === '1') {
+          return;
+        }
+      } catch {}
+
+      try {
+        const jsonStr = JSON.stringify(normalized);
+        localStorage.setItem(STORAGE_KEY, jsonStr);
+        localStorage.setItem(STORAGE_BACKUP_KEY, jsonStr);
+      } catch (e) {}
+      onUpdate(normalized);
     },
     (error) => {
+      if (isQuotaExceededError(error)) {
+        tripQuotaCircuitBreaker();
+        return;
+      }
       logFirestoreError(error, OperationType.GET, 'team_config/main_store');
     }
   );
@@ -879,10 +1006,26 @@ export const saveStore = (store: TeamStore) => {
     const jsonStr = JSON.stringify(store);
     localStorage.setItem(STORAGE_KEY, jsonStr);
     localStorage.setItem(STORAGE_BACKUP_KEY, jsonStr);
+    localStorage.setItem(UNSYNCED_FLAG_KEY, '1');
   } catch (e) {
     console.error('Failed saving store to localStorage/backup:', e);
   }
-  syncStoreToFirebase(store).catch((err) => console.error('Firebase sync failed:', err));
+
+  if (isRemoteSyncQuotaBlocked()) return;
+
+  pendingRemoteStore = store;
+  if (typeof window === 'undefined') {
+    void flushPendingStoreSync();
+    return;
+  }
+
+  if (remoteSyncTimer !== null) {
+    window.clearTimeout(remoteSyncTimer);
+  }
+  remoteSyncTimer = window.setTimeout(() => {
+    remoteSyncTimer = null;
+    void flushPendingStoreSync();
+  }, REMOTE_SYNC_DEBOUNCE_MS);
 };
 
 export const loadCachedChatMessages = (): ChatMessage[] => {
@@ -915,6 +1058,10 @@ export const subscribeToChatMessages = (onUpdate: (messages: ChatMessage[]) => v
       onUpdate(msgs);
     },
     (error) => {
+      if (isQuotaExceededError(error)) {
+        tripQuotaCircuitBreaker();
+        return;
+      }
       logFirestoreError(error, OperationType.LIST, 'chat_messages');
     }
   );
@@ -939,11 +1086,18 @@ const sanitizeChatMessagePayload = (
 });
 
 export const sendChatMessage = async (msg: ChatMessage): Promise<void> => {
+  if (isRemoteSyncQuotaBlocked()) {
+    throw new Error('Limite diário de gravações na nuvem atingido. Tente novamente após a renovação da cota.');
+  }
   const cleanPayload = sanitizeChatMessagePayload(msg);
 
   try {
     await setDoc(doc(db, 'chat_messages', cleanPayload.id), cleanPayload);
   } catch (err) {
+    if (isQuotaExceededError(err)) {
+      tripQuotaCircuitBreaker();
+      throw new Error('Limite diário de gravações na nuvem atingido. Tente novamente após a renovação da cota.');
+    }
     handleFirestoreError(err, OperationType.CREATE, `chat_messages/${cleanPayload.id}`);
   }
 };
@@ -953,12 +1107,18 @@ export const markChatMessagesRead = async (
   studentId: string,
   readerRole: 'c' | 'a'
 ): Promise<void> => {
+  if (isRemoteSyncQuotaBlocked()) return;
+
   const toMark = messages.filter((m) => {
     if (!m.id || m.studentId !== studentId) return false;
+    const key = `${readerRole}:${m.id}`;
+    if (inFlightReadMessageIds.has(key)) return false;
     if (readerRole === 'c') return m.senderRole === 'a' && !m.readByCoach;
     return m.senderRole === 'c' && !m.readByStudent;
   });
   if (toMark.length === 0) return;
+
+  toMark.forEach((m) => inFlightReadMessageIds.add(`${readerRole}:${m.id}`));
 
   try {
     for (let i = 0; i < toMark.length; i += 400) {
@@ -974,14 +1134,26 @@ export const markChatMessagesRead = async (
       await batch.commit();
     }
   } catch (err) {
+    toMark.forEach((m) => inFlightReadMessageIds.delete(`${readerRole}:${m.id}`));
+    if (isQuotaExceededError(err)) {
+      tripQuotaCircuitBreaker();
+      return;
+    }
     logFirestoreError(err, OperationType.UPDATE, 'chat_messages');
   }
 };
 
 export const deleteChatMessage = async (messageId: string): Promise<void> => {
+  if (isRemoteSyncQuotaBlocked()) {
+    throw new Error('Limite diário de gravações na nuvem atingido. Tente novamente após a renovação da cota.');
+  }
   try {
     await deleteDoc(doc(db, 'chat_messages', messageId));
   } catch (err) {
+    if (isQuotaExceededError(err)) {
+      tripQuotaCircuitBreaker();
+      throw new Error('Limite diário de gravações na nuvem atingido. Tente novamente após a renovação da cota.');
+    }
     handleFirestoreError(err, OperationType.DELETE, `chat_messages/${messageId}`);
   }
 };

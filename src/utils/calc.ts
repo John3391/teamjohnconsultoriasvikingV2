@@ -1604,7 +1604,9 @@ export const evaluateStudentBadges = (student: Student): StudentAchievementSumma
     if (d && d.length >= 10) dateSet.add(d.slice(0, 10));
   });
   (student.logs || []).forEach((l) => {
-    if (l.d && l.d.length >= 10) dateSet.add(l.d.slice(0, 10));
+    if (l.kind !== 'diario' && l.l !== 'Diário de Bordo' && l.k > 0 && l.d && l.d.length >= 10) {
+      dateSet.add(l.d.slice(0, 10));
+    }
   });
   (student.weeks || []).forEach((w) => {
     if (w.fin && w.fin.length >= 10) dateSet.add(w.fin.slice(0, 10));

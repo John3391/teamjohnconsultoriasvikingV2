@@ -281,8 +281,10 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
       lastDate = new Date(s.lastWorkoutTime);
     } else if (s.lastWorkoutDate) {
       lastDate = new Date(s.lastWorkoutDate + 'T12:00:00');
-    } else if (s.logs && s.logs.length > 0) {
-      const sorted = [...s.logs].sort((a, b) => (a.d > b.d ? -1 : 1));
+    } else if (s.logs && s.logs.some((l) => l.kind !== 'diario' && l.l !== 'Diário de Bordo' && l.k > 0)) {
+      const sorted = s.logs
+        .filter((l) => l.kind !== 'diario' && l.l !== 'Diário de Bordo' && l.k > 0)
+        .sort((a, b) => (a.d > b.d ? -1 : 1));
       lastDate = new Date(sorted[0].d + 'T12:00:00');
     } else {
       lastDate = new Date((s.ps || new Date().toISOString().slice(0, 10)) + 'T12:00:00');

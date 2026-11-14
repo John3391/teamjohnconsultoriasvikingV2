@@ -3,6 +3,7 @@ import { Student, TeamStore } from '../types';
 import { LIFTS, e1, iso, formatDateBR, getExerciseLoad } from '../utils/calc';
 import { saveStore } from '../utils/storage';
 import { appConfirm, appPrompt, appToast } from '../components/AppDialogHost';
+import { DiarioBordo, isDiarioLogEntry } from '../components/DiarioBordo';
 import {
   Plus,
   Edit,
@@ -82,6 +83,7 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
     const map: Record<string, { e: Record<string, number>; v: number }> = {};
 
     student.logs.forEach((x) => {
+      if (isDiarioLogEntry(x) || !x.k || x.k <= 0) return;
       const dateObj = new Date(x.d + 'T12:00:00');
       let key = x.d.slice(0, 7); // monthly default
       if (periodFilter === 'w') key = getISOWeek(dateObj);
@@ -164,6 +166,7 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
 
     // 1. From student 1RM/load logs
     (student.logs || []).forEach((l) => {
+      if (isDiarioLogEntry(l) || !l.k || l.k <= 0) return;
       addPoint(l.l, l.d, Math.round(e1(l.k, l.r || 1)));
     });
 
@@ -1319,6 +1322,7 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
               </thead>
               <tbody>
                 {student.logs
+                  .filter((log) => !isDiarioLogEntry(log) && log.k > 0)
                   .slice(-8)
                   .reverse()
                   .map((log, idx) => {
@@ -1476,6 +1480,7 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
             </thead>
             <tbody>
               {student.logs
+                .filter((log) => !isDiarioLogEntry(log) && log.k > 0)
                 .slice(-12)
                 .reverse()
                 .map((log, idx) => {
@@ -1514,6 +1519,14 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
           </table>
         </div>
       </div>
+
+      {/* Subjective Daily Logbook (Editable by student, viewable by coach) */}
+      <DiarioBordo
+        store={store}
+        student={student}
+        onUpdateStore={onUpdateStore}
+        canEdit={readOnly}
+      />
     </div>
   );
 };

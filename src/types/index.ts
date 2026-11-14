@@ -94,9 +94,15 @@ export interface WeekPeriod {
 
 export interface LogEntry {
   d: string; // YYYY-MM-DD
-  l: string; // Lift name
-  k: number; // weight kg
-  r: number; // reps
+  l: string; // Lift name (or 'Diário de Bordo' for subjective daily entries)
+  k: number; // weight kg (0 for subjective daily entries)
+  r: number; // reps (0 for subjective daily entries)
+  kind?: 'lift' | 'diario'; // Entry discriminator
+  sleepQuality?: number; // 1-5 subjective sleep quality
+  stressLevel?: number; // 1-5 subjective stress level
+  readiness?: number; // 1-5 subjective pre-workout readiness/disposition
+  notes?: string; // Subjective daily observations before training
+  createdAt?: string; // ISO timestamp
 }
 
 export interface PaymentItem {

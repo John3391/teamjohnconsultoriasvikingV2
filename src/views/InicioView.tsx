@@ -2,6 +2,7 @@ import React from 'react';
 import { Student, TeamStore } from '../types';
 import { LIFTS, formatBRL, formatDateBR, getPaymentStatus, getExerciseLoad, getMethodologyMeta, getRpeColorStyle, getExerciseRecordedRpeStats, getDivisionMeta, getEquipmentMeta } from '../utils/calc';
 import { saveStore } from '../utils/storage';
+import { DiarioBordo } from '../components/DiarioBordo';
 import { Bell, CheckCircle, Calendar, Play, Smartphone, ChevronRight, Pin } from 'lucide-react';
 
 interface InicioViewProps {
@@ -132,6 +133,14 @@ export const InicioView: React.FC<InicioViewProps> = ({
           </span>
         </div>
       </div>
+
+      {/* Diário de Bordo Pré-Treino */}
+      <DiarioBordo
+        store={store}
+        student={student}
+        onUpdateStore={onUpdateStore}
+        canEdit={true}
+      />
 
       {/* Active Week & Workouts */}
       {activeWeek ? (
