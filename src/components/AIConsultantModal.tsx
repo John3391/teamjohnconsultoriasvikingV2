@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Bot, Send, X, Loader2, Sparkles } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { Bot, Send, X, Loader2, Sparkles, Trash2 } from 'lucide-react';
 import { Student } from '../types';
 
 interface AIConsultantModalProps {
@@ -8,13 +8,64 @@ interface AIConsultantModalProps {
   onClose: () => void;
 }
 
+interface ChatMsg {
+  role: 'user' | 'assistant';
+  text: string;
+  time: string;
+}
+
 export const AIConsultantModal: React.FC<AIConsultantModalProps> = ({
   isOpen,
   student,
   onClose,
 }) => {
+  const studentKey = student?.id || 'general';
+  const storageKey = `tj_mimir_history_${studentKey}`;
+
+  const [messages, setMessages] = useState<ChatMsg[]>(() => {
+    try {
+      const raw = localStorage.getItem(`tj_mimir_history_${studentKey}`);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {}
+    return [
+      {
+        role: 'assistant',
+        text: 'Salve, guerreiro! Sou Mimir, o Oráculo Viking. Como posso orientar sua periodização, análise de cargas ou estratégia de força hoje?',
+        time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      },
+    ];
+  });
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(`tj_mimir_history_${studentKey}`);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          setMessages(parsed);
+          return;
+        }
+      }
+    } catch {}
+    setMessages([
+      {
+        role: 'assistant',
+        text: `Salve, guerreiro! Sou Mimir, o Oráculo Viking${student ? ` do atleta ${student.name}` : ''}. Como posso orientar sua periodização, análise de cargas ou estratégia de força hoje?`,
+        time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      },
+    ]);
+  }, [studentKey]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(messages));
+    } catch {}
+  }, [messages, storageKey]);
+
   const [prompt, setPrompt] = useState('');
-  const [response, setResponse] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -24,9 +75,16 @@ export const AIConsultantModal: React.FC<AIConsultantModalProps> = ({
     const query = (questionText ?? prompt).trim();
     if (!query || loading) return;
 
+    const userMsg: ChatMsg = {
+      role: 'user',
+      text: query,
+      time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    };
+
+    setMessages((prev) => [...prev, userMsg]);
+    setPrompt('');
     setLoading(true);
     setError(null);
-    setResponse(null);
 
     try {
       const currentWeek = student?.weeks.find((w) => !w.fin) || student?.weeks[student.weeks.length - 1];
@@ -62,9 +120,7 @@ export const AIConsultantModal: React.FC<AIConsultantModalProps> = ({
       let data: { text?: string; error?: string } = {};
       try {
         data = JSON.parse(rawBody);
-      } catch {
-        // Non-JSON server response
-      }
+      } catch {}
 
       if (!res.ok) {
         throw new Error(data.error || `Erro na requisição (${res.status}).`);
@@ -74,12 +130,29 @@ export const AIConsultantModal: React.FC<AIConsultantModalProps> = ({
         throw new Error('A IA não retornou nenhuma resposta.');
       }
 
-      setResponse(data.text);
+      const assistantMsg: ChatMsg = {
+        role: 'assistant',
+        text: data.text,
+        time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      };
+      setMessages((prev) => [...prev, assistantMsg]);
     } catch (err: any) {
       setError(err.message || 'Falha ao consultar Mimir.');
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleClearHistory = () => {
+    const initialMsg: ChatMsg = {
+      role: 'assistant',
+      text: 'Histórico limpo. As runas estão prontas para novas consultas!',
+      time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    };
+    setMessages([initialMsg]);
+    try {
+      localStorage.removeItem(storageKey);
+    } catch {}
   };
 
   const PRESETS = [
@@ -94,7 +167,7 @@ export const AIConsultantModal: React.FC<AIConsultantModalProps> = ({
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4 animate-fade-in"
     >
       <div className="bg-[#150c0c] border border-[#d9ac3c] rounded-2xl w-full max-w-2xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
         {/* Header */}
@@ -108,16 +181,25 @@ export const AIConsultantModal: React.FC<AIConsultantModalProps> = ({
                 Mimir · O Oráculo Viking
               </h2>
               <p className="text-xs text-[#ab9a86]">
-                Consultoria técnica com inteligência artificial para o clã
+                Consultoria técnica com inteligência artificial (respostas salvas automaticamente)
               </p>
             </div>
           </div>
-          <button
-            onClick={onClose}
-            className="p-1.5 rounded-lg text-[#ab9a86] hover:text-[#f2e8d2] hover:bg-[#3b1b18]"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={handleClearHistory}
+              className="p-1.5 rounded-lg text-[#ab9a86] hover:text-[#c0261c] hover:bg-[#3b1b18] cursor-pointer"
+              title="Limpar histórico"
+            >
+              <Trash2 className="w-4 h-4" />
+            </button>
+            <button
+              onClick={onClose}
+              className="p-1.5 rounded-lg text-[#ab9a86] hover:text-[#f2e8d2] hover:bg-[#3b1b18] cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         {/* Content */}
@@ -146,7 +228,7 @@ export const AIConsultantModal: React.FC<AIConsultantModalProps> = ({
                     setPrompt(p);
                     handleAsk(p);
                   }}
-                  className="text-xs px-3 py-1.5 rounded-full bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c] hover:text-[#d9ac3c] transition-colors flex items-center gap-1.5"
+                  className="text-xs px-3 py-1.5 rounded-full bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c] hover:text-[#d9ac3c] transition-colors flex items-center gap-1.5 cursor-pointer"
                 >
                   <Sparkles className="w-3.5 h-3.5 text-[#d9ac3c]" />
                   {p}
@@ -155,28 +237,49 @@ export const AIConsultantModal: React.FC<AIConsultantModalProps> = ({
             </div>
           </div>
 
+          {/* Messages Feed */}
+          <div className="space-y-3 pt-2">
+            {messages.map((m, idx) => {
+              const isAssistant = m.role === 'assistant';
+              return (
+                <div
+                  key={idx}
+                  className={`flex ${isAssistant ? 'justify-start' : 'justify-end'}`}
+                >
+                  <div
+                    className={`max-w-[90%] rounded-2xl px-4 py-3 space-y-1.5 shadow-md border ${
+                      isAssistant
+                        ? 'bg-[#211312] border-[#d9ac3c]/40 text-[#f2e8d2] rounded-bl-sm'
+                        : 'bg-gradient-to-br from-[#3d1712] to-[#24100d] border-[#d9ac3c] text-[#f2e8d2] rounded-br-sm'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-3 text-[10px] text-[#ab9a86]">
+                      <span className="font-bold text-[#d9ac3c]">
+                        {isAssistant ? '⚔️ Mimir · Oráculo Viking' : 'Você'}
+                      </span>
+                      <span>{m.time}</span>
+                    </div>
+                    <p className="text-xs sm:text-sm whitespace-pre-wrap leading-relaxed font-sans">
+                      {m.text}
+                    </p>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
           {/* Loading */}
           {loading && (
-            <div className="flex flex-col items-center justify-center py-10 space-y-3 text-[#d9ac3c]">
-              <Loader2 className="w-8 h-8 animate-spin" />
-              <p className="text-sm font-cinzel">Mimir está consultando as runas da força...</p>
+            <div className="flex flex-col items-center justify-center py-6 space-y-2 text-[#d9ac3c]">
+              <Loader2 className="w-6 h-6 animate-spin" />
+              <p className="text-xs font-cinzel">Mimir está consultando as runas da força...</p>
             </div>
           )}
 
           {/* Error */}
           {error && (
-            <div className="p-4 rounded-xl bg-[#c0261c]/20 border border-[#c0261c] text-[#f2e8d2] text-sm">
+            <div className="p-4 rounded-xl bg-[#c0261c]/20 border border-[#c0261c] text-[#f2e8d2] text-xs">
               <strong>Erro:</strong> {error}
-            </div>
-          )}
-
-          {/* Response Box */}
-          {response && (
-            <div className="p-5 rounded-xl bg-[#211312] border border-[#d9ac3c]/40 text-[#f2e8d2] text-sm whitespace-pre-wrap leading-relaxed font-sans shadow-inner">
-              <div className="flex items-center gap-2 mb-3 text-[#d9ac3c] font-cinzel text-xs uppercase tracking-widest pb-2 border-b border-[#3b1b18]">
-                <span>⚔️ Conselho de Mimir</span>
-              </div>
-              {response}
             </div>
           )}
         </div>
@@ -196,7 +299,7 @@ export const AIConsultantModal: React.FC<AIConsultantModalProps> = ({
           <button
             onClick={() => handleAsk()}
             disabled={loading || !prompt.trim()}
-            className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-sm disabled:opacity-50 hover:brightness-110 transition-all flex items-center gap-2"
+            className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-sm disabled:opacity-50 hover:brightness-110 transition-all flex items-center gap-2 cursor-pointer"
           >
             <Send className="w-4 h-4" />
             <span>Perguntar</span>

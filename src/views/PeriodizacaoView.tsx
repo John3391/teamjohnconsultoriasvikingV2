@@ -591,17 +591,19 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
     return 'raw_joelheira';
   };
 
-  // Filter published weeks if student role readOnly
-  const displayedWeeks = readOnly
-    ? student.weeks.filter((w) => !!w.pub)
-    : student.weeks;
+  // Filter published weeks if student role readOnly while preserving original index in student.weeks
+  const displayedWeekEntries = student.weeks
+    .map((w, originalIndex) => ({ w, originalIndex }))
+    .filter(({ w }) => !readOnly || !!w.pub);
+  const displayedWeeks = displayedWeekEntries.map((entry) => entry.w);
 
-  const currentWeekIndex = displayedWeeks.findIndex((w) => !w.fin);
+  const currentWeekEntry = displayedWeekEntries.find(({ w }) => !w.fin);
+  const currentWeekIndex = currentWeekEntry ? currentWeekEntry.originalIndex : -1;
 
   // Periodization Map Chart calculation
   const planStart = student.ps || iso(new Date());
   const planStartDate = new Date(planStart + 'T12:00:00');
-  const weeksCount = displayedWeeks.length;
+  const weeksCount = displayedWeekEntries.length;
   const barWidth = 38;
   const svgWidth = Math.max(560, weeksCount * barWidth + 50);
   const svgHeight = 190;
@@ -706,6 +708,10 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
   };
 
   const handleFinishWeek = async (weekIndex: number) => {
+    if (!readOnly) {
+      appToast('Apenas o aluno pode concluir ou reabrir a semana na execução do treino.', 'info');
+      return;
+    }
     const wasFinished = Boolean(student.weeks[weekIndex]?.fin);
     updateStudent((st) => {
       const w = st.weeks[weekIndex];
@@ -726,6 +732,12 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
   };
 
   const handleFinishWorkoutTab = (weekIndex: number, tabLabel: string) => {
+    if (!readOnly) {
+      appToast('Na prescrição do treinador o treino não é marcado como feito — apenas o aluno conclui o treino.', 'info');
+      return;
+    }
+    const wasTabDone = Boolean(student.weeks[weekIndex]?.completedTabs?.includes(tabLabel));
+    let completedWholeWeek = false;
     updateStudent((st) => {
       const w = st.weeks[weekIndex];
       if (!w) return;
@@ -739,13 +751,52 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
         const allDone = w.tr.every((t) => w.completedTabs?.includes(t));
         if (allDone) {
           w.fin = iso(new Date());
-          const nextUnfinishedIdx = st.weeks.findIndex((wk, i) => i > weekIndex && !wk.fin);
+          completedWholeWeek = true;
+          const nextUnfinishedIdx = st.weeks.findIndex(
+            (wk, i) => i > weekIndex && !wk.fin && (!readOnly || !!wk.pub)
+          );
           if (nextUnfinishedIdx !== -1) {
             setActiveWeekIndex(nextUnfinishedIdx);
           }
         }
       }
     });
+    if (wasTabDone) {
+      appToast(`Treino ${tabLabel} reaberto.`, 'info');
+    } else if (completedWholeWeek) {
+      appToast(`Treino ${tabLabel} e Semana ${weekIndex + 1} concluídos!`, 'success');
+    } else {
+      appToast(`Treino ${tabLabel} concluído!`, 'success');
+    }
+  };
+
+  const handleResetWeekExecution = async (weekIndex: number) => {
+    if (readOnly) return;
+    if (
+      await appConfirm(
+        `Limpar todas as marcações de execução (séries feitas, RPE registrado e conclusão) da Semana ${weekIndex + 1} para que fique 100% pendente para o aluno?`,
+        {
+          title: 'Limpar Execução da Semana',
+          confirmLabel: 'Limpar Marcações',
+          danger: true,
+        }
+      )
+    ) {
+      updateStudent((st) => {
+        const w = st.weeks[weekIndex];
+        if (!w) return;
+        w.fin = null;
+        w.completedTabs = [];
+        w.ex.forEach((x) => {
+          delete x.dn;
+          delete x.rpe;
+          delete x.fl;
+          delete x.fp;
+          delete x.fin;
+        });
+      });
+      appToast(`Marcações da Semana ${weekIndex + 1} limpas para o aluno executar.`, 'success');
+    }
   };
 
   // Competition handlers
@@ -794,8 +845,9 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
     setShowNoteModal(false);
   };
 
-  // Exercise set interactions in bottom sheet sheet
+  // Exercise set interactions in bottom sheet (student execution only)
   const handleToggleSet = (weekIdx: number, exIdx: number, setKey: string, customRestSec?: number) => {
+    if (!readOnly) return;
     updateStudent((st) => {
       const x = st.weeks[weekIdx].ex[exIdx];
       x.dn = x.dn || {};
@@ -820,6 +872,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
   };
 
   const handleSetRPE = (weekIdx: number, exIdx: number, setKey: string, val: number) => {
+    if (!readOnly) return;
     updateStudent((st) => {
       const x = st.weeks[weekIdx].ex[exIdx];
       x.rpe = x.rpe || {};
@@ -832,6 +885,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
   };
 
   const handleSetFailureReps = (weekIdx: number, exIdx: number, setIndex: number, repsDone: number) => {
+    if (!readOnly) return;
     updateStudent((st) => {
       const x = st.weeks[weekIdx].ex[exIdx];
       const targetLoad = getExerciseLoad(st, x);
@@ -1539,7 +1593,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
             })}
 
             {/* Week Bars */}
-            {displayedWeeks.map((w, i) => {
+            {displayedWeekEntries.map(({ w, originalIndex }, i) => {
               const pct = Math.min(w.p, 100);
               const barHeight = (svgHeight - 14 - bottomPadding) * (pct / 100);
               const x = 44 + i * barWidth;
@@ -1547,7 +1601,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
               const phaseColor = PHASE_COLORS[w.ph] || '#d9ac3c';
 
               return (
-                <g key={i} className="cursor-pointer" onClick={() => setActiveWeekIndex(i)}>
+                <g key={originalIndex} className="cursor-pointer" onClick={() => setActiveWeekIndex(originalIndex)}>
                   <rect
                     x={x}
                     y={svgHeight - bottomPadding - barHeight}
@@ -1565,7 +1619,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                     fontSize="11"
                     fontWeight="600"
                   >
-                    S{i + 1}
+                    S{originalIndex + 1}
                   </text>
                   <text
                     x={cx}
@@ -1578,7 +1632,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                   </text>
 
                   {/* Active week pointer arrow */}
-                  {i === currentWeekIndex && (
+                  {originalIndex === currentWeekIndex && (
                     <path
                       d={`M${cx - 5} 2 h10 l-5 8 z`}
                       fill="#d9ac3c"
@@ -2056,11 +2110,11 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
             )}
           </div>
 
-          {displayedWeeks.map((w, i) => {
-            const isPrevCycle = i > 0 && displayedWeeks[i - 1].cy !== w.cy;
+          {displayedWeekEntries.map(({ w, originalIndex }, i) => {
+            const isPrevCycle = i > 0 && displayedWeekEntries[i - 1].w.cy !== w.cy;
             const weekDivMeta = w.division ? getDivisionMeta(w.division) : null;
             return (
-              <React.Fragment key={i}>
+              <React.Fragment key={originalIndex}>
                 {w.cy && (i === 0 || isPrevCycle) && (
                   <h3 className="font-cinzel text-md font-bold text-[#d9ac3c] pt-4 pb-1">
                     {w.cy}
@@ -2068,14 +2122,14 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                 )}
                 <div
                   onClick={() => {
-                    setActiveWeekIndex(i);
+                    setActiveWeekIndex(originalIndex);
                     setActiveTab(w.tr[0] || 'A');
                   }}
                   className="card-viking p-4 cursor-pointer hover:border-[#d9ac3c] transition-all"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
-                      <b className="font-cinzel text-base text-[#f2e8d2]">Semana {i + 1}</b>
+                      <b className="font-cinzel text-base text-[#f2e8d2]">Semana {originalIndex + 1}</b>
 
                       {w.fin && (
                         <span className="px-2 py-0.5 rounded-full text-[10px] font-bold border border-[#d9ac3c] text-[#d9ac3c]">
@@ -2125,7 +2179,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                           </button>
                           {copiedWeekData && (
                             <button
-                              onClick={() => handlePasteWeekReplace(i)}
+                              onClick={() => handlePasteWeekReplace(originalIndex)}
                               className="px-2.5 py-1 rounded-lg bg-[#211312] border border-[#d9ac3c] text-[#d9ac3c] hover:bg-[#d9ac3c] hover:text-black text-[11px] font-bold cursor-pointer"
                               title="Colar semana copiada substituindo esta"
                             >
@@ -2133,7 +2187,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                             </button>
                           )}
                           <button
-                            onClick={() => handleDeleteWeek(i)}
+                            onClick={() => handleDeleteWeek(originalIndex)}
                             className="p-1.5 text-[#c0261c] hover:bg-[#c0261c]/20 rounded cursor-pointer"
                             title="Excluir semana"
                           >
@@ -3260,22 +3314,36 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                       })}
                     </div>
 
-                    {/* Finish Current Workout Tab Button */}
-                    <button
-                      type="button"
-                      onClick={() => activeWeekIndex !== null && handleFinishWorkoutTab(activeWeekIndex, activeTab)}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer shadow-sm flex-none ${
-                        activeWeek.completedTabs?.includes(activeTab)
-                          ? 'bg-[#211312] border border-[#3b1b18] text-[#d9ac3c]'
-                          : 'bg-[#d9ac3c] text-black hover:brightness-110'
-                      }`}
-                    >
-                      {activeWeek.completedTabs?.includes(activeTab) ? (
-                        <><span>↺ Reabrir Treino {activeTab}</span></>
-                      ) : (
-                        <><span>✔ Concluir Treino {activeTab}</span></>
-                      )}
-                    </button>
+                    {/* Finish Current Workout Tab (Student only) vs Prescription Status (Coach) */}
+                    {readOnly ? (
+                      <button
+                        type="button"
+                        onClick={() => activeWeekIndex !== null && handleFinishWorkoutTab(activeWeekIndex, activeTab)}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer shadow-sm flex-none ${
+                          activeWeek.completedTabs?.includes(activeTab)
+                            ? 'bg-[#211312] border border-[#3b1b18] text-[#d9ac3c]'
+                            : 'bg-[#d9ac3c] text-black hover:brightness-110'
+                        }`}
+                      >
+                        {activeWeek.completedTabs?.includes(activeTab) ? (
+                          <><span>↺ Reabrir Treino {activeTab}</span></>
+                        ) : (
+                          <><span>✔ Concluir Treino {activeTab}</span></>
+                        )}
+                      </button>
+                    ) : (
+                      <span
+                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 flex-none border ${
+                          activeWeek.completedTabs?.includes(activeTab) || activeWeek.fin
+                            ? 'bg-[#2a2008] border-[#d9ac3c]/50 text-[#d9ac3c]'
+                            : 'bg-[#18100d] border-[#3b1b18] text-[#ab9a86]'
+                        }`}
+                      >
+                        {activeWeek.completedTabs?.includes(activeTab) || activeWeek.fin
+                          ? `✔ Treino ${activeTab} concluído pelo aluno`
+                          : `Prescrição · Aluno conclui o Treino ${activeTab}`}
+                      </span>
+                    )}
                   </div>
 
                   {/* Attached Per-Session Quick Note */}
@@ -4544,28 +4612,30 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                           · Base: {targetLoad > 0 ? `${targetLoad} kg` : 'Carga livre'}
                                         </span>
                                       </div>
-                                      <div className="flex items-center gap-2 text-[11px]">
-                                        <button
-                                          type="button"
-                                          onClick={() =>
-                                            handleGenerateExerciseWarmup(activeWeekIndex, j, true)
-                                          }
-                                          className="text-[#d9ac3c] hover:underline font-semibold flex items-center gap-1 cursor-pointer"
-                                          title="Recalcular rampa de aquecimento com base na carga de trabalho atual"
-                                        >
-                                          <RotateCcw className="w-3 h-3" />
-                                          <span>Recalcular</span>
-                                        </button>
-                                        <button
-                                          type="button"
-                                          onClick={() =>
-                                            handleGenerateExerciseWarmup(activeWeekIndex, j, false)
-                                          }
-                                          className="text-[#ab9a86] hover:text-[#f2e8d2] cursor-pointer"
-                                        >
-                                          Ocultar
-                                        </button>
-                                      </div>
+                                      {!readOnly && (
+                                        <div className="flex items-center gap-2 text-[11px]">
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              handleGenerateExerciseWarmup(activeWeekIndex, j, true)
+                                            }
+                                            className="text-[#d9ac3c] hover:underline font-semibold flex items-center gap-1 cursor-pointer"
+                                            title="Recalcular rampa de aquecimento com base na carga de trabalho atual"
+                                          >
+                                            <RotateCcw className="w-3 h-3" />
+                                            <span>Recalcular</span>
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              handleGenerateExerciseWarmup(activeWeekIndex, j, false)
+                                            }
+                                            className="text-[#ab9a86] hover:text-[#f2e8d2] cursor-pointer"
+                                          >
+                                            Ocultar
+                                          </button>
+                                        </div>
+                                      )}
                                     </div>
 
                                     {warmupSuggestions.map((ws, wIdx) => {
@@ -4597,76 +4667,98 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                               {ws.cue} · Descanso {ws.restSec}s
                                             </span>
                                           </div>
-                                          <div className="flex items-center gap-2 ml-auto">
-                                            <div
-                                              className="flex items-center gap-1 bg-[#150c0c] border border-[#3b1b18] px-2 py-0.5 rounded-lg focus-within:border-[#d9ac3c]"
-                                              title="RPE Percebido nesta série"
-                                            >
-                                              <span className="text-[10px] text-[#ab9a86] font-semibold uppercase">
-                                                RPE
-                                              </span>
-                                              <input
-                                                type="number"
-                                                step="0.5"
-                                                min="1"
-                                                max="10"
-                                                value={setRpe !== undefined ? setRpe : ''}
-                                                placeholder="—"
-                                                onChange={(e) =>
-                                                  handleSetRPE(
+                                          {readOnly ? (
+                                            <div className="flex items-center gap-2 ml-auto">
+                                              <div
+                                                className="flex items-center gap-1 bg-[#150c0c] border border-[#3b1b18] px-2 py-0.5 rounded-lg focus-within:border-[#d9ac3c]"
+                                                title="RPE Percebido nesta série"
+                                              >
+                                                <span className="text-[10px] text-[#ab9a86] font-semibold uppercase">
+                                                  RPE
+                                                </span>
+                                                <input
+                                                  type="number"
+                                                  step="0.5"
+                                                  min="1"
+                                                  max="10"
+                                                  value={setRpe !== undefined ? setRpe : ''}
+                                                  placeholder="—"
+                                                  onChange={(e) =>
+                                                    handleSetRPE(
+                                                      activeWeekIndex,
+                                                      j,
+                                                      setKey,
+                                                      parseFloat(e.target.value)
+                                                    )
+                                                  }
+                                                  className="w-10 bg-transparent text-center font-bold text-[#d9ac3c] focus:outline-none"
+                                                />
+                                              </div>
+                                              <button
+                                                type="button"
+                                                onClick={() =>
+                                                  handleToggleSet(
                                                     activeWeekIndex,
                                                     j,
                                                     setKey,
-                                                    parseFloat(e.target.value)
+                                                    ws.restSec
                                                   )
                                                 }
-                                                className="w-10 bg-transparent text-center font-bold text-[#d9ac3c] focus:outline-none"
-                                              />
+                                                className={`w-9 h-9 rounded-full flex items-center justify-center border font-bold text-sm cursor-pointer ${
+                                                  isDone
+                                                    ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
+                                                    : 'border-[#d9ac3c] text-[#d9ac3c]'
+                                                }`}
+                                              >
+                                                {isDone ? '✔' : '○'}
+                                              </button>
                                             </div>
-                                            <button
-                                              onClick={() =>
-                                                handleToggleSet(
-                                                  activeWeekIndex,
-                                                  j,
-                                                  setKey,
-                                                  ws.restSec
-                                                )
-                                              }
-                                              className={`w-9 h-9 rounded-full flex items-center justify-center border font-bold text-sm cursor-pointer ${
-                                                isDone
-                                                  ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
-                                                  : 'border-[#d9ac3c] text-[#d9ac3c]'
-                                              }`}
-                                            >
-                                              {isDone ? '✔' : '○'}
-                                            </button>
-                                          </div>
+                                          ) : (
+                                            <div className="flex items-center gap-2 ml-auto">
+                                              {setRpe !== undefined && (
+                                                <span className="px-2 py-0.5 rounded-md bg-[#150c0c] border border-[#3b1b18] text-[10px] font-bold text-[#d9ac3c] tabular-nums">
+                                                  RPE {setRpe}
+                                                </span>
+                                              )}
+                                              <span
+                                                className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border ${
+                                                  isDone
+                                                    ? 'bg-[#d9ac3c]/20 border-[#d9ac3c]/60 text-[#d9ac3c]'
+                                                    : 'bg-[#150c0c] border-[#3b1b18] text-[#ab9a86]'
+                                                }`}
+                                              >
+                                                {isDone ? '✔ Feito' : 'Aguardando aluno'}
+                                              </span>
+                                            </div>
+                                          )}
                                         </div>
                                       );
                                     })}
                                   </div>
                                 ) : (
-                                  <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#160f0d] border border-dashed border-[#3b1b18] text-xs">
-                                    <span className="text-[#ab9a86] flex items-center gap-1.5">
-                                      <Flame className="w-3.5 h-3.5 text-[#d9ac3c]" />
-                                      <span>
-                                        Sugestão:{' '}
-                                        <strong className="text-[#f2e8d2]">
-                                          {warmupRoutine.protocolName}
-                                        </strong>
-                                        {targetLoad > 0 ? ` (${warmupRoutine.sets.map((s) => `${s.kg}kg`).join(' → ')})` : ''}
+                                  !readOnly && (
+                                    <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#160f0d] border border-dashed border-[#3b1b18] text-xs">
+                                      <span className="text-[#ab9a86] flex items-center gap-1.5">
+                                        <Flame className="w-3.5 h-3.5 text-[#d9ac3c]" />
+                                        <span>
+                                          Sugestão:{' '}
+                                          <strong className="text-[#f2e8d2]">
+                                            {warmupRoutine.protocolName}
+                                          </strong>
+                                          {targetLoad > 0 ? ` (${warmupRoutine.sets.map((s) => `${s.kg}kg`).join(' → ')})` : ''}
+                                        </span>
                                       </span>
-                                    </span>
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        handleGenerateExerciseWarmup(activeWeekIndex, j, true)
-                                      }
-                                      className="px-2.5 py-1 rounded-lg bg-[#211312] border border-[#d9ac3c]/50 text-[#d9ac3c] font-bold text-[11px] hover:bg-[#d9ac3c] hover:text-black transition-colors cursor-pointer whitespace-nowrap"
-                                    >
-                                      + Calcular Aquecimento
-                                    </button>
-                                  </div>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          handleGenerateExerciseWarmup(activeWeekIndex, j, true)
+                                        }
+                                        className="px-2.5 py-1 rounded-lg bg-[#211312] border border-[#d9ac3c]/50 text-[#d9ac3c] font-bold text-[11px] hover:bg-[#d9ac3c] hover:text-black transition-colors cursor-pointer whitespace-nowrap"
+                                      >
+                                        + Calcular Aquecimento
+                                      </button>
+                                    </div>
+                                  )
                                 )}
 
                                 {/* Main Working Sets */}
@@ -4712,64 +4804,102 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                         <b className="flex-1 min-w-[96px] text-[#d9ac3c] text-xs sm:text-sm tabular-nums whitespace-nowrap">
                                           {targetLoad ? `${targetLoad} kg` : 'Livre'} × {repsCount} reps
                                         </b>
-                                        <div className="flex items-center gap-1.5 sm:gap-2 ml-auto flex-none">
-                                          <div
-                                            style={
-                                              setRpeStyle
-                                                ? { borderColor: setRpeStyle.badgeBorder }
-                                                : undefined
-                                            }
-                                            className="flex items-center gap-1 bg-[#150c0c] border border-[#3b1b18] px-1.5 sm:px-2 py-0.5 rounded-lg focus-within:border-[#d9ac3c]"
-                                            title="Registrar RPE percebido nesta série"
-                                          >
-                                            <span className="text-[10px] text-[#ab9a86] font-semibold uppercase">
-                                              RPE
-                                            </span>
-                                            <input
-                                              type="number"
-                                              step="0.5"
-                                              min="1"
-                                              max="10"
-                                              value={setRpe !== undefined ? setRpe : ''}
-                                              placeholder={String(x.r || 8)}
-                                              onChange={(e) =>
-                                                handleSetRPE(
-                                                  activeWeekIndex,
-                                                  j,
-                                                  setKey,
-                                                  parseFloat(e.target.value)
-                                                )
-                                              }
+                                        {readOnly ? (
+                                          <div className="flex items-center gap-1.5 sm:gap-2 ml-auto flex-none">
+                                            <div
                                               style={
-                                                setRpeStyle ? { color: setRpeStyle.color } : undefined
+                                                setRpeStyle
+                                                  ? { borderColor: setRpeStyle.badgeBorder }
+                                                  : undefined
                                               }
-                                              className="w-9 sm:w-10 bg-transparent text-center font-bold text-[#d9ac3c] focus:outline-none tabular-nums"
-                                            />
+                                              className="flex items-center gap-1 bg-[#150c0c] border border-[#3b1b18] px-1.5 sm:px-2 py-0.5 rounded-lg focus-within:border-[#d9ac3c]"
+                                              title="Registrar RPE percebido nesta série"
+                                            >
+                                              <span className="text-[10px] text-[#ab9a86] font-semibold uppercase">
+                                                RPE
+                                              </span>
+                                              <input
+                                                type="number"
+                                                step="0.5"
+                                                min="1"
+                                                max="10"
+                                                value={setRpe !== undefined ? setRpe : ''}
+                                                placeholder={String(x.r || 8)}
+                                                onChange={(e) =>
+                                                  handleSetRPE(
+                                                    activeWeekIndex,
+                                                    j,
+                                                    setKey,
+                                                    parseFloat(e.target.value)
+                                                  )
+                                                }
+                                                style={
+                                                  setRpeStyle ? { color: setRpeStyle.color } : undefined
+                                                }
+                                                className="w-9 sm:w-10 bg-transparent text-center font-bold text-[#d9ac3c] focus:outline-none tabular-nums"
+                                              />
+                                            </div>
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                handleToggleSet(activeWeekIndex, j, setKey)
+                                              }
+                                              className={`w-9 h-9 flex-none rounded-full flex items-center justify-center border font-bold text-sm cursor-pointer ${
+                                                isDone
+                                                  ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
+                                                  : 'border-[#d9ac3c] text-[#d9ac3c]'
+                                              }`}
+                                            >
+                                              {isDone ? '✔' : '○'}
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                updateStudent((st) => {
+                                                  st.weeks[activeWeekIndex].ex[j].fp = sIdx;
+                                                })
+                                              }
+                                              className="w-9 h-9 flex-none rounded-full flex items-center justify-center border border-[#c0261c] text-[#c0261c] hover:bg-[#c0261c] hover:text-white text-xs font-bold cursor-pointer"
+                                              title="Registrar falha nesta série"
+                                            >
+                                              ✕
+                                            </button>
                                           </div>
-                                          <button
-                                            onClick={() =>
-                                              handleToggleSet(activeWeekIndex, j, setKey)
-                                            }
-                                            className={`w-9 h-9 flex-none rounded-full flex items-center justify-center border font-bold text-sm cursor-pointer ${
-                                              isDone
-                                                ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
-                                                : 'border-[#d9ac3c] text-[#d9ac3c]'
-                                            }`}
-                                          >
-                                            {isDone ? '✔' : '○'}
-                                          </button>
-                                          <button
-                                            onClick={() =>
-                                              updateStudent((st) => {
-                                                st.weeks[activeWeekIndex].ex[j].fp = sIdx;
-                                              })
-                                            }
-                                            className="w-9 h-9 flex-none rounded-full flex items-center justify-center border border-[#c0261c] text-[#c0261c] hover:bg-[#c0261c] hover:text-white text-xs font-bold cursor-pointer"
-                                            title="Registrar falha nesta série"
-                                          >
-                                            ✕
-                                          </button>
-                                        </div>
+                                        ) : (
+                                          <div className="flex items-center gap-1.5 sm:gap-2 ml-auto flex-none">
+                                            {setRpe !== undefined && (
+                                              <span
+                                                style={
+                                                  setRpeStyle
+                                                    ? {
+                                                        backgroundColor: setRpeStyle.badgeBg,
+                                                        borderColor: setRpeStyle.badgeBorder,
+                                                        color: setRpeStyle.color,
+                                                      }
+                                                    : undefined
+                                                }
+                                                className="px-2 py-0.5 rounded-md bg-[#150c0c] border border-[#3b1b18] text-[10px] font-bold text-[#d9ac3c] tabular-nums"
+                                              >
+                                                RPE {setRpe}
+                                              </span>
+                                            )}
+                                            <span
+                                              className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border ${
+                                                isFailedSet
+                                                  ? 'bg-[#c0261c]/20 border-[#c0261c] text-[#ff8a80]'
+                                                  : isDone
+                                                  ? 'bg-[#d9ac3c]/20 border-[#d9ac3c]/60 text-[#d9ac3c]'
+                                                  : 'bg-[#150c0c] border-[#3b1b18] text-[#ab9a86]'
+                                              }`}
+                                            >
+                                              {isFailedSet
+                                                ? '✕ Falhou'
+                                                : isDone
+                                                ? '✔ Feita'
+                                                : 'Aguardando aluno'}
+                                            </span>
+                                          </div>
+                                        )}
                                       </div>
                                     );
                                   })}
@@ -4795,52 +4925,72 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                           <b className="flex-1 min-w-[96px] text-[#f2e8d2] tabular-nums whitespace-nowrap">
                                             {x.bo?.k} kg × {x.bo?.n} reps
                                           </b>
-                                          <div className="flex items-center gap-1.5 sm:gap-2 ml-auto flex-none">
-                                            <div
-                                              className="flex items-center gap-1 bg-[#150c0c] border border-[#3b1b18] px-1.5 sm:px-2 py-0.5 rounded-lg focus-within:border-[#d9ac3c]"
-                                              title="RPE Percebido nesta série"
-                                            >
-                                              <span className="text-[10px] text-[#ab9a86] font-semibold uppercase">
-                                                RPE
-                                              </span>
-                                              <input
-                                                type="number"
-                                                step="0.5"
-                                                min="1"
-                                                max="10"
-                                                value={setRpe !== undefined ? setRpe : ''}
-                                                placeholder="—"
-                                                onChange={(e) =>
-                                                  handleSetRPE(
-                                                    activeWeekIndex,
-                                                    j,
-                                                    setKey,
-                                                    parseFloat(e.target.value)
-                                                  )
+                                          {readOnly ? (
+                                            <div className="flex items-center gap-1.5 sm:gap-2 ml-auto flex-none">
+                                              <div
+                                                className="flex items-center gap-1 bg-[#150c0c] border border-[#3b1b18] px-1.5 sm:px-2 py-0.5 rounded-lg focus-within:border-[#d9ac3c]"
+                                                title="RPE Percebido nesta série"
+                                              >
+                                                <span className="text-[10px] text-[#ab9a86] font-semibold uppercase">
+                                                  RPE
+                                                </span>
+                                                <input
+                                                  type="number"
+                                                  step="0.5"
+                                                  min="1"
+                                                  max="10"
+                                                  value={setRpe !== undefined ? setRpe : ''}
+                                                  placeholder="—"
+                                                  onChange={(e) =>
+                                                    handleSetRPE(
+                                                      activeWeekIndex,
+                                                      j,
+                                                      setKey,
+                                                      parseFloat(e.target.value)
+                                                    )
+                                                  }
+                                                  className="w-9 sm:w-10 bg-transparent text-center font-bold text-[#d9ac3c] focus:outline-none tabular-nums"
+                                                />
+                                              </div>
+                                              <button
+                                                type="button"
+                                                onClick={() =>
+                                                  handleToggleSet(activeWeekIndex, j, setKey)
                                                 }
-                                                className="w-9 sm:w-10 bg-transparent text-center font-bold text-[#d9ac3c] focus:outline-none tabular-nums"
-                                              />
+                                                className={`w-9 h-9 flex-none rounded-full flex items-center justify-center border font-bold text-sm cursor-pointer ${
+                                                  isDone
+                                                    ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
+                                                    : 'border-[#d9ac3c] text-[#d9ac3c]'
+                                                }`}
+                                              >
+                                                {isDone ? '✔' : '○'}
+                                              </button>
                                             </div>
-                                            <button
-                                              onClick={() =>
-                                                handleToggleSet(activeWeekIndex, j, setKey)
-                                              }
-                                              className={`w-9 h-9 flex-none rounded-full flex items-center justify-center border font-bold text-sm cursor-pointer ${
-                                                isDone
-                                                  ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
-                                                  : 'border-[#d9ac3c] text-[#d9ac3c]'
-                                              }`}
-                                            >
-                                              {isDone ? '✔' : '○'}
-                                            </button>
-                                          </div>
+                                          ) : (
+                                            <div className="flex items-center gap-1.5 sm:gap-2 ml-auto flex-none">
+                                              {setRpe !== undefined && (
+                                                <span className="px-2 py-0.5 rounded-md bg-[#150c0c] border border-[#3b1b18] text-[10px] font-bold text-[#d9ac3c] tabular-nums">
+                                                  RPE {setRpe}
+                                                </span>
+                                              )}
+                                              <span
+                                                className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border ${
+                                                  isDone
+                                                    ? 'bg-[#d9ac3c]/20 border-[#d9ac3c]/60 text-[#d9ac3c]'
+                                                    : 'bg-[#150c0c] border-[#3b1b18] text-[#ab9a86]'
+                                                }`}
+                                              >
+                                                {isDone ? '✔ Feito' : 'Aguardando aluno'}
+                                              </span>
+                                            </div>
+                                          )}
                                         </div>
                                       );
                                     })}
                               </div>
 
-                              {/* Failure Selector prompt */}
-                              {x.fp !== undefined && x.fp !== null && (
+                              {/* Failure Selector prompt (Student only) */}
+                              {readOnly && x.fp !== undefined && x.fp !== null && (
                                 <div className="p-3.5 rounded-xl bg-[#2a0b09] border border-[#c0261c] text-xs text-[#f2e8d2] space-y-2.5 animate-fade-in">
                                   <div className="flex items-center justify-between gap-2">
                                     <p className="font-bold text-[#c0261c] flex items-center gap-1.5">
@@ -5095,7 +5245,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                           </div>
 
                           <div className="flex flex-wrap items-center gap-2 ml-auto w-full sm:w-auto justify-between sm:justify-end">
-                            {workoutExercises.length > 0 && (
+                            {!readOnly && workoutExercises.length > 0 && (
                               <button
                                 type="button"
                                 onClick={() =>
@@ -5485,14 +5635,30 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                       </span>
                                       <ChevronRight className="w-4 h-4" />
                                     </button>
+                                  ) : readOnly ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleFinishWorkoutTab(activeWeekIndex, activeTab)}
+                                      className={`px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-md cursor-pointer ${
+                                        activeWeek.completedTabs?.includes(activeTab)
+                                          ? 'bg-[#211312] border border-[#d9ac3c] text-[#d9ac3c]'
+                                          : 'bg-[#c0261c] text-white hover:bg-[#a01f17]'
+                                      }`}
+                                    >
+                                      <span>
+                                        {activeWeek.completedTabs?.includes(activeTab)
+                                          ? `Reabrir Treino ${activeTab}`
+                                          : `Concluir Treino ${activeTab}`}
+                                      </span>
+                                      <Check className="w-4 h-4" />
+                                    </button>
                                   ) : (
                                     <button
                                       type="button"
-                                      onClick={() => handleFinishWeek(activeWeekIndex)}
-                                      className="px-4 py-2.5 rounded-xl bg-[#c0261c] text-white text-xs font-bold hover:bg-[#a01f17] flex items-center gap-1.5 shadow-md cursor-pointer"
+                                      onClick={() => setActiveWeekIndex(null)}
+                                      className="px-4 py-2.5 rounded-xl bg-[#211312] border border-[#d9ac3c]/60 text-[#d9ac3c] text-xs font-bold hover:bg-[#d9ac3c] hover:text-black flex items-center gap-1.5 shadow-md cursor-pointer"
                                     >
-                                      <span>Concluir Treino</span>
-                                      <Check className="w-4 h-4" />
+                                      <span>Fechar Prescrição</span>
                                     </button>
                                   )}
                                 </div>
@@ -5522,16 +5688,53 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
 
                   {/* Footer Action Buttons */}
                   <div className="pt-4 space-y-3 border-t border-[#3b1b18]">
-                    <button
-                      onClick={() => handleFinishWeek(activeWeekIndex)}
-                      className={`w-full py-3 rounded-xl font-bold text-sm transition-all shadow-md ${
-                        activeWeek.fin
-                          ? 'bg-[#211312] border border-[#3b1b18] text-[#f2e8d2]'
-                          : 'bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] hover:brightness-110'
-                      }`}
-                    >
-                      {activeWeek.fin ? '↺ Reabrir Semana' : '✔ Terminar Semana'}
-                    </button>
+                    {readOnly ? (
+                      <button
+                        type="button"
+                        onClick={() => handleFinishWeek(activeWeekIndex)}
+                        className={`w-full py-3 rounded-xl font-bold text-sm transition-all shadow-md cursor-pointer ${
+                          activeWeek.fin
+                            ? 'bg-[#211312] border border-[#3b1b18] text-[#f2e8d2]'
+                            : 'bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] hover:brightness-110'
+                        }`}
+                      >
+                        {activeWeek.fin ? '↺ Reabrir Semana' : '✔ Terminar Semana'}
+                      </button>
+                    ) : (() => {
+                      const hasExecutionMarks =
+                        Boolean(activeWeek.fin) ||
+                        (activeWeek.completedTabs?.length || 0) > 0 ||
+                        activeWeek.ex.some(
+                          (exItem) =>
+                            Object.values(exItem.dn || {}).some(Boolean) ||
+                            Object.keys(exItem.rpe || {}).length > 0 ||
+                            Boolean(exItem.fl)
+                        );
+                      return (
+                        <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-[#18100d] border border-[#3b1b18] text-xs">
+                          <span className="text-[#ab9a86]">
+                            {activeWeek.fin ? (
+                              <span className="text-[#d9ac3c] font-bold">
+                                ✔ Semana marcada como concluída pelo aluno em {formatDateBR(activeWeek.fin)}
+                              </span>
+                            ) : (
+                              <span>
+                                📋 <strong className="text-[#f2e8d2]">Modo Prescrição:</strong> apenas o aluno marca séries feitas e conclui o treino.
+                              </span>
+                            )}
+                          </span>
+                          {hasExecutionMarks && (
+                            <button
+                              type="button"
+                              onClick={() => handleResetWeekExecution(activeWeekIndex)}
+                              className="px-2.5 py-1 rounded-lg bg-[#211312] border border-[#c0261c]/60 text-[#f87171] hover:bg-[#c0261c]/20 text-[11px] font-semibold cursor-pointer"
+                            >
+                              ↺ Limpar marcações
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })()}
 
                     {!readOnly && (
                       <div className="space-y-3 pt-2">
@@ -5621,14 +5824,30 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                       </div>
                       <ChevronRight className="w-4 h-4 flex-none" />
                     </button>
+                  ) : readOnly ? (
+                    <button
+                      type="button"
+                      onClick={() => handleFinishWorkoutTab(activeWeekIndex, activeTab)}
+                      className={`flex-1 py-2.5 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1 shadow-md cursor-pointer ${
+                        activeWeek.completedTabs?.includes(activeTab)
+                          ? 'bg-[#211312] border border-[#d9ac3c] text-[#d9ac3c]'
+                          : 'bg-[#c0261c] text-white'
+                      }`}
+                    >
+                      <span>
+                        {activeWeek.completedTabs?.includes(activeTab)
+                          ? 'Reabrir'
+                          : `Concluir ${activeTab}`}
+                      </span>
+                      <Check className="w-4 h-4" />
+                    </button>
                   ) : (
                     <button
                       type="button"
-                      onClick={() => handleFinishWeek(activeWeekIndex)}
-                      className="flex-1 py-2.5 px-3 rounded-xl bg-[#c0261c] text-white text-xs font-bold flex items-center justify-center gap-1 shadow-md cursor-pointer"
+                      onClick={() => setActiveWeekIndex(null)}
+                      className="flex-1 py-2.5 px-3 rounded-xl bg-[#211312] border border-[#d9ac3c]/60 text-[#d9ac3c] text-xs font-bold flex items-center justify-center gap-1 shadow-md cursor-pointer"
                     >
-                      <span>Concluir</span>
-                      <Check className="w-4 h-4" />
+                      <span>Fechar</span>
                     </button>
                   )}
                 </div>

@@ -183,8 +183,9 @@ export const TrainingCalendar: React.FC<TrainingCalendarProps> = ({
           });
 
           const isWeekFinished = Boolean(w.fin);
+          const isTabCompleted = Boolean(w.completedTabs?.includes(tab));
           const isWorkoutCompleted =
-            isWeekFinished || (totalSets > 0 && doneSets >= totalSets);
+            isWeekFinished || isTabCompleted || (totalSets > 0 && doneSets >= totalSets);
           const isInProgress = !isWorkoutCompleted && doneSets > 0;
 
           const scheduledDate = addDaysISO(weekStart, offsets[tIdx] ?? tIdx);

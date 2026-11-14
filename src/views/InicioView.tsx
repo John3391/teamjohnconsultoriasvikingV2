@@ -171,10 +171,15 @@ export const InicioView: React.FC<InicioViewProps> = ({
                   const dnMap = exItem.dn || {};
                   return acc + Object.keys(dnMap).filter((k) => k.startsWith('s') && dnMap[k]).length;
                 }, 0);
+                const isTabCompleted = Boolean(activeWeek.completedTabs?.includes(L));
                 return (
                   <div
                     key={L}
-                    className="p-2.5 rounded-xl bg-[#180f0e] border border-[#3b1b18] space-y-2"
+                    className={`p-2.5 rounded-xl border space-y-2 ${
+                      isTabCompleted
+                        ? 'bg-[#21190b] border-[#d9ac3c]/60'
+                        : 'bg-[#180f0e] border-[#3b1b18]'
+                    }`}
                   >
                     <div className="flex items-center justify-between px-0.5">
                       <div className="flex items-center gap-1.5">
@@ -182,6 +187,11 @@ export const InicioView: React.FC<InicioViewProps> = ({
                         <span className="font-cinzel text-xs font-bold text-[#f2e8d2]">
                           Treino {L}
                         </span>
+                        {isTabCompleted && (
+                          <span className="px-1.5 py-0.5 rounded bg-[#d9ac3c] text-black text-[9px] font-bold">
+                            ✔ Feito
+                          </span>
+                        )}
                       </div>
                       <span className="text-[10px] text-[#ab9a86] font-semibold tabular-nums">
                         {dayEx.length} ex · {dayDoneSets}/{dayTotalSets} séries

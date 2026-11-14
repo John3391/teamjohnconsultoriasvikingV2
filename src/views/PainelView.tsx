@@ -88,6 +88,9 @@ export const PainelView: React.FC<PainelViewProps> = ({
       acc +
       s.weeks.filter((w) => {
         if (w.fin) return true;
+        if (w.tr && w.tr.length > 0 && w.tr.every((t) => w.completedTabs?.includes(t))) {
+          return true;
+        }
         if (!w.ex || w.ex.length === 0) return false;
         return w.ex.every((x) => {
           if (x.fin) return true;
@@ -185,14 +188,31 @@ export const PainelView: React.FC<PainelViewProps> = ({
         scale: 2,
         backgroundColor: '#0d0707',
         useCORS: true,
+        allowTaint: true,
         logging: false,
+        windowWidth: 1000,
       });
       const imgData = canvas.toDataURL('image/jpeg', 0.95);
       const pdf = new jsPDF('p', 'mm', 'a4');
       const pdfWidth = pdf.internal.pageSize.getWidth();
-      const pdfHeight = (canvas.height * pdfWidth) / canvas.width;
-      pdf.addImage(imgData, 'JPEG', 0, 0, pdfWidth, pdfHeight);
+      const pdfPageHeight = pdf.internal.pageSize.getHeight();
+      const imgHeight = (canvas.height * pdfWidth) / canvas.width;
+
+      let heightLeft = imgHeight;
+      let position = 0;
+
+      pdf.addImage(imgData, 'JPEG', 0, position, pdfWidth, imgHeight);
+      heightLeft -= pdfPageHeight;
+
+      while (heightLeft > 0) {
+        position = heightLeft - imgHeight;
+        pdf.addPage();
+        pdf.addImage(imgData, 'JPEG', 0, position, pdfWidth, imgHeight);
+        heightLeft -= pdfPageHeight;
+      }
+
       pdf.save(`relatorio_financeiro_consolidado_${iso(new Date())}.pdf`);
+      appToast('Relatório financeiro exportado em PDF com sucesso!', 'success');
     } catch (err) {
       console.error('Erro ao gerar PDF financeiro:', err);
       appToast('Ocorreu um erro ao gerar o relatório em PDF.', 'error');
