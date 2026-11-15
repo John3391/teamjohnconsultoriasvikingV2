@@ -4,6 +4,7 @@ import { LIFTS, e1, iso, formatDateBR, getExerciseLoad } from '../utils/calc';
 import { saveStore } from '../utils/storage';
 import { appConfirm, appPrompt, appToast } from '../components/AppDialogHost';
 import { DiarioBordo, isDiarioLogEntry } from '../components/DiarioBordo';
+import { RmHistoryChart } from '../components/RmHistoryChart';
 import {
   Plus,
   Edit,
@@ -53,6 +54,15 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
   const [focusedLift, setFocusedLift] = useState<'all' | 'Agachamento' | 'Supino' | 'Terra'>('all');
   const [isGeneratingPDF, setIsGeneratingPDF] = useState(false);
   const reportRef = useRef<HTMLDivElement>(null);
+  const loadWeightInputRef = useRef<HTMLInputElement>(null);
+
+  const handleJumpToLoadLogger = () => {
+    const el = document.getElementById('manual-load-logger');
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+    setTimeout(() => loadWeightInputRef.current?.focus(), 250);
+  };
 
   // Load logger state
   const [logDate, setLogDate] = useState<string>(iso(new Date()));
@@ -633,6 +643,9 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
             );
           })}
         </div>
+
+        {/* Interactive Recharts RM History Line Chart (All Lifts Chronological) */}
+        <RmHistoryChart student={student} onLogFirstLoad={handleJumpToLoadLogger} />
 
         {/* Recharts Line Chart Card - Strength Evolution (Absolute 1RM + Target Line) */}
         <div className="card-viking p-5 space-y-4">
@@ -1411,7 +1424,7 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
       </div>
 
       {/* Manual Load Logger */}
-      <div className="card-viking p-5 space-y-3">
+      <div id="manual-load-logger" className="card-viking p-5 space-y-3">
         <h3 className="font-cinzel text-base font-bold text-[#d9ac3c]">
           Registrar Carga de Treino
         </h3>
@@ -1439,6 +1452,7 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
             ))}
           </select>
           <input
+            ref={loadWeightInputRef}
             type="number"
             step="0.5"
             placeholder="Carga (kg)"
