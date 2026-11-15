@@ -274,10 +274,11 @@ export const InicioView: React.FC<InicioViewProps> = ({
                       libItem?.g === 'Mobilidade' ||
                       Boolean(x.mobilityMode) ||
                       Boolean(x.stretchType);
+                    const isRpg = libItem?.g === 'RPG' || Boolean(x.rpgChain);
                     const parsedRx = parseExercisePrescription(
                       x.sr,
                       isCardio,
-                      (x.mobilityMode || libItem?.mobilityMode) === 'isometria'
+                      (x.mobilityMode || libItem?.mobilityMode) === 'isometria' || isRpg
                     );
                     const totalSets = parsedRx.setsCount;
                     const dnMap = x.dn || {};
@@ -313,6 +314,11 @@ export const InicioView: React.FC<InicioViewProps> = ({
                                 style={{ color: equipMeta.color }}
                               >
                                 {equipMeta.badge}
+                              </span>
+                            )}
+                            {isRpg && (
+                              <span className="px-1.5 py-0.5 rounded text-[10px] font-bold border bg-[#2a1818] border-[#c0261c]/40 text-[#f87171]">
+                                RPG · {(x.rpgChain || libItem?.rpgChain || 'cadeia_mestra').replace('_', ' ')}
                               </span>
                             )}
                             {methodMeta && (

@@ -18,9 +18,16 @@ export type MuscleGroup =
   | 'Braços'
   | 'Core'
   | 'Cardio'
-  | 'Mobilidade';
+  | 'Mobilidade'
+  | 'RPG';
 export type MobilityPrescriptionMode = 'reps' | 'isometria';
 export type StretchType = 'dinamico' | 'estatico';
+export type RpgChain =
+  | 'cadeia_mestra'
+  | 'cadeia_anterior'
+  | 'cadeia_posterior'
+  | 'cervical'
+  | 'lombopelvica';
 export type PaymentPlan = 'Mensal' | 'Trimestral' | 'Semestral' | 'Anual';
 export type PaymentMethod = 'Pix' | 'Cartão' | 'Dinheiro' | 'Transferência';
 
@@ -75,6 +82,7 @@ export interface ExerciseSetItem {
   progression?: string; // Coach or automatic progression guidance for this exercise
   mobilityMode?: MobilityPrescriptionMode; // 'reps' (Séries/Repetições) or 'isometria' (Tempo isométrico)
   stretchType?: StretchType; // 'dinamico' (Alongamento Dinâmico) or 'estatico' (Alongamento Estático)
+  rpgChain?: RpgChain; // RPG postural chain for injury treatment and reeducation
   restSec?: number; // Custom rest time in seconds between sets for this exercise
   wu?: number; // 1 if warmup enabled
   wl?: [number, number][]; // Warmup sets array [kg, reps]
@@ -264,6 +272,9 @@ export interface ExerciseLibraryItem {
   methodOptions?: TrainingMethodology[]; // Recommended/enabled methodologies inside this exercise
   mobilityMode?: MobilityPrescriptionMode; // Default mobility format: 'reps' or 'isometria'
   stretchType?: StretchType; // Default stretch type: 'dinamico' or 'estatico'
+  rpgChain?: RpgChain; // Default RPG postural chain
+  rpgInjuryTarget?: string; // Target injury or pain area (e.g. 'Lombalgia', 'Tendinite Patelar', 'Impingement')
+  rpgProtocolNote?: string; // Specific protocol alert for injury treatment during workout execution
   defaultRestSec?: number; // Default rest timer in seconds for this exercise
 }
 

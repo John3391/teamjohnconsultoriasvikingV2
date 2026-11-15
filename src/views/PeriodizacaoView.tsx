@@ -13,6 +13,7 @@ import {
   PhaseType,
   MobilityPrescriptionMode,
   StretchType,
+  RpgChain,
 } from '../types';
 import {
   LIFTS,
@@ -28,6 +29,7 @@ import {
   isPowerliftingExercise,
   isCardioExercise,
   isMobilityExercise,
+  isRpgExercise,
   CARDIO_DURATION_PRESETS,
   MOBILITY_REP_PRESETS,
   ISOMETRY_PRESETS,
@@ -353,6 +355,9 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
   const [pickerGroupFilter, setPickerGroupFilter] = useState<'all' | MuscleGroup>('all');
   const [pickerMobilityFilter, setPickerMobilityFilter] = useState<
     'all' | 'reps' | 'isometria' | 'dinamico' | 'estatico'
+  >('all');
+  const [pickerRpgFilter, setPickerRpgFilter] = useState<
+    'all' | 'cadeia_mestra' | 'cadeia_anterior' | 'cadeia_posterior' | 'cervical' | 'lombopelvica'
   >('all');
   const [pickerShowAll, setPickerShowAll] = useState<boolean>(false);
   const [batchSelectedEx, setBatchSelectedEx] = useState<string[]>([]);
@@ -1415,9 +1420,10 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
     const activeWk = activeWeekIndex !== null ? student.weeks[activeWeekIndex] : null;
     const libItem = getLibItem(exerciseName);
     const isMob = libItem?.g === 'Mobilidade' || isMobilityExercise(exerciseName, store.lib);
+    const isRpg = libItem?.g === 'RPG' || isRpgExercise(exerciseName, store.lib);
     const mobMode = libItem?.mobilityMode || 'reps';
     const mobStretch = libItem?.stretchType || 'dinamico';
-    const defMethod = libItem?.defaultMethod || 'Tradicional';
+    const defMethod = libItem?.defaultMethod || (isRpg ? 'Pausa Isométrica' : 'Tradicional');
     const defMeta = METHODOLOGIES.find((m) => m.id === defMethod);
     const defaultEquip = getDefaultEquipForExercise(
       exerciseName,
@@ -1429,16 +1435,19 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
         ? '4x5'
         : isCardio
         ? '20min'
+        : isRpg
+        ? '3x45s'
         : isMob
         ? mobMode === 'isometria'
           ? '3x30s'
           : '3x10'
         : '3x12',
       p: isPwr ? activeWk?.p || 75 : 0,
-      k: isPwr || isCardio || isMob ? 0 : 20,
-      r: isCardio || isMob ? Math.min(8, activeWk?.r || 7) : activeWk?.r || 8.5,
+      k: isPwr || isCardio || isMob || isRpg ? 0 : 20,
+      r: isCardio || isMob || isRpg ? Math.min(8, activeWk?.r || 7) : activeWk?.r || 8.5,
       wu: isPwr ? 1 : 0,
       ...(isMob ? { mobilityMode: mobMode, stretchType: mobStretch } : {}),
+      ...(isRpg && libItem?.rpgChain ? { rpgChain: libItem.rpgChain, mobilityMode: 'isometria' } : {}),
       ...(libItem?.defaultRestSec ? { restSec: libItem.defaultRestSec } : {}),
       ...(defaultEquip ? { equip: defaultEquip } : {}),
       method: defMethod,
@@ -3551,6 +3560,9 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                       if (pickerMobilityFilter === 'dinamico' && stretch !== 'dinamico') return false;
                       if (pickerMobilityFilter === 'estatico' && stretch !== 'estatico') return false;
                     }
+                    if (pickerGroupFilter === 'RPG' && pickerRpgFilter !== 'all') {
+                      if (e.rpgChain !== pickerRpgFilter) return false;
+                    }
                     return true;
                   });
                   const hasExactMatch =
@@ -3570,6 +3582,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                     'Core',
                     'Cardio',
                     'Mobilidade',
+                    'RPG',
                   ];
 
                   return (
@@ -3723,6 +3736,34 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                               onClick={() => setPickerMobilityFilter(sub.id)}
                               className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer transition-colors ${
                                 pickerMobilityFilter === sub.id
+                                  ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
+                                  : 'bg-[#150c0c] text-[#ab9a86] border-[#3b1b18] hover:text-[#f2e8d2]'
+                              }`}
+                            >
+                              {sub.label}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+
+                      {pickerGroupFilter === 'RPG' && (
+                        <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                          {(
+                            [
+                              { id: 'all', label: 'Todas as Cadeias RPG' },
+                              { id: 'cadeia_mestra', label: 'Cadeia Mestra' },
+                              { id: 'cadeia_anterior', label: 'Cadeia Anterior' },
+                              { id: 'cadeia_posterior', label: 'Cadeia Posterior' },
+                              { id: 'cervical', label: 'Cervical / Ombro' },
+                              { id: 'lombopelvica', label: 'Lombopélvica' },
+                            ] as const
+                          ).map((sub) => (
+                            <button
+                              key={sub.id}
+                              type="button"
+                              onClick={() => setPickerRpgFilter(sub.id)}
+                              className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer transition-colors ${
+                                pickerRpgFilter === sub.id
                                   ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
                                   : 'bg-[#150c0c] text-[#ab9a86] border-[#3b1b18] hover:text-[#f2e8d2]'
                               }`}

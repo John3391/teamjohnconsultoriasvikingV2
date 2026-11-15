@@ -138,6 +138,45 @@ export const isMobilityExercise = (
   return MOBILITY_KEYWORD_REGEX.test(clean);
 };
 
+const RPG_KEYWORD_REGEX =
+  /rpg|reeduca[çc][aã]o postural|cadeia mestre|cadeia anterior|cadeia posterior|postural|libera[çc][aã]o miofascial|reabilita[çc][aã]o|les[ãa]o|cervical|lombop[ée]lvica/i;
+
+export const isRpgExercise = (
+  name: string,
+  lib?: { n: string; g?: string }[]
+): boolean => {
+  const clean = (name || '').trim().toLowerCase();
+  if (!clean) return false;
+  if (lib && lib.length > 0) {
+    const matched = lib.find((item) => item.n.trim().toLowerCase() === clean);
+    if (matched) return matched.g === 'RPG';
+  }
+  return RPG_KEYWORD_REGEX.test(clean);
+};
+
+export const RPG_CHAIN_LABELS: Record<string, { label: string; desc: string }> = {
+  cadeia_mestra: {
+    label: 'Cadeia Mestra Global',
+    desc: 'Postura global de reeducação com auto-crescimento e expiração prolongada.',
+  },
+  cadeia_anterior: {
+    label: 'Cadeia Anterior',
+    desc: 'Alinhamento e liberação de pectoral, psoas e cadeia inspiratória.',
+  },
+  cadeia_posterior: {
+    label: 'Cadeia Posterior',
+    desc: 'Descompressão da coluna e alongamento de isquiotibiais e eretores da espinha.',
+  },
+  cervical: {
+    label: 'Cadeia Cervico-Escapular',
+    desc: 'Correção de cabeça adiante, alívio de tensão cervical e manguito.',
+  },
+  lombopelvica: {
+    label: 'Estabilização Lombopélvica',
+    desc: 'Tratamento de lombalgia, ativação de transverso e controle pélvico.',
+  },
+};
+
 export interface ParsedExercisePrescription {
   isDuration: boolean;
   isIsometry?: boolean;
@@ -2375,6 +2414,14 @@ export interface ExerciseTechnicalStandard {
 }
 
 const MUSCLE_GROUP_STANDARDS: Record<MuscleGroup, Omit<ExerciseTechnicalStandard, 'summary'>> = {
+  RPG: {
+    postura:
+      'Auto-crescimento axial máximo, respiração diafragmática profunda e controle tônico postural contínuo.',
+    profundidade:
+      'Manutenção das posturas de reeducação postural global com relaxamento das cadeias retraídas sem dor.',
+    trajetoria:
+      'Alinhamento articular preciso e sustentação isométrica com foco na correção de compensações e alívio de lesões.',
+  },
   Pernas: {
     postura:
       'Pés estáveis com pressão distribuída em tripé, joelhos alinhados à ponta dos pés, coluna neutra e bracing abdominal firme antes da descida.',

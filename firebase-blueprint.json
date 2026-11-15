@@ -164,6 +164,14 @@
         },
         "methodOptions": {
           "type": "array"
+        },
+        "rpgInjuryTarget": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "rpgProtocolNote": {
+          "type": "string",
+          "maxLength": 500
         }
       },
       "required": ["n", "g"]

@@ -318,6 +318,93 @@ export const DEFAULT_LIBRARY: ExerciseLibraryItem[] = (() => {
     });
   });
 
+  const rpgExercises: ExerciseLibraryItem[] = [
+    {
+      n: 'RPG · Postura Mestra Global no Solo',
+      g: 'RPG',
+      rpgChain: 'cadeia_mestra',
+      rpgInjuryTarget: 'Lombalgia / Hiperlordose',
+      rpgProtocolNote: 'Descompressão da coluna lombar e alinhamento tônico global antes de cargas pesadas.',
+      mobilityMode: 'isometria',
+      defaultRestSec: 60,
+      defaultMethod: 'Pausa Isométrica',
+      methodOptions: ['Pausa Isométrica', 'Tradicional', 'Tempo Controlado'],
+    },
+    {
+      n: 'RPG · Reeducação Cervico-Escapular',
+      g: 'RPG',
+      rpgChain: 'cervical',
+      rpgInjuryTarget: 'Cervicalgia / Cabeça Adiante',
+      rpgProtocolNote: 'Ativação de flexores profundos do pescoço e alívio de tensão cervical alta.',
+      mobilityMode: 'isometria',
+      defaultRestSec: 45,
+      defaultMethod: 'Pausa Isométrica',
+      methodOptions: ['Pausa Isométrica', 'Tradicional'],
+    },
+    {
+      n: 'RPG · Descompressão Lombopélvica',
+      g: 'RPG',
+      rpgChain: 'lombopelvica',
+      rpgInjuryTarget: 'Lombalgia Crônica / Hérnia Discal',
+      rpgProtocolNote: 'Respiração diafragmática com retroversão pélvica controlada para descompressão de L4-S1.',
+      mobilityMode: 'isometria',
+      defaultRestSec: 60,
+      defaultMethod: 'Pausa Isométrica',
+      methodOptions: ['Pausa Isométrica', 'Tradicional'],
+    },
+    {
+      n: 'RPG · Alinhamento de Cadeia Anterior',
+      g: 'RPG',
+      rpgChain: 'cadeia_anterior',
+      rpgInjuryTarget: 'Retração Peitoral / Dor Torácica',
+      rpgProtocolNote: 'Abertura da cadeia anterior e alongamento de pectoral e psoas com sustentação isométrica.',
+      mobilityMode: 'isometria',
+      defaultRestSec: 45,
+      defaultMethod: 'Pausa Isométrica',
+      methodOptions: ['Pausa Isométrica', 'Tradicional'],
+    },
+    {
+      n: 'RPG · Postura em Pé contra a Parede',
+      g: 'RPG',
+      rpgChain: 'cadeia_posterior',
+      rpgInjuryTarget: 'Má Postura / Cifose Torácica',
+      rpgProtocolNote: 'Alinhamento parietal de occipital, dorsal e sacro com auto-crescimento axial.',
+      mobilityMode: 'isometria',
+      defaultRestSec: 60,
+      defaultMethod: 'Pausa Isométrica',
+      methodOptions: ['Pausa Isométrica', 'Tradicional'],
+    },
+    {
+      n: 'RPG · Reabilitação de Joelho / Patelar',
+      g: 'RPG',
+      rpgChain: 'cadeia_posterior',
+      rpgInjuryTarget: 'Tendinite Patelar / Condromalácia',
+      rpgProtocolNote: 'Isometria controlada para recrutamento de vasto medial e descarga equilibrada patelar.',
+      mobilityMode: 'isometria',
+      defaultRestSec: 45,
+      defaultMethod: 'Pausa Isométrica',
+      methodOptions: ['Pausa Isométrica', 'Tradicional'],
+    },
+    {
+      n: 'RPG · Reabilitação de Ombro / Manguito',
+      g: 'RPG',
+      rpgChain: 'cervical',
+      rpgInjuryTarget: 'Impingement / Síndrome do Impacto',
+      rpgProtocolNote: 'Estabilização escapular com rotação externa controlada para preservação do espaço subacromial.',
+      mobilityMode: 'isometria',
+      defaultRestSec: 45,
+      defaultMethod: 'Pausa Isométrica',
+      methodOptions: ['Pausa Isométrica', 'Tradicional'],
+    },
+  ];
+  rpgExercises.forEach((item) => {
+    const std = getExerciseStandardDescription(item.n, { n: item.n, g: item.g });
+    list.push({
+      ...item,
+      desc: `Postura: ${std.postura} Profundidade: ${std.profundidade} Trajetória: ${std.trajetoria}`,
+    });
+  });
+
   return list;
 })();
 
@@ -1482,6 +1569,16 @@ export const normalizeStore = (raw: Partial<TeamStore> | null | undefined): Team
         ? {}
         : typeof def.defaultRestSec === 'number'
         ? { defaultRestSec: def.defaultRestSec }
+        : {}),
+      ...(ex.rpgInjuryTarget
+        ? {}
+        : def.rpgInjuryTarget
+        ? { rpgInjuryTarget: def.rpgInjuryTarget }
+        : {}),
+      ...(ex.rpgProtocolNote
+        ? {}
+        : def.rpgProtocolNote
+        ? { rpgProtocolNote: def.rpgProtocolNote }
         : {}),
     };
   });

@@ -3,6 +3,7 @@ import {
   ExerciseLibraryItem,
   MobilityPrescriptionMode,
   MuscleGroup,
+  RpgChain,
   StretchType,
   TeamStore,
   TrainingMethodology,
@@ -55,6 +56,7 @@ const MUSCLE_GROUPS: MuscleGroup[] = [
   'Core',
   'Cardio',
   'Mobilidade',
+  'RPG',
 ];
 
 const DEFAULT_SELECTED_METHODS: TrainingMethodology[] = [
@@ -110,6 +112,9 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
   const [draftGroup, setDraftGroup] = useState<MuscleGroup>('Pernas');
   const [draftMobilityMode, setDraftMobilityMode] = useState<MobilityPrescriptionMode>('reps');
   const [draftStretchType, setDraftStretchType] = useState<StretchType>('dinamico');
+  const [draftRpgChain, setDraftRpgChain] = useState<RpgChain>('cadeia_mestra');
+  const [draftRpgInjuryTarget, setDraftRpgInjuryTarget] = useState<string>('');
+  const [draftRpgProtocolNote, setDraftRpgProtocolNote] = useState<string>('');
   const [draftDefaultRestSec, setDraftDefaultRestSec] = useState<number>(0);
   const [draftPhoto, setDraftPhoto] = useState<string | null>(null);
   const [draftVideoUrl, setDraftVideoUrl] = useState<string>('');
@@ -118,6 +123,9 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
     useState<TrainingMethodology>('Tradicional');
   const [draftDefaultDetail, setDraftDefaultDetail] = useState<string>('');
   const [draftMethodOptions, setDraftMethodOptions] = useState<TrainingMethodology[]>([]);
+  const [newExRpgChain, setNewExRpgChain] = useState<RpgChain>('cadeia_mestra');
+  const [newExRpgInjuryTarget, setNewExRpgInjuryTarget] = useState<string>('');
+  const [newExRpgProtocolNote, setNewExRpgProtocolNote] = useState<string>('');
 
   const processImage = (file: File, callback: (url: string) => void) => {
     const reader = new FileReader();

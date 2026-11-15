@@ -1094,7 +1094,7 @@ export const TemplateManager: React.FC<TemplateManagerProps> = ({
                       </div>
 
                       <div className="flex gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-                        {(['all', 'Pernas', 'Peito', 'Costas', 'Ombros', 'Braços', 'Core', 'Cardio', 'Mobilidade'] as const).map(
+                        {(['all', 'Pernas', 'Peito', 'Costas', 'Ombros', 'Braços', 'Core', 'Cardio', 'Mobilidade', 'RPG'] as const).map(
                           (grp) => (
                             <button
                               key={grp}
@@ -1134,6 +1134,7 @@ export const TemplateManager: React.FC<TemplateManagerProps> = ({
                                   const isPwr = isPowerliftingExercise(libEx.n);
                                   const isCardio = isCardioExercise(libEx.n, store.lib);
                                   const isMob = libEx.g === 'Mobilidade';
+                                  const isRpg = libEx.g === 'RPG';
                                   const mobMode = libEx.mobilityMode || 'reps';
                                   const newItem: ExerciseSetItem = {
                                     d: builderTab,
@@ -1142,14 +1143,16 @@ export const TemplateManager: React.FC<TemplateManagerProps> = ({
                                       ? '4x5'
                                       : isCardio
                                       ? '20min'
+                                      : isRpg
+                                      ? '3x45s'
                                       : isMob
                                       ? mobMode === 'isometria'
                                         ? '3x30s'
                                         : '3x10'
                                       : '3x12',
                                     p: isPwr ? currentWeek.p || 75 : 0,
-                                    k: isPwr || isCardio || isMob ? 0 : 25,
-                                    r: isCardio || isMob ? 7 : currentWeek.r || 8,
+                                    k: isPwr || isCardio || isMob || isRpg ? 0 : 25,
+                                    r: isCardio || isMob || isRpg ? 7 : currentWeek.r || 8,
                                     wu: isPwr ? 1 : 0,
                                     ...(isMob
                                       ? {
@@ -1157,8 +1160,11 @@ export const TemplateManager: React.FC<TemplateManagerProps> = ({
                                           stretchType: libEx.stretchType || 'dinamico',
                                         }
                                       : {}),
+                                    ...(isRpg && libEx.rpgChain
+                                      ? { rpgChain: libEx.rpgChain, mobilityMode: 'isometria' }
+                                      : {}),
                                     ...(libEx.defaultRestSec ? { restSec: libEx.defaultRestSec } : {}),
-                                    method: libEx.defaultMethod || 'Tradicional',
+                                    method: libEx.defaultMethod || (isRpg ? 'Pausa Isométrica' : 'Tradicional'),
                                     ...(libEx.defaultMethodDetail
                                       ? { methodDetail: libEx.defaultMethodDetail }
                                       : {}),
@@ -1179,6 +1185,8 @@ export const TemplateManager: React.FC<TemplateManagerProps> = ({
                                       ? ` · ${
                                           libEx.mobilityMode === 'isometria' ? 'Isometria' : 'Séries/Reps'
                                         } · ${libEx.stretchType === 'estatico' ? 'Estático' : 'Dinâmico'}`
+                                      : libEx.g === 'RPG' && libEx.rpgChain
+                                      ? ` · ${libEx.rpgChain.replace('_', ' ')}`
                                       : ''}
                                   </span>
                                 </div>
