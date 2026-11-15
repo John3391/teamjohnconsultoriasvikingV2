@@ -31,6 +31,7 @@ import html2canvas from 'html2canvas';
 import { MonthlyPerformanceReportModal } from '../components/MonthlyPerformanceReportModal';
 import { TrainingCalendar } from '../components/TrainingCalendar';
 import { GoalsSection } from '../components/GoalsSection';
+import { ResumoPerformance } from '../components/ResumoPerformance';
 
 interface PainelViewProps {
   store: TeamStore;
@@ -803,7 +804,13 @@ export const PainelView: React.FC<PainelViewProps> = ({
         </div>
       </div>
 
-      {/* 5. Recent Activity & Engagement */}
+      {/* 5. Resumo de Performance - Evolução Semanal de Volume de Carga (D3.js) */}
+      <ResumoPerformance
+        store={store}
+        onSelectStudent={onSelectStudent}
+      />
+
+      {/* 6. Recent Activity & Engagement */}
       <div className="card-viking p-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
           <div className="flex items-center gap-2.5">

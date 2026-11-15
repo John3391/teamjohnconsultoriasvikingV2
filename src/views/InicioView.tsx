@@ -11,6 +11,7 @@ interface InicioViewProps {
   onUpdateStore: (newStore: TeamStore) => void;
   onOpenWorkoutSheet: (weekIndex: number, tabLabel: string, singleExercise?: boolean, exerciseIndex?: number) => void;
   onOpenVideoPlayer: (exerciseName: string) => void;
+  onNavigateToPeriodizacao?: () => void;
 }
 
 export const InicioView: React.FC<InicioViewProps> = ({
@@ -19,6 +20,7 @@ export const InicioView: React.FC<InicioViewProps> = ({
   onUpdateStore,
   onOpenWorkoutSheet,
   onOpenVideoPlayer,
+  onNavigateToPeriodizacao,
 }) => {
   const { weeks, rm } = student;
   const totalRm = LIFTS.reduce((acc, L) => acc + (rm[L] || 0), 0);
@@ -93,22 +95,45 @@ export const InicioView: React.FC<InicioViewProps> = ({
 
       {/* New Workout Notification Banner */}
       {unseenNewCount > 0 && (
-        <div className="card-viking p-4 border-[#d9ac3c] flex items-center justify-between gap-3">
+        <div className="card-viking p-4 border-[#d9ac3c] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 bg-gradient-to-r from-[#2e1d08] to-[#1a100e] shadow-lg">
           <div className="flex items-center gap-3">
-            <Bell className="w-6 h-6 text-[#d9ac3c] animate-bounce" />
+            <div className="w-10 h-10 rounded-full bg-[#d9ac3c]/20 border border-[#d9ac3c] flex items-center justify-center flex-none">
+              <Bell className="w-5 h-5 text-[#d9ac3c] animate-bounce" />
+            </div>
             <div>
-              <strong className="text-sm text-[#f2e8d2] block">Novo Treino Postado!</strong>
+              <div className="flex items-center gap-2">
+                <strong className="text-sm text-[#f2e8d2] block font-cinzel">Novo Treino Postado!</strong>
+                <span className="px-1.5 py-0.5 rounded text-[9px] font-black uppercase bg-[#d9ac3c] text-black">
+                  ★ No Mapa
+                </span>
+              </div>
               <span className="text-xs text-[#ab9a86]">
-                Seu treinador postou {unseenNewCount} nova(s) semana(s) de periodização.
+                Seu treinador publicou {unseenNewCount} nova(s) semana(s) no mapa da periodização.
               </span>
             </div>
           </div>
-          <button
-            onClick={handleMarkSeen}
-            className="px-4 py-2 rounded-xl bg-[#d9ac3c] text-black font-bold text-xs hover:brightness-110"
-          >
-            Entendido
-          </button>
+          <div className="flex items-center gap-2 self-end sm:self-center">
+            <button
+              onClick={() => {
+                handleMarkSeen();
+                if (onNavigateToPeriodizacao) {
+                  onNavigateToPeriodizacao();
+                } else if (activeWeekIndex >= 0) {
+                  onOpenWorkoutSheet(activeWeekIndex, activeWeek?.tr?.[0] || 'A');
+                }
+              }}
+              className="px-4 py-2 rounded-xl bg-[#d9ac3c] text-black font-bold text-xs hover:brightness-110 flex items-center gap-1.5 shadow cursor-pointer"
+            >
+              <span>Ver no Mapa</span>
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+            <button
+              onClick={handleMarkSeen}
+              className="px-3 py-2 rounded-xl bg-[#211312] border border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2] text-xs font-semibold cursor-pointer"
+            >
+              Dispensar
+            </button>
+          </div>
         </div>
       )}
 

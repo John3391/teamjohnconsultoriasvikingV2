@@ -412,22 +412,47 @@ export const Powerlifting1RMCalculatorModal: React.FC<Powerlifting1RMCalculatorM
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-[#ab9a86] uppercase tracking-wider mb-1.5">
-                    Peso da Barra
-                  </label>
-                  <div className="grid grid-cols-3 gap-2">
-                    {[20, 15, 10].map((bw) => (
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="block text-xs font-bold text-[#ab9a86] uppercase tracking-wider">
+                      Peso da Barra
+                    </label>
+                    <span className="text-[11px] font-bold text-[#d9ac3c]">
+                      {barWeight === 25
+                        ? 'Barra de Agachamento / Squat Bar (25 kg)'
+                        : barWeight === 20
+                        ? 'Barra Olímpica Padrão IPF (20 kg)'
+                        : barWeight === 15
+                        ? 'Barra Feminina / Técnica (15 kg)'
+                        : `Barra Personalizada (${barWeight} kg)`}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    {[
+                      { kg: 20, label: '20 kg', desc: 'Olímpica / Padrão' },
+                      { kg: 25, label: '25 kg', desc: 'Squat Bar' },
+                      { kg: 15, label: '15 kg', desc: 'Feminina / Técnica' },
+                      { kg: 10, label: '10 kg', desc: 'Barra Leve' },
+                    ].map((bw) => (
                       <button
-                        key={bw}
+                        key={bw.kg}
                         type="button"
-                        onClick={() => setBarWeight(bw)}
-                        className={`py-2.5 min-h-[42px] rounded-xl text-xs font-bold font-mono tabular-nums border cursor-pointer transition-colors ${
-                          barWeight === bw
-                            ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
-                            : 'bg-[#211312] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2]'
+                        onClick={() => setBarWeight(bw.kg)}
+                        className={`py-2 px-2 min-h-[46px] rounded-xl text-center border cursor-pointer transition-all ${
+                          barWeight === bw.kg
+                            ? 'bg-[#d9ac3c] text-black border-[#d9ac3c] shadow-md font-bold'
+                            : 'bg-[#211312] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2] hover:border-[#d9ac3c]/50'
                         }`}
                       >
-                        {bw} kg
+                        <span className="block text-xs font-mono font-bold leading-tight tabular-nums">
+                          {bw.label}
+                        </span>
+                        <span
+                          className={`block text-[9.5px] leading-tight truncate ${
+                            barWeight === bw.kg ? 'text-black/80 font-semibold' : 'text-[#ab9a86]'
+                          }`}
+                        >
+                          {bw.desc}
+                        </span>
                       </button>
                     ))}
                   </div>
@@ -455,7 +480,9 @@ export const Powerlifting1RMCalculatorModal: React.FC<Powerlifting1RMCalculatorM
                     {/* Visual Sleeve Preview */}
                     <div className="flex items-center justify-center py-4 px-2 bg-[#120909] rounded-xl border border-[#3b1b18] overflow-x-auto">
                       <div className="flex items-center">
-                        <div className="w-14 h-3 bg-gradient-to-b from-zinc-300 to-zinc-500 rounded-l" />
+                        <div className="w-18 h-4 bg-gradient-to-b from-zinc-300 via-zinc-400 to-zinc-600 rounded-l flex items-center justify-center text-[8px] font-bold text-zinc-900 tracking-tighter truncate px-1">
+                          {barWeight === 25 ? '25kg SQUAT' : `${barWeight}kg BAR`}
+                        </div>
                         <div className="w-2.5 h-8 bg-zinc-400 border-r border-zinc-600 mr-1" />
                         <div className="flex items-center gap-1">
                           {plateBreakdown.plates.flatMap((p) =>

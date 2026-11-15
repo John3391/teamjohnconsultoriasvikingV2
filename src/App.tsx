@@ -623,6 +623,7 @@ export default function App() {
                 navigateTo('per');
               }}
               onOpenVideoPlayer={(name) => openMediaModal(name, 'video_player')}
+              onNavigateToPeriodizacao={() => navigateTo('per')}
             />
           )}
 

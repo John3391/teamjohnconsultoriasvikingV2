@@ -97,6 +97,8 @@ import {
   BookmarkPlus,
   Send,
   Zap,
+  Sparkles,
+  CheckCircle,
 } from 'lucide-react';
 
 interface PctInputProps {
@@ -349,6 +351,8 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
 }) => {
   const [activeWeekIndex, setActiveWeekIndex] = useState<number | null>(null);
   const [activeTab, setActiveTab] = useState<string>('A');
+  const [newlyPublishedWeekIndex, setNewlyPublishedWeekIndex] = useState<number | null>(null);
+  const [showNewPublicationBanner, setShowNewPublicationBanner] = useState<boolean>(true);
   const [showPicker, setShowPicker] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [pickerFilter, setPickerFilter] = useState<'all' | 'powerlifting' | 'acessorios'>('all');
@@ -731,14 +735,41 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
   const currentWeekEntry = displayedWeekEntries.find(({ w }) => !w.fin);
   const currentWeekIndex = currentWeekEntry ? currentWeekEntry.originalIndex : -1;
 
-  // Periodization Map Chart calculation
+  // Periodization Map Chart calculation - complete macrocycle roadmap
+  const mapWeekEntries = student.weeks.map((w, originalIndex) => ({ w, originalIndex }));
+  const publishedWeeksList = student.weeks.filter((w) => !!w.pub);
+  const publishedCount = publishedWeeksList.length;
+  const totalWeeksCount = student.weeks.length;
+  const unpublishedCount = totalWeeksCount - publishedCount;
+
+  // Latest published week index
+  const latestPublishedWeekIndex = student.weeks.reduce<number>((latestIdx, w, idx) => {
+    if (!w.pub) return latestIdx;
+    if (latestIdx === -1) return idx;
+    const latestPub = student.weeks[latestIdx]?.pub || '';
+    return (w.pub || '') > latestPub ? idx : latestIdx;
+  }, -1);
+
+  // Check if there is an active new publication (either triggered in session or unseen by student)
+  const latestNewPublishedWeek = student.weeks.reduce<number>((found, w, idx) => {
+    if (!w.pub) return found;
+    const isRecentInSession = newlyPublishedWeekIndex === idx || newlyPublishedWeekIndex === -1;
+    const isUnseenByStudent = !student.seen || (w.pub > student.seen);
+    if (isRecentInSession || isUnseenByStudent) {
+      return idx;
+    }
+    return found;
+  }, -1);
+
   const planStart = student.ps || iso(new Date());
   const planStartDate = new Date(planStart + 'T12:00:00');
-  const weeksCount = displayedWeekEntries.length;
-  const barWidth = 38;
-  const svgWidth = Math.max(560, weeksCount * barWidth + 50);
-  const svgHeight = 190;
-  const bottomPadding = 24;
+  const mapWeeksCount = Math.max(mapWeekEntries.length, 1);
+  const weeksCount = mapWeeksCount;
+  const barWidth = 44;
+  const svgWidth = Math.max(600, mapWeeksCount * barWidth + 70);
+  const svgHeight = 220;
+  const topPadding = 38;
+  const bottomPadding = 36;
 
   const getWeekIndexFromDate = (dateStr: string): number => {
     const d = new Date(dateStr + 'T12:00:00');
@@ -762,6 +793,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
 
   // Week Operations
   const handleAddWeek = () => {
+    const nextIdx = student.weeks.length;
     updateStudent(
       (st) => {
         const n = st.weeks.length;
@@ -771,7 +803,9 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
       },
       { immediate: true }
     );
-    appToast('Nova semana criada e liberada para o aluno!', 'success');
+    setNewlyPublishedWeekIndex(nextIdx);
+    setShowNewPublicationBanner(true);
+    appToast('Nova semana criada, liberada e destacada no mapa!', 'success');
   };
 
   const handleDeleteWeek = async (index: number) => {
@@ -789,6 +823,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
         { immediate: true }
       );
       if (activeWeekIndex === index) setActiveWeekIndex(null);
+      if (newlyPublishedWeekIndex === index) setNewlyPublishedWeekIndex(null);
     }
   };
 
@@ -806,12 +841,15 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
         },
         { immediate: true }
       );
-      appToast('Novo ciclo gerado e liberado imediatamente!', 'success');
+      setNewlyPublishedWeekIndex(0);
+      setShowNewPublicationBanner(true);
+      appToast('Novo ciclo gerado e liberado no mapa da periodização!', 'success');
     }
   };
 
   const handleAddCustomCycle = (e: React.FormEvent) => {
     e.preventDefault();
+    const startIdx = student.weeks.length;
     updateStudent(
       (st) => {
         const name = cycleName.trim() || `Ciclo ${new Set(st.weeks.map((w) => w.cy || '0')).size + 1}`;
@@ -834,7 +872,9 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
       { immediate: true }
     );
     setShowCycleModal(false);
-    appToast('Novo ciclo adicionado e liberado para o aluno!', 'success');
+    setNewlyPublishedWeekIndex(startIdx);
+    setShowNewPublicationBanner(true);
+    appToast('Novo ciclo adicionado, liberado e visível no mapa!', 'success');
   };
 
   const handlePublishWeek = (weekIndex: number, publish: boolean) => {
@@ -845,9 +885,15 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
       },
       { immediate: true }
     );
+    if (publish) {
+      setNewlyPublishedWeekIndex(weekIndex);
+      setShowNewPublicationBanner(true);
+    } else {
+      if (newlyPublishedWeekIndex === weekIndex) setNewlyPublishedWeekIndex(null);
+    }
     appToast(
       publish
-        ? `Semana ${weekIndex + 1} liberada e entregue ao aluno!`
+        ? `Semana ${weekIndex + 1} liberada e destacada no mapa da periodização!`
         : `Semana ${weekIndex + 1} voltou para rascunho.`,
       publish ? 'success' : 'info'
     );
@@ -861,7 +907,9 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
       },
       { immediate: true }
     );
-    appToast(`Todas as semanas de ${student.name} foram liberadas e sincronizadas!`, 'success');
+    setNewlyPublishedWeekIndex(-1);
+    setShowNewPublicationBanner(true);
+    appToast(`Todas as semanas de ${student.name} foram liberadas no mapa da periodização!`, 'success');
   };
 
   const handleFinishWeek = async (weekIndex: number) => {
@@ -1815,21 +1863,113 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
 
       {/* Periodization Timeline Map */}
       <div className="card-viking p-5">
-        <h3 className="font-cinzel text-base md:text-lg font-bold text-[#d9ac3c] mb-3">
-          Mapa da Periodização de Força
-        </h3>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
+          <div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <h3 className="font-cinzel text-base md:text-lg font-bold text-[#d9ac3c]">
+                Mapa da Periodização de Força
+              </h3>
+              {newlyPublishedWeekIndex !== null && (
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-[#d9ac3c] text-black animate-pulse flex items-center gap-1 shadow">
+                  <Sparkles className="w-3 h-3" />
+                  Nova Atualização
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-2 text-xs text-[#ab9a86] mt-1 flex-wrap">
+              <span className="flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-[#22c55e]" />
+                <b className="text-[#f2e8d2]">{publishedCount}</b> de {totalWeeksCount} semanas liberadas
+              </span>
+              {unpublishedCount > 0 && (
+                <span className="text-[#ab9a86]">
+                  · <b className="text-[#d9ac3c]">{unpublishedCount}</b> em planejamento
+                </span>
+              )}
+            </div>
+          </div>
+
+          {!readOnly && unpublishedCount > 0 && (
+            <button
+              type="button"
+              onClick={handlePublishAllWeeks}
+              className="px-3 py-1.5 rounded-xl bg-[#2a2008] border border-[#d9ac3c]/60 text-[#d9ac3c] hover:bg-[#d9ac3c] hover:text-black font-semibold text-xs transition-all flex items-center gap-1.5 cursor-pointer self-start sm:self-auto shadow-sm"
+              title="Liberar todas as semanas no mapa para o aluno"
+            >
+              <CheckCircle className="w-3.5 h-3.5" />
+              <span>Liberar Todas no Mapa</span>
+            </button>
+          )}
+        </div>
+
+        {/* Banner when a new week is published */}
+        {showNewPublicationBanner && latestNewPublishedWeek >= 0 && (
+          <div className="mb-4 p-3.5 rounded-xl bg-gradient-to-r from-[#2c1c0a] via-[#21150a] to-[#1a100e] border border-[#d9ac3c] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-lg">
+            <div className="flex items-center gap-3">
+              <div className="w-9 h-9 rounded-full bg-[#d9ac3c]/20 border border-[#d9ac3c] flex items-center justify-center flex-none">
+                <Sparkles className="w-5 h-5 text-[#d9ac3c]" />
+              </div>
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-[#d9ac3c] text-black">
+                    ★ Nova Semana Publicada no Mapa
+                  </span>
+                  <span className="text-xs font-bold text-[#f2e8d2]">
+                    Semana {latestNewPublishedWeek + 1} · {student.weeks[latestNewPublishedWeek]?.ph || 'Base'} ({student.weeks[latestNewPublishedWeek]?.p || 0}% 1RM)
+                  </span>
+                </div>
+                <p className="text-xs text-[#ab9a86] mt-0.5">
+                  {readOnly
+                    ? 'Uma nova semana de treino foi liberada pelo seu treinador e já está ativa no mapa!'
+                    : 'Semana liberada com sucesso e sincronizada em tempo real para o aluno.'}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 self-end sm:self-center flex-none">
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveWeekIndex(latestNewPublishedWeek);
+                  setActiveTab(student.weeks[latestNewPublishedWeek]?.tr[0] || 'A');
+                }}
+                className="px-3 py-1.5 rounded-lg bg-[#d9ac3c] text-black font-bold text-xs hover:brightness-110 flex items-center gap-1 shadow cursor-pointer"
+              >
+                <span>Acessar Semana {latestNewPublishedWeek + 1}</span>
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowNewPublicationBanner(false)}
+                className="p-1 rounded-lg text-[#ab9a86] hover:text-[#f2e8d2] text-xs cursor-pointer"
+                title="Ocultar aviso"
+              >
+                ✕
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Timeline SVG Waveform */}
         <div className="overflow-x-auto no-scrollbar py-2">
-          <svg viewBox={`0 0 ${svgWidth} ${svgHeight}`} className="w-full h-auto min-w-[560px]">
+          <svg viewBox={`0 0 ${svgWidth} ${svgHeight}`} className="w-full h-auto min-w-[580px]">
+            <defs>
+              <filter id="glow-gold" x="-20%" y="-20%" width="140%" height="140%">
+                <feDropShadow dx="0" dy="0" stdDeviation="3" floodColor="#d9ac3c" floodOpacity="0.8" />
+              </filter>
+              <linearGradient id="new-gold-grad" x1="0%" y1="0%" x2="0%" y2="100%">
+                <stop offset="0%" stopColor="#fde047" />
+                <stop offset="100%" stopColor="#b45309" />
+              </linearGradient>
+            </defs>
+
             {/* Grid Y-lines */}
             {[0, 1, 2, 3, 4].map((i) => {
-              const y = 14 + (svgHeight - 14 - bottomPadding) * (1 - i / 4);
+              const y = topPadding + (svgHeight - topPadding - bottomPadding) * (1 - i / 4);
               return (
                 <g key={i}>
                   <line
-                    x1="40"
-                    x2={svgWidth}
+                    x1="44"
+                    x2={svgWidth - 16}
                     y1={y}
                     y2={y}
                     stroke="#3b1b18"
@@ -1837,8 +1977,8 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                     strokeDasharray="2 2"
                   />
                   <text
-                    x="34"
-                    y={y + 4}
+                    x="38"
+                    y={y + 3.5}
                     textAnchor="end"
                     fill="#ab9a86"
                     fontSize="10"
@@ -1850,52 +1990,246 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
               );
             })}
 
+            {/* Connecting intensity polyline */}
+            {mapWeekEntries.length > 1 && (
+              <path
+                d={mapWeekEntries
+                  .map(({ w }, i) => {
+                    const pct = Math.min(Math.max(w.p, 10), 100);
+                    const availableHeight = svgHeight - topPadding - bottomPadding;
+                    const barHeight = availableHeight * (pct / 100);
+                    const y = svgHeight - bottomPadding - barHeight;
+                    const x = 50 + i * barWidth + (barWidth - 10) / 2;
+                    return `${i === 0 ? 'M' : 'L'}${x} ${y}`;
+                  })
+                  .join(' ')}
+                fill="none"
+                stroke="#d9ac3c"
+                strokeWidth="1.5"
+                strokeDasharray="3 3"
+                opacity="0.35"
+              />
+            )}
+
             {/* Week Bars */}
-            {displayedWeekEntries.map(({ w, originalIndex }, i) => {
-              const pct = Math.min(w.p, 100);
-              const barHeight = (svgHeight - 14 - bottomPadding) * (pct / 100);
-              const x = 44 + i * barWidth;
-              const cx = x + (barWidth - 8) / 2;
+            {mapWeekEntries.map(({ w, originalIndex }, i) => {
+              const pct = Math.min(Math.max(w.p, 10), 100);
+              const availableHeight = svgHeight - topPadding - bottomPadding;
+              const barHeight = availableHeight * (pct / 100);
+              const bw = barWidth - 10;
+              const x = 50 + i * barWidth;
+              const cx = x + bw / 2;
+              const barY = svgHeight - bottomPadding - barHeight;
               const phaseColor = PHASE_COLORS[w.ph] || '#d9ac3c';
 
+              const isPublished = Boolean(w.pub);
+              const isNewlyPublished =
+                isPublished &&
+                (newlyPublishedWeekIndex === originalIndex ||
+                  newlyPublishedWeekIndex === -1 ||
+                  (readOnly && (!student.seen || (w.pub && w.pub > student.seen))));
+              const isFinished = Boolean(w.fin);
+              const isActive = originalIndex === activeWeekIndex || originalIndex === currentWeekIndex;
+
+              const handleWeekClick = () => {
+                if (isPublished || !readOnly) {
+                  setActiveWeekIndex(originalIndex);
+                  setActiveTab(w.tr[0] || 'A');
+                  if (newlyPublishedWeekIndex === originalIndex) {
+                    setNewlyPublishedWeekIndex(null);
+                  }
+                } else {
+                  appToast(
+                    `Semana ${originalIndex + 1} (${w.ph}) está no cronograma do seu treinador e será liberada em breve!`,
+                    'info'
+                  );
+                }
+              };
+
               return (
-                <g key={originalIndex} className="cursor-pointer" onClick={() => setActiveWeekIndex(originalIndex)}>
-                  <rect
-                    x={x}
-                    y={svgHeight - bottomPadding - barHeight}
-                    width={barWidth - 8}
-                    height={barHeight}
-                    rx="4"
-                    fill={phaseColor}
-                    opacity={w.fin ? 0.45 : 1}
-                  />
+                <g
+                  key={originalIndex}
+                  className="cursor-pointer transition-all duration-200"
+                  onClick={handleWeekClick}
+                >
+                  <title>
+                    {`Semana ${originalIndex + 1}: ${w.ph} (${w.p}% 1RM) - ${
+                      isNewlyPublished
+                        ? '★ NOVA SEMANA PUBLICADA!'
+                        : isPublished
+                        ? 'Liberada para execução'
+                        : readOnly
+                        ? 'Em planejamento'
+                        : 'Rascunho do treinador'
+                    }`}
+                  </title>
+
+                  {/* Publication status badge above bar */}
+                  {isNewlyPublished ? (
+                    <g>
+                      <rect
+                        x={cx - 18}
+                        y={10}
+                        width={36}
+                        height={15}
+                        rx={7.5}
+                        fill="#d9ac3c"
+                        filter="url(#glow-gold)"
+                      />
+                      <text
+                        x={cx}
+                        y={21}
+                        textAnchor="middle"
+                        fill="#140a08"
+                        fontSize="8.5"
+                        fontWeight="800"
+                        letterSpacing="0.5"
+                      >
+                        ★ NOVA
+                      </text>
+                    </g>
+                  ) : isPublished ? (
+                    <g>
+                      <rect
+                        x={cx - 14}
+                        y={12}
+                        width={28}
+                        height={13}
+                        rx={6.5}
+                        fill="#132c1b"
+                        stroke="#22c55e"
+                        strokeWidth="0.8"
+                      />
+                      <text
+                        x={cx}
+                        y={21.5}
+                        textAnchor="middle"
+                        fill="#4ade80"
+                        fontSize="7.5"
+                        fontWeight="700"
+                      >
+                        {isFinished ? '✔ OK' : '✓ PUB'}
+                      </text>
+                    </g>
+                  ) : (
+                    <g>
+                      <rect
+                        x={cx - 15}
+                        y={12}
+                        width={30}
+                        height={13}
+                        rx={6.5}
+                        fill="#1d1413"
+                        stroke="#3b2522"
+                        strokeWidth="0.8"
+                      />
+                      <text
+                        x={cx}
+                        y={21.5}
+                        textAnchor="middle"
+                        fill="#736357"
+                        fontSize="7"
+                        fontWeight="600"
+                      >
+                        {readOnly ? 'BREVE' : 'RASC'}
+                      </text>
+                    </g>
+                  )}
+
+                  {/* Percentage label above the bar */}
                   <text
                     x={cx}
-                    y={svgHeight - 8}
+                    y={barY - 5}
                     textAnchor="middle"
-                    fill="#ab9a86"
-                    fontSize="11"
-                    fontWeight="600"
-                  >
-                    S{originalIndex + 1}
-                  </text>
-                  <text
-                    x={cx}
-                    y={svgHeight - bottomPadding - barHeight - 4}
-                    textAnchor="middle"
-                    fill="#f2e8d2"
+                    fill={isNewlyPublished ? '#fde047' : isPublished ? '#f2e8d2' : '#8c7b6c'}
                     fontSize="9"
+                    fontWeight={isNewlyPublished || isActive ? '700' : '500'}
                   >
                     {w.p}%
                   </text>
 
+                  {/* Main Bar */}
+                  <rect
+                    x={x}
+                    y={barY}
+                    width={bw}
+                    height={barHeight}
+                    rx="4"
+                    fill={isNewlyPublished ? 'url(#new-gold-grad)' : phaseColor}
+                    stroke={
+                      isNewlyPublished
+                        ? '#ffffff'
+                        : isPublished
+                        ? phaseColor
+                        : '#6d4c41'
+                    }
+                    strokeWidth={isNewlyPublished ? 2 : isPublished ? 1 : 1.2}
+                    strokeDasharray={!isPublished ? '3 3' : undefined}
+                    opacity={isFinished ? 0.45 : !isPublished ? 0.35 : 1}
+                    filter={isNewlyPublished ? 'url(#glow-gold)' : undefined}
+                  />
+
+                  {/* Finished checkmark on the bar if completed */}
+                  {isFinished && (
+                    <text
+                      x={cx}
+                      y={barY + barHeight / 2 + 4}
+                      textAnchor="middle"
+                      fill="#f2e8d2"
+                      fontSize="11"
+                      fontWeight="bold"
+                    >
+                      ✓
+                    </text>
+                  )}
+
                   {/* Active week pointer arrow */}
-                  {originalIndex === currentWeekIndex && (
+                  {isActive && (
                     <path
-                      d={`M${cx - 5} 2 h10 l-5 8 z`}
+                      d={`M${cx - 4} 2 h8 l-4 6 z`}
                       fill="#d9ac3c"
                     />
                   )}
+
+                  {/* Week Number (S1, S2, etc.) */}
+                  <text
+                    x={cx}
+                    y={svgHeight - bottomPadding + 14}
+                    textAnchor="middle"
+                    fill={isNewlyPublished ? '#d9ac3c' : isPublished ? '#f2e8d2' : '#736357'}
+                    fontSize="10.5"
+                    fontWeight={isNewlyPublished || isActive ? '700' : '600'}
+                  >
+                    S{originalIndex + 1}
+                  </text>
+
+                  {/* Publication status label */}
+                  <text
+                    x={cx}
+                    y={svgHeight - bottomPadding + 26}
+                    textAnchor="middle"
+                    fill={
+                      isNewlyPublished
+                        ? '#d9ac3c'
+                        : isPublished
+                        ? '#22c55e'
+                        : readOnly
+                        ? '#736357'
+                        : '#ab9a86'
+                    }
+                    fontSize="7.5"
+                    fontWeight={isNewlyPublished ? '700' : '500'}
+                  >
+                    {isNewlyPublished
+                      ? '★ Nova'
+                      : isPublished
+                      ? isFinished
+                        ? 'Feita'
+                        : 'Liberada'
+                      : readOnly
+                      ? 'Em breve'
+                      : 'Rascunho'}
+                  </text>
                 </g>
               );
             })}
@@ -1903,20 +2237,20 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
             {/* Competition Markers */}
             {(student.comps || []).map((c) => {
               const compWeekIdx = getWeekIndexFromDate(c.d);
-              if (compWeekIdx >= 0 && compWeekIdx < weeksCount) {
-                const cx = 44 + compWeekIdx * barWidth + (barWidth - 8) / 2;
+              if (compWeekIdx >= 0 && compWeekIdx < mapWeekEntries.length) {
+                const cx = 50 + compWeekIdx * barWidth + (barWidth - 10) / 2;
                 return (
                   <g key={c.id}>
                     <line
                       x1={cx}
                       x2={cx}
-                      y1="16"
+                      y1={topPadding}
                       y2={svgHeight - bottomPadding}
                       stroke="#c0261c"
                       strokeWidth="2"
                       strokeDasharray="4 3"
                     />
-                    <text x={cx} y="16" textAnchor="middle" fontSize="14">
+                    <text x={cx} y={topPadding - 4} textAnchor="middle" fontSize="13">
                       🏆
                     </text>
                   </g>
@@ -1928,13 +2262,25 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
         </div>
 
         {/* Legend */}
-        <div className="flex flex-wrap items-center gap-4 text-xs text-[#ab9a86] pt-3 border-t border-[#3b1b18]">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-[#ab9a86] pt-3 border-t border-[#3b1b18]">
           {Object.entries(PHASE_COLORS).map(([name, color]) => (
             <span key={name} className="flex items-center gap-1.5">
               <i className="inline-block w-2.5 h-2.5 rounded-full" style={{ backgroundColor: color }} />
               {name}
             </span>
           ))}
+          <span className="flex items-center gap-1.5 text-[#d9ac3c] font-semibold">
+            <span className="px-1.5 py-0.2 rounded bg-[#d9ac3c] text-black text-[9px] font-bold">★ NOVA</span>
+            Nova Publicação
+          </span>
+          <span className="flex items-center gap-1.5 text-[#22c55e]">
+            <span className="inline-block w-2.5 h-2.5 rounded-sm bg-[#22c55e]" />
+            Liberada para o Aluno
+          </span>
+          <span className="flex items-center gap-1.5 text-[#736357]">
+            <span className="inline-block w-2.5 h-2.5 rounded-sm border border-dashed border-[#736357]" />
+            {readOnly ? 'Em Breve (Planejada)' : 'Rascunho do Treinador'}
+          </span>
           <span className="flex items-center gap-1">
             <span>🏆</span> Competição
           </span>
