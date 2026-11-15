@@ -1,5 +1,17 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Student, WeekPeriod, ExerciseSetItem, TeamStore, Competition, TrainingMethodology, MuscleGroup, PowerliftingDivision, ExerciseEquipmentTag } from '../types';
+import {
+  Student,
+  WeekPeriod,
+  ExerciseSetItem,
+  TeamStore,
+  Competition,
+  TrainingMethodology,
+  MuscleGroup,
+  PowerliftingDivision,
+  ExerciseEquipmentTag,
+  WorkoutTemplate,
+  PhaseType,
+} from '../types';
 import {
   LIFTS,
   e1,
@@ -29,10 +41,12 @@ import {
   genCustomCycle,
   genWeeks,
   formatDateBR,
+  sanitizeTemplateWeeks,
 } from '../utils/calc';
 import { saveStore } from '../utils/storage';
 import { appConfirm, appToast } from '../components/AppDialogHost';
 import { DiarioBordo } from '../components/DiarioBordo';
+import { ApplyTemplateModal } from '../components/ApplyTemplateModal';
 import {
   Plus,
   Trash2,
@@ -59,6 +73,8 @@ import {
   SlidersHorizontal,
   Pin,
   MessageSquare,
+  Copy,
+  BookmarkPlus,
 } from 'lucide-react';
 
 interface PctInputProps {
@@ -103,11 +119,11 @@ const PctInput: React.FC<PctInputProps> = ({
 
   return (
     <div className="space-y-1.5">
-      <div className="flex items-center gap-1">
+      <div className="flex items-center gap-1.5">
         <button
           type="button"
           onClick={() => stepBy(-2.5)}
-          className="px-1.5 py-1 rounded bg-[#150c0c] border border-[#3b1b18] text-[#ab9a86] hover:text-[#d9ac3c] hover:border-[#d9ac3c] text-[11px] font-bold cursor-pointer select-none"
+          className="min-w-[40px] min-h-[40px] sm:min-w-[32px] sm:min-h-[32px] px-2 py-1 rounded-lg bg-[#150c0c] border border-[#3b1b18] text-[#ab9a86] hover:text-[#d9ac3c] hover:border-[#d9ac3c] text-sm font-bold cursor-pointer select-none flex items-center justify-center"
           title="Diminuir 2.5%"
         >
           −
@@ -143,16 +159,16 @@ const PctInput: React.FC<PctInputProps> = ({
               setIsFocused(false);
               commitValue(draft);
             }}
-            className="w-full bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded px-2 pr-5 py-1 text-[#f2e8d2] font-bold tabular-nums focus:outline-none"
+            className="w-full min-h-[40px] sm:min-h-[32px] bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-2.5 pr-6 py-1 text-sm sm:text-xs text-[#f2e8d2] font-bold text-center tabular-nums focus:outline-none"
           />
-          <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] text-[#ab9a86] pointer-events-none">
+          <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] text-[#ab9a86] pointer-events-none">
             %
           </span>
         </div>
         <button
           type="button"
           onClick={() => stepBy(2.5)}
-          className="px-1.5 py-1 rounded bg-[#150c0c] border border-[#3b1b18] text-[#ab9a86] hover:text-[#d9ac3c] hover:border-[#d9ac3c] text-[11px] font-bold cursor-pointer select-none"
+          className="min-w-[40px] min-h-[40px] sm:min-w-[32px] sm:min-h-[32px] px-2 py-1 rounded-lg bg-[#150c0c] border border-[#3b1b18] text-[#ab9a86] hover:text-[#d9ac3c] hover:border-[#d9ac3c] text-sm font-bold cursor-pointer select-none flex items-center justify-center"
           title="Aumentar 2.5%"
         >
           +
@@ -167,7 +183,7 @@ const PctInput: React.FC<PctInputProps> = ({
               setDraft(String(p));
               onChange(p);
             }}
-            className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border transition-colors cursor-pointer ${
+            className={`min-h-[30px] sm:min-h-0 px-2 py-1 sm:px-1.5 sm:py-0.5 rounded-md text-[11px] sm:text-[10px] font-semibold border transition-colors cursor-pointer tabular-nums ${
               value === p
                 ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
                 : 'bg-[#150c0c] text-[#ab9a86] border-[#3b1b18] hover:border-[#d9ac3c] hover:text-[#f2e8d2]'
@@ -222,7 +238,7 @@ const KgInput: React.FC<KgInputProps> = ({ value, onChange, step = 2.5 }) => {
       <button
         type="button"
         onClick={() => stepBy(-step)}
-        className="px-2.5 py-1.5 rounded-lg bg-[#150c0c] border border-[#3b1b18] text-[#ab9a86] hover:text-[#d9ac3c] hover:border-[#d9ac3c] text-xs font-bold cursor-pointer select-none"
+        className="min-h-[40px] sm:min-h-[34px] px-2.5 py-1.5 rounded-lg bg-[#150c0c] border border-[#3b1b18] text-[#ab9a86] hover:text-[#d9ac3c] hover:border-[#d9ac3c] text-xs font-bold cursor-pointer select-none tabular-nums"
         title={`Diminuir ${step} kg`}
       >
         −{step}
@@ -257,7 +273,7 @@ const KgInput: React.FC<KgInputProps> = ({ value, onChange, step = 2.5 }) => {
             setIsFocused(false);
             commit(draft);
           }}
-          className="w-full bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-2.5 pr-7 py-1.5 text-sm text-[#d9ac3c] font-bold text-center tabular-nums focus:outline-none"
+          className="w-full min-h-[40px] sm:min-h-[34px] bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-2.5 pr-7 py-1.5 text-sm text-[#d9ac3c] font-bold text-center tabular-nums focus:outline-none"
         />
         <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] text-[#ab9a86] pointer-events-none">
           kg
@@ -266,7 +282,7 @@ const KgInput: React.FC<KgInputProps> = ({ value, onChange, step = 2.5 }) => {
       <button
         type="button"
         onClick={() => stepBy(step)}
-        className="px-2.5 py-1.5 rounded-lg bg-[#150c0c] border border-[#3b1b18] text-[#ab9a86] hover:text-[#d9ac3c] hover:border-[#d9ac3c] text-xs font-bold cursor-pointer select-none"
+        className="min-h-[40px] sm:min-h-[34px] px-2.5 py-1.5 rounded-lg bg-[#150c0c] border border-[#3b1b18] text-[#ab9a86] hover:text-[#d9ac3c] hover:border-[#d9ac3c] text-xs font-bold cursor-pointer select-none tabular-nums"
         title={`Aumentar ${step} kg`}
       >
         +{step}
@@ -435,6 +451,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
   const [currentExIndex, setCurrentExIndex] = useState<number>(0);
   const [collapsedExercises, setCollapsedExercises] = useState<Record<number, boolean>>({});
   const [openMethodPanels, setOpenMethodPanels] = useState<Record<number, boolean>>({});
+  const [openAdvancedPanels, setOpenAdvancedPanels] = useState<Record<number, boolean>>({});
   const [swipeOffsetX, setSwipeOffsetX] = useState<number>(0);
   const [isSwiping, setIsSwiping] = useState<boolean>(false);
   const [slideDirection, setSlideDirection] = useState<'next' | 'prev' | null>(null);
@@ -537,6 +554,67 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
   // Floating Quick Note modal state
   const [showNoteModal, setShowNoteModal] = useState<boolean>(false);
   const [noteInput, setNoteInput] = useState<string>('');
+
+  // Template / Model Quick Integration state (Coach)
+  const [showApplyTemplateModal, setShowApplyTemplateModal] = useState<boolean>(false);
+  const [showSaveTemplateModal, setShowSaveTemplateModal] = useState<boolean>(false);
+  const [tplDraftName, setTplDraftName] = useState<string>('');
+  const [tplDraftDesc, setTplDraftDesc] = useState<string>('');
+  const [tplDraftPhase, setTplDraftPhase] = useState<PhaseType>('Acumulação');
+  const [tplSaveScope, setTplSaveScope] = useState<'all' | 'week'>('all');
+
+  const handleOpenSaveTemplateModal = (scope: 'all' | 'week' = 'all') => {
+    setTplSaveScope(scope);
+    const defaultTitle =
+      scope === 'week' && activeWeekIndex !== null
+        ? `Modelo ${student.mod} · Sem ${activeWeekIndex + 1} (${student.weeks[activeWeekIndex]?.ph || 'Base'})`
+        : `Modelo ${student.mod} · ${student.name.split(' ')[0]} (${student.weeks.length} sem)`;
+    setTplDraftName(defaultTitle);
+    setTplDraftDesc(`Estrutura criada a partir da periodização de ${student.name}.`);
+    setTplDraftPhase(
+      (scope === 'week' && activeWeekIndex !== null
+        ? student.weeks[activeWeekIndex]?.ph
+        : student.weeks[0]?.ph) || 'Acumulação'
+    );
+    setShowSaveTemplateModal(true);
+  };
+
+  const handleConfirmSaveAsTemplate = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanName = tplDraftName.trim();
+    if (!cleanName) return;
+    const sourceWeeks =
+      tplSaveScope === 'week' && activeWeekIndex !== null && student.weeks[activeWeekIndex]
+        ? [student.weeks[activeWeekIndex]]
+        : student.weeks;
+    if (sourceWeeks.length === 0) {
+      appToast('Adicione pelo menos uma semana antes de salvar como modelo.', 'info');
+      return;
+    }
+    const cleanWeeks = sanitizeTemplateWeeks(sourceWeeks);
+    const today = iso(new Date());
+    const newTpl: WorkoutTemplate = {
+      id: `tpl_${uid()}`,
+      name: cleanName,
+      ...(tplDraftDesc.trim() ? { description: tplDraftDesc.trim() } : {}),
+      modality: student.mod,
+      ...(student.division ? { division: student.division } : {}),
+      phase: tplDraftPhase,
+      weeksCount: cleanWeeks.length,
+      weeks: cleanWeeks,
+      tags: Array.from(new Set([student.mod, tplDraftPhase, `${cleanWeeks.length} Semanas`])),
+      createdAt: today,
+      updatedAt: today,
+    };
+    const updatedStore: TeamStore = {
+      ...store,
+      templates: [newTpl, ...(store.templates || [])],
+    };
+    saveStore(updatedStore);
+    onUpdateStore(updatedStore);
+    setShowSaveTemplateModal(false);
+    appToast(`Modelo "${cleanName}" salvo na biblioteca de modelos!`, 'success');
+  };
 
   // Phase color map
   const PHASE_COLORS: Record<string, string> = {
@@ -2084,34 +2162,86 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
       {/* Week Cards List */}
       {periodizationViewMode === 'prescriptions' && (
         <div className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
             <h3 className="font-cinzel text-lg font-bold text-[#d9ac3c]">Semanas Prescritas</h3>
             {!readOnly && (
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
                 {copiedWeekData && (
                   <button
+                    type="button"
                     onClick={handlePasteWeekAsNew}
-                    className="px-3 py-1.5 rounded-lg bg-[#211312] border border-[#d9ac3c] text-[#d9ac3c] font-bold text-xs hover:bg-[#d9ac3c] hover:text-black flex items-center gap-1 shadow-md"
+                    className="col-span-2 sm:col-span-1 min-h-[42px] sm:min-h-0 px-3 py-2 sm:py-1.5 rounded-xl bg-[#211312] border border-[#d9ac3c] text-[#d9ac3c] font-bold text-xs hover:bg-[#d9ac3c] hover:text-black flex items-center justify-center gap-1.5 shadow-md cursor-pointer"
                     title="Colar semana copiada como nova ao final"
                   >
-                    📋 Colar Semana Copiada ({copiedWeekData.ph})
+                    📋 Colar Semana ({copiedWeekData.ph})
                   </button>
                 )}
                 <button
+                  type="button"
                   onClick={handleAddWeek}
-                  className="px-3 py-1.5 rounded-lg bg-[#d9ac3c] text-black font-bold text-xs hover:brightness-110 flex items-center gap-1"
+                  className="min-h-[42px] sm:min-h-0 px-3 py-2 sm:py-1.5 rounded-xl bg-[#d9ac3c] text-black font-bold text-xs hover:brightness-110 flex items-center justify-center gap-1.5 cursor-pointer"
                 >
-                  <Plus className="w-4 h-4" /> + Semana
+                  <Plus className="w-4 h-4" />
+                  <span>+ Semana</span>
                 </button>
                 <button
+                  type="button"
+                  onClick={() => setShowApplyTemplateModal(true)}
+                  className="min-h-[42px] sm:min-h-0 px-3 py-2 sm:py-1.5 rounded-xl bg-[#211312] border border-[#d9ac3c]/60 text-[#d9ac3c] font-bold text-xs hover:bg-[#d9ac3c] hover:text-black flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                >
+                  <Layers className="w-4 h-4" />
+                  <span>Usar Modelo</span>
+                </button>
+                {student.weeks.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => handleOpenSaveTemplateModal('all')}
+                    className="min-h-[42px] sm:min-h-0 px-3 py-2 sm:py-1.5 rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] font-semibold text-xs hover:border-[#d9ac3c] flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <BookmarkPlus className="w-4 h-4 text-[#d9ac3c]" />
+                    <span>Salvar Modelo</span>
+                  </button>
+                )}
+                <button
+                  type="button"
                   onClick={handleGenerateCycle}
-                  className="px-3 py-1.5 rounded-lg border border-[#3b1b18] text-[#f2e8d2] font-semibold text-xs hover:border-[#d9ac3c]"
+                  className="min-h-[42px] sm:min-h-0 px-3 py-2 sm:py-1.5 rounded-xl border border-[#3b1b18] text-[#f2e8d2] font-semibold text-xs hover:border-[#d9ac3c] flex items-center justify-center cursor-pointer"
                 >
                   Gerar Ciclo ({getDivisionMeta(student.division).shortLabel})
                 </button>
               </div>
             )}
           </div>
+
+          {displayedWeekEntries.length === 0 && (
+            <div className="card-viking p-6 sm:p-8 text-center space-y-3 border-dashed">
+              <p className="text-xs sm:text-sm text-[#ab9a86]">
+                {readOnly
+                  ? 'Nenhuma semana publicada ainda pelo treinador.'
+                  : 'Nenhuma semana prescrita ainda para este aluno.'}
+              </p>
+              {!readOnly && (
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowApplyTemplateModal(true)}
+                    className="min-h-[44px] px-4 py-2 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Layers className="w-4 h-4" />
+                    <span>Aplicar Modelo Pronto</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleAddWeek}
+                    className="min-h-[44px] px-4 py-2 rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] font-semibold text-xs flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4 text-[#d9ac3c]" />
+                    <span>Criar Semana do Zero</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
 
           {displayedWeekEntries.map(({ w, originalIndex }, i) => {
             const isPrevCycle = i > 0 && displayedWeekEntries[i - 1].w.cy !== w.cy;
@@ -2130,7 +2260,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                   }}
                   className="card-viking p-4 cursor-pointer hover:border-[#d9ac3c] transition-all"
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                     <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
                       <b className="font-cinzel text-base text-[#f2e8d2]">Semana {originalIndex + 1}</b>
 
@@ -2141,9 +2271,21 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                       )}
 
                       {!readOnly && (
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold border border-[#3b1b18] text-[#ab9a86]">
-                          {w.pub ? '📤 publicado' : 'rascunho'}
-                        </span>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handlePublishWeek(originalIndex, !w.pub);
+                          }}
+                          className={`min-h-[30px] px-2.5 py-0.5 rounded-full text-[11px] font-semibold border cursor-pointer transition-colors ${
+                            w.pub
+                              ? 'bg-[#2a2008] border-[#d9ac3c]/60 text-[#d9ac3c]'
+                              : 'bg-[#1a100e] border-[#3b1b18] text-[#ab9a86] hover:border-[#d9ac3c] hover:text-[#f2e8d2]'
+                          }`}
+                          title={w.pub ? 'Toque para voltar para rascunho' : 'Toque para publicar para o aluno'}
+                        >
+                          {w.pub ? '📤 publicado' : 'rascunho · publicar'}
+                        </button>
                       )}
 
                       <span
@@ -2167,31 +2309,34 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                       )}
                     </div>
 
-                    <div className="flex items-center gap-3">
-                      <span className="text-xs text-[#ab9a86]">
+                    <div className="flex items-center justify-between sm:justify-end gap-2.5">
+                      <span className="text-xs text-[#ab9a86] tabular-nums">
                         {w.p}% · RPE {w.r}
                       </span>
                       {!readOnly && (
                         <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
                           <button
+                            type="button"
                             onClick={() => handleCopyWeek(w)}
-                            className="px-2.5 py-1 rounded-lg bg-[#211312] border border-[#3b1b18] text-[#ab9a86] hover:text-[#d9ac3c] hover:border-[#d9ac3c] text-[11px] font-bold cursor-pointer"
+                            className="min-h-[38px] sm:min-h-0 px-2.5 py-1.5 sm:py-1 rounded-lg bg-[#211312] border border-[#3b1b18] text-[#ab9a86] hover:text-[#d9ac3c] hover:border-[#d9ac3c] text-[11px] font-bold cursor-pointer"
                             title="Copiar estrutura desta semana"
                           >
                             📋 Copiar
                           </button>
                           {copiedWeekData && (
                             <button
+                              type="button"
                               onClick={() => handlePasteWeekReplace(originalIndex)}
-                              className="px-2.5 py-1 rounded-lg bg-[#211312] border border-[#d9ac3c] text-[#d9ac3c] hover:bg-[#d9ac3c] hover:text-black text-[11px] font-bold cursor-pointer"
+                              className="min-h-[38px] sm:min-h-0 px-2.5 py-1.5 sm:py-1 rounded-lg bg-[#211312] border border-[#d9ac3c] text-[#d9ac3c] hover:bg-[#d9ac3c] hover:text-black text-[11px] font-bold cursor-pointer"
                               title="Colar semana copiada substituindo esta"
                             >
-                              📥 Colar Aqui
+                              📥 Colar
                             </button>
                           )}
                           <button
+                            type="button"
                             onClick={() => handleDeleteWeek(originalIndex)}
-                            className="p-1.5 text-[#c0261c] hover:bg-[#c0261c]/20 rounded cursor-pointer"
+                            className="min-w-[38px] min-h-[38px] sm:min-w-0 sm:min-h-0 flex items-center justify-center p-1.5 text-[#c0261c] hover:bg-[#c0261c]/20 rounded-lg cursor-pointer"
                             title="Excluir semana"
                           >
                             <Trash2 className="w-4 h-4" />
@@ -2206,14 +2351,14 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                       {w.tr.map((L) => (
                         <span
                           key={L}
-                          className="px-2 py-0.5 rounded-md bg-[#211312] border border-[#3b1b18] text-[#f2e8d2]"
+                          className="px-2 py-0.5 rounded-md bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] tabular-nums"
                         >
                           Treino {L} · {w.ex.filter((x) => x.d === L).length}
                         </span>
                       ))}
                     </div>
-                    <span className="text-[#d9ac3c] font-semibold flex items-center gap-1">
-                      Abrir Treino ›
+                    <span className="text-[#d9ac3c] font-semibold flex items-center gap-1 whitespace-nowrap ml-2">
+                      {!readOnly ? 'Prescrever ›' : 'Abrir Treino ›'}
                     </span>
                   </div>
                 </div>
@@ -2417,9 +2562,9 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
           <div className="bg-[#150c0c] border-t md:border border-[#d9ac3c] rounded-none md:rounded-2xl w-full max-w-3xl h-[100dvh] md:h-auto md:max-h-[92vh] flex flex-col shadow-2xl overflow-hidden animate-slide-up">
             {/* Sheet Header with Live Session Progress */}
             <div className="shrink-0 border-b border-[#3b1b18] bg-[#211312]">
-              <div className="flex items-center justify-between px-4 py-3 md:px-6 md:py-4">
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center justify-between gap-2 px-3.5 py-3 md:px-6 md:py-4">
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
                     <h2 className="font-cinzel text-base md:text-lg font-bold text-[#d9ac3c] truncate">
                       Semana {activeWeekIndex + 1} · {activeWeek.ph}
                     </h2>
@@ -2463,18 +2608,34 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                     {tabDoneSets}/{tabTotalSets} séries · Base {activeWeek.p}% · RPE {activeWeek.r}
                   </span>
                 </div>
-                <button
-                  onClick={() => {
-                    setSlideDirection(null);
-                    setSwipeOffsetX(0);
-                    setIsSwiping(false);
-                    setActiveWeekIndex(null);
-                  }}
-                  className="p-2 rounded-xl text-[#ab9a86] hover:text-[#f2e8d2] hover:bg-[#3b1b18] cursor-pointer"
-                  aria-label="Fechar treino"
-                >
-                  <X className="w-5 h-5" />
-                </button>
+
+                <div className="flex items-center gap-1.5 flex-none">
+                  {!readOnly && (
+                    <button
+                      type="button"
+                      onClick={() => handlePublishWeek(activeWeekIndex, !activeWeek.pub)}
+                      className={`min-h-[38px] px-2.5 py-1.5 rounded-xl text-[11px] font-bold border cursor-pointer transition-colors whitespace-nowrap ${
+                        activeWeek.pub
+                          ? 'bg-[#2a2008] border-[#d9ac3c] text-[#d9ac3c]'
+                          : 'bg-[#d9ac3c] border-[#d9ac3c] text-black'
+                      }`}
+                    >
+                      {activeWeek.pub ? '✔ Publicado' : '📤 Publicar'}
+                    </button>
+                  )}
+                  <button
+                    onClick={() => {
+                      setSlideDirection(null);
+                      setSwipeOffsetX(0);
+                      setIsSwiping(false);
+                      setActiveWeekIndex(null);
+                    }}
+                    className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl text-[#ab9a86] hover:text-[#f2e8d2] hover:bg-[#3b1b18] cursor-pointer"
+                    aria-label="Fechar treino"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
               </div>
               {tabExercises.length > 0 && (
                 <div className="h-1 w-full bg-[#150c0c] overflow-hidden">
@@ -2860,20 +3021,20 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap gap-2">
+                    <div className="sticky bottom-0 z-10 -mx-3.5 sm:mx-0 px-3.5 py-2.5 sm:p-0 bg-[#150c0c]/95 sm:bg-transparent backdrop-blur-xs border-t sm:border-t-0 border-[#3b1b18] flex flex-wrap gap-2">
                       <button
                         type="button"
                         onClick={() =>
                           handleAddExerciseToWorkout(pendingPickerEx.name, pendingPickerEx)
                         }
-                        className="flex-1 py-2.5 px-4 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-sm hover:brightness-110 shadow-md cursor-pointer"
+                        className="flex-1 min-h-[46px] py-2.5 px-4 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-sm hover:brightness-110 shadow-md cursor-pointer"
                       >
                         ✔ Confirmar e Adicionar ao Treino {activeTab}
                       </button>
                       <button
                         type="button"
                         onClick={() => setPendingPickerEx(null)}
-                        className="px-4 py-2.5 rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] text-xs font-semibold cursor-pointer"
+                        className="min-h-[46px] px-4 py-2.5 rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] text-xs font-semibold cursor-pointer"
                       >
                         Voltar
                       </button>
@@ -3059,90 +3220,76 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                         )}
                       </div>
 
-                      <div className="space-y-1.5 max-h-[44vh] overflow-y-auto pr-1">
+                      <div className="space-y-2 max-h-[48vh] overflow-y-auto pr-1">
                         {visibleLib.map((e) => {
                           const pwrInfo = POWERLIFTING_VARIATIONS[e.n];
                           const isBatchSelected = batchSelectedEx.includes(e.n);
                           return (
                             <div
                               key={e.n}
-                              className={`w-full flex items-center justify-between gap-2 p-2.5 sm:p-3 rounded-xl border text-left text-sm text-[#f2e8d2] transition-colors ${
+                              className={`w-full flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3 rounded-xl border text-left text-sm text-[#f2e8d2] transition-colors ${
                                 isBatchSelected
                                   ? 'bg-[#2a1a08] border-[#d9ac3c]'
                                   : 'bg-[#211312] border-[#3b1b18] hover:border-[#d9ac3c]/70'
                               }`}
                             >
-                              <button
-                                type="button"
-                                onClick={() => handleToggleBatchSelect(e.n)}
-                                className={`w-6 h-6 rounded-md border flex items-center justify-center flex-none cursor-pointer transition-colors ${
-                                  isBatchSelected
-                                    ? 'bg-[#d9ac3c] border-[#d9ac3c] text-black'
-                                    : 'bg-[#150c0c] border-[#3b1b18] text-transparent hover:border-[#d9ac3c]'
-                                }`}
-                                title="Selecionar para inserção em lote"
-                              >
-                                <Check className="w-3.5 h-3.5" />
-                              </button>
+                              <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleBatchSelect(e.n)}
+                                  className={`w-8 h-8 sm:w-7 sm:h-7 rounded-lg border flex items-center justify-center flex-none cursor-pointer transition-colors ${
+                                    isBatchSelected
+                                      ? 'bg-[#d9ac3c] border-[#d9ac3c] text-black'
+                                      : 'bg-[#150c0c] border-[#3b1b18] text-transparent hover:border-[#d9ac3c]'
+                                  }`}
+                                  title="Selecionar para inserção em lote"
+                                >
+                                  <Check className="w-4 h-4" />
+                                </button>
 
-                              <button
-                                type="button"
-                                onClick={() => handleSelectExerciseInPicker(e.n)}
-                                className="flex-1 flex items-center gap-3 text-left cursor-pointer min-w-0"
-                              >
-                                {e.im && (
-                                  <img
-                                    src={e.im}
-                                    alt=""
-                                    className="w-9 h-9 rounded-lg object-cover flex-none"
-                                  />
-                                )}
-                                <div className="min-w-0">
-                                  <span className="font-semibold block truncate">{e.n}</span>
-                                  {pwrInfo ? (
-                                    <span className="text-[11px] text-[#d9ac3c] block">
-                                      Base Powerlifting: {pwrInfo.baseLift} (
-                                      {Math.round(pwrInfo.defaultFactor * 100)}%)
-                                    </span>
-                                  ) : (
-                                    <span className="text-[11px] text-[#ab9a86] block">
-                                      {e.g}
-                                      {e.defaultMethod && e.defaultMethod !== 'Tradicional'
-                                        ? ` · Padrão: ${e.defaultMethod}`
-                                        : ''}
-                                    </span>
-                                  )}
-                                  <div className="flex flex-wrap gap-1 mt-1">
-                                    {getRecommendedMethodologies(e)
-                                      .filter((mId) => mId !== 'Tradicional')
-                                      .slice(0, 4)
-                                      .map((mId) => {
-                                        const meta = METHODOLOGIES.find((m) => m.id === mId);
-                                        return (
-                                          <span
-                                            key={mId}
-                                            style={meta ? { color: meta.color } : undefined}
-                                            className="px-1.5 py-0.5 rounded bg-[#150c0c] border border-[#3b1b18] text-[9px] font-semibold"
-                                          >
-                                            {meta?.shortLabel || mId}
-                                          </span>
-                                        );
-                                      })}
-                                  </div>
-                                </div>
-                              </button>
-                              <div className="flex items-center gap-1.5 flex-none">
                                 <button
                                   type="button"
                                   onClick={() => handleSelectExerciseInPicker(e.n)}
-                                  className="px-2.5 py-1.5 rounded-lg bg-[#150c0c] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#d9ac3c] text-[11px] font-bold cursor-pointer"
+                                  className="flex-1 flex items-center gap-3 text-left cursor-pointer min-w-0"
+                                >
+                                  {e.im && (
+                                    <img
+                                      src={e.im}
+                                      alt=""
+                                      className="w-9 h-9 rounded-lg object-cover flex-none"
+                                    />
+                                  )}
+                                  <div className="min-w-0">
+                                    <span className="font-semibold block truncate">{e.n}</span>
+                                    {pwrInfo ? (
+                                      <span className="text-[11px] text-[#d9ac3c] block">
+                                        Base Powerlifting: {pwrInfo.baseLift} (
+                                        {Math.round(pwrInfo.defaultFactor * 100)}%)
+                                      </span>
+                                    ) : (
+                                      <span className="text-[11px] text-[#ab9a86] block">
+                                        {e.g}
+                                        {e.defaultMethod && e.defaultMethod !== 'Tradicional'
+                                          ? ` · Padrão: ${e.defaultMethod}`
+                                          : ''}
+                                      </span>
+                                    )}
+                                  </div>
+                                </button>
+                              </div>
+
+                              <div className="grid grid-cols-2 sm:flex items-center gap-2 flex-none">
+                                <button
+                                  type="button"
+                                  onClick={() => handleSelectExerciseInPicker(e.n)}
+                                  className="min-h-[40px] sm:min-h-0 px-3 py-1.5 rounded-lg bg-[#150c0c] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#d9ac3c] text-xs font-bold cursor-pointer"
                                 >
                                   Configurar
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => handleAddExerciseToWorkout(e.n)}
-                                  className="px-2.5 py-1.5 rounded-lg bg-[#d9ac3c]/15 border border-[#d9ac3c]/50 text-[#d9ac3c] hover:bg-[#d9ac3c] hover:text-black text-[11px] font-bold cursor-pointer"
+                                  className="min-h-[40px] sm:min-h-0 px-3 py-1.5 rounded-lg bg-[#d9ac3c]/15 border border-[#d9ac3c]/50 text-[#d9ac3c] hover:bg-[#d9ac3c] hover:text-black text-xs font-bold cursor-pointer"
                                   title="Adicionar este exercício direto no treino"
                                 >
                                   + Rápido
@@ -3744,7 +3891,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                           }
                                         });
                                       }}
-                                      className="p-1 rounded bg-[#211312] border border-[#3b1b18] text-[#ab9a86] hover:text-[#d9ac3c] hover:border-[#d9ac3c] text-xs cursor-pointer"
+                                      className="min-w-[36px] min-h-[36px] sm:min-w-0 sm:min-h-0 flex items-center justify-center p-1.5 rounded-lg bg-[#211312] border border-[#3b1b18] text-[#ab9a86] hover:text-[#d9ac3c] hover:border-[#d9ac3c] text-xs cursor-pointer"
                                       title="Mover para cima"
                                     >
                                       ⬆️
@@ -3771,19 +3918,41 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                           }
                                         });
                                       }}
-                                      className="p-1 rounded bg-[#211312] border border-[#3b1b18] text-[#ab9a86] hover:text-[#d9ac3c] hover:border-[#d9ac3c] text-xs cursor-pointer"
+                                      className="min-w-[36px] min-h-[36px] sm:min-w-0 sm:min-h-0 flex items-center justify-center p-1.5 rounded-lg bg-[#211312] border border-[#3b1b18] text-[#ab9a86] hover:text-[#d9ac3c] hover:border-[#d9ac3c] text-xs cursor-pointer"
                                       title="Mover para baixo"
                                     >
                                       ⬇️
                                     </button>
                                   )}
                                   <button
+                                    type="button"
+                                    onClick={() => {
+                                      updateStudent((st) => {
+                                        const clonedEx: ExerciseSetItem = JSON.parse(
+                                          JSON.stringify(st.weeks[activeWeekIndex].ex[j])
+                                        );
+                                        delete clonedEx.dn;
+                                        delete clonedEx.rpe;
+                                        delete clonedEx.fl;
+                                        delete clonedEx.fp;
+                                        delete clonedEx.fin;
+                                        st.weeks[activeWeekIndex].ex.splice(j + 1, 0, clonedEx);
+                                      });
+                                      appToast(`${x.n} duplicado no Treino ${activeTab}.`, 'success');
+                                    }}
+                                    className="min-w-[36px] min-h-[36px] sm:min-w-0 sm:min-h-0 flex items-center justify-center p-1.5 rounded-lg bg-[#211312] border border-[#3b1b18] text-[#ab9a86] hover:text-[#d9ac3c] hover:border-[#d9ac3c] cursor-pointer"
+                                    title="Duplicar exercício"
+                                  >
+                                    <Copy className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
                                     onClick={() => {
                                       updateStudent((st) => {
                                         st.weeks[activeWeekIndex].ex.splice(j, 1);
                                       });
                                     }}
-                                    className="p-1.5 rounded text-[#c0261c] hover:bg-[#c0261c]/20 cursor-pointer"
+                                    className="min-w-[36px] min-h-[36px] sm:min-w-0 sm:min-h-0 flex items-center justify-center p-1.5 rounded-lg text-[#c0261c] hover:bg-[#c0261c]/20 cursor-pointer"
                                     title="Remover exercício"
                                   >
                                     <Trash2 className="w-4 h-4" />
@@ -3795,97 +3964,206 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
 
                           {!isCollapsed && (
                             <>
-                              {/* Coach set inputs (Edit mode) */}
-                              {!readOnly && (
-                                <div className="space-y-3 p-3.5 rounded-xl bg-[#211312] border border-[#3b1b18] text-xs">
-                                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-start">
-                                    <div className="sm:col-span-2">
-                                      <label className="block text-[#ab9a86] mb-1 font-medium">
-                                        Séries×Reps
-                                      </label>
-                                      <input
-                                        type="text"
-                                        value={x.sr}
-                                        onChange={(e) =>
-                                          updateStudent((st) => {
-                                            st.weeks[activeWeekIndex].ex[j].sr = e.target.value;
-                                          })
-                                        }
-                                        className="w-full bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded px-2.5 py-1.5 text-[#f2e8d2] focus:outline-none"
-                                      />
-                                    </div>
+                              {/* Coach set inputs (Mobile-First Ergonomic Edit Mode) */}
+                              {!readOnly && (() => {
+                                const isAdvOpen = !!openAdvancedPanels[j];
+                                const usePercentMode = isPowerliftingExercise(x.n) || x.p > 0;
+                                const hasAdvDetails =
+                                  Boolean(x.equip) ||
+                                  Boolean(x.rmRef) ||
+                                  Boolean(x.progression?.trim()) ||
+                                  Boolean(fixedTechNote.trim());
 
-                                    <div className="sm:col-span-5">
-                                      <div className="flex items-center justify-between mb-1">
-                                        <label className="text-[#ab9a86] font-medium">
-                                          %1RM
+                                return (
+                                  <div className="space-y-3 p-3 sm:p-3.5 rounded-xl bg-[#211312] border border-[#3b1b18] text-xs">
+                                    {/* Core Row: SetsxReps, Load (% or Kg), RPE */}
+                                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-start">
+                                      {/* Séries x Reps + 1-tap presets */}
+                                      <div className="sm:col-span-3 space-y-1.5">
+                                        <label className="block text-[#ab9a86] font-semibold">
+                                          Séries × Reps
                                         </label>
-                                        <span className="text-[11px] font-bold text-[#d9ac3c] tabular-nums">
-                                          {x.p > 0 && resolvedRm.rm > 0
-                                            ? `= ${targetLoad} kg`
-                                            : x.p > 0
-                                            ? 'Sem 1RM base'
-                                            : 'Manual'}
-                                        </span>
+                                        <input
+                                          type="text"
+                                          value={x.sr}
+                                          onChange={(e) =>
+                                            updateStudent((st) => {
+                                              st.weeks[activeWeekIndex].ex[j].sr = e.target.value;
+                                            })
+                                          }
+                                          className="w-full min-h-[40px] sm:min-h-[34px] bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-2.5 py-1.5 text-sm sm:text-xs font-bold text-[#f2e8d2] text-center tabular-nums focus:outline-none"
+                                        />
+                                        <div className="flex flex-wrap gap-1">
+                                          {['3x10', '3x12', '4x8', '4x5', '5x5'].map((srPreset) => (
+                                            <button
+                                              key={srPreset}
+                                              type="button"
+                                              onClick={() =>
+                                                updateStudent((st) => {
+                                                  st.weeks[activeWeekIndex].ex[j].sr = srPreset;
+                                                })
+                                              }
+                                              className={`min-h-[30px] sm:min-h-0 px-2 py-1 sm:px-1.5 sm:py-0.5 rounded-md text-[11px] sm:text-[10px] font-semibold border cursor-pointer tabular-nums ${
+                                                x.sr === srPreset
+                                                  ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
+                                                  : 'bg-[#150c0c] text-[#ab9a86] border-[#3b1b18] hover:text-[#f2e8d2]'
+                                              }`}
+                                            >
+                                              {srPreset}
+                                            </button>
+                                          ))}
+                                        </div>
                                       </div>
-                                      <PctInput
-                                        value={x.p || 0}
-                                        onChange={(val) =>
-                                          updateStudent((st) => {
-                                            const ex = st.weeks[activeWeekIndex].ex[j];
-                                            ex.p = val;
-                                            delete ex.wl;
-                                          })
-                                        }
-                                      />
+
+                                      {/* Carga: %1RM (Powerlifting) or KgInput (Acessório/Manual) */}
+                                      <div className="sm:col-span-5 space-y-1.5">
+                                        <div className="flex items-center justify-between gap-2">
+                                          <label className="text-[#ab9a86] font-semibold">
+                                            {usePercentMode ? '% 1RM' : 'Carga Alvo (kg)'}
+                                          </label>
+                                          <div className="flex items-center gap-2">
+                                            <span className="text-[11px] font-bold text-[#d9ac3c] tabular-nums">
+                                              {usePercentMode
+                                                ? resolvedRm.rm > 0
+                                                  ? `= ${targetLoad} kg`
+                                                  : 'Sem 1RM base'
+                                                : 'Carga livre'}
+                                            </span>
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                updateStudent((st) => {
+                                                  const ex = st.weeks[activeWeekIndex].ex[j];
+                                                  if (ex.p > 0) {
+                                                    ex.k = targetLoad || ex.k || 40;
+                                                    ex.p = 0;
+                                                  } else {
+                                                    ex.p = activeWeek.p || 75;
+                                                  }
+                                                  delete ex.wl;
+                                                })
+                                              }
+                                              className="text-[10px] font-bold text-[#d9ac3c] underline cursor-pointer"
+                                            >
+                                              {usePercentMode ? 'Usar Kg fixo' : 'Usar %1RM'}
+                                            </button>
+                                          </div>
+                                        </div>
+
+                                        {usePercentMode ? (
+                                          <PctInput
+                                            value={x.p || 0}
+                                            onChange={(val) =>
+                                              updateStudent((st) => {
+                                                const ex = st.weeks[activeWeekIndex].ex[j];
+                                                ex.p = val;
+                                                delete ex.wl;
+                                              })
+                                            }
+                                          />
+                                        ) : (
+                                          <KgInput
+                                            value={x.k || 0}
+                                            onChange={(val) =>
+                                              updateStudent((st) => {
+                                                const ex = st.weeks[activeWeekIndex].ex[j];
+                                                ex.k = val;
+                                                ex.p = 0;
+                                                delete ex.wl;
+                                              })
+                                            }
+                                          />
+                                        )}
+                                      </div>
+
+                                      {/* RPE Alvo Stepper + Quick Chips */}
+                                      <div className="sm:col-span-4 space-y-1.5">
+                                        <label className="block text-[#ab9a86] font-semibold">
+                                          RPE Alvo
+                                        </label>
+                                        <div className="flex items-center gap-1.5">
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              updateStudent((st) => {
+                                                const cur = st.weeks[activeWeekIndex].ex[j].r || 8;
+                                                st.weeks[activeWeekIndex].ex[j].r = Math.max(
+                                                  5,
+                                                  Math.round((cur - 0.5) * 2) / 2
+                                                );
+                                              })
+                                            }
+                                            className="min-w-[40px] min-h-[40px] sm:min-w-[32px] sm:min-h-[34px] rounded-lg bg-[#150c0c] border border-[#3b1b18] text-[#ab9a86] hover:text-[#d9ac3c] hover:border-[#d9ac3c] font-bold cursor-pointer flex items-center justify-center"
+                                            title="Diminuir 0.5 RPE"
+                                          >
+                                            −
+                                          </button>
+                                          <input
+                                            type="number"
+                                            inputMode="decimal"
+                                            step="0.5"
+                                            min="1"
+                                            max="10"
+                                            value={x.r || ''}
+                                            placeholder="8"
+                                            onFocus={(e) => e.target.select()}
+                                            onChange={(e) =>
+                                              updateStudent((st) => {
+                                                st.weeks[activeWeekIndex].ex[j].r =
+                                                  parseFloat(e.target.value) || 0;
+                                              })
+                                            }
+                                            className="flex-1 min-w-0 min-h-[40px] sm:min-h-[34px] bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-2 py-1.5 text-sm sm:text-xs font-bold text-[#f2e8d2] text-center tabular-nums focus:outline-none"
+                                          />
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              updateStudent((st) => {
+                                                const cur = st.weeks[activeWeekIndex].ex[j].r || 8;
+                                                st.weeks[activeWeekIndex].ex[j].r = Math.min(
+                                                  10,
+                                                  Math.round((cur + 0.5) * 2) / 2
+                                                );
+                                              })
+                                            }
+                                            className="min-w-[40px] min-h-[40px] sm:min-w-[32px] sm:min-h-[34px] rounded-lg bg-[#150c0c] border border-[#3b1b18] text-[#ab9a86] hover:text-[#d9ac3c] hover:border-[#d9ac3c] font-bold cursor-pointer flex items-center justify-center"
+                                            title="Aumentar 0.5 RPE"
+                                          >
+                                            +
+                                          </button>
+                                        </div>
+                                        <div className="flex flex-wrap gap-1">
+                                          {[7, 7.5, 8, 8.5, 9].map((rPreset) => (
+                                            <button
+                                              key={rPreset}
+                                              type="button"
+                                              onClick={() =>
+                                                updateStudent((st) => {
+                                                  st.weeks[activeWeekIndex].ex[j].r = rPreset;
+                                                })
+                                              }
+                                              className={`min-h-[30px] sm:min-h-0 px-2 py-1 sm:px-1.5 sm:py-0.5 rounded-md text-[11px] sm:text-[10px] font-semibold border cursor-pointer tabular-nums ${
+                                                x.r === rPreset
+                                                  ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
+                                                  : 'bg-[#150c0c] text-[#ab9a86] border-[#3b1b18] hover:text-[#f2e8d2]'
+                                              }`}
+                                            >
+                                              {rPreset}
+                                            </button>
+                                          ))}
+                                        </div>
+                                      </div>
                                     </div>
 
-                                    <div className="sm:col-span-2">
-                                      <label className="block text-[#ab9a86] mb-1 font-medium">
-                                        Kg manual
-                                      </label>
-                                      <input
-                                        type="number"
-                                        step="2.5"
-                                        min="0"
-                                        value={x.k || ''}
-                                        placeholder="0"
-                                        onFocus={(e) => e.target.select()}
-                                        onChange={(e) =>
-                                          updateStudent((st) => {
-                                            const ex = st.weeks[activeWeekIndex].ex[j];
-                                            ex.k = parseFloat(e.target.value) || 0;
-                                            delete ex.wl;
-                                          })
-                                        }
-                                        className="w-full bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded px-2.5 py-1.5 text-[#f2e8d2] tabular-nums focus:outline-none"
-                                      />
-                                    </div>
-
-                                    <div className="sm:col-span-1">
-                                      <label className="block text-[#ab9a86] mb-1 font-medium">
-                                        RPE
-                                      </label>
-                                      <input
-                                        type="number"
-                                        step="0.5"
-                                        min="1"
-                                        max="10"
-                                        value={x.r || ''}
-                                        placeholder="8"
-                                        onFocus={(e) => e.target.select()}
-                                        onChange={(e) =>
-                                          updateStudent((st) => {
-                                            st.weeks[activeWeekIndex].ex[j].r =
-                                              parseFloat(e.target.value) || 0;
-                                          })
-                                        }
-                                        className="w-full bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded px-2 py-1.5 text-[#f2e8d2] tabular-nums focus:outline-none"
-                                      />
-                                    </div>
-
-                                    <div className="sm:col-span-2 flex items-center sm:pt-6">
-                                      <label className="flex items-center gap-1.5 cursor-pointer text-[#f2e8d2]">
+                                    {/* Quick Toggles Row: Warmup + Collapsible Advanced (1RM / Equip / Progression / Technique) */}
+                                    <div className="pt-2.5 border-t border-[#3b1b18]/80 flex flex-wrap items-center justify-between gap-2">
+                                      <label
+                                        className={`min-h-[40px] sm:min-h-[34px] px-3 py-1.5 rounded-xl border flex items-center gap-2 cursor-pointer transition-colors ${
+                                          x.wu
+                                            ? 'bg-[#2a2008] border-[#d9ac3c]/60 text-[#d9ac3c] font-bold'
+                                            : 'bg-[#150c0c] border-[#3b1b18] text-[#f2e8d2]'
+                                        }`}
+                                      >
                                         <input
                                           type="checkbox"
                                           checked={!!x.wu}
@@ -3896,447 +4174,277 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                               e.target.checked
                                             )
                                           }
-                                          className="rounded bg-[#150c0c] border-[#3b1b18]"
+                                          className="w-4 h-4 accent-[#d9ac3c] rounded bg-[#150c0c] border-[#3b1b18]"
                                         />
                                         <span>Aquecimento</span>
                                       </label>
-                                    </div>
-                                  </div>
 
-                                  {(isPowerliftingExercise(x.n) || x.equip || x.p > 0) && (
-                                    <div className="pt-2.5 border-t border-[#3b1b18]/80 flex flex-wrap items-center justify-between gap-2">
-                                      <div className="flex items-center gap-2 flex-wrap">
-                                        <span className="text-[11px] font-semibold text-[#ab9a86]">
-                                          Equipamento:
-                                        </span>
-                                        <select
-                                          value={x.equip || ''}
-                                          onChange={(e) => {
-                                            const val = e.target.value as ExerciseEquipmentTag | '';
-                                            updateStudent((st) => {
-                                              const ex = st.weeks[activeWeekIndex].ex[j];
-                                              if (val) {
-                                                ex.equip = val;
-                                              } else {
-                                                delete ex.equip;
-                                              }
-                                              delete ex.rmFactor;
-                                              delete ex.wl;
-                                            });
-                                          }}
-                                          className="bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-2.5 py-1 text-[11px] text-[#f2e8d2] focus:outline-none"
-                                        >
-                                          <option value="">Padrão do Exercício</option>
-                                          {EXERCISE_EQUIPMENT_OPTIONS.map((opt) => (
-                                            <option key={opt.id} value={opt.id}>
-                                              {opt.badge} — {opt.label}
-                                            </option>
-                                          ))}
-                                        </select>
-                                      </div>
-                                      <span className="text-[11px] text-[#ab9a86] tabular-nums">
-                                        {resolvedRm.rm > 0 ? (
-                                          <>
-                                            Base: <b className="text-[#f2e8d2]">{resolvedRm.sourceLift}</b> (
-                                            {resolvedRm.rm} kg ×{Math.round(resolvedRm.factor * 100)}%)
-                                            {x.p > 0 ? (
-                                              <b className="text-[#d9ac3c]"> → {targetLoad} kg</b>
-                                            ) : null}
-                                          </>
-                                        ) : (
-                                          'Defina o 1RM base para cálculo automático'
-                                        )}
-                                      </span>
-                                    </div>
-                                  )}
-
-                                  {/* Opções de Metodologia de Treino (Visual Selector + Protocolo + Bi-Set Pairing) */}
-                                  <div className="space-y-2.5 pt-2.5 border-t border-[#3b1b18]/80">
-                                    <div className="flex flex-wrap items-center justify-between gap-2">
-                                      <label className="text-[#d9ac3c] font-bold flex items-center gap-1.5">
-                                        <Flame className="w-3.5 h-3.5" />
-                                        <span>Opções de Método ({x.n})</span>
-                                      </label>
-                                      <select
-                                        value={x.method || 'Tradicional'}
-                                        onChange={(e) => {
-                                          const newMethod = e.target.value as TrainingMethodology;
-                                          const nextMeta = METHODOLOGIES.find((m) => m.id === newMethod);
-                                          const allKnownDefaults = METHODOLOGIES.flatMap((item) => [
-                                            item.defaultDetail,
-                                            ...item.protocolPresets,
-                                          ]);
-                                          updateStudent((st) => {
-                                            const ex = st.weeks[activeWeekIndex].ex[j];
-                                            ex.method = newMethod;
-                                            if (!nextMeta?.supportsPairing) {
-                                              delete ex.methodPair;
-                                            }
-                                            if (
-                                              !ex.methodDetail ||
-                                              allKnownDefaults.includes(ex.methodDetail)
-                                            ) {
-                                              ex.methodDetail = nextMeta?.defaultDetail || '';
-                                            }
-                                          });
-                                        }}
-                                        className="bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded px-2 py-1 text-[11px] text-[#f2e8d2] focus:outline-none"
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setOpenAdvancedPanels((prev) => ({
+                                            ...prev,
+                                            [j]: !prev[j],
+                                          }))
+                                        }
+                                        className={`min-h-[40px] sm:min-h-[34px] px-3 py-1.5 rounded-xl border text-[11px] font-bold flex items-center gap-1.5 cursor-pointer transition-colors ${
+                                          isAdvOpen
+                                            ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
+                                            : hasAdvDetails
+                                            ? 'bg-[#1a110e] border-[#d9ac3c]/50 text-[#d9ac3c]'
+                                            : 'bg-[#150c0c] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2]'
+                                        }`}
                                       >
-                                        {METHODOLOGIES.map((m) => (
-                                          <option key={m.id} value={m.id}>
-                                            {m.name}
-                                          </option>
-                                        ))}
-                                      </select>
+                                        <SlidersHorizontal className="w-3.5 h-3.5" />
+                                        <span>
+                                          {isAdvOpen
+                                            ? 'Fechar Detalhes'
+                                            : 'Base 1RM · Progressão · Técnica'}
+                                        </span>
+                                      </button>
                                     </div>
 
-                                    {/* Quick Clickable Method Chips (Recommended for this exercise first) */}
-                                    <div className="flex flex-wrap gap-1.5">
-                                      {(() => {
-                                        const recSet = new Set(getRecommendedMethodologies(libItem));
-                                        const orderedMethods = [
-                                          ...METHODOLOGIES.filter((m) => recSet.has(m.id)),
-                                          ...METHODOLOGIES.filter((m) => !recSet.has(m.id)),
-                                        ];
-                                        return orderedMethods.map((m) => {
-                                          const isSelected = (x.method || 'Tradicional') === m.id;
-                                          const isRec = recSet.has(m.id) && m.id !== 'Tradicional';
-                                          return (
-                                            <button
-                                              key={m.id}
-                                              type="button"
-                                              onClick={() => {
-                                                const allKnownDefaults = METHODOLOGIES.flatMap((item) => [
-                                                  item.defaultDetail,
-                                                  ...item.protocolPresets,
-                                                ]);
+                                    {/* Collapsible Advanced Panel (Equipment, Base 1RM, Progression, Technique Notes) */}
+                                    {isAdvOpen && (
+                                      <div className="space-y-3 pt-2.5 border-t border-[#3b1b18]/80 animate-fade-in">
+                                        {(isPowerliftingExercise(x.n) || x.equip || x.p > 0) && (
+                                          <div className="flex flex-wrap items-center justify-between gap-2">
+                                            <div className="flex items-center gap-2 flex-wrap w-full sm:w-auto">
+                                              <span className="text-[11px] font-semibold text-[#ab9a86]">
+                                                Equipamento:
+                                              </span>
+                                              <select
+                                                value={x.equip || ''}
+                                                onChange={(e) => {
+                                                  const val = e.target.value as ExerciseEquipmentTag | '';
+                                                  updateStudent((st) => {
+                                                    const ex = st.weeks[activeWeekIndex].ex[j];
+                                                    if (val) {
+                                                      ex.equip = val;
+                                                    } else {
+                                                      delete ex.equip;
+                                                    }
+                                                    delete ex.rmFactor;
+                                                    delete ex.wl;
+                                                  });
+                                                }}
+                                                className="flex-1 sm:flex-none min-h-[38px] bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-2.5 py-1 text-[11px] text-[#f2e8d2] focus:outline-none"
+                                              >
+                                                <option value="">Padrão do Exercício</option>
+                                                {EXERCISE_EQUIPMENT_OPTIONS.map((opt) => (
+                                                  <option key={opt.id} value={opt.id}>
+                                                    {opt.badge} — {opt.label}
+                                                  </option>
+                                                ))}
+                                              </select>
+                                            </div>
+                                            <span className="text-[11px] text-[#ab9a86] tabular-nums">
+                                              {resolvedRm.rm > 0 ? (
+                                                <>
+                                                  Base: <b className="text-[#f2e8d2]">{resolvedRm.sourceLift}</b> (
+                                                  {resolvedRm.rm} kg ×{Math.round(resolvedRm.factor * 100)}%)
+                                                  {x.p > 0 ? (
+                                                    <b className="text-[#d9ac3c]"> → {targetLoad} kg</b>
+                                                  ) : null}
+                                                </>
+                                              ) : (
+                                                'Defina o 1RM base para cálculo automático'
+                                              )}
+                                            </span>
+                                          </div>
+                                        )}
+
+                                        {/* Powerlifting Base 1RM Controls */}
+                                        <div>
+                                          <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                                            <label className="text-[#ab9a86] font-medium">
+                                              {isPowerliftingExercise(x.n)
+                                                ? 'Base 1RM (Powerlifting)'
+                                                : 'Base 1RM (Opcional — para cálculo por %1RM)'}
+                                            </label>
+                                            {resolvedRm.rm > 0 && (
+                                              <span className="text-[10px] text-[#d9ac3c] tabular-nums">
+                                                RM: {Math.round(resolvedRm.rm * resolvedRm.factor * 10) / 10} kg
+                                              </span>
+                                            )}
+                                          </div>
+                                          <div className="flex items-center gap-1.5">
+                                            <select
+                                              value={x.rmRef || ''}
+                                              onChange={(e) => {
+                                                const val = e.target.value;
                                                 updateStudent((st) => {
                                                   const ex = st.weeks[activeWeekIndex].ex[j];
-                                                  ex.method = m.id;
-                                                  if (!m.supportsPairing) {
-                                                    delete ex.methodPair;
-                                                  }
-                                                  if (
-                                                    !ex.methodDetail ||
-                                                    allKnownDefaults.includes(ex.methodDetail)
-                                                  ) {
-                                                    ex.methodDetail = m.defaultDetail || '';
+                                                  if (!val) {
+                                                    delete ex.rmRef;
+                                                  } else {
+                                                    ex.rmRef = val;
                                                   }
                                                 });
                                               }}
-                                              style={
-                                                isSelected
-                                                  ? {
-                                                      borderColor: m.color,
-                                                      color: m.color,
-                                                    }
-                                                  : undefined
-                                              }
-                                              className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer transition-all flex items-center gap-1 ${
-                                                isSelected
-                                                  ? `${m.badgeBg} ring-1 ring-current shadow-sm`
-                                                  : isRec
-                                                  ? 'bg-[#1a110e] border-[#d9ac3c]/35 text-[#f2e8d2] hover:border-[#d9ac3c]'
-                                                  : 'bg-[#150c0c] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2] hover:border-[#d9ac3c]/50'
-                                              }`}
+                                              className="flex-1 min-h-[38px] bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-2.5 py-1.5 text-[#f2e8d2] focus:outline-none"
                                             >
-                                              {isRec && (
-                                                <span className="text-[#d9ac3c] text-[9px]">★</span>
-                                              )}
-                                              <span>{m.shortLabel}</span>
-                                            </button>
-                                          );
-                                        });
-                                      })()}
-                                    </div>
-
-                                    {/* Pairing Selector for Bi-Set / Tri-Set / Pré-Exaustão */}
-                                    {methodMeta?.supportsPairing && (() => {
-                                      const sameDayOthers = workoutExercises
-                                        .filter((we) => we.j !== j)
-                                        .map((we) => we.x.n);
-                                      const pairChoices = Array.from(
-                                        new Set([
-                                          ...sameDayOthers,
-                                          ...store.lib.map((l) => l.n).filter((n) => n !== x.n),
-                                        ])
-                                      );
-                                      return (
-                                        <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center pt-1">
-                                          <label className="sm:col-span-4 text-[#ab9a86] font-medium">
-                                            Parear ({methodMeta.shortLabel}) com:
-                                          </label>
-                                          <select
-                                            value={x.methodPair || ''}
-                                            onChange={(e) => {
-                                              const pairName = e.target.value;
-                                              updateStudent((st) => {
-                                                const ex = st.weeks[activeWeekIndex].ex[j];
-                                                if (pairName) {
-                                                  ex.methodPair = pairName;
-                                                  ex.methodDetail = `${methodMeta.shortLabel} em sequência direta com ${pairName} sem descanso entre eles.`;
-                                                } else {
-                                                  delete ex.methodPair;
-                                                }
-                                              });
-                                            }}
-                                            className="sm:col-span-8 bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded px-2.5 py-1.5 text-[#f2e8d2] focus:outline-none"
-                                          >
-                                            <option value="">Selecionar exercício pareado...</option>
-                                            {pairChoices.map((opt) => (
-                                              <option key={opt} value={opt}>
-                                                {opt}
+                                              <option value="">
+                                                Auto (
+                                                {POWERLIFTING_VARIATIONS[x.n]?.baseLift ||
+                                                  (student.rm[x.n] ? x.n : 'Manual')}
+                                                )
                                               </option>
-                                            ))}
-                                          </select>
-                                        </div>
-                                      );
-                                    })()}
+                                              {LIFTS.map((lift) => (
+                                                <option key={lift} value={lift}>
+                                                  {lift} ({student.rm[lift] || 0} kg)
+                                                </option>
+                                              ))}
+                                              <option value="manual">Manual (usar Kg fixo)</option>
+                                            </select>
 
-                                    {/* Protocol / Detail Input + Presets */}
-                                    <div className="space-y-1.5">
-                                      <label className="block text-[#ab9a86] font-medium">
-                                        Protocolo / Detalhes do Método
-                                      </label>
-                                      <input
-                                        type="text"
-                                        value={x.methodDetail || ''}
-                                        placeholder={
-                                          methodMeta?.defaultDetail ||
-                                          'Ex: 2 drops (-20%), 15s pausa...'
-                                        }
-                                        onChange={(e) =>
-                                          updateStudent((st) => {
-                                            st.weeks[activeWeekIndex].ex[j].methodDetail =
-                                              e.target.value;
-                                          })
-                                        }
-                                        className="w-full bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded px-2.5 py-1.5 text-[#f2e8d2] focus:outline-none"
-                                      />
-                                      {(() => {
-                                        const activeMeta =
-                                          methodMeta ||
-                                          METHODOLOGIES.find((m) => m.id === 'Tradicional');
-                                        if (!activeMeta || activeMeta.protocolPresets.length === 0)
-                                          return null;
-                                        return (
-                                          <div className="flex flex-wrap gap-1">
-                                            {activeMeta.protocolPresets.map((preset) => (
+                                            {resolvedRm.suggestedFactor !== 1 && x.rmRef !== 'manual' && (
                                               <button
-                                                key={preset}
                                                 type="button"
                                                 onClick={() =>
                                                   updateStudent((st) => {
-                                                    st.weeks[activeWeekIndex].ex[j].methodDetail =
-                                                      preset;
+                                                    const ex = st.weeks[activeWeekIndex].ex[j];
+                                                    const curFactor =
+                                                      ex.rmFactor ?? resolvedRm.suggestedFactor;
+                                                    ex.rmFactor =
+                                                      curFactor === 1 ? resolvedRm.suggestedFactor : 1;
                                                   })
                                                 }
-                                                className={`px-2 py-0.5 rounded text-[10px] border cursor-pointer transition-colors text-left ${
-                                                  x.methodDetail === preset
-                                                    ? 'bg-[#d9ac3c]/20 border-[#d9ac3c] text-[#d9ac3c] font-semibold'
-                                                    : 'bg-[#150c0c] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2]'
+                                                className={`min-h-[38px] px-2.5 py-1.5 rounded-lg border text-[10px] font-bold whitespace-nowrap cursor-pointer transition-colors ${
+                                                  resolvedRm.factor !== 1
+                                                    ? 'bg-[#d9ac3c]/15 border-[#d9ac3c] text-[#d9ac3c]'
+                                                    : 'bg-[#150c0c] border-[#3b1b18] text-[#ab9a86] hover:border-[#d9ac3c]'
                                                 }`}
+                                                title="Alternar entre 100% da RM base ou fator biomecânico da variação"
                                               >
-                                                {preset}
+                                                {resolvedRm.factor !== 1
+                                                  ? `Variação ${Math.round(resolvedRm.factor * 100)}%`
+                                                  : 'Base 100%'}
                                               </button>
-                                            ))}
+                                            )}
                                           </div>
-                                        );
-                                      })()}
-                                    </div>
-                                  </div>
+                                        </div>
 
-                                  {/* Powerlifting Base 1RM Controls */}
-                                  <div className="pt-2.5 border-t border-[#3b1b18]/80">
-                                    <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
-                                      <label className="text-[#ab9a86] font-medium">
-                                        {isPowerliftingExercise(x.n)
-                                          ? 'Base 1RM (Powerlifting)'
-                                          : 'Base 1RM (Opcional — para cálculo por %1RM)'}
-                                      </label>
-                                      {resolvedRm.rm > 0 && (
-                                        <span className="text-[10px] text-[#d9ac3c] tabular-nums">
-                                          RM: {Math.round(resolvedRm.rm * resolvedRm.factor * 10) / 10} kg
-                                        </span>
-                                      )}
-                                    </div>
-                                    <div className="flex items-center gap-1.5">
-                                      <select
-                                        value={x.rmRef || ''}
-                                        onChange={(e) => {
-                                          const val = e.target.value;
-                                          updateStudent((st) => {
-                                            const ex = st.weeks[activeWeekIndex].ex[j];
-                                            if (!val) {
-                                              delete ex.rmRef;
-                                            } else {
-                                              ex.rmRef = val;
-                                            }
-                                          });
-                                        }}
-                                        className="flex-1 bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded px-2 py-1.5 text-[#f2e8d2] focus:outline-none"
-                                      >
-                                        <option value="">
-                                          Auto (
-                                          {POWERLIFTING_VARIATIONS[x.n]?.baseLift ||
-                                            (student.rm[x.n] ? x.n : 'Manual')}
-                                          )
-                                        </option>
-                                        {LIFTS.map((lift) => (
-                                          <option key={lift} value={lift}>
-                                            {lift} ({student.rm[lift] || 0} kg)
-                                          </option>
-                                        ))}
-                                        <option value="manual">Manual (usar Kg fixo)</option>
-                                      </select>
-
-                                      {resolvedRm.suggestedFactor !== 1 && x.rmRef !== 'manual' && (
-                                        <button
-                                          type="button"
-                                          onClick={() =>
-                                            updateStudent((st) => {
-                                              const ex = st.weeks[activeWeekIndex].ex[j];
-                                              const curFactor = ex.rmFactor ?? resolvedRm.suggestedFactor;
-                                              ex.rmFactor = curFactor === 1 ? resolvedRm.suggestedFactor : 1;
-                                            })
-                                          }
-                                          className={`px-2 py-1.5 rounded border text-[10px] font-bold whitespace-nowrap cursor-pointer transition-colors ${
-                                            resolvedRm.factor !== 1
-                                              ? 'bg-[#d9ac3c]/15 border-[#d9ac3c] text-[#d9ac3c]'
-                                              : 'bg-[#150c0c] border-[#3b1b18] text-[#ab9a86] hover:border-[#d9ac3c]'
-                                          }`}
-                                          title="Alternar entre 100% da RM base ou fator biomecânico da variação"
-                                        >
-                                          {resolvedRm.factor !== 1
-                                            ? `Variação ${Math.round(resolvedRm.factor * 100)}%`
-                                            : 'Base 100%'}
-                                        </button>
-                                      )}
-                                    </div>
-                                  </div>
-
-                                  {/* Progression Instruction Editor (Coach) */}
-                                  <div className="pt-2.5 border-t border-[#3b1b18]/80 space-y-1.5">
-                                    <div className="flex flex-wrap items-center justify-between gap-2">
-                                      <label className="text-[#ab9a86] font-medium flex items-center gap-1.5">
-                                        <TrendingUp className="w-3.5 h-3.5 text-[#d9ac3c]" />
-                                        <span>Instrução de Progressão</span>
-                                      </label>
-                                      <div className="flex flex-wrap gap-1">
-                                        {PROGRESSION_PRESETS.map((preset) => (
-                                          <button
-                                            key={preset.label}
-                                            type="button"
-                                            onClick={() =>
+                                        {/* Progression Instruction Editor (Coach) */}
+                                        <div className="pt-2.5 border-t border-[#3b1b18]/80 space-y-1.5">
+                                          <div className="flex flex-wrap items-center justify-between gap-2">
+                                            <label className="text-[#ab9a86] font-medium flex items-center gap-1.5">
+                                              <TrendingUp className="w-3.5 h-3.5 text-[#d9ac3c]" />
+                                              <span>Instrução de Progressão</span>
+                                            </label>
+                                            <div className="flex flex-wrap gap-1">
+                                              {PROGRESSION_PRESETS.map((preset) => (
+                                                <button
+                                                  key={preset.label}
+                                                  type="button"
+                                                  onClick={() =>
+                                                    updateStudent((st) => {
+                                                      st.weeks[activeWeekIndex].ex[j].progression =
+                                                        preset.text;
+                                                    })
+                                                  }
+                                                  className={`min-h-[30px] px-2 py-1 rounded-md text-[10px] font-semibold border cursor-pointer transition-colors ${
+                                                    x.progression === preset.text
+                                                      ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
+                                                      : 'bg-[#150c0c] text-[#ab9a86] border-[#3b1b18] hover:border-[#d9ac3c] hover:text-[#f2e8d2]'
+                                                  }`}
+                                                >
+                                                  {preset.label}
+                                                </button>
+                                              ))}
+                                            </div>
+                                          </div>
+                                          <input
+                                            type="text"
+                                            value={x.progression || ''}
+                                            placeholder={progressionText}
+                                            onChange={(e) =>
                                               updateStudent((st) => {
                                                 st.weeks[activeWeekIndex].ex[j].progression =
-                                                  preset.text;
+                                                  e.target.value;
                                               })
                                             }
-                                            className={`px-2 py-0.5 rounded text-[10px] font-semibold border cursor-pointer transition-colors ${
-                                              x.progression === preset.text
-                                                ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
-                                                : 'bg-[#150c0c] text-[#ab9a86] border-[#3b1b18] hover:border-[#d9ac3c] hover:text-[#f2e8d2]'
-                                            }`}
-                                          >
-                                            {preset.label}
-                                          </button>
-                                        ))}
-                                      </div>
-                                    </div>
-                                    <input
-                                      type="text"
-                                      value={x.progression || ''}
-                                      placeholder={progressionText}
-                                      onChange={(e) =>
-                                        updateStudent((st) => {
-                                          st.weeks[activeWeekIndex].ex[j].progression =
-                                            e.target.value;
-                                        })
-                                      }
-                                      className="w-full bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded px-2.5 py-1.5 text-[#f2e8d2] focus:outline-none"
-                                    />
-                                  </div>
+                                            className="w-full min-h-[38px] bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-2.5 py-1.5 text-[#f2e8d2] focus:outline-none"
+                                          />
+                                        </div>
 
-                                  {/* Fixed Technique Notes Editor (Coach) */}
-                                  <div className="pt-2.5 border-t border-[#3b1b18]/80 space-y-1.5">
-                                    <div className="flex flex-wrap items-center justify-between gap-2">
-                                      <label className="text-[#d9ac3c] font-bold flex items-center gap-1.5">
-                                        <Pin className="w-3.5 h-3.5" />
-                                        <span>Notas de Técnica · {x.n}</span>
-                                      </label>
-                                      <div className="flex items-center gap-2">
-                                        <span className="text-[10px] text-[#ab9a86] bg-[#150c0c] border border-[#3b1b18] px-2 py-0.5 rounded">
-                                          Lembrete fixo no log do aluno
-                                        </span>
-                                        {fixedTechNote.trim() && (
-                                          <button
-                                            type="button"
-                                            onClick={() =>
-                                              updateStudent((st) => {
-                                                if (st.techniqueNotes) {
-                                                  delete st.techniqueNotes[x.n];
+                                        {/* Fixed Technique Notes Editor (Coach) */}
+                                        <div className="pt-2.5 border-t border-[#3b1b18]/80 space-y-1.5">
+                                          <div className="flex flex-wrap items-center justify-between gap-2">
+                                            <label className="text-[#d9ac3c] font-bold flex items-center gap-1.5">
+                                              <Pin className="w-3.5 h-3.5" />
+                                              <span>Notas de Técnica · {x.n}</span>
+                                            </label>
+                                            {fixedTechNote.trim() && (
+                                              <button
+                                                type="button"
+                                                onClick={() =>
+                                                  updateStudent((st) => {
+                                                    if (st.techniqueNotes) {
+                                                      delete st.techniqueNotes[x.n];
+                                                    }
+                                                  })
                                                 }
-                                              })
-                                            }
-                                            className="text-[10px] text-[#c0261c] hover:underline font-semibold cursor-pointer"
-                                          >
-                                            Limpar
-                                          </button>
-                                        )}
-                                      </div>
-                                    </div>
-                                    <div className="flex flex-wrap gap-1">
-                                      {TECHNIQUE_CUE_PRESETS.map((cue) => {
-                                        const isIncluded = fixedTechNote
-                                          .toLowerCase()
-                                          .includes(cue.toLowerCase());
-                                        return (
-                                          <button
-                                            key={cue}
-                                            type="button"
-                                            onClick={() =>
+                                                className="text-[10px] text-[#c0261c] hover:underline font-semibold cursor-pointer"
+                                              >
+                                                Limpar
+                                              </button>
+                                            )}
+                                          </div>
+                                          <div className="flex flex-wrap gap-1">
+                                            {TECHNIQUE_CUE_PRESETS.map((cue) => {
+                                              const isIncluded = fixedTechNote
+                                                .toLowerCase()
+                                                .includes(cue.toLowerCase());
+                                              return (
+                                                <button
+                                                  key={cue}
+                                                  type="button"
+                                                  onClick={() =>
+                                                    updateStudent((st) => {
+                                                      st.techniqueNotes = st.techniqueNotes || {};
+                                                      const cur = (st.techniqueNotes[x.n] || '').trim();
+                                                      if (!cur) {
+                                                        st.techniqueNotes[x.n] = cue;
+                                                      } else if (!isIncluded) {
+                                                        st.techniqueNotes[x.n] = `${cur} · ${cue}`;
+                                                      }
+                                                    })
+                                                  }
+                                                  className={`min-h-[30px] px-2 py-1 rounded-md text-[10px] font-semibold border cursor-pointer transition-colors ${
+                                                    isIncluded
+                                                      ? 'bg-[#d9ac3c]/20 border-[#d9ac3c] text-[#d9ac3c]'
+                                                      : 'bg-[#150c0c] text-[#ab9a86] border-[#3b1b18] hover:border-[#d9ac3c] hover:text-[#f2e8d2]'
+                                                  }`}
+                                                >
+                                                  + {cue}
+                                                </button>
+                                              );
+                                            })}
+                                          </div>
+                                          <textarea
+                                            rows={2}
+                                            value={fixedTechNote}
+                                            placeholder="Insira pontos de atenção fixos para este exercício (ex: Foco em profundidade, travar escápulas...)"
+                                            onChange={(e) => {
+                                              const nextVal = e.target.value;
                                               updateStudent((st) => {
                                                 st.techniqueNotes = st.techniqueNotes || {};
-                                                const cur = (st.techniqueNotes[x.n] || '').trim();
-                                                if (!cur) {
-                                                  st.techniqueNotes[x.n] = cue;
-                                                } else if (!isIncluded) {
-                                                  st.techniqueNotes[x.n] = `${cur} · ${cue}`;
+                                                if (nextVal === '') {
+                                                  delete st.techniqueNotes[x.n];
+                                                } else {
+                                                  st.techniqueNotes[x.n] = nextVal;
                                                 }
-                                              })
-                                            }
-                                            className={`px-2 py-0.5 rounded text-[10px] font-semibold border cursor-pointer transition-colors ${
-                                              isIncluded
-                                                ? 'bg-[#d9ac3c]/20 border-[#d9ac3c] text-[#d9ac3c]'
-                                                : 'bg-[#150c0c] text-[#ab9a86] border-[#3b1b18] hover:border-[#d9ac3c] hover:text-[#f2e8d2]'
-                                            }`}
-                                          >
-                                            + {cue}
-                                          </button>
-                                        );
-                                      })}
-                                    </div>
-                                    <textarea
-                                      rows={2}
-                                      value={fixedTechNote}
-                                      placeholder="Insira pontos de atenção fixos para este exercício (ex: Foco em profundidade, travar escápulas...)"
-                                      onChange={(e) => {
-                                        const nextVal = e.target.value;
-                                        updateStudent((st) => {
-                                          st.techniqueNotes = st.techniqueNotes || {};
-                                          if (nextVal === '') {
-                                            delete st.techniqueNotes[x.n];
-                                          } else {
-                                            st.techniqueNotes[x.n] = nextVal;
-                                          }
-                                        });
-                                      }}
-                                      className="w-full bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded px-2.5 py-1.5 text-[#f2e8d2] focus:outline-none resize-y"
-                                    />
+                                              });
+                                            }}
+                                            className="w-full bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-2.5 py-2 text-[#f2e8d2] focus:outline-none resize-y"
+                                          />
+                                        </div>
+                                      </div>
+                                    )}
                                   </div>
-                                </div>
-                              )}
+                                );
+                              })()}
 
                               {/* Student Editable Accessory Load Strip */}
                               {readOnly && isAccessory && (
@@ -5795,12 +5903,81 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
               )}
             </div>
 
-            {/* Sticky Mobile Thumb-Zone Bottom Dock for Focus Mode */}
-            {!showPicker && singleExerciseMode && tabExercises.length > 0 && (() => {
-              const clampedIdx = Math.min(Math.max(0, currentExIndex), tabExercises.length - 1);
-              const prevDockEx = clampedIdx > 0 ? tabExercises[clampedIdx - 1] : null;
+            {/* Sticky Mobile Thumb-Zone Bottom Dock */}
+            {!showPicker && (singleExerciseMode || !readOnly) && (() => {
+              const clampedIdx =
+                tabExercises.length > 0
+                  ? Math.min(Math.max(0, currentExIndex), tabExercises.length - 1)
+                  : 0;
+              const prevDockEx =
+                singleExerciseMode && clampedIdx > 0 ? tabExercises[clampedIdx - 1] : null;
               const nextDockEx =
-                clampedIdx < tabExercises.length - 1 ? tabExercises[clampedIdx + 1] : null;
+                singleExerciseMode && clampedIdx < tabExercises.length - 1
+                  ? tabExercises[clampedIdx + 1]
+                  : null;
+
+              if (!readOnly) {
+                return (
+                  <div className="md:hidden shrink-0 border-t border-[#3b1b18] bg-[#1a0f0e] px-3 py-2 flex items-center justify-between gap-2 pb-[max(0.625rem,env(safe-area-inset-bottom))]">
+                    {singleExerciseMode && tabExercises.length > 1 && (
+                      <div className="flex items-center gap-1 flex-none">
+                        <button
+                          type="button"
+                          disabled={clampedIdx === 0}
+                          onClick={() => goToExercise(Math.max(0, clampedIdx - 1))}
+                          className="min-w-[40px] min-h-[42px] rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] disabled:opacity-40 flex items-center justify-center cursor-pointer"
+                          aria-label="Exercício anterior"
+                        >
+                          <ChevronLeft className="w-4 h-4" />
+                        </button>
+                        <span className="px-1.5 text-[11px] font-bold text-[#d9ac3c] tabular-nums">
+                          {clampedIdx + 1}/{tabExercises.length}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={clampedIdx >= tabExercises.length - 1}
+                          onClick={() => goToExercise(Math.min(tabExercises.length - 1, clampedIdx + 1))}
+                          className="min-w-[40px] min-h-[42px] rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] disabled:opacity-40 flex items-center justify-center cursor-pointer"
+                          aria-label="Próximo exercício"
+                        >
+                          <ChevronRight className="w-4 h-4" />
+                        </button>
+                      </div>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPendingPickerEx(null);
+                        setBatchSelectedEx([]);
+                        setPickerGroupFilter('all');
+                        setPickerShowAll(false);
+                        setShowPicker(true);
+                        setSearchQuery('');
+                      }}
+                      className="flex-1 min-h-[42px] py-2 px-3 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] text-xs font-bold flex items-center justify-center gap-1.5 shadow-md cursor-pointer"
+                    >
+                      <Plus className="w-4 h-4" />
+                      <span>+ Exercício ({activeTab})</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handlePublishWeek(activeWeekIndex, !activeWeek.pub)}
+                      className={`min-h-[42px] py-2 px-3 rounded-xl text-xs font-bold border flex items-center justify-center gap-1 cursor-pointer flex-none ${
+                        activeWeek.pub
+                          ? 'bg-[#2a2008] border-[#d9ac3c] text-[#d9ac3c]'
+                          : 'bg-[#211312] border-[#3b1b18] text-[#f2e8d2]'
+                      }`}
+                    >
+                      <span>{activeWeek.pub ? '✔ Publicado' : '📤 Publicar'}</span>
+                    </button>
+                  </div>
+                );
+              }
+
+              if (!singleExerciseMode || tabExercises.length === 0) return null;
+
               return (
                 <div className="md:hidden shrink-0 border-t border-[#3b1b18] bg-[#1a0f0e] px-3 py-2 flex items-center justify-between gap-2 pb-[max(0.625rem,env(safe-area-inset-bottom))]">
                   <button
@@ -5838,7 +6015,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                       </div>
                       <ChevronRight className="w-4 h-4 flex-none" />
                     </button>
-                  ) : readOnly ? (
+                  ) : (
                     <button
                       type="button"
                       onClick={() => handleFinishWorkoutTab(activeWeekIndex, activeTab)}
@@ -5854,14 +6031,6 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                           : `Concluir ${activeTab}`}
                       </span>
                       <Check className="w-4 h-4" />
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setActiveWeekIndex(null)}
-                      className="flex-1 py-2.5 px-3 rounded-xl bg-[#211312] border border-[#d9ac3c]/60 text-[#d9ac3c] text-xs font-bold flex items-center justify-center gap-1 shadow-md cursor-pointer"
-                    >
-                      <span>Fechar</span>
                     </button>
                   )}
                 </div>
@@ -5926,6 +6095,123 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                 </button>
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Apply Model / Template Modal directly inside Coach Periodização */}
+      {!readOnly && (
+        <ApplyTemplateModal
+          isOpen={showApplyTemplateModal}
+          store={store}
+          template={null}
+          preselectedStudentId={student.id}
+          onClose={() => setShowApplyTemplateModal(false)}
+          onUpdateStore={onUpdateStore}
+          onApplied={(_stId, mode, weeksAdded) => {
+            appToast(
+              `${weeksAdded} semana(s) ${
+                mode === 'append' ? 'adicionadas ao final' : 'aplicadas'
+              } em ${student.name}!`,
+              'success'
+            );
+          }}
+        />
+      )}
+
+      {/* Save Current Periodization / Week as Reusable Model Modal */}
+      {!readOnly && showSaveTemplateModal && (
+        <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="bg-[#150c0c] border border-[#d9ac3c] rounded-t-2xl sm:rounded-2xl w-full max-w-md p-5 sm:p-6 space-y-4 shadow-2xl animate-slide-up">
+            <div className="flex justify-between items-center pb-2 border-b border-[#3b1b18]">
+              <h2 className="font-cinzel text-base sm:text-lg font-bold text-[#d9ac3c] flex items-center gap-2">
+                <BookmarkPlus className="w-5 h-5" />
+                <span>Salvar como Modelo Novo</span>
+              </h2>
+              <button
+                type="button"
+                onClick={() => setShowSaveTemplateModal(false)}
+                className="min-w-[38px] min-h-[38px] flex items-center justify-center rounded-lg text-[#ab9a86] hover:text-[#f2e8d2] cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleConfirmSaveAsTemplate} className="space-y-3.5 text-xs">
+              <div>
+                <label className="block text-[#ab9a86] font-semibold mb-1">
+                  Nome do Modelo
+                </label>
+                <input
+                  type="text"
+                  value={tplDraftName}
+                  onChange={(e) => setTplDraftName(e.target.value)}
+                  required
+                  className="w-full min-h-[44px] bg-[#211312] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-xl px-3 py-2 text-sm text-[#f2e8d2] focus:outline-none"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-[#ab9a86] font-semibold mb-1">Escopo</label>
+                  <select
+                    value={tplSaveScope}
+                    onChange={(e) => setTplSaveScope(e.target.value as 'all' | 'week')}
+                    className="w-full min-h-[42px] bg-[#211312] border border-[#3b1b18] rounded-xl px-2.5 py-2 text-xs text-[#f2e8d2]"
+                  >
+                    <option value="all">Todas ({student.weeks.length} sem)</option>
+                    {activeWeekIndex !== null && (
+                      <option value="week">Apenas Semana {activeWeekIndex + 1}</option>
+                    )}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[#ab9a86] font-semibold mb-1">Fase</label>
+                  <select
+                    value={tplDraftPhase}
+                    onChange={(e) => setTplDraftPhase(e.target.value as PhaseType)}
+                    className="w-full min-h-[42px] bg-[#211312] border border-[#3b1b18] rounded-xl px-2.5 py-2 text-xs text-[#f2e8d2]"
+                  >
+                    {(['Acumulação', 'Intensificação', 'Realização', 'Deload'] as PhaseType[]).map(
+                      (p) => (
+                        <option key={p} value={p}>
+                          {p}
+                        </option>
+                      )
+                    )}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[#ab9a86] font-semibold mb-1">
+                  Descrição (opcional)
+                </label>
+                <textarea
+                  rows={2}
+                  value={tplDraftDesc}
+                  onChange={(e) => setTplDraftDesc(e.target.value)}
+                  className="w-full bg-[#211312] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-xl p-2.5 text-xs text-[#f2e8d2] focus:outline-none"
+                />
+              </div>
+
+              <div className="flex gap-2 pt-2 pb-[max(0.25rem,env(safe-area-inset-bottom))]">
+                <button
+                  type="button"
+                  onClick={() => setShowSaveTemplateModal(false)}
+                  className="min-h-[44px] px-4 py-2 rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] font-semibold cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  className="flex-1 min-h-[44px] py-2 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-sm hover:brightness-110 cursor-pointer"
+                >
+                  Salvar Modelo
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

@@ -7,6 +7,7 @@ import {
   Modality,
   PhaseType,
   TrainingMethodology,
+  MuscleGroup,
 } from '../types';
 import {
   METHODOLOGIES,
@@ -73,7 +74,8 @@ export const TemplateManager: React.FC<TemplateManagerProps> = ({
   const [draftWeeks, setDraftWeeks] = useState<WeekPeriod[]>([]);
   const [builderWeekIdx, setBuilderWeekIdx] = useState<number>(0);
   const [builderTab, setBuilderTab] = useState<string>('A');
-  const [quickAddExName, setQuickAddExName] = useState<string>(store.lib[0]?.n || 'Agachamento');
+  const [exSearch, setExSearch] = useState<string>('');
+  const [exGroupFilter, setExGroupFilter] = useState<'all' | MuscleGroup>('all');
   const [importStudentId, setImportStudentId] = useState<string>('');
 
   const showToast = (msg: string) => {
@@ -107,7 +109,8 @@ export const TemplateManager: React.FC<TemplateManagerProps> = ({
     setDraftWeeks(starterWeeks);
     setBuilderWeekIdx(0);
     setBuilderTab(starterWeeks[0]?.tr[0] || 'A');
-    setQuickAddExName(store.lib[0]?.n || 'Agachamento');
+    setExSearch('');
+    setExGroupFilter('all');
     setImportStudentId('');
     setIsBuilderOpen(true);
   };
@@ -122,7 +125,8 @@ export const TemplateManager: React.FC<TemplateManagerProps> = ({
     setDraftWeeks(cloned.length > 0 ? cloned : sanitizeTemplateWeeks(genWeeks(1, {})));
     setBuilderWeekIdx(0);
     setBuilderTab(cloned[0]?.tr?.[0] || 'A');
-    setQuickAddExName(store.lib[0]?.n || 'Agachamento');
+    setExSearch('');
+    setExGroupFilter('all');
     setImportStudentId('');
     setIsBuilderOpen(true);
   };
@@ -156,9 +160,11 @@ export const TemplateManager: React.FC<TemplateManagerProps> = ({
     ) {
       return;
     }
+    const nextRemoved = Array.from(new Set([...(store.removedTemplateIds || []), tpl.id]));
     const updatedStore: TeamStore = {
       ...store,
       templates: templates.filter((t) => t.id !== tpl.id),
+      removedTemplateIds: nextRemoved,
     };
     saveStore(updatedStore);
     onUpdateStore(updatedStore);
@@ -481,13 +487,13 @@ export const TemplateManager: React.FC<TemplateManagerProps> = ({
 
       {/* Template Builder Modal */}
       {isBuilderOpen && currentWeek && (
-        <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 overflow-y-auto">
-          <div className="card-viking w-full max-w-3xl max-h-[92vh] flex flex-col border-[#d9ac3c] shadow-2xl overflow-hidden">
+        <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="card-viking w-full max-w-3xl h-[100dvh] sm:h-auto sm:max-h-[92vh] flex flex-col border-[#d9ac3c] rounded-none sm:rounded-2xl shadow-2xl overflow-hidden animate-slide-up">
             {/* Builder Header */}
-            <div className="p-4 sm:p-5 border-b border-[#3b1b18] bg-[#1a0f0e] flex items-center justify-between gap-3">
-              <div>
-                <h3 className="font-cinzel text-base sm:text-lg font-bold text-[#d9ac3c]">
-                  {editingTemplateId ? 'Editar Estrutura de Treino' : 'Nova Estrutura de Treino'}
+            <div className="shrink-0 p-4 sm:p-5 border-b border-[#3b1b18] bg-[#1a0f0e] flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <h3 className="font-cinzel text-base sm:text-lg font-bold text-[#d9ac3c] truncate">
+                  {editingTemplateId ? 'Editar Modelo de Treino' : 'Novo Modelo de Treino'}
                 </h3>
                 <p className="text-[11px] text-[#ab9a86]">
                   Configure divisão, semanas, cargas base e metodologias reutilizáveis.
@@ -496,157 +502,101 @@ export const TemplateManager: React.FC<TemplateManagerProps> = ({
               <button
                 type="button"
                 onClick={() => setIsBuilderOpen(false)}
-                className="p-1.5 rounded-lg text-[#ab9a86] hover:text-[#f2e8d2] hover:bg-[#3b1b18] cursor-pointer"
+                className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl text-[#ab9a86] hover:text-[#f2e8d2] hover:bg-[#3b1b18] cursor-pointer flex-none"
+                aria-label="Fechar"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleSaveTemplate} className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4 text-xs">
-              {/* Quick Import From Student Strip */}
-              {store.students.length > 0 && (
-                <div className="p-3 rounded-xl bg-[#1a100e] border border-[#3b1b18] flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 text-[#d9ac3c] font-semibold">
-                    <Download className="w-4 h-4" />
-                    <span>Importar estrutura de um aluno existente:</span>
+            <form onSubmit={handleSaveTemplate} className="flex-1 flex flex-col overflow-hidden text-xs">
+              <div className="flex-1 overflow-y-auto p-3.5 sm:p-5 space-y-4">
+                {/* Quick Import From Student Strip */}
+                {store.students.length > 0 && (
+                  <div className="p-3 rounded-xl bg-[#1a100e] border border-[#3b1b18] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-[#d9ac3c] font-semibold">
+                      <Download className="w-4 h-4 flex-none" />
+                      <span>Importar estrutura de um aluno existente:</span>
+                    </div>
+                    <select
+                      value={importStudentId}
+                      onChange={(e) => handleImportFromStudent(e.target.value)}
+                      className="min-h-[42px] bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-xl px-3 py-2 text-xs text-[#f2e8d2] focus:outline-none cursor-pointer"
+                    >
+                      <option value="">Selecionar aluno para clonar...</option>
+                      {store.students
+                        .filter((s) => s.weeks.length > 0)
+                        .map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.name} ({s.weeks.length} semanas · {s.mod})
+                          </option>
+                        ))}
+                    </select>
                   </div>
-                  <select
-                    value={importStudentId}
-                    onChange={(e) => handleImportFromStudent(e.target.value)}
-                    className="bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-3 py-1.5 text-xs text-[#f2e8d2] focus:outline-none cursor-pointer"
-                  >
-                    <option value="">Selecionar aluno para clonar...</option>
-                    {store.students
-                      .filter((s) => s.weeks.length > 0)
-                      .map((s) => (
-                        <option key={s.id} value={s.id}>
-                          {s.name} ({s.weeks.length} semanas · {s.mod})
+                )}
+
+                {/* Metadata Grid */}
+                <div className="grid grid-cols-2 sm:grid-cols-12 gap-3">
+                  <div className="col-span-2 sm:col-span-6">
+                    <label className="block text-[#ab9a86] font-semibold mb-1">
+                      Nome do Modelo
+                    </label>
+                    <input
+                      type="text"
+                      value={draftName}
+                      onChange={(e) => setDraftName(e.target.value)}
+                      placeholder="Ex: Powerlifting Acumulação 4 Semanas"
+                      required
+                      className="w-full min-h-[44px] bg-[#211312] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-xl px-3 py-2 text-sm text-[#f2e8d2] focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="col-span-1 sm:col-span-3">
+                    <label className="block text-[#ab9a86] font-semibold mb-1">Modalidade</label>
+                    <select
+                      value={draftModality}
+                      onChange={(e) => setDraftModality(e.target.value as Modality)}
+                      className="w-full min-h-[44px] bg-[#211312] border border-[#3b1b18] rounded-xl px-3 py-2 text-sm text-[#f2e8d2] focus:outline-none"
+                    >
+                      {MODALITIES.map((m) => (
+                        <option key={m} value={m}>
+                          {m}
                         </option>
                       ))}
-                  </select>
-                </div>
-              )}
-
-              {/* Metadata Grid */}
-              <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
-                <div className="sm:col-span-6">
-                  <label className="block text-[#ab9a86] font-semibold mb-1">
-                    Nome da Estrutura
-                  </label>
-                  <input
-                    type="text"
-                    value={draftName}
-                    onChange={(e) => setDraftName(e.target.value)}
-                    placeholder="Ex: Powerlifting Acumulação 4 Semanas"
-                    required
-                    className="w-full bg-[#211312] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-xl px-3 py-2 text-sm text-[#f2e8d2] focus:outline-none"
-                  />
-                </div>
-
-                <div className="sm:col-span-3">
-                  <label className="block text-[#ab9a86] font-semibold mb-1">Modalidade</label>
-                  <select
-                    value={draftModality}
-                    onChange={(e) => setDraftModality(e.target.value as Modality)}
-                    className="w-full bg-[#211312] border border-[#3b1b18] rounded-xl px-3 py-2 text-sm text-[#f2e8d2] focus:outline-none"
-                  >
-                    {MODALITIES.map((m) => (
-                      <option key={m} value={m}>
-                        {m}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="sm:col-span-3">
-                  <label className="block text-[#ab9a86] font-semibold mb-1">Semanas</label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={12}
-                    value={draftWeeks.length}
-                    onChange={(e) => handleChangeWeeksCount(parseInt(e.target.value) || 1)}
-                    className="w-full bg-[#211312] border border-[#3b1b18] rounded-xl px-3 py-2 text-sm text-[#f2e8d2] text-center font-bold tabular-nums focus:outline-none"
-                  />
-                </div>
-
-                <div className="sm:col-span-8">
-                  <label className="block text-[#ab9a86] font-semibold mb-1">
-                    Descrição / Objetivo do Bloco
-                  </label>
-                  <input
-                    type="text"
-                    value={draftDescription}
-                    onChange={(e) => setDraftDescription(e.target.value)}
-                    placeholder="Ex: Bloco de transição pós-competição ou base para novos alunos"
-                    className="w-full bg-[#211312] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-xl px-3 py-2 text-xs text-[#f2e8d2] focus:outline-none"
-                  />
-                </div>
-
-                <div className="sm:col-span-4">
-                  <label className="block text-[#ab9a86] font-semibold mb-1">Fase Principal</label>
-                  <select
-                    value={draftPhase}
-                    onChange={(e) => setDraftPhase(e.target.value as PhaseType)}
-                    className="w-full bg-[#211312] border border-[#3b1b18] rounded-xl px-3 py-2 text-xs text-[#f2e8d2] focus:outline-none"
-                  >
-                    {PHASES.map((p) => (
-                      <option key={p} value={p}>
-                        {p}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              {/* Week Selector Bar */}
-              <div className="p-3 rounded-xl bg-[#1a0f0e] border border-[#3b1b18] space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap gap-1.5">
-                    {draftWeeks.map((w, idx) => (
-                      <button
-                        key={idx}
-                        type="button"
-                        onClick={() => {
-                          setBuilderWeekIdx(idx);
-                          if (!w.tr.includes(builderTab)) {
-                            setBuilderTab(w.tr[0] || 'A');
-                          }
-                        }}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer tabular-nums transition-colors ${
-                          builderWeekIdx === idx
-                            ? 'bg-[#d9ac3c] text-black'
-                            : 'bg-[#211312] border border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2]'
-                        }`}
-                      >
-                        Semana {idx + 1} · {w.p}%
-                      </button>
-                    ))}
+                    </select>
                   </div>
 
-                  {draftWeeks.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={handleReplicateWeekOne}
-                      className="text-[11px] text-[#d9ac3c] hover:underline font-semibold cursor-pointer"
-                    >
-                      Replicar exercícios da S1 para todas
-                    </button>
-                  )}
-                </div>
+                  <div className="col-span-1 sm:col-span-3">
+                    <label className="block text-[#ab9a86] font-semibold mb-1">Semanas</label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={12}
+                      value={draftWeeks.length}
+                      onChange={(e) => handleChangeWeeksCount(parseInt(e.target.value) || 1)}
+                      className="w-full min-h-[44px] bg-[#211312] border border-[#3b1b18] rounded-xl px-3 py-2 text-sm text-[#f2e8d2] text-center font-bold tabular-nums focus:outline-none"
+                    />
+                  </div>
 
-                {/* Week Parameters */}
-                <div className="grid grid-cols-3 gap-2 pt-2 border-t border-[#3b1b18]/70">
-                  <div>
-                    <label className="block text-[10px] text-[#ab9a86] mb-1">Fase (S{builderWeekIdx + 1})</label>
+                  <div className="col-span-2 sm:col-span-8">
+                    <label className="block text-[#ab9a86] font-semibold mb-1">
+                      Descrição / Objetivo do Bloco
+                    </label>
+                    <input
+                      type="text"
+                      value={draftDescription}
+                      onChange={(e) => setDraftDescription(e.target.value)}
+                      placeholder="Ex: Bloco de transição pós-competição ou base para novos alunos"
+                      className="w-full min-h-[42px] bg-[#211312] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-xl px-3 py-2 text-xs text-[#f2e8d2] focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="col-span-2 sm:col-span-4">
+                    <label className="block text-[#ab9a86] font-semibold mb-1">Fase Principal</label>
                     <select
-                      value={currentWeek.ph}
-                      onChange={(e) =>
-                        updateCurrentBuilderWeek((w) => {
-                          w.ph = e.target.value as PhaseType;
-                        })
-                      }
-                      className="w-full bg-[#150c0c] border border-[#3b1b18] rounded-lg px-2 py-1.5 text-xs text-[#f2e8d2]"
+                      value={draftPhase}
+                      onChange={(e) => setDraftPhase(e.target.value as PhaseType)}
+                      className="w-full min-h-[42px] bg-[#211312] border border-[#3b1b18] rounded-xl px-3 py-2 text-xs text-[#f2e8d2] focus:outline-none"
                     >
                       {PHASES.map((p) => (
                         <option key={p} value={p}>
@@ -655,217 +605,408 @@ export const TemplateManager: React.FC<TemplateManagerProps> = ({
                       ))}
                     </select>
                   </div>
-                  <div>
-                    <label className="block text-[10px] text-[#ab9a86] mb-1">%1RM Base</label>
-                    <input
-                      type="number"
-                      value={currentWeek.p}
-                      onChange={(e) =>
-                        updateCurrentBuilderWeek((w) => {
-                          w.p = Number(e.target.value) || 0;
-                        })
-                      }
-                      className="w-full bg-[#150c0c] border border-[#3b1b18] rounded-lg px-2 py-1.5 text-xs text-[#f2e8d2] text-center tabular-nums"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[10px] text-[#ab9a86] mb-1">RPE Base</label>
-                    <input
-                      type="number"
-                      step="0.5"
-                      min={5}
-                      max={10}
-                      value={currentWeek.r}
-                      onChange={(e) =>
-                        updateCurrentBuilderWeek((w) => {
-                          w.r = Number(e.target.value) || 8;
-                        })
-                      }
-                      className="w-full bg-[#150c0c] border border-[#3b1b18] rounded-lg px-2 py-1.5 text-xs text-[#f2e8d2] text-center tabular-nums"
-                    />
-                  </div>
                 </div>
 
-                {/* Split Tabs A B C D E */}
-                <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-[#3b1b18]/70">
-                  {SPLIT_LETTERS.map((L) => {
-                    const enabled = currentWeek.tr.includes(L);
-                    const isActive = builderTab === L;
-                    if (enabled) {
+                {/* Week Selector Bar */}
+                <div className="p-3 rounded-xl bg-[#1a0f0e] border border-[#3b1b18] space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex gap-1.5 overflow-x-auto no-scrollbar pb-0.5 max-w-full">
+                      {draftWeeks.map((w, idx) => (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={() => {
+                            setBuilderWeekIdx(idx);
+                            if (!w.tr.includes(builderTab)) {
+                              setBuilderTab(w.tr[0] || 'A');
+                            }
+                          }}
+                          className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer tabular-nums transition-colors flex-none ${
+                            builderWeekIdx === idx
+                              ? 'bg-[#d9ac3c] text-black'
+                              : 'bg-[#211312] border border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2]'
+                          }`}
+                        >
+                          Sem {idx + 1} · {w.p}%
+                        </button>
+                      ))}
+                    </div>
+
+                    {draftWeeks.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={handleReplicateWeekOne}
+                        className="text-[11px] text-[#d9ac3c] hover:underline font-semibold cursor-pointer py-1"
+                      >
+                        Replicar S1 p/ todas
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Week Parameters */}
+                  <div className="grid grid-cols-3 gap-2 pt-2 border-t border-[#3b1b18]/70">
+                    <div>
+                      <label className="block text-[10px] text-[#ab9a86] mb-1">Fase (S{builderWeekIdx + 1})</label>
+                      <select
+                        value={currentWeek.ph}
+                        onChange={(e) =>
+                          updateCurrentBuilderWeek((w) => {
+                            w.ph = e.target.value as PhaseType;
+                          })
+                        }
+                        className="w-full min-h-[40px] bg-[#150c0c] border border-[#3b1b18] rounded-lg px-2 py-1.5 text-xs text-[#f2e8d2]"
+                      >
+                        {PHASES.map((p) => (
+                          <option key={p} value={p}>
+                            {p}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[10px] text-[#ab9a86] mb-1">%1RM Base</label>
+                      <input
+                        type="number"
+                        value={currentWeek.p}
+                        onChange={(e) =>
+                          updateCurrentBuilderWeek((w) => {
+                            w.p = Number(e.target.value) || 0;
+                          })
+                        }
+                        className="w-full min-h-[40px] bg-[#150c0c] border border-[#3b1b18] rounded-lg px-2 py-1.5 text-xs text-[#f2e8d2] text-center tabular-nums"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] text-[#ab9a86] mb-1">RPE Base</label>
+                      <input
+                        type="number"
+                        step="0.5"
+                        min={5}
+                        max={10}
+                        value={currentWeek.r}
+                        onChange={(e) =>
+                          updateCurrentBuilderWeek((w) => {
+                            w.r = Number(e.target.value) || 8;
+                          })
+                        }
+                        className="w-full min-h-[40px] bg-[#150c0c] border border-[#3b1b18] rounded-lg px-2 py-1.5 text-xs text-[#f2e8d2] text-center tabular-nums"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Split Tabs A B C D E */}
+                  <div className="flex gap-1.5 overflow-x-auto no-scrollbar pt-2 border-t border-[#3b1b18]/70">
+                    {SPLIT_LETTERS.map((L) => {
+                      const enabled = currentWeek.tr.includes(L);
+                      const isActive = builderTab === L;
+                      if (enabled) {
+                        return (
+                          <button
+                            key={L}
+                            type="button"
+                            onClick={() => setBuilderTab(L)}
+                            className={`min-h-[40px] px-3.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer flex-none ${
+                              isActive
+                                ? 'bg-[#c0261c] text-white border border-[#d9ac3c]'
+                                : 'bg-[#211312] border border-[#3b1b18] text-[#f2e8d2]'
+                            }`}
+                          >
+                            Treino {L}
+                          </button>
+                        );
+                      }
                       return (
                         <button
                           key={L}
                           type="button"
-                          onClick={() => setBuilderTab(L)}
-                          className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
-                            isActive
-                              ? 'bg-[#c0261c] text-white border border-[#d9ac3c]'
-                              : 'bg-[#211312] border border-[#3b1b18] text-[#f2e8d2]'
-                          }`}
-                        >
-                          Treino {L}
-                        </button>
-                      );
-                    }
-                    return (
-                      <button
-                        key={L}
-                        type="button"
-                        onClick={() => {
-                          updateCurrentBuilderWeek((w) => {
-                            if (!w.tr.includes(L)) {
-                              w.tr.push(L);
-                              w.tr.sort();
-                            }
-                          });
-                          setBuilderTab(L);
-                        }}
-                        className="px-2.5 py-1.5 rounded-lg text-xs border border-dashed border-[#3b1b18] text-[#d9ac3c] hover:border-[#d9ac3c] cursor-pointer"
-                      >
-                        + {L}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {/* Exercises inside current tab */}
-                <div className="space-y-2">
-                  {currentTabExercises.map(({ ex, idx }) => (
-                    <div
-                      key={idx}
-                      className="p-2.5 rounded-lg bg-[#150c0c] border border-[#3b1b18] grid grid-cols-12 gap-2 items-center"
-                    >
-                      <div className="col-span-12 sm:col-span-4 font-bold text-[#f2e8d2] truncate">
-                        {ex.n}
-                      </div>
-                      <div className="col-span-4 sm:col-span-2">
-                        <input
-                          type="text"
-                          value={ex.sr}
-                          onChange={(e) =>
+                          onClick={() => {
                             updateCurrentBuilderWeek((w) => {
-                              w.ex[idx].sr = e.target.value;
-                            })
-                          }
-                          placeholder="4x8"
-                          className="w-full bg-[#211312] border border-[#3b1b18] rounded px-2 py-1 text-center text-[#f2e8d2] tabular-nums"
-                        />
-                      </div>
-                      <div className="col-span-4 sm:col-span-2">
-                        <input
-                          type="number"
-                          value={ex.p > 0 ? ex.p : ex.k}
-                          onChange={(e) => {
-                            const val = Number(e.target.value) || 0;
-                            updateCurrentBuilderWeek((w) => {
-                              if (isPowerliftingExercise(ex.n) && ex.p > 0) {
-                                w.ex[idx].p = val;
-                              } else {
-                                w.ex[idx].k = val;
+                              if (!w.tr.includes(L)) {
+                                w.tr.push(L);
+                                w.tr.sort();
                               }
                             });
+                            setBuilderTab(L);
                           }}
-                          title={ex.p > 0 ? '%1RM' : 'Carga (kg)'}
-                          className="w-full bg-[#211312] border border-[#3b1b18] rounded px-2 py-1 text-center text-[#d9ac3c] font-bold tabular-nums"
-                        />
-                      </div>
-                      <div className="col-span-4 sm:col-span-3">
-                        <select
-                          value={ex.method || 'Tradicional'}
-                          onChange={(e) =>
-                            updateCurrentBuilderWeek((w) => {
-                              const mId = e.target.value as TrainingMethodology;
-                              w.ex[idx].method = mId;
-                              const meta = METHODOLOGIES.find((m) => m.id === mId);
-                              if (meta?.defaultDetail) {
-                                w.ex[idx].methodDetail = meta.defaultDetail;
-                              }
-                            })
-                          }
-                          className="w-full bg-[#211312] border border-[#3b1b18] rounded px-2 py-1 text-[11px] text-[#f2e8d2]"
+                          className="min-h-[40px] px-3 py-1.5 rounded-xl text-xs border border-dashed border-[#3b1b18] text-[#d9ac3c] hover:border-[#d9ac3c] cursor-pointer flex-none"
                         >
-                          {METHODOLOGIES.map((m) => (
-                            <option key={m.id} value={m.id}>
-                              {m.shortLabel}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                      <div className="col-span-12 sm:col-span-1 flex justify-end">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            updateCurrentBuilderWeek((w) => {
-                              w.ex.splice(idx, 1);
-                            })
-                          }
-                          className="p-1 rounded text-[#c0261c] hover:bg-[#c0261c]/20 cursor-pointer"
-                          title="Remover exercício"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
+                          + {L}
                         </button>
-                      </div>
-                    </div>
-                  ))}
+                      );
+                    })}
+                  </div>
 
-                  {/* Quick Add Exercise Bar */}
-                  <div className="flex flex-wrap items-center gap-2 pt-1">
-                    <select
-                      value={quickAddExName}
-                      onChange={(e) => setQuickAddExName(e.target.value)}
-                      className="flex-1 min-w-[180px] bg-[#211312] border border-[#3b1b18] rounded-lg px-2.5 py-1.5 text-xs text-[#f2e8d2]"
-                    >
-                      {store.lib.map((ex) => (
-                        <option key={ex.n} value={ex.n}>
-                          {ex.n} ({ex.g})
-                        </option>
-                      ))}
-                    </select>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const libEx = store.lib.find((l) => l.n === quickAddExName);
-                        const isPwr = isPowerliftingExercise(quickAddExName);
-                        const newItem: ExerciseSetItem = {
-                          d: builderTab,
-                          n: quickAddExName,
-                          sr: isPwr ? '4x5' : '3x12',
-                          p: isPwr ? currentWeek.p || 75 : 0,
-                          k: isPwr ? 0 : 25,
-                          r: currentWeek.r || 8,
-                          wu: isPwr ? 1 : 0,
-                          method: libEx?.defaultMethod || 'Tradicional',
-                          ...(libEx?.defaultMethodDetail
-                            ? { methodDetail: libEx.defaultMethodDetail }
-                            : {}),
-                        };
-                        updateCurrentBuilderWeek((w) => {
-                          w.ex.push(newItem);
-                        });
-                      }}
-                      className="px-3 py-1.5 rounded-lg bg-[#211312] border border-[#d9ac3c] text-[#d9ac3c] hover:bg-[#d9ac3c] hover:text-black font-bold text-xs cursor-pointer whitespace-nowrap"
-                    >
-                      + Adicionar ao Treino {builderTab}
-                    </button>
+                  {/* Exercises inside current tab (Mobile-First Labeled Rows) */}
+                  <div className="space-y-2.5">
+                    {currentTabExercises.map(({ ex, idx }) => {
+                      const usePct = ex.p > 0;
+                      return (
+                        <div
+                          key={idx}
+                          className="p-3 rounded-xl bg-[#150c0c] border border-[#3b1b18] space-y-2.5"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <strong className="text-xs sm:text-sm font-bold text-[#f2e8d2] truncate">
+                              {ex.n}
+                            </strong>
+                            <div className="flex items-center gap-1 flex-none">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateCurrentBuilderWeek((w) => {
+                                    w.ex.splice(idx + 1, 0, JSON.parse(JSON.stringify(w.ex[idx])));
+                                  })
+                                }
+                                className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg bg-[#211312] border border-[#3b1b18] text-[#ab9a86] hover:text-[#d9ac3c] cursor-pointer"
+                                title="Duplicar exercício"
+                              >
+                                <Copy className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateCurrentBuilderWeek((w) => {
+                                    w.ex.splice(idx, 1);
+                                  })
+                                }
+                                className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg bg-[#211312] border border-[#3b1b18] text-[#c0261c] hover:bg-[#c0261c]/20 cursor-pointer"
+                                title="Remover exercício"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-2 sm:grid-cols-12 gap-2 items-end">
+                            <div className="sm:col-span-3">
+                              <label className="block text-[10px] text-[#ab9a86] mb-1">
+                                Séries×Reps
+                              </label>
+                              <input
+                                type="text"
+                                value={ex.sr}
+                                onChange={(e) =>
+                                  updateCurrentBuilderWeek((w) => {
+                                    w.ex[idx].sr = e.target.value;
+                                  })
+                                }
+                                placeholder="4x8"
+                                className="w-full min-h-[40px] bg-[#211312] border border-[#3b1b18] rounded-lg px-2 py-1 text-center text-[#f2e8d2] tabular-nums"
+                              />
+                            </div>
+
+                            <div className="sm:col-span-3">
+                              <div className="flex items-center justify-between mb-1">
+                                <label className="text-[10px] text-[#ab9a86]">
+                                  {usePct ? '%1RM' : 'Carga (kg)'}
+                                </label>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateCurrentBuilderWeek((w) => {
+                                      if (w.ex[idx].p > 0) {
+                                        w.ex[idx].k = w.ex[idx].k || 40;
+                                        w.ex[idx].p = 0;
+                                      } else {
+                                        w.ex[idx].p = currentWeek.p || 75;
+                                        w.ex[idx].k = 0;
+                                      }
+                                    })
+                                  }
+                                  className="text-[10px] font-bold text-[#d9ac3c] underline cursor-pointer"
+                                >
+                                  {usePct ? 'Usar Kg' : 'Usar %'}
+                                </button>
+                              </div>
+                              <input
+                                type="number"
+                                inputMode="decimal"
+                                value={usePct ? ex.p : ex.k}
+                                onChange={(e) => {
+                                  const val = Number(e.target.value) || 0;
+                                  updateCurrentBuilderWeek((w) => {
+                                    if (usePct) {
+                                      w.ex[idx].p = val;
+                                    } else {
+                                      w.ex[idx].k = val;
+                                    }
+                                  });
+                                }}
+                                className="w-full min-h-[40px] bg-[#211312] border border-[#3b1b18] rounded-lg px-2 py-1 text-center text-[#d9ac3c] font-bold tabular-nums"
+                              />
+                            </div>
+
+                            <div className="sm:col-span-2">
+                              <label className="block text-[10px] text-[#ab9a86] mb-1">RPE</label>
+                              <input
+                                type="number"
+                                step="0.5"
+                                min="5"
+                                max="10"
+                                inputMode="decimal"
+                                value={ex.r || 8}
+                                onChange={(e) =>
+                                  updateCurrentBuilderWeek((w) => {
+                                    w.ex[idx].r = Number(e.target.value) || 8;
+                                  })
+                                }
+                                className="w-full min-h-[40px] bg-[#211312] border border-[#3b1b18] rounded-lg px-2 py-1 text-center text-[#f2e8d2] tabular-nums"
+                              />
+                            </div>
+
+                            <div className="sm:col-span-4">
+                              <label className="block text-[10px] text-[#ab9a86] mb-1">Método</label>
+                              <select
+                                value={ex.method || 'Tradicional'}
+                                onChange={(e) =>
+                                  updateCurrentBuilderWeek((w) => {
+                                    const mId = e.target.value as TrainingMethodology;
+                                    w.ex[idx].method = mId;
+                                    const meta = METHODOLOGIES.find((m) => m.id === mId);
+                                    if (meta?.defaultDetail) {
+                                      w.ex[idx].methodDetail = meta.defaultDetail;
+                                    }
+                                  })
+                                }
+                                className="w-full min-h-[40px] bg-[#211312] border border-[#3b1b18] rounded-lg px-2 py-1 text-[11px] text-[#f2e8d2]"
+                              >
+                                {METHODOLOGIES.map((m) => (
+                                  <option key={m.id} value={m.id}>
+                                    {m.shortLabel}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+
+                    {/* Mobile-Friendly Searchable Quick Add Exercise Bar */}
+                    <div className="p-3 rounded-xl bg-[#150c0c] border border-dashed border-[#d9ac3c]/45 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-bold text-[#d9ac3c]">
+                          + Adicionar Exercício ao Treino {builderTab}
+                        </span>
+                      </div>
+
+                      <div className="relative">
+                        <Search className="w-4 h-4 text-[#ab9a86] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          type="text"
+                          value={exSearch}
+                          onChange={(e) => setExSearch(e.target.value)}
+                          placeholder="Buscar exercício por nome ou grupo..."
+                          className="w-full min-h-[42px] bg-[#211312] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-xl pl-9 pr-8 py-2 text-xs text-[#f2e8d2] focus:outline-none"
+                        />
+                        {exSearch && (
+                          <button
+                            type="button"
+                            onClick={() => setExSearch('')}
+                            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#ab9a86] hover:text-[#f2e8d2] cursor-pointer"
+                          >
+                            <X className="w-4 h-4" />
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="flex gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                        {(['all', 'Pernas', 'Peito', 'Costas', 'Ombros', 'Braços', 'Core'] as const).map(
+                          (grp) => (
+                            <button
+                              key={grp}
+                              type="button"
+                              onClick={() => setExGroupFilter(grp)}
+                              className={`min-h-[34px] px-2.5 py-1 rounded-lg text-[11px] font-semibold border flex-none cursor-pointer ${
+                                exGroupFilter === grp
+                                  ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
+                                  : 'bg-[#211312] text-[#ab9a86] border-[#3b1b18]'
+                              }`}
+                            >
+                              {grp === 'all' ? 'Todos' : grp}
+                            </button>
+                          )
+                        )}
+                      </div>
+
+                      {(() => {
+                        const q = exSearch.trim().toLowerCase();
+                        const matched = store.lib
+                          .filter((item) => {
+                            if (exGroupFilter !== 'all' && item.g !== exGroupFilter) return false;
+                            if (q && !item.n.toLowerCase().includes(q) && !item.g.toLowerCase().includes(q)) {
+                              return false;
+                            }
+                            return true;
+                          })
+                          .slice(0, 12);
+
+                        return (
+                          <div className="space-y-1 max-h-44 overflow-y-auto pr-0.5">
+                            {matched.map((libEx) => (
+                              <button
+                                key={libEx.n}
+                                type="button"
+                                onClick={() => {
+                                  const isPwr = isPowerliftingExercise(libEx.n);
+                                  const newItem: ExerciseSetItem = {
+                                    d: builderTab,
+                                    n: libEx.n,
+                                    sr: isPwr ? '4x5' : '3x12',
+                                    p: isPwr ? currentWeek.p || 75 : 0,
+                                    k: isPwr ? 0 : 25,
+                                    r: currentWeek.r || 8,
+                                    wu: isPwr ? 1 : 0,
+                                    method: libEx.defaultMethod || 'Tradicional',
+                                    ...(libEx.defaultMethodDetail
+                                      ? { methodDetail: libEx.defaultMethodDetail }
+                                      : {}),
+                                  };
+                                  updateCurrentBuilderWeek((w) => {
+                                    w.ex.push(newItem);
+                                  });
+                                }}
+                                className="w-full min-h-[42px] px-3 py-2 rounded-lg bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] flex items-center justify-between gap-2 text-left cursor-pointer"
+                              >
+                                <div className="min-w-0">
+                                  <span className="font-semibold text-[#f2e8d2] block truncate">
+                                    {libEx.n}
+                                  </span>
+                                  <span className="text-[10px] text-[#ab9a86]">{libEx.g}</span>
+                                </div>
+                                <span className="px-2.5 py-1 rounded-lg bg-[#d9ac3c]/15 border border-[#d9ac3c]/40 text-[#d9ac3c] font-bold text-[11px] flex-none">
+                                  + Adicionar
+                                </span>
+                              </button>
+                            ))}
+                            {matched.length === 0 && (
+                              <p className="text-center text-[#ab9a86] py-2">
+                                Nenhum exercício encontrado.
+                              </p>
+                            )}
+                          </div>
+                        );
+                      })()}
+                    </div>
                   </div>
                 </div>
               </div>
 
-              {/* Footer Save */}
-              <div className="flex items-center justify-end gap-2 pt-3 border-t border-[#3b1b18]">
+              {/* Sticky Footer Save */}
+              <div className="shrink-0 flex items-center justify-end gap-2 px-4 py-3 sm:px-5 border-t border-[#3b1b18] bg-[#1a0f0e] pb-[max(0.75rem,env(safe-area-inset-bottom))]">
                 <button
                   type="button"
                   onClick={() => setIsBuilderOpen(false)}
-                  className="px-4 py-2 rounded-xl bg-[#211312] border border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2] font-semibold cursor-pointer"
+                  className="min-h-[44px] px-4 py-2 rounded-xl bg-[#211312] border border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2] font-semibold cursor-pointer"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold hover:brightness-110 flex items-center gap-1.5 shadow-md cursor-pointer"
+                  className="flex-1 sm:flex-none min-h-[44px] px-5 py-2 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold hover:brightness-110 flex items-center justify-center gap-1.5 shadow-md cursor-pointer"
                 >
                   <Check className="w-4 h-4" />
-                  <span>{editingTemplateId ? 'Salvar Alterações' : 'Salvar Estrutura'}</span>
+                  <span>{editingTemplateId ? 'Salvar Alterações' : 'Salvar Modelo'}</span>
                 </button>
               </div>
             </form>

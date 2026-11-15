@@ -264,6 +264,7 @@ export interface TeamStore {
   lib: ExerciseLibraryItem[];
   removedLibNames?: string[];
   templates?: WorkoutTemplate[];
+  removedTemplateIds?: string[];
   pubm?: number;
 }
 
