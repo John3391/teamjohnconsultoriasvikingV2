@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { Student, TeamStore } from '../types';
-import { e1, formatDateBR, iso } from '../utils/calc';
+import { e1, formatDateBR, iso, getExerciseSetsCount } from '../utils/calc';
 import { saveStore } from '../utils/storage';
 import {
   Calendar as CalendarIcon,
@@ -172,8 +172,7 @@ export const TrainingCalendar: React.FC<TrainingCalendarProps> = ({
           const loggedDates: string[] = [];
 
           tabExercises.forEach((x) => {
-            const parts = (x.sr || '3x10').split(/x/i);
-            const sCount = parseInt(parts[0]) || 0;
+            const sCount = getExerciseSetsCount(x, store?.lib);
             totalSets += sCount;
             const dnMap = x.dn || {};
             doneSets += Object.keys(dnMap).filter((k) => k.startsWith('s') && dnMap[k]).length;

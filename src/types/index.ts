@@ -10,7 +10,17 @@ export type ExerciseEquipmentTag =
   | 'board_press';
 export type PhaseType = 'Acumulação' | 'Intensificação' | 'Realização' | 'Deload';
 export type LiftName = 'Agachamento' | 'Supino' | 'Terra' | string;
-export type MuscleGroup = 'Pernas' | 'Peito' | 'Costas' | 'Ombros' | 'Braços' | 'Core' | 'Cardio';
+export type MuscleGroup =
+  | 'Pernas'
+  | 'Peito'
+  | 'Costas'
+  | 'Ombros'
+  | 'Braços'
+  | 'Core'
+  | 'Cardio'
+  | 'Mobilidade';
+export type MobilityPrescriptionMode = 'reps' | 'isometria';
+export type StretchType = 'dinamico' | 'estatico';
 export type PaymentPlan = 'Mensal' | 'Trimestral' | 'Semestral' | 'Anual';
 export type PaymentMethod = 'Pix' | 'Cartão' | 'Dinheiro' | 'Transferência';
 
@@ -52,7 +62,7 @@ export interface ExerciseFeedback {
 export interface ExerciseSetItem {
   d: string; // Workout label (e.g. 'A', 'B', 'C', 'Seg', 'Qua')
   n: string; // Exercise name
-  sr: string; // Sets x Reps string (e.g. '5x5')
+  sr: string; // Sets x Reps string (e.g. '5x5', '3x30s', '20min')
   p: number; // % 1RM
   k: number; // Manual weight kg
   r: number; // RPE
@@ -63,6 +73,9 @@ export interface ExerciseSetItem {
   methodDetail?: string; // Specific protocol note (e.g. '2 drops de -20% sem descanso')
   methodPair?: string; // Paired exercise name for Bi-Set / Super-Set / Tri-Set / Pré-Exaustão
   progression?: string; // Coach or automatic progression guidance for this exercise
+  mobilityMode?: MobilityPrescriptionMode; // 'reps' (Séries/Repetições) or 'isometria' (Tempo isométrico)
+  stretchType?: StretchType; // 'dinamico' (Alongamento Dinâmico) or 'estatico' (Alongamento Estático)
+  restSec?: number; // Custom rest time in seconds between sets for this exercise
   wu?: number; // 1 if warmup enabled
   wl?: [number, number][]; // Warmup sets array [kg, reps]
   dn?: Record<string, boolean>; // Done status per set key ('s0', 'w0', 'b0')
@@ -175,6 +188,22 @@ export interface StudentMacroGoal {
   updatedAt: string; // YYYY-MM-DD
 }
 
+export type HabitCategory = 'sono' | 'hidratacao' | 'nutricao' | 'movimento' | 'recuperacao';
+
+export interface HabitPillar {
+  id: string;
+  label: string;
+  target?: string;
+  category: HabitCategory;
+  active: boolean;
+}
+
+export interface DailyHabitEntry {
+  d: string; // YYYY-MM-DD
+  completedIds: string[];
+  updatedAt?: string;
+}
+
 export interface Student {
   id: string;
   name: string;
@@ -193,9 +222,12 @@ export interface Student {
   logs: LogEntry[];
   goals?: StudentGoal[]; // Short and long term performance goals
   techniqueNotes?: Record<string, string>; // Fixed technique cues per exercise name (e.g. 'Agachamento': 'Foco em profundidade')
+  defaultRestSec?: number; // Custom default rest timer in seconds for this student
   activityDates?: string[]; // Deduplicated YYYY-MM-DD dates of workout sessions
   badges?: StudentBadgeRecord[]; // Persisted unlock timestamps for automatic medals
   macroGoal?: StudentMacroGoal; // Saved daily macro targets from macro calculator
+  habitPillars?: HabitPillar[]; // Customizable daily consulting pillars outside training
+  habitLogs?: DailyHabitEntry[]; // Daily habit adherence records (YYYY-MM-DD -> completed pillar IDs)
   checkInDates?: string[]; // YYYY-MM-DD scheduled check-in dates
   checkInDayOfWeek?: number; // 0 (Sun) to 6 (Sat) for weekly check-in
   scheduledWorkouts?: Record<string, { weekIndex: number; workoutLabel: string; notes?: string }>; // YYYY-MM-DD -> scheduled workout mapping
@@ -230,6 +262,9 @@ export interface ExerciseLibraryItem {
   defaultMethod?: TrainingMethodology; // Default methodology when adding this exercise
   defaultMethodDetail?: string; // Default protocol instruction
   methodOptions?: TrainingMethodology[]; // Recommended/enabled methodologies inside this exercise
+  mobilityMode?: MobilityPrescriptionMode; // Default mobility format: 'reps' or 'isometria'
+  stretchType?: StretchType; // Default stretch type: 'dinamico' or 'estatico'
+  defaultRestSec?: number; // Default rest timer in seconds for this exercise
 }
 
 export interface VideoFeedbackResult {

@@ -169,7 +169,7 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
       students: [...store.students, newStudent],
     };
 
-    saveStore(updatedStore);
+    saveStore(updatedStore, { immediate: true });
     onUpdateStore(updatedStore);
     setShowCreateModal(false);
     setNewName('');

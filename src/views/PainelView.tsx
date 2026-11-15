@@ -1,7 +1,7 @@
 import React, { useState, useRef } from 'react';
 import { Student, TeamStore } from '../types';
-import { LIFTS, getPaymentStatus, formatDateBR, formatBRL, iso } from '../utils/calc';
-import { exportBackupJSON } from '../utils/storage';
+import { LIFTS, getPaymentStatus, formatDateBR, formatBRL, iso, getExerciseSetsCount } from '../utils/calc';
+import { exportBackupJSON, releaseAllStudentsWeeks } from '../utils/storage';
 import { appToast } from '../components/AppDialogHost';
 import {
   Check,
@@ -24,6 +24,7 @@ import {
   Users,
   CheckCircle2,
   DollarSign,
+  Send,
 } from 'lucide-react';
 import jsPDF from 'jspdf';
 import html2canvas from 'html2canvas';
@@ -97,7 +98,7 @@ export const PainelView: React.FC<PainelViewProps> = ({
         if (!w.ex || w.ex.length === 0) return false;
         return w.ex.every((x) => {
           if (x.fin) return true;
-          const totalSets = parseInt(x.sr) || 0;
+          const totalSets = getExerciseSetsCount(x, store.lib);
           if (totalSets <= 0) return false;
           const doneSets = Object.keys(x.dn || {}).filter((k) => k.startsWith('s') && x.dn?.[k])
             .length;
@@ -110,7 +111,18 @@ export const PainelView: React.FC<PainelViewProps> = ({
     (acc, s) => acc + s.weeks.filter((w) => Boolean(w.pub)).length,
     0
   );
+  const unpublishedWeeks = Math.max(0, totalWeeks - publishedWeeks);
   const weekCompletionRate = totalWeeks > 0 ? Math.round((completedWeeks / totalWeeks) * 100) : 0;
+
+  const handleReleaseAllStudentsWeeks = () => {
+    const { updatedStore, releasedCount } = releaseAllStudentsWeeks(store);
+    if (releasedCount === 0) {
+      appToast('Todos os alunos já estão com suas semanas liberadas.', 'info');
+      return;
+    }
+    onUpdateStore?.(updatedStore);
+    appToast(`${releasedCount} semana(s) liberada(s) imediatamente para todos os alunos!`, 'success');
+  };
 
   // Financial status & pendings
   const overdueStudents = students.filter((s) => getPaymentStatus(s).k === 'atr');
@@ -360,9 +372,20 @@ export const PainelView: React.FC<PainelViewProps> = ({
           </div>
 
           <div className="flex flex-wrap gap-2">
+            {unpublishedWeeks > 0 && onUpdateStore && (
+              <button
+                type="button"
+                onClick={handleReleaseAllStudentsWeeks}
+                className="min-h-[40px] px-3.5 py-2 rounded-xl bg-emerald-500/20 border border-emerald-400/60 text-emerald-300 hover:bg-emerald-500/30 font-bold text-xs flex items-center gap-2 shadow-md transition-all cursor-pointer whitespace-nowrap"
+              >
+                <Send className="w-4 h-4" />
+                <span>Liberar Semanas ({unpublishedWeeks})</span>
+              </button>
+            )}
+
             <button
               onClick={() => setIsMonthlyReportModalOpen(true)}
-              className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#d9ac3c] to-[#b88a22] text-[#17130a] font-bold text-xs hover:brightness-110 flex items-center gap-2 shadow-md transition-all cursor-pointer whitespace-nowrap"
+              className="min-h-[40px] px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#d9ac3c] to-[#b88a22] text-[#17130a] font-bold text-xs hover:brightness-110 flex items-center gap-2 shadow-md transition-all cursor-pointer whitespace-nowrap"
             >
               <BarChart2 className="w-4 h-4" />
               <span>Relatório RPE & Cargas (PDF)</span>

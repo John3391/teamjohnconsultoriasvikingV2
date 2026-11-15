@@ -66,6 +66,282 @@ export const isPowerliftingExercise = (name: string): boolean => {
   return Boolean(POWERLIFTING_VARIATIONS[name] || LIFTS.includes(name as any));
 };
 
+export const CARDIO_DURATION_PRESETS = [
+  '10min',
+  '15min',
+  '20min',
+  '25min',
+  '30min',
+  '40min',
+  '45min',
+  '60min',
+] as const;
+
+export const MOBILITY_REP_PRESETS = ['2x10', '3x10', '3x12', '2x15'] as const;
+export const ISOMETRY_PRESETS = ['2x20s', '2x30s', '3x30s', '3x45s', '3x60s', '4x30s'] as const;
+export const REST_TIME_PRESETS = [30, 45, 60, 90, 120, 150, 180, 240] as const;
+
+export const formatRestDuration = (seconds: number): string => {
+  const s = Math.max(0, Math.round(seconds || 0));
+  if (s < 60) return `${s}s`;
+  const mins = Math.floor(s / 60);
+  const rem = s % 60;
+  if (rem === 0) return `${mins}min`;
+  return `${mins}m${String(rem).padStart(2, '0')}s`;
+};
+
+const BUILTIN_CARDIO_NAMES = new Set([
+  'corrida esteira',
+  'caminhada inclinada',
+  'bicicleta ergométrica',
+  'bicicleta ergonométrica',
+  'bicicleta de spinning',
+  'elíptico',
+  'eliptico',
+  'remo seco (ergômetro)',
+  'remo seco (ergometro)',
+  'corda naval',
+  'burpee',
+  'stairmaster (escada)',
+]);
+
+const CARDIO_KEYWORD_REGEX =
+  /esteira|caminhada|corrida|bicicleta|bike|spinning|el[íi]ptico|remo seco|erg[ôo]metro|stairmaster|escada|corda naval|burpee|cardio|aer[óo]b|trote|hiit|nata[çc][aã]o|pular corda/i;
+
+export const isCardioExercise = (
+  name: string,
+  lib?: { n: string; g?: string }[]
+): boolean => {
+  const clean = (name || '').trim().toLowerCase();
+  if (!clean) return false;
+  if (lib && lib.length > 0) {
+    const matched = lib.find((item) => item.n.trim().toLowerCase() === clean);
+    if (matched) return matched.g === 'Cardio';
+  }
+  if (BUILTIN_CARDIO_NAMES.has(clean)) return true;
+  return CARDIO_KEYWORD_REGEX.test(clean);
+};
+
+const MOBILITY_KEYWORD_REGEX =
+  /mobilidade|alongamento|isom[ée]tric|couch stretch|90\/90|gato-camelo|world's greatest|tor[áa]cic|dissocia[çc][aã]o|piriforme|pry squat|leg swing|inchworm/i;
+
+export const isMobilityExercise = (
+  name: string,
+  lib?: { n: string; g?: string }[]
+): boolean => {
+  const clean = (name || '').trim().toLowerCase();
+  if (!clean) return false;
+  if (lib && lib.length > 0) {
+    const matched = lib.find((item) => item.n.trim().toLowerCase() === clean);
+    if (matched) return matched.g === 'Mobilidade';
+  }
+  return MOBILITY_KEYWORD_REGEX.test(clean);
+};
+
+export interface ParsedExercisePrescription {
+  isDuration: boolean;
+  isIsometry?: boolean;
+  setsCount: number;
+  repsOrMinutes: number;
+  unitLabel: 'min' | 's' | 'reps';
+  displaySummary: string;
+}
+
+export const parseExercisePrescription = (
+  sr?: string,
+  isCardio: boolean = false,
+  isIsometryHint: boolean = false
+): ParsedExercisePrescription => {
+  const raw = (sr || '').trim();
+  const normalized = raw.toLowerCase();
+
+  // Multi-block duration (e.g. "2x15min", "3x10 min")
+  const multiDurMatch = normalized.match(/^(\d+)\s*x\s*(\d+)\s*(?:min|m|minutos?)$/i);
+  if (multiDurMatch) {
+    const setsCount = Math.max(1, parseInt(multiDurMatch[1], 10) || 1);
+    const mins = Math.max(1, parseInt(multiDurMatch[2], 10) || 10);
+    return {
+      isDuration: true,
+      isIsometry: false,
+      setsCount,
+      repsOrMinutes: mins,
+      unitLabel: 'min',
+      displaySummary: setsCount === 1 ? `${mins} min` : `${setsCount}×${mins} min`,
+    };
+  }
+
+  // Single continuous duration (e.g. "20min", "30 min", "45m")
+  const singleDurMatch = normalized.match(/^(\d+)\s*(?:min|m|minutos?)$/i);
+  if (singleDurMatch) {
+    const mins = Math.max(1, parseInt(singleDurMatch[1], 10) || 20);
+    return {
+      isDuration: true,
+      isIsometry: false,
+      setsCount: 1,
+      repsOrMinutes: mins,
+      unitLabel: 'min',
+      displaySummary: `${mins} min`,
+    };
+  }
+
+  // Multi-set isometric hold in seconds (e.g. "3x30s", "2x45seg", "3x60 segundos")
+  const multiSecMatch = normalized.match(/^(\d+)\s*x\s*(\d+)\s*(?:s|seg|segundos?)$/i);
+  if (multiSecMatch) {
+    const setsCount = Math.max(1, parseInt(multiSecMatch[1], 10) || 1);
+    const secs = Math.max(5, parseInt(multiSecMatch[2], 10) || 30);
+    return {
+      isDuration: true,
+      isIsometry: true,
+      setsCount,
+      repsOrMinutes: secs,
+      unitLabel: 's',
+      displaySummary: setsCount === 1 ? `${secs}s` : `${setsCount}×${secs}s`,
+    };
+  }
+
+  // Single isometric hold in seconds (e.g. "30s", "45seg")
+  const singleSecMatch = normalized.match(/^(\d+)\s*(?:s|seg|segundos?)$/i);
+  if (singleSecMatch) {
+    const secs = Math.max(5, parseInt(singleSecMatch[1], 10) || 30);
+    return {
+      isDuration: true,
+      isIsometry: true,
+      setsCount: 1,
+      repsOrMinutes: secs,
+      unitLabel: 's',
+      displaySummary: `${secs}s`,
+    };
+  }
+
+  // Bare number on a cardio or isometry exercise
+  const bareNumMatch = normalized.match(/^(\d+)$/);
+  if (bareNumMatch && isCardio) {
+    const mins = Math.max(1, parseInt(bareNumMatch[1], 10) || 20);
+    return {
+      isDuration: true,
+      isIsometry: false,
+      setsCount: 1,
+      repsOrMinutes: mins,
+      unitLabel: 'min',
+      displaySummary: `${mins} min`,
+    };
+  }
+  if (bareNumMatch && isIsometryHint) {
+    const secs = Math.max(5, parseInt(bareNumMatch[1], 10) || 30);
+    return {
+      isDuration: true,
+      isIsometry: true,
+      setsCount: 1,
+      repsOrMinutes: secs,
+      unitLabel: 's',
+      displaySummary: `${secs}s`,
+    };
+  }
+
+  // Standard Sets x Reps (e.g. "3x12", "4x5")
+  const parts = raw.split(/x/i);
+  if (parts.length >= 2) {
+    const setsCount = Math.max(0, parseInt(parts[0], 10) || 0);
+    const repsCount = Math.max(0, parseInt(parts[1], 10) || 0);
+    return {
+      isDuration: false,
+      isIsometry: false,
+      setsCount,
+      repsOrMinutes: repsCount,
+      unitLabel: 'reps',
+      displaySummary:
+        setsCount > 0 && repsCount > 0 ? `${setsCount}×${repsCount}` : raw || '3×10',
+    };
+  }
+
+  if (isCardio) {
+    return {
+      isDuration: true,
+      isIsometry: false,
+      setsCount: 1,
+      repsOrMinutes: 20,
+      unitLabel: 'min',
+      displaySummary: raw || '20 min',
+    };
+  }
+
+  if (isIsometryHint) {
+    return {
+      isDuration: true,
+      isIsometry: true,
+      setsCount: 3,
+      repsOrMinutes: 30,
+      unitLabel: 's',
+      displaySummary: raw || '3×30s',
+    };
+  }
+
+  const fallbackSets = parseInt(raw, 10) || 3;
+  return {
+    isDuration: false,
+    isIsometry: false,
+    setsCount: fallbackSets,
+    repsOrMinutes: 10,
+    unitLabel: 'reps',
+    displaySummary: raw || `${fallbackSets}×10`,
+  };
+};
+
+export const getExerciseSetsCount = (
+  ex: { sr?: string; n?: string; mobilityMode?: 'reps' | 'isometria' },
+  lib?: { n: string; g?: string }[]
+): number => {
+  return parseExercisePrescription(
+    ex.sr,
+    isCardioExercise(ex.n || '', lib),
+    ex.mobilityMode === 'isometria'
+  ).setsCount;
+};
+
+export const getRecommendedRestSeconds = (
+  ex: {
+    n: string;
+    p?: number;
+    restSec?: number;
+    mobilityMode?: 'reps' | 'isometria';
+    stretchType?: 'dinamico' | 'estatico';
+  },
+  libItem?: { n: string; g?: string; defaultRestSec?: number } | null,
+  studentDefaultRestSec?: number,
+  setType: 'w' | 'b' | 's' = 's'
+): number => {
+  if (setType === 'w') {
+    if (ex.restSec && ex.restSec > 0 && ex.restSec < 45) return ex.restSec;
+    return 45;
+  }
+  const baseWorkingRest = (() => {
+    if (typeof ex.restSec === 'number' && ex.restSec > 0) return ex.restSec;
+    if (libItem?.defaultRestSec && libItem.defaultRestSec > 0) return libItem.defaultRestSec;
+    if (typeof studentDefaultRestSec === 'number' && studentDefaultRestSec > 0) {
+      return studentDefaultRestSec;
+    }
+    if (
+      libItem?.g === 'Mobilidade' ||
+      libItem?.g === 'Cardio' ||
+      Boolean(ex.mobilityMode) ||
+      Boolean(ex.stretchType) ||
+      isMobilityExercise(ex.n) ||
+      isCardioExercise(ex.n)
+    ) {
+      return 30;
+    }
+    if (isPowerliftingExercise(ex.n) || (ex.p || 0) >= 80) {
+      return 150;
+    }
+    return 90;
+  })();
+
+  if (setType === 'b') {
+    return Math.max(45, Math.round(baseWorkingRest * 0.75));
+  }
+  return baseWorkingRest;
+};
+
 export interface DivisionMeta {
   id: PowerliftingDivision;
   label: string;
@@ -442,6 +718,9 @@ export const getRecommendedMethodologies = (item?: {
   if (item.g === 'Cardio' || item.g === 'Core') {
     return ['Tradicional', 'Tempo Controlado', 'Pausa Isométrica', 'AMRAP', 'Bi-Set / Super-Set'];
   }
+  if (item.g === 'Mobilidade') {
+    return ['Tradicional', 'Pausa Isométrica', 'Tempo Controlado', 'Bi-Set / Super-Set'];
+  }
   return [
     'Tradicional',
     'Drop Set',
@@ -809,9 +1088,11 @@ export const genWeeks = (
   n: number,
   _rm: Record<string, number>,
   fromIndex: number = 0,
-  division: PowerliftingDivision = 'raw_joelheira'
+  division: PowerliftingDivision = 'raw_joelheira',
+  autoPublish: boolean = true
 ): WeekPeriod[] => {
   const W: WeekPeriod[] = [];
+  const pubTimestamp = autoPublish ? new Date().toISOString() : null;
   for (let i = 0; i < n; i++) {
     const k = i % 4;
     const b = Math.floor((fromIndex + i) / 4) * 3;
@@ -1161,6 +1442,7 @@ export const genWeeks = (
       r,
       tr: ['A', 'B', 'C'],
       division,
+      pub: pubTimestamp,
       ex: presetExercises,
       ...(notes ? { notes } : {}),
     });
@@ -1319,13 +1601,41 @@ export const TECHNIQUE_CUE_PRESETS: string[] = [
 
 export const getDefaultProgressionInstruction = (
   x: ExerciseSetItem,
-  isAccessory: boolean
+  isAccessory: boolean,
+  isCardio: boolean = false,
+  isMobility: boolean = false
 ): string => {
   if (x.progression?.trim()) return x.progression.trim();
-  const parts = (x.sr || '3x10').split(/x/i);
-  const setsCount = parseInt(parts[0]) || 3;
-  const repsCount = parseInt(parts[1]) || 10;
-  const rpeTarget = x.r || (isAccessory ? 8 : 8.5);
+  const isIsoMode = x.mobilityMode === 'isometria';
+  const parsed = parseExercisePrescription(x.sr, isCardio, isIsoMode);
+  const setsCount = parsed.setsCount || 1;
+  const repsCount = parsed.repsOrMinutes || 10;
+  const rpeTarget = x.r || (isCardio || parsed.isDuration ? 7 : isAccessory ? 8 : 8.5);
+
+  if (parsed.isIsometry || (isMobility && isIsoMode)) {
+    const stretchNote =
+      x.stretchType === 'estatico'
+        ? 'Alongamento estático: respire lento e aprofunde a amplitude na expiração sem forçar dor.'
+        : x.stretchType === 'dinamico'
+        ? 'Controle isométrico dinâmico: mantenha estabilidade articular durante toda a sustentação.'
+        : 'Sustente a posição isométrica com respiração controlada.';
+    return `${stretchNote} Complete ${parsed.displaySummary} dentro do RPE ${rpeTarget}; ao ganhar conforto articular, avance +5–10s por série.`;
+  }
+
+  if (isMobility || x.stretchType) {
+    const stretchLabel =
+      x.stretchType === 'estatico'
+        ? 'Alongamento estático com transição suave e controle respiratório.'
+        : 'Alongamento dinâmico / mobilidade ativa buscando ganho progressivo de amplitude a cada repetição.';
+    return `${stretchLabel} Execute ${setsCount}×${repsCount} reps fluidas dentro do RPE ${rpeTarget}.`;
+  }
+
+  if (isCardio || parsed.isDuration) {
+    const durationLabel = parsed.isDuration
+      ? parsed.displaySummary
+      : `${setsCount}×${repsCount}`;
+    return `Mantenha ritmo contínuo e respiração controlada durante ${durationLabel} dentro do RPE ${rpeTarget}. Ao concluir com conforto abaixo do RPE alvo, evolua +5 min ou aumente levemente a velocidade/inclinação na próxima semana.`;
+  }
 
   if (x.method === 'AMRAP') {
     return `Na última série, busque superar ${repsCount} reps mantendo técnica sólida. A cada +2 reps acima do alvo, suba +2.5 kg na semana seguinte.`;
@@ -2041,7 +2351,8 @@ export const instantiateTemplateWeeks = (
   }
 ): WeekPeriod[] => {
   const cycleLabel = (options?.cycleName || template.name || 'Ciclo Aplicado').trim();
-  const pubTimestamp = options?.autoPublish ? new Date().toISOString() : null;
+  const shouldPublish = options?.autoPublish !== false;
+  const pubTimestamp = shouldPublish ? new Date().toISOString() : null;
   const cleanSource = sanitizeTemplateWeeks(template.weeks || []);
 
   return cleanSource.map((w) => ({
@@ -2119,6 +2430,14 @@ const MUSCLE_GROUP_STANDARDS: Record<MuscleGroup, Omit<ExerciseTechnicalStandard
       'Amplitude natural de passada ou remada sem encurtar o ciclo mecânico por fadiga precoce.',
     trajetoria:
       'Cadência rítmica e eficiente, minimizando oscilações laterais de quadril e impactos desnecessários.',
+  },
+  Mobilidade: {
+    postura:
+      'Alinhamento articular neutro no início do movimento, respiração diafragmática fluida e tronco estabilizado para isolar a articulação alvo.',
+    profundidade:
+      'Explore o limite confortável de amplitude sem compensações lombares ou rebote brusco (especialmente em isometria/alongamento estático).',
+    trajetoria:
+      'Transição lenta e controlada nas repetições dinâmicas ou sustentação contínua sem perda de alinhamento nas pausas isométricas.',
   },
 };
 

@@ -76,6 +76,12 @@
         "macroGoal": {
           "type": "object"
         },
+        "habitPillars": {
+          "type": "array"
+        },
+        "habitLogs": {
+          "type": "array"
+        },
         "lastWorkoutDate": {
           "type": "string"
         },

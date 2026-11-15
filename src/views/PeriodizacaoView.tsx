@@ -11,6 +11,8 @@ import {
   ExerciseEquipmentTag,
   WorkoutTemplate,
   PhaseType,
+  MobilityPrescriptionMode,
+  StretchType,
 } from '../types';
 import {
   LIFTS,
@@ -24,6 +26,16 @@ import {
   getExerciseLoad,
   getResolvedExerciseRM,
   isPowerliftingExercise,
+  isCardioExercise,
+  isMobilityExercise,
+  CARDIO_DURATION_PRESETS,
+  MOBILITY_REP_PRESETS,
+  ISOMETRY_PRESETS,
+  REST_TIME_PRESETS,
+  formatRestDuration,
+  getRecommendedRestSeconds,
+  parseExercisePrescription,
+  getExerciseSetsCount,
   POWERLIFTING_VARIATIONS,
   POWERLIFTING_DIVISIONS,
   getDivisionMeta,
@@ -43,7 +55,13 @@ import {
   formatDateBR,
   sanitizeTemplateWeeks,
 } from '../utils/calc';
-import { saveStore } from '../utils/storage';
+import {
+  saveStore,
+  subscribeToSyncStatus,
+  getSyncStatus,
+  flushPendingStoreSync,
+  SyncStatus,
+} from '../utils/storage';
 import { appConfirm, appToast } from '../components/AppDialogHost';
 import { DiarioBordo } from '../components/DiarioBordo';
 import { ApplyTemplateModal } from '../components/ApplyTemplateModal';
@@ -75,6 +93,8 @@ import {
   MessageSquare,
   Copy,
   BookmarkPlus,
+  Send,
+  Zap,
 } from 'lucide-react';
 
 interface PctInputProps {
@@ -331,6 +351,9 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [pickerFilter, setPickerFilter] = useState<'all' | 'powerlifting' | 'acessorios'>('all');
   const [pickerGroupFilter, setPickerGroupFilter] = useState<'all' | MuscleGroup>('all');
+  const [pickerMobilityFilter, setPickerMobilityFilter] = useState<
+    'all' | 'reps' | 'isometria' | 'dinamico' | 'estatico'
+  >('all');
   const [pickerShowAll, setPickerShowAll] = useState<boolean>(false);
   const [batchSelectedEx, setBatchSelectedEx] = useState<string[]>([]);
   const [batchSrPreset, setBatchSrPreset] = useState<string>('');
@@ -348,6 +371,9 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
     methodDetail: string;
     methodPair: string;
     techniqueNote: string;
+    mobilityMode?: MobilityPrescriptionMode;
+    stretchType?: StretchType;
+    restSec?: number;
   } | null>(null);
 
   // Calendar view state
@@ -359,17 +385,25 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
   const [calSchedWorkoutLabel, setCalSchedWorkoutLabel] = useState<string>('A');
   const [calSchedNotes, setCalSchedNotes] = useState<string>('');
 
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>(getSyncStatus);
+  useEffect(() => {
+    return subscribeToSyncStatus(setSyncStatus);
+  }, []);
+
   const handleSaveScheduledWorkout = (e: React.FormEvent) => {
     e.preventDefault();
     if (!calendarModalDate) return;
-    updateStudent((st) => {
-      st.scheduledWorkouts = st.scheduledWorkouts || {};
-      st.scheduledWorkouts[calendarModalDate] = {
-        weekIndex: calSchedWeekIdx,
-        workoutLabel: calSchedWorkoutLabel,
-        notes: calSchedNotes.trim() || undefined,
-      };
-    });
+    updateStudent(
+      (st) => {
+        st.scheduledWorkouts = st.scheduledWorkouts || {};
+        st.scheduledWorkouts[calendarModalDate] = {
+          weekIndex: calSchedWeekIdx,
+          workoutLabel: calSchedWorkoutLabel,
+          notes: calSchedNotes.trim() || undefined,
+        };
+      },
+      { immediate: true }
+    );
     setCalendarModalDate(null);
   };
 
@@ -381,11 +415,14 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
         danger: true,
       })
     ) {
-      updateStudent((st) => {
-        if (st.scheduledWorkouts) {
-          delete st.scheduledWorkouts[dateStr];
-        }
-      });
+      updateStudent(
+        (st) => {
+          if (st.scheduledWorkouts) {
+            delete st.scheduledWorkouts[dateStr];
+          }
+        },
+        { immediate: true }
+      );
       setCalendarModalDate(null);
     }
   };
@@ -411,11 +448,17 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
 
   const handlePasteWeekAsNew = () => {
     if (!copiedWeekData) return;
-    updateStudent((st) => {
-      const cloned: WeekPeriod = JSON.parse(JSON.stringify(copiedWeekData));
-      st.weeks.push(cloned);
-    });
-    appToast('Semana colada como nova semana ao final!', 'success');
+    updateStudent(
+      (st) => {
+        const cloned: WeekPeriod = JSON.parse(JSON.stringify(copiedWeekData));
+        cloned.pub = cloned.pub || new Date().toISOString();
+        cloned.fin = null;
+        cloned.completedTabs = [];
+        st.weeks.push(cloned);
+      },
+      { immediate: true }
+    );
+    appToast('Semana colada e liberada imediatamente ao final!', 'success');
   };
 
   const handlePasteWeekReplace = async (index: number) => {
@@ -427,11 +470,15 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
         danger: true,
       })
     ) {
-      updateStudent((st) => {
-        const cloned: WeekPeriod = JSON.parse(JSON.stringify(copiedWeekData));
-        st.weeks[index] = cloned;
-      });
-      appToast(`Semana ${index + 1} substituída com sucesso!`, 'success');
+      updateStudent(
+        (st) => {
+          const cloned: WeekPeriod = JSON.parse(JSON.stringify(copiedWeekData));
+          cloned.pub = cloned.pub || new Date().toISOString();
+          st.weeks[index] = cloned;
+        },
+        { immediate: true }
+      );
+      appToast(`Semana ${index + 1} substituída e entregue com sucesso!`, 'success');
     }
   };
   const [workoutViewMode, setWorkoutViewMode] = useState<'focus' | 'accordion' | 'list'>(() => {
@@ -610,7 +657,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
       ...store,
       templates: [newTpl, ...(store.templates || [])],
     };
-    saveStore(updatedStore);
+    saveStore(updatedStore, { immediate: true });
     onUpdateStore(updatedStore);
     setShowSaveTemplateModal(false);
     appToast(`Modelo "${cleanName}" salvo na biblioteca de modelos!`, 'success');
@@ -694,7 +741,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
   };
 
   // State update helpers
-  const updateStudent = (mutator: (st: Student) => void) => {
+  const updateStudent = (mutator: (st: Student) => void, options?: { immediate?: boolean }) => {
     const updatedStudents = store.students.map((s) => {
       if (s.id === student.id) {
         const clone: Student = JSON.parse(JSON.stringify(s));
@@ -704,17 +751,22 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
       return s;
     });
     const updatedStore = { ...store, students: updatedStudents };
-    saveStore(updatedStore);
+    saveStore(updatedStore, { immediate: options?.immediate });
     onUpdateStore(updatedStore);
   };
 
   // Week Operations
   const handleAddWeek = () => {
-    updateStudent((st) => {
-      const n = st.weeks.length;
-      const w = genWeeks(1, st.rm, n, st.division || 'raw_joelheira')[0];
-      st.weeks.push(w);
-    });
+    updateStudent(
+      (st) => {
+        const n = st.weeks.length;
+        const w = genWeeks(1, st.rm, n, st.division || 'raw_joelheira', true)[0];
+        w.pub = w.pub || new Date().toISOString();
+        st.weeks.push(w);
+      },
+      { immediate: true }
+    );
+    appToast('Nova semana criada e liberada para o aluno!', 'success');
   };
 
   const handleDeleteWeek = async (index: number) => {
@@ -725,9 +777,12 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
         danger: true,
       })
     ) {
-      updateStudent((st) => {
-        st.weeks.splice(index, 1);
-      });
+      updateStudent(
+        (st) => {
+          st.weeks.splice(index, 1);
+        },
+        { immediate: true }
+      );
       if (activeWeekIndex === index) setActiveWeekIndex(null);
     }
   };
@@ -740,50 +795,68 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
         { title: 'Gerar Novo Ciclo', confirmLabel: 'Substituir', danger: true }
       )
     ) {
-      updateStudent((st) => {
-        st.weeks = genWeeks(4, st.rm, 0, st.division || 'raw_joelheira');
-      });
-      appToast('Novo ciclo gerado com sucesso!', 'success');
+      updateStudent(
+        (st) => {
+          st.weeks = genWeeks(4, st.rm, 0, st.division || 'raw_joelheira', true);
+        },
+        { immediate: true }
+      );
+      appToast('Novo ciclo gerado e liberado imediatamente!', 'success');
     }
   };
 
   const handleAddCustomCycle = (e: React.FormEvent) => {
     e.preventDefault();
-    updateStudent((st) => {
-      const name = cycleName.trim() || `Ciclo ${new Set(st.weeks.map((w) => w.cy || '0')).size + 1}`;
-      if (!st.weeks.some((w) => w.cy)) {
-        st.weeks.forEach((w) => (w.cy = 'Ciclo 1'));
-      }
-      const newCycleWeeks = genCustomCycle(
-        cycleWeeksCount,
-        cycleObjective,
-        st.rm,
-        name,
-        cycleDivision
-      );
-      st.weeks.push(...newCycleWeeks);
-    });
+    updateStudent(
+      (st) => {
+        const name = cycleName.trim() || `Ciclo ${new Set(st.weeks.map((w) => w.cy || '0')).size + 1}`;
+        if (!st.weeks.some((w) => w.cy)) {
+          st.weeks.forEach((w) => (w.cy = 'Ciclo 1'));
+        }
+        const newCycleWeeks = genCustomCycle(
+          cycleWeeksCount,
+          cycleObjective,
+          st.rm,
+          name,
+          cycleDivision
+        );
+        const nowIso = new Date().toISOString();
+        newCycleWeeks.forEach((w) => {
+          if (!w.pub) w.pub = nowIso;
+        });
+        st.weeks.push(...newCycleWeeks);
+      },
+      { immediate: true }
+    );
     setShowCycleModal(false);
+    appToast('Novo ciclo adicionado e liberado para o aluno!', 'success');
   };
 
   const handlePublishWeek = (weekIndex: number, publish: boolean) => {
-    updateStudent((st) => {
-      if (!st.weeks[weekIndex]) return;
-      st.weeks[weekIndex].pub = publish ? new Date().toISOString() : null;
-    });
+    updateStudent(
+      (st) => {
+        if (!st.weeks[weekIndex]) return;
+        st.weeks[weekIndex].pub = publish ? new Date().toISOString() : null;
+      },
+      { immediate: true }
+    );
     appToast(
       publish
-        ? `Semana ${weekIndex + 1} publicada para o aluno!`
-        : `Semana ${weekIndex + 1} despublicada.`,
+        ? `Semana ${weekIndex + 1} liberada e entregue ao aluno!`
+        : `Semana ${weekIndex + 1} voltou para rascunho.`,
       publish ? 'success' : 'info'
     );
   };
 
   const handlePublishAllWeeks = () => {
-    updateStudent((st) => {
-      st.weeks.forEach((w) => (w.pub = w.pub || new Date().toISOString()));
-    });
-    appToast(`Todas as semanas de ${student.name} foram publicadas.`, 'success');
+    updateStudent(
+      (st) => {
+        const nowIso = new Date().toISOString();
+        st.weeks.forEach((w) => (w.pub = w.pub || nowIso));
+      },
+      { immediate: true }
+    );
+    appToast(`Todas as semanas de ${student.name} foram liberadas e sincronizadas!`, 'success');
   };
 
   const handleFinishWeek = async (weekIndex: number) => {
@@ -792,11 +865,14 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
       return;
     }
     const wasFinished = Boolean(student.weeks[weekIndex]?.fin);
-    updateStudent((st) => {
-      const w = st.weeks[weekIndex];
-      if (!w) return;
-      w.fin = w.fin ? null : iso(new Date());
-    });
+    updateStudent(
+      (st) => {
+        const w = st.weeks[weekIndex];
+        if (!w) return;
+        w.fin = w.fin ? null : iso(new Date());
+      },
+      { immediate: true }
+    );
 
     if (!wasFinished && weekIndex >= student.weeks.length - 1) {
       if (
@@ -817,29 +893,32 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
     }
     const wasTabDone = Boolean(student.weeks[weekIndex]?.completedTabs?.includes(tabLabel));
     let completedWholeWeek = false;
-    updateStudent((st) => {
-      const w = st.weeks[weekIndex];
-      if (!w) return;
-      w.completedTabs = w.completedTabs || [];
-      const idx = w.completedTabs.indexOf(tabLabel);
-      if (idx >= 0) {
-        w.completedTabs.splice(idx, 1);
-        w.fin = null;
-      } else {
-        w.completedTabs.push(tabLabel);
-        const allDone = w.tr.every((t) => w.completedTabs?.includes(t));
-        if (allDone) {
-          w.fin = iso(new Date());
-          completedWholeWeek = true;
-          const nextUnfinishedIdx = st.weeks.findIndex(
-            (wk, i) => i > weekIndex && !wk.fin && (!readOnly || !!wk.pub)
-          );
-          if (nextUnfinishedIdx !== -1) {
-            setActiveWeekIndex(nextUnfinishedIdx);
+    updateStudent(
+      (st) => {
+        const w = st.weeks[weekIndex];
+        if (!w) return;
+        w.completedTabs = w.completedTabs || [];
+        const idx = w.completedTabs.indexOf(tabLabel);
+        if (idx >= 0) {
+          w.completedTabs.splice(idx, 1);
+          w.fin = null;
+        } else {
+          w.completedTabs.push(tabLabel);
+          const allDone = w.tr.every((t) => w.completedTabs?.includes(t));
+          if (allDone) {
+            w.fin = iso(new Date());
+            completedWholeWeek = true;
+            const nextUnfinishedIdx = st.weeks.findIndex(
+              (wk, i) => i > weekIndex && !wk.fin && (!readOnly || !!wk.pub)
+            );
+            if (nextUnfinishedIdx !== -1) {
+              setActiveWeekIndex(nextUnfinishedIdx);
+            }
           }
         }
-      }
-    });
+      },
+      { immediate: true }
+    );
     if (wasTabDone) {
       appToast(`Treino ${tabLabel} reaberto.`, 'info');
     } else if (completedWholeWeek) {
@@ -861,19 +940,22 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
         }
       )
     ) {
-      updateStudent((st) => {
-        const w = st.weeks[weekIndex];
-        if (!w) return;
-        w.fin = null;
-        w.completedTabs = [];
-        w.ex.forEach((x) => {
-          delete x.dn;
-          delete x.rpe;
-          delete x.fl;
-          delete x.fp;
-          delete x.fin;
-        });
-      });
+      updateStudent(
+        (st) => {
+          const w = st.weeks[weekIndex];
+          if (!w) return;
+          w.fin = null;
+          w.completedTabs = [];
+          w.ex.forEach((x) => {
+            delete x.dn;
+            delete x.rpe;
+            delete x.fl;
+            delete x.fp;
+            delete x.fin;
+          });
+        },
+        { immediate: true }
+      );
       appToast(`Marcações da Semana ${weekIndex + 1} limpas para o aluno executar.`, 'success');
     }
   };
@@ -912,15 +994,18 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
   // Quick session note handler
   const handleSaveSessionNote = () => {
     if (activeWeekIndex === null) return;
-    updateStudent((st) => {
-      const w = st.weeks[activeWeekIndex];
-      w.notes = w.notes || {};
-      if (noteInput.trim()) {
-        w.notes[activeTab] = noteInput.trim();
-      } else {
-        delete w.notes[activeTab];
-      }
-    });
+    updateStudent(
+      (st) => {
+        const w = st.weeks[activeWeekIndex];
+        w.notes = w.notes || {};
+        if (noteInput.trim()) {
+          w.notes[activeTab] = noteInput.trim();
+        } else {
+          delete w.notes[activeTab];
+        }
+      },
+      { immediate: true }
+    );
     setShowNoteModal(false);
   };
 
@@ -942,11 +1027,20 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
           st.activityDates.push(todayIso);
         }
         x.ku = now.toISOString();
-        // Trigger timer: customRestSec if provided, else 45s warmup ('w'), 90s backoff ('b'), 150s working set ('s')
-        const typeChar = setKey[0];
-        const timerSeconds = customRestSec || (typeChar === 'w' ? 45 : typeChar === 'b' ? 90 : 150);
+        const typeChar = (setKey[0] as 'w' | 'b' | 's') || 's';
+        const timerSeconds =
+          customRestSec ||
+          getRecommendedRestSeconds(x, getLibItem(x.n), st.defaultRestSec, typeChar);
         onTriggerRestTimer(timerSeconds);
       }
+    });
+  };
+
+  const handleAdjustExerciseRest = (weekIdx: number, exIdx: number, nextSeconds: number) => {
+    const clamped = Math.min(600, Math.max(15, Math.round(nextSeconds)));
+    updateStudent((st) => {
+      const x = st.weeks[weekIdx].ex[exIdx];
+      x.restSec = clamped;
     });
   };
 
@@ -968,7 +1062,10 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
     updateStudent((st) => {
       const x = st.weeks[weekIdx].ex[exIdx];
       const targetLoad = getExerciseLoad(st, x);
-      const targetReps = parseInt((x.sr || '5x5').split(/x/i)[1]) || 5;
+      const targetReps = parseExercisePrescription(
+        x.sr,
+        isCardioExercise(x.n, store.lib)
+      ).repsOrMinutes || 5;
       const estimated1RM = targetLoad > 0 ? Math.round(e1(targetLoad, repsDone)) : 0;
 
       x.fl = {
@@ -1012,8 +1109,8 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
       const x = st.weeks[weekIdx].ex[exIdx];
       x.k = Math.max(0, Math.round(newKg * 10) / 10);
       x.ku = new Date().toISOString();
-      if (x.wu) {
-        const reps = parseInt((x.sr || '3x10').split(/x/i)[1]) || 10;
+      if (x.wu && !isCardioExercise(x.n, store.lib) && !isMobilityExercise(x.n, store.lib)) {
+        const reps = parseExercisePrescription(x.sr, false).repsOrMinutes || 10;
         const load = getExerciseLoad(st, x);
         x.wl = generateWarmupRoutine(load, x.n, reps).sets.map((s) => [s.kg, s.reps]);
       } else {
@@ -1025,10 +1122,15 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
   const handleGenerateExerciseWarmup = (weekIdx: number, exIdx: number, enable: boolean = true) => {
     updateStudent((st) => {
       const x = st.weeks[weekIdx].ex[exIdx];
+      if (isCardioExercise(x.n, store.lib) || isMobilityExercise(x.n, store.lib)) {
+        x.wu = 0;
+        delete x.wl;
+        return;
+      }
       x.wu = enable ? 1 : 0;
       if (enable) {
         const load = getExerciseLoad(st, x);
-        const reps = parseInt((x.sr || '5x5').split(/x/i)[1]) || 5;
+        const reps = parseExercisePrescription(x.sr, false).repsOrMinutes || 5;
         x.wl = generateWarmupRoutine(load, x.n, reps).sets.map((s) => [s.kg, s.reps]);
       } else {
         delete x.wl;
@@ -1040,9 +1142,9 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
     updateStudent((st) => {
       const w = st.weeks[weekIdx];
       w.ex.forEach((x) => {
-        if (x.d === tab) {
+        if (x.d === tab && !isCardioExercise(x.n, store.lib) && !isMobilityExercise(x.n, store.lib)) {
           const load = getExerciseLoad(st, x);
-          const reps = parseInt((x.sr || '5x5').split(/x/i)[1]) || 5;
+          const reps = parseExercisePrescription(x.sr, false).repsOrMinutes || 5;
           x.wu = 1;
           x.wl = generateWarmupRoutine(load, x.n, reps).sets.map((s) => [s.kg, s.reps]);
         }
@@ -1080,12 +1182,19 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
       methodDetail: string;
       methodPair: string;
       techniqueNote?: string;
+      mobilityMode?: MobilityPrescriptionMode;
+      stretchType?: StretchType;
+      restSec?: number;
     }
   ) => {
     if (activeWeekIndex === null) return;
     const isPwr = isPowerliftingExercise(exerciseName);
-    const variation = POWERLIFTING_VARIATIONS[exerciseName];
+    const isCardio = isCardioExercise(exerciseName, store.lib);
     const libItem = getLibItem(exerciseName);
+    const isMob = libItem?.g === 'Mobilidade' || isMobilityExercise(exerciseName, store.lib);
+    const mobMode = customConfig?.mobilityMode || libItem?.mobilityMode || 'reps';
+    const mobStretch = customConfig?.stretchType || libItem?.stretchType || 'dinamico';
+    const variation = POWERLIFTING_VARIATIONS[exerciseName];
     const libDefaultMethod = libItem?.defaultMethod || 'Tradicional';
     const libDefaultMeta = METHODOLOGIES.find((m) => m.id === libDefaultMethod);
     const libDefaultDetail =
@@ -1105,35 +1214,55 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
       Boolean(variation) &&
       variation.defaultFactor < 1.0 &&
       (!chosenEquip || chosenEquip === 'raw_joelheira');
+    const chosenRestSec =
+      customConfig?.restSec && customConfig.restSec > 0
+        ? customConfig.restSec
+        : libItem?.defaultRestSec;
 
     let insertedGlobalIdx = -1;
-    updateStudent((st) => {
-      const w = st.weeks[activeWeekIndex];
-      insertedGlobalIdx = w.ex.length;
-      w.ex.push({
-        d: activeTab,
-        n: exerciseName,
-        sr: customConfig?.sr ?? (isPwr ? '4x5' : '3x12'),
-        p: customConfig ? customConfig.p : isPwr ? w.p : 0,
-        k: customConfig ? customConfig.k : isPwr ? 0 : 20,
-        r: customConfig?.r ?? (w.r || 8.5),
-        wu: customConfig ? customConfig.wu : isPwr ? 1 : 0,
-        ...(chosenEquip ? { equip: chosenEquip } : {}),
-        method: chosenMethod,
-        ...(chosenDetail ? { methodDetail: chosenDetail } : {}),
-        ...(customConfig?.methodPair ? { methodPair: customConfig.methodPair } : {}),
-        ...(shouldPersistVariationFactor && variation ? { rmFactor: variation.defaultFactor } : {}),
-      });
-      if (customConfig && customConfig.techniqueNote !== undefined) {
-        st.techniqueNotes = st.techniqueNotes || {};
-        const trimmed = customConfig.techniqueNote.trim();
-        if (trimmed) {
-          st.techniqueNotes[exerciseName] = trimmed;
-        } else {
-          delete st.techniqueNotes[exerciseName];
+    updateStudent(
+      (st) => {
+        const w = st.weeks[activeWeekIndex];
+        if (!w.pub) w.pub = new Date().toISOString();
+        insertedGlobalIdx = w.ex.length;
+        w.ex.push({
+          d: activeTab,
+          n: exerciseName,
+          sr:
+            customConfig?.sr ??
+            (isPwr
+              ? '4x5'
+              : isCardio
+              ? '20min'
+              : isMob
+              ? mobMode === 'isometria'
+                ? '3x30s'
+                : '3x10'
+              : '3x12'),
+          p: customConfig ? customConfig.p : isPwr ? w.p : 0,
+          k: customConfig ? customConfig.k : isPwr || isCardio || isMob ? 0 : 20,
+          r: customConfig?.r ?? (isCardio || isMob ? Math.min(8, w.r || 7) : w.r || 8.5),
+          wu: customConfig ? customConfig.wu : isPwr ? 1 : 0,
+          ...(isMob ? { mobilityMode: mobMode, stretchType: mobStretch } : {}),
+          ...(chosenRestSec && chosenRestSec > 0 ? { restSec: chosenRestSec } : {}),
+          ...(chosenEquip ? { equip: chosenEquip } : {}),
+          method: chosenMethod,
+          ...(chosenDetail ? { methodDetail: chosenDetail } : {}),
+          ...(customConfig?.methodPair ? { methodPair: customConfig.methodPair } : {}),
+          ...(shouldPersistVariationFactor && variation ? { rmFactor: variation.defaultFactor } : {}),
+        });
+        if (customConfig && customConfig.techniqueNote !== undefined) {
+          st.techniqueNotes = st.techniqueNotes || {};
+          const trimmed = customConfig.techniqueNote.trim();
+          if (trimmed) {
+            st.techniqueNotes[exerciseName] = trimmed;
+          } else {
+            delete st.techniqueNotes[exerciseName];
+          }
         }
-      }
-    });
+      },
+      { immediate: true }
+    );
     if (insertedGlobalIdx >= 0) {
       setCollapsedExercises((prev) => {
         const next = { ...prev };
@@ -1144,6 +1273,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
     setCurrentExIndex(nextTabExCount);
     setPendingPickerEx(null);
     setShowPicker(false);
+    appToast(`${exerciseName} entregue no Treino ${activeTab}!`, 'success');
   };
 
   const handleAddBatchExercisesToWorkout = (names: string[]) => {
@@ -1154,48 +1284,68 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
       : 0;
     const newGlobalIndices: number[] = [];
 
-    updateStudent((st) => {
-      const w = st.weeks[activeWeekIndex];
-      names.forEach((exerciseName) => {
-        const isPwr = isPowerliftingExercise(exerciseName);
-        const variation = POWERLIFTING_VARIATIONS[exerciseName];
-        const libItem = getLibItem(exerciseName);
-        const libDefaultMethod = libItem?.defaultMethod || 'Tradicional';
-        const chosenMethod: TrainingMethodology =
-          batchMethod === 'lib_default' ? libDefaultMethod : batchMethod;
-        const chosenMeta = METHODOLOGIES.find((m) => m.id === chosenMethod);
-        const chosenDetail =
-          batchMethod === 'lib_default'
-            ? libItem?.defaultMethodDetail || chosenMeta?.defaultDetail || ''
-            : chosenMeta?.defaultDetail || '';
-        const chosenSr = batchSrPreset || (isPwr ? '4x5' : '3x12');
-        const chosenEquip = getDefaultEquipForExercise(
-          exerciseName,
-          w.division || st.division
-        );
-        const shouldPersistVariationFactor =
-          Boolean(variation) &&
-          variation.defaultFactor < 1.0 &&
-          (!chosenEquip || chosenEquip === 'raw_joelheira');
+    updateStudent(
+      (st) => {
+        const w = st.weeks[activeWeekIndex];
+        if (!w.pub) w.pub = new Date().toISOString();
+        names.forEach((exerciseName) => {
+          const isPwr = isPowerliftingExercise(exerciseName);
+          const isCardio = isCardioExercise(exerciseName, store.lib);
+          const libItem = getLibItem(exerciseName);
+          const isMob = libItem?.g === 'Mobilidade' || isMobilityExercise(exerciseName, store.lib);
+          const mobMode = libItem?.mobilityMode || 'reps';
+          const mobStretch = libItem?.stretchType || 'dinamico';
+          const variation = POWERLIFTING_VARIATIONS[exerciseName];
+          const libDefaultMethod = libItem?.defaultMethod || 'Tradicional';
+          const chosenMethod: TrainingMethodology =
+            batchMethod === 'lib_default' ? libDefaultMethod : batchMethod;
+          const chosenMeta = METHODOLOGIES.find((m) => m.id === chosenMethod);
+          const chosenDetail =
+            batchMethod === 'lib_default'
+              ? libItem?.defaultMethodDetail || chosenMeta?.defaultDetail || ''
+              : chosenMeta?.defaultDetail || '';
+          const chosenSr =
+            batchSrPreset ||
+            (isPwr
+              ? '4x5'
+              : isCardio
+              ? '20min'
+              : isMob
+              ? mobMode === 'isometria'
+                ? '3x30s'
+                : '3x10'
+              : '3x12');
+          const chosenEquip = getDefaultEquipForExercise(
+            exerciseName,
+            w.division || st.division
+          );
+          const shouldPersistVariationFactor =
+            Boolean(variation) &&
+            variation.defaultFactor < 1.0 &&
+            (!chosenEquip || chosenEquip === 'raw_joelheira');
 
-        newGlobalIndices.push(w.ex.length);
-        w.ex.push({
-          d: activeTab,
-          n: exerciseName,
-          sr: chosenSr,
-          p: isPwr ? w.p : 0,
-          k: isPwr ? 0 : 20,
-          r: w.r || 8.5,
-          wu: isPwr ? 1 : 0,
-          ...(chosenEquip ? { equip: chosenEquip } : {}),
-          method: chosenMethod,
-          ...(chosenDetail ? { methodDetail: chosenDetail } : {}),
-          ...(shouldPersistVariationFactor && variation
-            ? { rmFactor: variation.defaultFactor }
-            : {}),
+          newGlobalIndices.push(w.ex.length);
+          w.ex.push({
+            d: activeTab,
+            n: exerciseName,
+            sr: chosenSr,
+            p: isPwr ? w.p : 0,
+            k: isPwr || isCardio || isMob ? 0 : 20,
+            r: isCardio || isMob ? Math.min(8, w.r || 7) : w.r || 8.5,
+            wu: isPwr ? 1 : 0,
+            ...(isMob ? { mobilityMode: mobMode, stretchType: mobStretch } : {}),
+            ...(libItem?.defaultRestSec ? { restSec: libItem.defaultRestSec } : {}),
+            ...(chosenEquip ? { equip: chosenEquip } : {}),
+            method: chosenMethod,
+            ...(chosenDetail ? { methodDetail: chosenDetail } : {}),
+            ...(shouldPersistVariationFactor && variation
+              ? { rmFactor: variation.defaultFactor }
+              : {}),
+          });
         });
-      });
-    });
+      },
+      { immediate: true }
+    );
 
     if (newGlobalIndices.length > 0) {
       setCollapsedExercises((prev) => {
@@ -1214,6 +1364,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
     setBatchSelectedEx([]);
     setPendingPickerEx(null);
     setShowPicker(false);
+    appToast(`${names.length} exercício(s) entregues no Treino ${activeTab}!`, 'success');
   };
 
   const handleToggleBatchSelect = (exerciseName: string) => {
@@ -1245,11 +1396,14 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
           n: trimmed,
           g: group,
           defaultMethod: 'Tradicional',
+          ...(group === 'Mobilidade'
+            ? { mobilityMode: 'reps', stretchType: 'dinamico', defaultRestSec: 30 }
+            : {}),
         },
         ...store.lib,
       ],
     };
-    saveStore(updatedStore);
+    saveStore(updatedStore, { immediate: true });
     onUpdateStore(updatedStore);
     setBatchSelectedEx((prev) => (prev.includes(trimmed) ? prev : [...prev, trimmed]));
     setSearchQuery('');
@@ -1257,8 +1411,12 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
 
   const handleSelectExerciseInPicker = (exerciseName: string) => {
     const isPwr = isPowerliftingExercise(exerciseName);
+    const isCardio = isCardioExercise(exerciseName, store.lib);
     const activeWk = activeWeekIndex !== null ? student.weeks[activeWeekIndex] : null;
     const libItem = getLibItem(exerciseName);
+    const isMob = libItem?.g === 'Mobilidade' || isMobilityExercise(exerciseName, store.lib);
+    const mobMode = libItem?.mobilityMode || 'reps';
+    const mobStretch = libItem?.stretchType || 'dinamico';
     const defMethod = libItem?.defaultMethod || 'Tradicional';
     const defMeta = METHODOLOGIES.find((m) => m.id === defMethod);
     const defaultEquip = getDefaultEquipForExercise(
@@ -1267,11 +1425,21 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
     );
     setPendingPickerEx({
       name: exerciseName,
-      sr: isPwr ? '4x5' : '3x12',
+      sr: isPwr
+        ? '4x5'
+        : isCardio
+        ? '20min'
+        : isMob
+        ? mobMode === 'isometria'
+          ? '3x30s'
+          : '3x10'
+        : '3x12',
       p: isPwr ? activeWk?.p || 75 : 0,
-      k: isPwr ? 0 : 20,
-      r: activeWk?.r || 8.5,
+      k: isPwr || isCardio || isMob ? 0 : 20,
+      r: isCardio || isMob ? Math.min(8, activeWk?.r || 7) : activeWk?.r || 8.5,
       wu: isPwr ? 1 : 0,
+      ...(isMob ? { mobilityMode: mobMode, stretchType: mobStretch } : {}),
+      ...(libItem?.defaultRestSec ? { restSec: libItem.defaultRestSec } : {}),
       ...(defaultEquip ? { equip: defaultEquip } : {}),
       method: defMethod,
       methodDetail: libItem?.defaultMethodDetail || defMeta?.defaultDetail || '',
@@ -2163,9 +2331,60 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
       {periodizationViewMode === 'prescriptions' && (
         <div className="space-y-3">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-            <h3 className="font-cinzel text-lg font-bold text-[#d9ac3c]">Semanas Prescritas</h3>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h3 className="font-cinzel text-lg font-bold text-[#d9ac3c]">Semanas Prescritas</h3>
+              {!readOnly && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (syncStatus.hasPending) {
+                      void flushPendingStoreSync().then((ok) => {
+                        if (ok) {
+                          appToast('Prescrição entregue ao aluno em tempo real!', 'success');
+                        } else {
+                          appToast('Prescrição salva no dispositivo e aguardando sincronização.', 'info');
+                        }
+                      });
+                    } else {
+                      appToast('Todas as prescrições já estão entregues e atualizadas para o aluno!', 'success');
+                    }
+                  }}
+                  className="min-h-[32px] px-2.5 py-1 rounded-lg bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[11px] font-semibold text-[#ab9a86] hover:text-[#f2e8d2] flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
+                  title="Status da entrega na nuvem (toque para verificar ou enviar agora)"
+                >
+                  <Zap
+                    className={`w-3.5 h-3.5 ${
+                      syncStatus.phase === 'syncing'
+                        ? 'text-[#d9ac3c] animate-pulse'
+                        : syncStatus.phase === 'offline' || syncStatus.phase === 'quota'
+                        ? 'text-amber-400'
+                        : 'text-emerald-400'
+                    }`}
+                  />
+                  <span>
+                    {syncStatus.phase === 'syncing'
+                      ? 'Entregando...'
+                      : syncStatus.phase === 'offline' || syncStatus.phase === 'quota'
+                      ? 'Salvo Localmente'
+                      : syncStatus.hasPending
+                      ? 'Entregar Agora'
+                      : 'Entrega Imediata Ativa'}
+                  </span>
+                </button>
+              )}
+            </div>
             {!readOnly && (
               <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
+                {student.weeks.some((w) => !w.pub) && (
+                  <button
+                    type="button"
+                    onClick={handlePublishAllWeeks}
+                    className="col-span-2 sm:col-span-1 min-h-[42px] sm:min-h-0 px-3 py-2 sm:py-1.5 rounded-xl bg-emerald-500/20 border border-emerald-400/60 text-emerald-300 hover:bg-emerald-500/30 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    <span>Liberar Todas</span>
+                  </button>
+                )}
                 {copiedWeekData && (
                   <button
                     type="button"
@@ -2547,7 +2766,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
         let tabDoneSets = 0;
         let tabCompletedExercises = 0;
         tabExercises.forEach((ex) => {
-          const total = parseInt((ex.sr || '3x10').split(/x/i)[0]) || 0;
+          const total = getExerciseSetsCount(ex, store.lib);
           const dn = ex.dn || {};
           const done = Object.keys(dn).filter((k) => k.startsWith('s') && dn[k]).length;
           tabTotalSets += total;
@@ -2651,18 +2870,46 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
             <div ref={sheetBodyRef} className="flex-1 overflow-y-auto p-3.5 sm:p-6 space-y-3.5 sm:space-y-4">
               {/* Library Exercise Picker Overlay */}
               {showPicker ? (
-                pendingPickerEx ? (
+                pendingPickerEx ? (() => {
+                  const isPendingCardio = isCardioExercise(pendingPickerEx.name, store.lib);
+                  const isPendingPwr = isPowerliftingExercise(pendingPickerEx.name);
+                  const pendingLibItem = getLibItem(pendingPickerEx.name);
+                  const isPendingMob =
+                    pendingLibItem?.g === 'Mobilidade' ||
+                    Boolean(pendingPickerEx.mobilityMode) ||
+                    Boolean(pendingPickerEx.stretchType) ||
+                    isMobilityExercise(pendingPickerEx.name, store.lib);
+                  const pendingMobMode: MobilityPrescriptionMode =
+                    pendingPickerEx.mobilityMode ||
+                    pendingLibItem?.mobilityMode ||
+                    (/^\d+\s*(?:x\s*\d+\s*)?(?:s|seg)/i.test(pendingPickerEx.sr || '')
+                      ? 'isometria'
+                      : 'reps');
+                  const pendingStretch: StretchType =
+                    pendingPickerEx.stretchType || pendingLibItem?.stretchType || 'dinamico';
+                  const isPendingIso = pendingMobMode === 'isometria';
+
+                  const adjustPendingCardioMinutes = (delta: number) => {
+                    const currentMins = parseExercisePrescription(pendingPickerEx.sr, true).repsOrMinutes || 20;
+                    const nextMins = Math.min(180, Math.max(5, currentMins + delta));
+                    setPendingPickerEx({ ...pendingPickerEx, sr: `${nextMins}min` });
+                  };
+                  return (
                   <div className="space-y-4 animate-fade-in">
                     <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#3b1b18]">
                       <div>
                         <span className="text-[11px] font-bold uppercase tracking-wider text-[#d9ac3c] block">
                           Configurar Exercício na Prescrição · Treino {activeTab}
                         </span>
-                        <h3 className="font-cinzel text-lg font-bold text-[#f2e8d2] flex items-center gap-2">
+                        <h3 className="font-cinzel text-lg font-bold text-[#f2e8d2] flex flex-wrap items-center gap-2">
                           <span>{pendingPickerEx.name}</span>
                           <span className="px-2 py-0.5 rounded text-[10px] font-sans font-semibold bg-[#211312] border border-[#3b1b18] text-[#ab9a86]">
-                            {isPowerliftingExercise(pendingPickerEx.name)
+                            {isPendingPwr
                               ? 'Powerlifting'
+                              : isPendingCardio
+                              ? 'Cardio · Minutos'
+                              : isPendingMob
+                              ? `Mobilidade · ${isPendingIso ? 'Isometria' : 'Séries/Reps'}`
                               : 'Acessório / Hipertrofia'}
                           </span>
                         </h3>
@@ -2676,42 +2923,207 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                       </button>
                     </div>
 
-                    {/* Volume, Load & RPE Setup */}
+                    {/* Volume, Load, Rest & RPE Setup */}
                     <div className="p-3.5 rounded-xl bg-[#211312] border border-[#3b1b18] space-y-3 text-xs">
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                        <div className="col-span-2 sm:col-span-1">
-                          <label className="block text-[#ab9a86] mb-1 font-medium">
-                            Séries × Reps
-                          </label>
-                          <input
-                            type="text"
-                            value={pendingPickerEx.sr}
-                            onChange={(e) =>
-                              setPendingPickerEx({ ...pendingPickerEx, sr: e.target.value })
-                            }
-                            className="w-full bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-2.5 py-1.5 text-[#f2e8d2] focus:outline-none"
-                          />
-                          <div className="flex flex-wrap gap-1 mt-1.5">
-                            {['3x10', '3x12', '4x10', '4x12', '4x5', '5x5'].map((srPreset) => (
+                      {isPendingMob && (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pb-2.5 border-b border-[#3b1b18]/80">
+                          <div className="space-y-1">
+                            <span className="text-[11px] font-bold text-[#d9ac3c] block">
+                              Formato da Mobilidade
+                            </span>
+                            <div className="grid grid-cols-2 gap-1.5">
                               <button
-                                key={srPreset}
                                 type="button"
                                 onClick={() =>
-                                  setPendingPickerEx({ ...pendingPickerEx, sr: srPreset })
+                                  setPendingPickerEx({
+                                    ...pendingPickerEx,
+                                    mobilityMode: 'reps',
+                                    sr: /s$/i.test(pendingPickerEx.sr.trim())
+                                      ? '3x10'
+                                      : pendingPickerEx.sr,
+                                  })
                                 }
-                                className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border cursor-pointer ${
-                                  pendingPickerEx.sr === srPreset
+                                className={`min-h-[38px] px-2.5 py-1.5 rounded-lg border font-semibold cursor-pointer ${
+                                  !isPendingIso
                                     ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
-                                    : 'bg-[#150c0c] text-[#ab9a86] border-[#3b1b18] hover:text-[#f2e8d2]'
+                                    : 'bg-[#150c0c] border-[#3b1b18] text-[#ab9a86]'
                                 }`}
                               >
-                                {srPreset}
+                                Séries / Reps
                               </button>
-                            ))}
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPendingPickerEx({
+                                    ...pendingPickerEx,
+                                    mobilityMode: 'isometria',
+                                    sr: !/s$/i.test(pendingPickerEx.sr.trim())
+                                      ? '3x30s'
+                                      : pendingPickerEx.sr,
+                                  })
+                                }
+                                className={`min-h-[38px] px-2.5 py-1.5 rounded-lg border font-semibold cursor-pointer ${
+                                  isPendingIso
+                                    ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
+                                    : 'bg-[#150c0c] border-[#3b1b18] text-[#ab9a86]'
+                                }`}
+                              >
+                                Isometria (Tempo)
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="space-y-1">
+                            <span className="text-[11px] font-bold text-[#d9ac3c] block">
+                              Tipo de Alongamento
+                            </span>
+                            <div className="grid grid-cols-2 gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPendingPickerEx({
+                                    ...pendingPickerEx,
+                                    stretchType: 'dinamico',
+                                  })
+                                }
+                                className={`min-h-[38px] px-2.5 py-1.5 rounded-lg border font-semibold cursor-pointer ${
+                                  pendingStretch === 'dinamico'
+                                    ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
+                                    : 'bg-[#150c0c] border-[#3b1b18] text-[#ab9a86]'
+                                }`}
+                              >
+                                Along. Dinâmico
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPendingPickerEx({
+                                    ...pendingPickerEx,
+                                    stretchType: 'estatico',
+                                  })
+                                }
+                                className={`min-h-[38px] px-2.5 py-1.5 rounded-lg border font-semibold cursor-pointer ${
+                                  pendingStretch === 'estatico'
+                                    ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
+                                    : 'bg-[#150c0c] border-[#3b1b18] text-[#ab9a86]'
+                                }`}
+                              >
+                                Along. Estático
+                              </button>
+                            </div>
                           </div>
                         </div>
+                      )}
 
-                        {isPowerliftingExercise(pendingPickerEx.name) ? (
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                        {isPendingCardio ? (
+                          <div className="col-span-2">
+                            <label className="block text-[#d9ac3c] mb-1 font-semibold">
+                              Duração (Minutos)
+                            </label>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => adjustPendingCardioMinutes(-5)}
+                                className="min-w-[40px] min-h-[40px] sm:min-w-[34px] sm:min-h-[34px] px-2 rounded-lg bg-[#150c0c] border border-[#3b1b18] text-[#ab9a86] hover:text-[#d9ac3c] hover:border-[#d9ac3c] text-xs font-bold cursor-pointer tabular-nums whitespace-nowrap"
+                                title="Diminuir 5 minutos"
+                              >
+                                −5m
+                              </button>
+                              <input
+                                type="text"
+                                value={pendingPickerEx.sr}
+                                placeholder="20min"
+                                onChange={(e) =>
+                                  setPendingPickerEx({ ...pendingPickerEx, sr: e.target.value })
+                                }
+                                onBlur={() => {
+                                  const raw = pendingPickerEx.sr.trim();
+                                  if (/^\d+$/.test(raw)) {
+                                    setPendingPickerEx({ ...pendingPickerEx, sr: `${raw}min` });
+                                  }
+                                }}
+                                className="flex-1 min-w-0 min-h-[40px] sm:min-h-[34px] bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-2.5 py-1.5 text-sm sm:text-xs font-bold text-[#f2e8d2] text-center tabular-nums focus:outline-none"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => adjustPendingCardioMinutes(5)}
+                                className="min-w-[40px] min-h-[40px] sm:min-w-[34px] sm:min-h-[34px] px-2 rounded-lg bg-[#150c0c] border border-[#3b1b18] text-[#ab9a86] hover:text-[#d9ac3c] hover:border-[#d9ac3c] text-xs font-bold cursor-pointer tabular-nums whitespace-nowrap"
+                                title="Aumentar 5 minutos"
+                              >
+                                +5m
+                              </button>
+                            </div>
+                            <div className="flex flex-wrap gap-1 mt-1.5">
+                              {CARDIO_DURATION_PRESETS.map((minPreset) => (
+                                <button
+                                  key={minPreset}
+                                  type="button"
+                                  onClick={() =>
+                                    setPendingPickerEx({ ...pendingPickerEx, sr: minPreset })
+                                  }
+                                  className={`min-h-[34px] sm:min-h-0 px-2 py-1 sm:py-0.5 rounded-md text-[11px] sm:text-[10px] font-semibold border cursor-pointer tabular-nums whitespace-nowrap ${
+                                    pendingPickerEx.sr.replace(/\s+/g, '').toLowerCase() === minPreset
+                                      ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
+                                      : 'bg-[#150c0c] text-[#ab9a86] border-[#3b1b18] hover:text-[#f2e8d2]'
+                                  }`}
+                                >
+                                  {minPreset}
+                                </button>
+                              ))}
+                            </div>
+                            <span className="text-[10px] text-[#ab9a86] block mt-1">
+                              Ex: 10min, 20min, 30min ou blocos como 2x15min
+                            </span>
+                          </div>
+                        ) : (
+                          <div className={isPendingMob ? 'col-span-2' : 'col-span-2 sm:col-span-1'}>
+                            <label className="block text-[#ab9a86] mb-1 font-medium">
+                              {isPendingMob && isPendingIso
+                                ? 'Séries × Segundos (Isometria)'
+                                : 'Séries × Reps'}
+                            </label>
+                            <input
+                              type="text"
+                              value={pendingPickerEx.sr}
+                              onChange={(e) =>
+                                setPendingPickerEx({ ...pendingPickerEx, sr: e.target.value })
+                              }
+                              onBlur={() => {
+                                const raw = pendingPickerEx.sr.trim();
+                                if (isPendingMob && isPendingIso && /^\d+$/.test(raw)) {
+                                  setPendingPickerEx({ ...pendingPickerEx, sr: `${raw}s` });
+                                }
+                              }}
+                              className="w-full min-h-[40px] sm:min-h-[34px] bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-2.5 py-1.5 text-[#f2e8d2] text-center tabular-nums focus:outline-none"
+                            />
+                            <div className="flex flex-wrap gap-1 mt-1.5">
+                              {(isPendingMob
+                                ? isPendingIso
+                                  ? ISOMETRY_PRESETS
+                                  : MOBILITY_REP_PRESETS
+                                : ['3x10', '3x12', '4x10', '4x12', '4x5', '5x5']
+                              ).map((srPreset) => (
+                                <button
+                                  key={srPreset}
+                                  type="button"
+                                  onClick={() =>
+                                    setPendingPickerEx({ ...pendingPickerEx, sr: srPreset })
+                                  }
+                                  className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border cursor-pointer tabular-nums whitespace-nowrap ${
+                                    pendingPickerEx.sr.replace(/\s+/g, '').toLowerCase() === srPreset
+                                      ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
+                                      : 'bg-[#150c0c] text-[#ab9a86] border-[#3b1b18] hover:text-[#f2e8d2]'
+                                  }`}
+                                >
+                                  {srPreset}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {isPendingPwr ? (
                           <div>
                             <label className="block text-[#ab9a86] mb-1 font-medium">
                               % 1RM
@@ -2723,10 +3135,10 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                               }
                             />
                           </div>
-                        ) : (
+                        ) : !isPendingMob ? (
                           <div>
                             <label className="block text-[#ab9a86] mb-1 font-medium">
-                              Carga Inicial (kg)
+                              {isPendingCardio ? 'Carga / Nível (opc.)' : 'Carga Inicial (kg)'}
                             </label>
                             <KgInput
                               value={pendingPickerEx.k}
@@ -2735,7 +3147,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                               }
                             />
                           </div>
-                        )}
+                        ) : null}
 
                         <div>
                           <label className="block text-[#ab9a86] mb-1 font-medium">
@@ -2753,25 +3165,104 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                 r: parseFloat(e.target.value) || 8,
                               })
                             }
-                            className="w-full bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-2.5 py-1.5 text-[#f2e8d2] tabular-nums focus:outline-none"
+                            className="w-full min-h-[40px] sm:min-h-[34px] bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-2.5 py-1.5 text-[#f2e8d2] tabular-nums focus:outline-none"
                           />
+                          {(isPendingCardio || isPendingMob) && (
+                            <div className="flex flex-wrap gap-1 mt-1.5">
+                              {[6, 6.5, 7, 7.5, 8].map((rChip) => (
+                                <button
+                                  key={rChip}
+                                  type="button"
+                                  onClick={() =>
+                                    setPendingPickerEx({ ...pendingPickerEx, r: rChip })
+                                  }
+                                  className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border cursor-pointer tabular-nums ${
+                                    pendingPickerEx.r === rChip
+                                      ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
+                                      : 'bg-[#150c0c] text-[#ab9a86] border-[#3b1b18] hover:text-[#f2e8d2]'
+                                  }`}
+                                >
+                                  {rChip}
+                                </button>
+                              ))}
+                            </div>
+                          )}
                         </div>
 
-                        <div className="flex items-center sm:pt-5">
-                          <label className="flex items-center gap-2 cursor-pointer text-[#f2e8d2]">
-                            <input
-                              type="checkbox"
-                              checked={!!pendingPickerEx.wu}
-                              onChange={(e) =>
-                                setPendingPickerEx({
-                                  ...pendingPickerEx,
-                                  wu: e.target.checked ? 1 : 0,
-                                })
-                              }
-                              className="rounded bg-[#150c0c] border-[#3b1b18]"
-                            />
-                            <span>Incluir Aquecimento</span>
+                        {!isPendingCardio && !isPendingMob && (
+                          <div className="flex items-center sm:pt-5">
+                            <label className="flex items-center gap-2 cursor-pointer text-[#f2e8d2]">
+                              <input
+                                type="checkbox"
+                                checked={!!pendingPickerEx.wu}
+                                onChange={(e) =>
+                                  setPendingPickerEx({
+                                    ...pendingPickerEx,
+                                    wu: e.target.checked ? 1 : 0,
+                                  })
+                                }
+                                className="rounded bg-[#150c0c] border-[#3b1b18]"
+                              />
+                              <span>Incluir Aquecimento</span>
+                            </label>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Custom Rest Duration for this Exercise */}
+                      <div className="pt-2.5 border-t border-[#3b1b18]/80 space-y-1.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <label className="text-[#d9ac3c] font-bold flex items-center gap-1.5">
+                            <Clock className="w-3.5 h-3.5" />
+                            <span>Tempo de Descanso entre Séries</span>
                           </label>
+                          <span className="text-[11px] text-[#ab9a86] tabular-nums">
+                            {pendingPickerEx.restSec
+                              ? formatRestDuration(pendingPickerEx.restSec)
+                              : `Auto (${formatRestDuration(
+                                  getRecommendedRestSeconds(
+                                    {
+                                      n: pendingPickerEx.name,
+                                      p: pendingPickerEx.p,
+                                      mobilityMode: pendingMobMode,
+                                      stretchType: pendingStretch,
+                                    },
+                                    pendingLibItem,
+                                    student.defaultRestSec
+                                  )
+                                )})`}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPendingPickerEx({ ...pendingPickerEx, restSec: undefined })
+                            }
+                            className={`min-h-[32px] px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer ${
+                              !pendingPickerEx.restSec
+                                ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
+                                : 'bg-[#150c0c] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2]'
+                            }`}
+                          >
+                            Automático
+                          </button>
+                          {REST_TIME_PRESETS.map((sec) => (
+                            <button
+                              key={sec}
+                              type="button"
+                              onClick={() =>
+                                setPendingPickerEx({ ...pendingPickerEx, restSec: sec })
+                              }
+                              className={`min-h-[32px] px-2.5 py-1 rounded-lg border text-[11px] font-semibold tabular-nums whitespace-nowrap cursor-pointer ${
+                                pendingPickerEx.restSec === sec
+                                  ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
+                                  : 'bg-[#150c0c] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2]'
+                              }`}
+                            >
+                              {formatRestDuration(sec)}
+                            </button>
+                          ))}
                         </div>
                       </div>
 
@@ -3040,7 +3531,8 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                       </button>
                     </div>
                   </div>
-                ) : (
+                  );
+                })() : (
                 (() => {
                   const trimmedQuery = searchQuery.trim();
                   const qLower = trimmedQuery.toLowerCase();
@@ -3051,6 +3543,14 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                     if (pickerFilter === 'powerlifting' && !isPowerliftingExercise(e.n)) return false;
                     if (pickerFilter === 'acessorios' && isPowerliftingExercise(e.n)) return false;
                     if (pickerGroupFilter !== 'all' && e.g !== pickerGroupFilter) return false;
+                    if (pickerGroupFilter === 'Mobilidade' && pickerMobilityFilter !== 'all') {
+                      const mode = e.mobilityMode || 'reps';
+                      const stretch = e.stretchType || 'dinamico';
+                      if (pickerMobilityFilter === 'reps' && mode !== 'reps') return false;
+                      if (pickerMobilityFilter === 'isometria' && mode !== 'isometria') return false;
+                      if (pickerMobilityFilter === 'dinamico' && stretch !== 'dinamico') return false;
+                      if (pickerMobilityFilter === 'estatico' && stretch !== 'estatico') return false;
+                    }
                     return true;
                   });
                   const hasExactMatch =
@@ -3069,6 +3569,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                     'Braços',
                     'Core',
                     'Cardio',
+                    'Mobilidade',
                   ];
 
                   return (
@@ -3205,6 +3706,33 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                         ))}
                       </div>
 
+                      {pickerGroupFilter === 'Mobilidade' && (
+                        <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                          {(
+                            [
+                              { id: 'all', label: 'Toda Mobilidade' },
+                              { id: 'reps', label: 'Séries / Repetições' },
+                              { id: 'isometria', label: 'Isometria' },
+                              { id: 'dinamico', label: 'Along. Dinâmico' },
+                              { id: 'estatico', label: 'Along. Estático' },
+                            ] as const
+                          ).map((sub) => (
+                            <button
+                              key={sub.id}
+                              type="button"
+                              onClick={() => setPickerMobilityFilter(sub.id)}
+                              className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer transition-colors ${
+                                pickerMobilityFilter === sub.id
+                                  ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
+                                  : 'bg-[#150c0c] text-[#ab9a86] border-[#3b1b18] hover:text-[#f2e8d2]'
+                              }`}
+                            >
+                              {sub.label}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+
                       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#ab9a86]">
                         <span>
                           Marque <strong className="text-[#d9ac3c]">✓ Selecionar</strong> em vários exercícios para inserir todos de uma vez, ou toque no nome para configurar um por um.
@@ -3269,6 +3797,20 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                     ) : (
                                       <span className="text-[11px] text-[#ab9a86] block">
                                         {e.g}
+                                        {e.g === 'Mobilidade'
+                                          ? ` · ${
+                                              e.mobilityMode === 'isometria'
+                                                ? 'Isometria'
+                                                : 'Séries/Reps'
+                                            } · ${
+                                              e.stretchType === 'estatico'
+                                                ? 'Along. Estático'
+                                                : 'Along. Dinâmico'
+                                            }`
+                                          : ''}
+                                        {e.defaultRestSec
+                                          ? ` · Descanso ${formatRestDuration(e.defaultRestSec)}`
+                                          : ''}
                                         {e.defaultMethod && e.defaultMethod !== 'Tradicional'
                                           ? ` · Padrão: ${e.defaultMethod}`
                                           : ''}
@@ -3350,14 +3892,14 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
                             <div>
                               <label className="block text-[10px] text-[#ab9a86] mb-1">
-                                Séries × Reps padrão para o lote
+                                Séries × Reps, Isometria ou Minutos para o lote
                               </label>
                               <select
                                 value={batchSrPreset}
                                 onChange={(e) => setBatchSrPreset(e.target.value)}
                                 className="w-full bg-[#150c0c] border border-[#3b1b18] rounded-lg px-2.5 py-1.5 text-xs text-[#f2e8d2]"
                               >
-                                <option value="">Automático (4x5 Power / 3x12 Acessório)</option>
+                                <option value="">Automático (4x5 Power / 3x12 Acessório / 3x30s Iso / 20min Cardio)</option>
                                 <option value="3x10">3x10</option>
                                 <option value="3x12">3x12</option>
                                 <option value="3x15">3x15</option>
@@ -3365,6 +3907,16 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                 <option value="4x10">4x10</option>
                                 <option value="4x12">4x12</option>
                                 <option value="5x5">5x5</option>
+                                <option value="2x30s">2x30s (Isometria)</option>
+                                <option value="3x30s">3x30s (Isometria)</option>
+                                <option value="3x45s">3x45s (Isometria)</option>
+                                <option value="3x60s">3x60s (Isometria)</option>
+                                <option value="10min">10min (Cardio)</option>
+                                <option value="15min">15min (Cardio)</option>
+                                <option value="20min">20min (Cardio)</option>
+                                <option value="30min">30min (Cardio)</option>
+                                <option value="45min">45min (Cardio)</option>
+                                <option value="60min">60min (Cardio)</option>
                               </select>
                             </div>
                             <div>
@@ -3443,11 +3995,14 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                             <button
                               key={L}
                               onClick={() => {
-                                updateStudent((st) => {
-                                  const w = st.weeks[activeWeekIndex];
-                                  w.tr.push(L);
-                                  w.tr.sort();
-                                });
+                                updateStudent(
+                                  (st) => {
+                                    const w = st.weeks[activeWeekIndex];
+                                    w.tr.push(L);
+                                    w.tr.sort();
+                                  },
+                                  { immediate: true }
+                                );
                                 setSlideDirection(null);
                                 setSwipeOffsetX(0);
                                 setIsSwiping(false);
@@ -3579,21 +4134,50 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                       const targetLoad = getExerciseLoad(student, x);
                       const methodMeta = getMethodologyMeta(x.method);
                       const equipMeta = getEquipmentMeta(x.equip);
+                      const libItem = getLibItem(x.n);
+                      const isCardio = isCardioExercise(x.n, store.lib);
+                      const isMobility =
+                        libItem?.g === 'Mobilidade' ||
+                        Boolean(x.mobilityMode) ||
+                        Boolean(x.stretchType) ||
+                        isMobilityExercise(x.n, store.lib);
+                      const effectiveMobilityMode: MobilityPrescriptionMode =
+                        x.mobilityMode ||
+                        libItem?.mobilityMode ||
+                        (/^\d+\s*(?:x\s*\d+\s*)?(?:s|seg)/i.test(x.sr || '') ? 'isometria' : 'reps');
+                      const effectiveStretchType: StretchType =
+                        x.stretchType || libItem?.stretchType || 'dinamico';
+                      const isIsoMobility = effectiveMobilityMode === 'isometria';
                       const isLockedPercentLift =
                         isPowerliftingExercise(x.n) && x.p > 0 && resolvedRm.rm > 0;
                       const isAccessory = !isLockedPercentLift;
-                      const progressionText = getDefaultProgressionInstruction(x, isAccessory);
+                      const progressionText = getDefaultProgressionInstruction(
+                        x,
+                        isAccessory,
+                        isCardio,
+                        isMobility
+                      );
                       const fixedTechNote = student.techniqueNotes?.[x.n] || '';
                       const failure = x.fl;
                       const failurePlan = failure
                         ? getFailureRecoveryPlan(failure, x, isAccessory)
                         : null;
-                      const parts = (x.sr || '3x10').split(/x/i);
-                      const setsCount = parseInt(parts[0]) || 0;
-                      const repsCount = parseInt(parts[1]) || 0;
+                      const parsedRx = parseExercisePrescription(
+                        x.sr,
+                        isCardio,
+                        isIsoMobility
+                      );
+                      const setsCount = parsedRx.setsCount;
+                      const repsCount = parsedRx.repsOrMinutes;
                       const doneMap = x.dn || {};
+                      const effectiveRestSec = getRecommendedRestSeconds(
+                        x,
+                        libItem,
+                        student.defaultRestSec,
+                        's'
+                      );
 
-                      // Warm-up routine calculation based on day's work sets
+                      // Warm-up routine calculation based on day's work sets (skipped for duration cardio & mobility)
                       const warmupRoutine = generateWarmupRoutine(targetLoad, x.n, repsCount);
                       const warmupSuggestions: WarmupSetSuggestion[] =
                         x.wl && x.wl.length > 0
@@ -3611,7 +4195,6 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                               };
                             })
                           : warmupRoutine.sets;
-                      const libItem = getLibItem(x.n);
 
                       // Done count
                       const doneWorkingCount = Array.from({ length: setsCount }).filter(
@@ -3753,15 +4336,41 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                   )}
                                 </div>
                                 <span className="text-xs text-[#ab9a86] block mt-0.5 tabular-nums">
-                                  {setsCount}×{repsCount} ·{' '}
-                                  {x.p > 0 && resolvedRm.rm > 0
-                                    ? `${x.p}% 1RM (${resolvedRm.sourceLift}${
-                                        resolvedRm.factor !== 1
-                                          ? ` ×${Math.round(resolvedRm.factor * 100)}%`
-                                          : ''
-                                      })`
-                                    : 'Manual'}{' '}
-                                  {targetLoad ? `(${targetLoad} kg)` : ''} · RPE Alvo: {x.r}
+                                  {parsedRx.isDuration ? (
+                                    <>
+                                      {parsedRx.displaySummary}
+                                      {isMobility
+                                        ? ` · ${
+                                            effectiveStretchType === 'estatico'
+                                              ? 'Along. Estático'
+                                              : 'Along. Dinâmico'
+                                          }`
+                                        : ''}
+                                      {targetLoad ? ` · ${targetLoad} kg` : ''} · RPE Alvo: {x.r} · Descanso: {formatRestDuration(effectiveRestSec)}
+                                    </>
+                                  ) : (
+                                    <>
+                                      {setsCount}×{repsCount}
+                                      {isMobility
+                                        ? ` · ${
+                                            effectiveStretchType === 'estatico'
+                                              ? 'Along. Estático'
+                                              : 'Along. Dinâmico'
+                                          }`
+                                        : ''}{' '}
+                                      ·{' '}
+                                      {isMobility
+                                        ? 'Mobilidade'
+                                        : x.p > 0 && resolvedRm.rm > 0
+                                        ? `${x.p}% 1RM (${resolvedRm.sourceLift}${
+                                            resolvedRm.factor !== 1
+                                              ? ` ×${Math.round(resolvedRm.factor * 100)}%`
+                                              : ''
+                                          })`
+                                        : 'Manual'}{' '}
+                                      {targetLoad ? `(${targetLoad} kg)` : ''} · RPE Alvo: {x.r} · Descanso: {formatRestDuration(effectiveRestSec)}
+                                    </>
+                                  )}
                                   {rpeStats.avgRpe !== null && rpeStyle && (
                                     <span
                                       style={{
@@ -3787,7 +4396,14 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                   )}
                                   {setsCount > 0 && (
                                     <span className="text-[#d9ac3c] font-semibold ml-1.5">
-                                      · {doneWorkingCount}/{setsCount} séries
+                                      · {doneWorkingCount}/{setsCount}{' '}
+                                      {parsedRx.unitLabel === 'min'
+                                        ? setsCount === 1
+                                          ? 'concluído'
+                                          : 'blocos'
+                                        : parsedRx.isIsometry
+                                        ? 'isometrias'
+                                        : 'séries'}
                                     </span>
                                   )}
                                 </span>
@@ -3976,105 +4592,331 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
 
                                 return (
                                   <div className="space-y-3 p-3 sm:p-3.5 rounded-xl bg-[#211312] border border-[#3b1b18] text-xs">
-                                    {/* Core Row: SetsxReps, Load (% or Kg), RPE */}
-                                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-start">
-                                      {/* Séries x Reps + 1-tap presets */}
-                                      <div className="sm:col-span-3 space-y-1.5">
-                                        <label className="block text-[#ab9a86] font-semibold">
-                                          Séries × Reps
-                                        </label>
-                                        <input
-                                          type="text"
-                                          value={x.sr}
-                                          onChange={(e) =>
-                                            updateStudent((st) => {
-                                              st.weeks[activeWeekIndex].ex[j].sr = e.target.value;
-                                            })
-                                          }
-                                          className="w-full min-h-[40px] sm:min-h-[34px] bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-2.5 py-1.5 text-sm sm:text-xs font-bold text-[#f2e8d2] text-center tabular-nums focus:outline-none"
-                                        />
-                                        <div className="flex flex-wrap gap-1">
-                                          {['3x10', '3x12', '4x8', '4x5', '5x5'].map((srPreset) => (
-                                            <button
-                                              key={srPreset}
-                                              type="button"
-                                              onClick={() =>
-                                                updateStudent((st) => {
-                                                  st.weeks[activeWeekIndex].ex[j].sr = srPreset;
-                                                })
-                                              }
-                                              className={`min-h-[30px] sm:min-h-0 px-2 py-1 sm:px-1.5 sm:py-0.5 rounded-md text-[11px] sm:text-[10px] font-semibold border cursor-pointer tabular-nums ${
-                                                x.sr === srPreset
-                                                  ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
-                                                  : 'bg-[#150c0c] text-[#ab9a86] border-[#3b1b18] hover:text-[#f2e8d2]'
-                                              }`}
-                                            >
-                                              {srPreset}
-                                            </button>
-                                          ))}
-                                        </div>
-                                      </div>
-
-                                      {/* Carga: %1RM (Powerlifting) or KgInput (Acessório/Manual) */}
-                                      <div className="sm:col-span-5 space-y-1.5">
-                                        <div className="flex items-center justify-between gap-2">
-                                          <label className="text-[#ab9a86] font-semibold">
-                                            {usePercentMode ? '% 1RM' : 'Carga Alvo (kg)'}
-                                          </label>
-                                          <div className="flex items-center gap-2">
-                                            <span className="text-[11px] font-bold text-[#d9ac3c] tabular-nums">
-                                              {usePercentMode
-                                                ? resolvedRm.rm > 0
-                                                  ? `= ${targetLoad} kg`
-                                                  : 'Sem 1RM base'
-                                                : 'Carga livre'}
-                                            </span>
+                                    {/* Mobility Format & Stretch Type Toggles */}
+                                    {isMobility && (
+                                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pb-2.5 border-b border-[#3b1b18]/80">
+                                        <div className="space-y-1">
+                                          <span className="text-[11px] font-bold text-[#d9ac3c] block">
+                                            Formato da Mobilidade
+                                          </span>
+                                          <div className="grid grid-cols-2 gap-1.5">
                                             <button
                                               type="button"
                                               onClick={() =>
                                                 updateStudent((st) => {
                                                   const ex = st.weeks[activeWeekIndex].ex[j];
-                                                  if (ex.p > 0) {
-                                                    ex.k = targetLoad || ex.k || 40;
-                                                    ex.p = 0;
-                                                  } else {
-                                                    ex.p = activeWeek.p || 75;
+                                                  ex.mobilityMode = 'reps';
+                                                  if (/s$/i.test((ex.sr || '').trim())) {
+                                                    ex.sr = '3x10';
                                                   }
-                                                  delete ex.wl;
                                                 })
                                               }
-                                              className="text-[10px] font-bold text-[#d9ac3c] underline cursor-pointer"
+                                              className={`min-h-[36px] px-2.5 py-1 rounded-lg border font-semibold cursor-pointer ${
+                                                !isIsoMobility
+                                                  ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
+                                                  : 'bg-[#150c0c] border-[#3b1b18] text-[#ab9a86]'
+                                              }`}
                                             >
-                                              {usePercentMode ? 'Usar Kg fixo' : 'Usar %1RM'}
+                                              Séries / Reps
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                updateStudent((st) => {
+                                                  const ex = st.weeks[activeWeekIndex].ex[j];
+                                                  ex.mobilityMode = 'isometria';
+                                                  if (!/s$/i.test((ex.sr || '').trim())) {
+                                                    ex.sr = '3x30s';
+                                                  }
+                                                })
+                                              }
+                                              className={`min-h-[36px] px-2.5 py-1 rounded-lg border font-semibold cursor-pointer ${
+                                                isIsoMobility
+                                                  ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
+                                                  : 'bg-[#150c0c] border-[#3b1b18] text-[#ab9a86]'
+                                              }`}
+                                            >
+                                              Isometria (Tempo)
                                             </button>
                                           </div>
                                         </div>
 
-                                        {usePercentMode ? (
-                                          <PctInput
-                                            value={x.p || 0}
-                                            onChange={(val) =>
-                                              updateStudent((st) => {
-                                                const ex = st.weeks[activeWeekIndex].ex[j];
-                                                ex.p = val;
-                                                delete ex.wl;
-                                              })
-                                            }
-                                          />
-                                        ) : (
-                                          <KgInput
-                                            value={x.k || 0}
-                                            onChange={(val) =>
-                                              updateStudent((st) => {
-                                                const ex = st.weeks[activeWeekIndex].ex[j];
-                                                ex.k = val;
-                                                ex.p = 0;
-                                                delete ex.wl;
-                                              })
-                                            }
-                                          />
-                                        )}
+                                        <div className="space-y-1">
+                                          <span className="text-[11px] font-bold text-[#d9ac3c] block">
+                                            Tipo de Alongamento
+                                          </span>
+                                          <div className="grid grid-cols-2 gap-1.5">
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                updateStudent((st) => {
+                                                  st.weeks[activeWeekIndex].ex[j].stretchType =
+                                                    'dinamico';
+                                                })
+                                              }
+                                              className={`min-h-[36px] px-2.5 py-1 rounded-lg border font-semibold cursor-pointer ${
+                                                effectiveStretchType === 'dinamico'
+                                                  ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
+                                                  : 'bg-[#150c0c] border-[#3b1b18] text-[#ab9a86]'
+                                              }`}
+                                            >
+                                              Along. Dinâmico
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                updateStudent((st) => {
+                                                  st.weeks[activeWeekIndex].ex[j].stretchType =
+                                                    'estatico';
+                                                })
+                                              }
+                                              className={`min-h-[36px] px-2.5 py-1 rounded-lg border font-semibold cursor-pointer ${
+                                                effectiveStretchType === 'estatico'
+                                                  ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
+                                                  : 'bg-[#150c0c] border-[#3b1b18] text-[#ab9a86]'
+                                              }`}
+                                            >
+                                              Along. Estático
+                                            </button>
+                                          </div>
+                                        </div>
                                       </div>
+                                    )}
+
+                                    {/* Core Row: Cardio Duration (min) OR Mobilidade / Strength SetsxReps, Load (% or Kg), RPE */}
+                                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-start">
+                                      {isCardio ? (
+                                        <>
+                                          <div className="sm:col-span-6 space-y-1.5">
+                                            <label className="block text-[#d9ac3c] font-semibold">
+                                              Duração (Minutos)
+                                            </label>
+                                            <div className="flex items-center gap-1.5">
+                                              <button
+                                                type="button"
+                                                onClick={() =>
+                                                  updateStudent((st) => {
+                                                    const cur = parseExercisePrescription(
+                                                      st.weeks[activeWeekIndex].ex[j].sr,
+                                                      true
+                                                    ).repsOrMinutes || 20;
+                                                    const next = Math.max(5, cur - 5);
+                                                    st.weeks[activeWeekIndex].ex[j].sr = `${next}min`;
+                                                  })
+                                                }
+                                                className="min-w-[42px] min-h-[40px] sm:min-w-[36px] sm:min-h-[34px] px-2 rounded-lg bg-[#150c0c] border border-[#3b1b18] text-[#ab9a86] hover:text-[#d9ac3c] hover:border-[#d9ac3c] font-bold cursor-pointer flex items-center justify-center tabular-nums whitespace-nowrap"
+                                                title="Diminuir 5 minutos"
+                                              >
+                                                −5m
+                                              </button>
+                                              <input
+                                                type="text"
+                                                value={x.sr}
+                                                placeholder="20min"
+                                                onChange={(e) =>
+                                                  updateStudent((st) => {
+                                                    st.weeks[activeWeekIndex].ex[j].sr = e.target.value;
+                                                  })
+                                                }
+                                                onBlur={() => {
+                                                  const raw = (x.sr || '').trim();
+                                                  if (/^\d+$/.test(raw)) {
+                                                    updateStudent((st) => {
+                                                      st.weeks[activeWeekIndex].ex[j].sr = `${raw}min`;
+                                                    });
+                                                  }
+                                                }}
+                                                className="flex-1 min-w-0 min-h-[40px] sm:min-h-[34px] bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-2.5 py-1.5 text-sm sm:text-xs font-bold text-[#f2e8d2] text-center tabular-nums focus:outline-none"
+                                              />
+                                              <button
+                                                type="button"
+                                                onClick={() =>
+                                                  updateStudent((st) => {
+                                                    const cur = parseExercisePrescription(
+                                                      st.weeks[activeWeekIndex].ex[j].sr,
+                                                      true
+                                                    ).repsOrMinutes || 20;
+                                                    const next = Math.min(180, cur + 5);
+                                                    st.weeks[activeWeekIndex].ex[j].sr = `${next}min`;
+                                                  })
+                                                }
+                                                className="min-w-[42px] min-h-[40px] sm:min-w-[36px] sm:min-h-[34px] px-2 rounded-lg bg-[#150c0c] border border-[#3b1b18] text-[#ab9a86] hover:text-[#d9ac3c] hover:border-[#d9ac3c] font-bold cursor-pointer flex items-center justify-center tabular-nums whitespace-nowrap"
+                                                title="Aumentar 5 minutos"
+                                              >
+                                                +5m
+                                              </button>
+                                            </div>
+                                            <div className="flex flex-wrap gap-1">
+                                              {CARDIO_DURATION_PRESETS.map((minPreset) => {
+                                                const isPresetActive =
+                                                  (x.sr || '').replace(/\s+/g, '').toLowerCase() ===
+                                                  minPreset;
+                                                return (
+                                                  <button
+                                                    key={minPreset}
+                                                    type="button"
+                                                    onClick={() =>
+                                                      updateStudent((st) => {
+                                                        st.weeks[activeWeekIndex].ex[j].sr = minPreset;
+                                                      })
+                                                    }
+                                                    className={`min-h-[34px] sm:min-h-0 px-2.5 py-1 sm:px-2 sm:py-0.5 rounded-md text-[11px] sm:text-[10px] font-semibold border cursor-pointer tabular-nums whitespace-nowrap ${
+                                                      isPresetActive
+                                                        ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
+                                                        : 'bg-[#150c0c] text-[#ab9a86] border-[#3b1b18] hover:text-[#f2e8d2]'
+                                                    }`}
+                                                  >
+                                                    {minPreset}
+                                                  </button>
+                                                );
+                                              })}
+                                            </div>
+                                          </div>
+
+                                          <div className="sm:col-span-2 space-y-1.5">
+                                            <label className="block text-[#ab9a86] font-semibold">
+                                              Carga (opc.)
+                                            </label>
+                                            <input
+                                              type="number"
+                                              inputMode="decimal"
+                                              min="0"
+                                              step="1"
+                                              value={x.k || ''}
+                                              placeholder="0"
+                                              onFocus={(e) => e.target.select()}
+                                              onChange={(e) =>
+                                                updateStudent((st) => {
+                                                  const ex = st.weeks[activeWeekIndex].ex[j];
+                                                  ex.k = Math.max(0, parseFloat(e.target.value) || 0);
+                                                  ex.p = 0;
+                                                })
+                                              }
+                                              className="w-full min-h-[40px] sm:min-h-[34px] bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-2 py-1.5 text-sm sm:text-xs font-bold text-[#d9ac3c] text-center tabular-nums focus:outline-none"
+                                            />
+                                            <span className="text-[10px] text-[#ab9a86] block">
+                                              0 = sem carga
+                                            </span>
+                                          </div>
+                                        </>
+                                      ) : (
+                                        <>
+                                          {/* Séries x Reps or Isometria + 1-tap presets */}
+                                          <div className={isMobility ? 'sm:col-span-8 space-y-1.5' : 'sm:col-span-3 space-y-1.5'}>
+                                            <label className="block text-[#ab9a86] font-semibold">
+                                              {isMobility && isIsoMobility
+                                                ? 'Séries × Segundos (Isometria)'
+                                                : 'Séries × Reps'}
+                                            </label>
+                                            <input
+                                              type="text"
+                                              value={x.sr}
+                                              onChange={(e) =>
+                                                updateStudent((st) => {
+                                                  st.weeks[activeWeekIndex].ex[j].sr = e.target.value;
+                                                })
+                                              }
+                                              onBlur={() => {
+                                                const raw = (x.sr || '').trim();
+                                                if (isMobility && isIsoMobility && /^\d+$/.test(raw)) {
+                                                  updateStudent((st) => {
+                                                    st.weeks[activeWeekIndex].ex[j].sr = `${raw}s`;
+                                                  });
+                                                }
+                                              }}
+                                              className="w-full min-h-[40px] sm:min-h-[34px] bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-2.5 py-1.5 text-sm sm:text-xs font-bold text-[#f2e8d2] text-center tabular-nums focus:outline-none"
+                                            />
+                                            <div className="flex flex-wrap gap-1">
+                                              {(isMobility
+                                                ? isIsoMobility
+                                                  ? ISOMETRY_PRESETS
+                                                  : MOBILITY_REP_PRESETS
+                                                : ['3x10', '3x12', '4x8', '4x5', '5x5']
+                                              ).map((srPreset) => (
+                                                <button
+                                                  key={srPreset}
+                                                  type="button"
+                                                  onClick={() =>
+                                                    updateStudent((st) => {
+                                                      st.weeks[activeWeekIndex].ex[j].sr = srPreset;
+                                                    })
+                                                  }
+                                                  className={`min-h-[30px] sm:min-h-0 px-2 py-1 sm:px-1.5 sm:py-0.5 rounded-md text-[11px] sm:text-[10px] font-semibold border cursor-pointer tabular-nums whitespace-nowrap ${
+                                                    (x.sr || '').replace(/\s+/g, '').toLowerCase() === srPreset
+                                                      ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
+                                                      : 'bg-[#150c0c] text-[#ab9a86] border-[#3b1b18] hover:text-[#f2e8d2]'
+                                                  }`}
+                                                >
+                                                  {srPreset}
+                                                </button>
+                                              ))}
+                                            </div>
+                                          </div>
+
+                                          {/* Carga: %1RM (Powerlifting) or KgInput (Acessório/Manual) */}
+                                          {!isMobility && (
+                                            <div className="sm:col-span-5 space-y-1.5">
+                                              <div className="flex items-center justify-between gap-2">
+                                                <label className="text-[#ab9a86] font-semibold">
+                                                  {usePercentMode ? '% 1RM' : 'Carga Alvo (kg)'}
+                                                </label>
+                                                <div className="flex items-center gap-2">
+                                                  <span className="text-[11px] font-bold text-[#d9ac3c] tabular-nums">
+                                                    {usePercentMode
+                                                      ? resolvedRm.rm > 0
+                                                        ? `= ${targetLoad} kg`
+                                                        : 'Sem 1RM base'
+                                                      : 'Carga livre'}
+                                                  </span>
+                                                  <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                      updateStudent((st) => {
+                                                        const ex = st.weeks[activeWeekIndex].ex[j];
+                                                        if (ex.p > 0) {
+                                                          ex.k = targetLoad || ex.k || 40;
+                                                          ex.p = 0;
+                                                        } else {
+                                                          ex.p = activeWeek.p || 75;
+                                                        }
+                                                        delete ex.wl;
+                                                      })
+                                                    }
+                                                    className="text-[10px] font-bold text-[#d9ac3c] underline cursor-pointer"
+                                                  >
+                                                    {usePercentMode ? 'Usar Kg fixo' : 'Usar %1RM'}
+                                                  </button>
+                                                </div>
+                                              </div>
+
+                                              {usePercentMode ? (
+                                                <PctInput
+                                                  value={x.p || 0}
+                                                  onChange={(val) =>
+                                                    updateStudent((st) => {
+                                                      const ex = st.weeks[activeWeekIndex].ex[j];
+                                                      ex.p = val;
+                                                      delete ex.wl;
+                                                    })
+                                                  }
+                                                />
+                                              ) : (
+                                                <KgInput
+                                                  value={x.k || 0}
+                                                  onChange={(val) =>
+                                                    updateStudent((st) => {
+                                                      const ex = st.weeks[activeWeekIndex].ex[j];
+                                                      ex.k = val;
+                                                      ex.p = 0;
+                                                      delete ex.wl;
+                                                    })
+                                                  }
+                                                />
+                                              )}
+                                            </div>
+                                          )}
+                                        </>
+                                      )}
 
                                       {/* RPE Alvo Stepper + Quick Chips */}
                                       <div className="sm:col-span-4 space-y-1.5">
@@ -4086,7 +4928,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                             type="button"
                                             onClick={() =>
                                               updateStudent((st) => {
-                                                const cur = st.weeks[activeWeekIndex].ex[j].r || 8;
+                                                const cur = st.weeks[activeWeekIndex].ex[j].r || (isCardio || isMobility ? 7 : 8);
                                                 st.weeks[activeWeekIndex].ex[j].r = Math.max(
                                                   5,
                                                   Math.round((cur - 0.5) * 2) / 2
@@ -4105,7 +4947,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                             min="1"
                                             max="10"
                                             value={x.r || ''}
-                                            placeholder="8"
+                                            placeholder={isCardio || isMobility ? '7' : '8'}
                                             onFocus={(e) => e.target.select()}
                                             onChange={(e) =>
                                               updateStudent((st) => {
@@ -4119,7 +4961,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                             type="button"
                                             onClick={() =>
                                               updateStudent((st) => {
-                                                const cur = st.weeks[activeWeekIndex].ex[j].r || 8;
+                                                const cur = st.weeks[activeWeekIndex].ex[j].r || (isCardio || isMobility ? 7 : 8);
                                                 st.weeks[activeWeekIndex].ex[j].r = Math.min(
                                                   10,
                                                   Math.round((cur + 0.5) * 2) / 2
@@ -4133,7 +4975,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                           </button>
                                         </div>
                                         <div className="flex flex-wrap gap-1">
-                                          {[7, 7.5, 8, 8.5, 9].map((rPreset) => (
+                                          {(isCardio || isMobility ? [6, 6.5, 7, 7.5, 8] : [7, 7.5, 8, 8.5, 9]).map((rPreset) => (
                                             <button
                                               key={rPreset}
                                               type="button"
@@ -4155,29 +4997,86 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                       </div>
                                     </div>
 
+                                    {/* Rest Time Selector (Coach) */}
+                                    <div className="pt-2.5 border-t border-[#3b1b18]/80 space-y-1.5">
+                                      <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <span className="text-[11px] font-bold text-[#d9ac3c] flex items-center gap-1.5">
+                                          <Clock className="w-3.5 h-3.5" />
+                                          <span>Descanso do Exercício</span>
+                                        </span>
+                                        <span className="text-[11px] text-[#ab9a86] tabular-nums">
+                                          Atual: <strong className="text-[#f2e8d2]">{formatRestDuration(effectiveRestSec)}</strong>
+                                          {!x.restSec ? ' (automático)' : ''}
+                                        </span>
+                                      </div>
+                                      <div className="flex flex-wrap items-center gap-1">
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            updateStudent((st) => {
+                                              delete st.weeks[activeWeekIndex].ex[j].restSec;
+                                            })
+                                          }
+                                          className={`min-h-[30px] px-2 py-0.5 rounded-md text-[11px] sm:text-[10px] font-semibold border cursor-pointer ${
+                                            !x.restSec
+                                              ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
+                                              : 'bg-[#150c0c] text-[#ab9a86] border-[#3b1b18] hover:text-[#f2e8d2]'
+                                          }`}
+                                        >
+                                          Auto
+                                        </button>
+                                        {REST_TIME_PRESETS.map((sec) => (
+                                          <button
+                                            key={sec}
+                                            type="button"
+                                            onClick={() => handleAdjustExerciseRest(activeWeekIndex, j, sec)}
+                                            className={`min-h-[30px] px-2 py-0.5 rounded-md text-[11px] sm:text-[10px] font-semibold border cursor-pointer tabular-nums whitespace-nowrap ${
+                                              x.restSec === sec
+                                                ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
+                                                : 'bg-[#150c0c] text-[#ab9a86] border-[#3b1b18] hover:text-[#f2e8d2]'
+                                            }`}
+                                          >
+                                            {formatRestDuration(sec)}
+                                          </button>
+                                        ))}
+                                      </div>
+                                    </div>
+
                                     {/* Quick Toggles Row: Warmup + Collapsible Advanced (1RM / Equip / Progression / Technique) */}
                                     <div className="pt-2.5 border-t border-[#3b1b18]/80 flex flex-wrap items-center justify-between gap-2">
-                                      <label
-                                        className={`min-h-[40px] sm:min-h-[34px] px-3 py-1.5 rounded-xl border flex items-center gap-2 cursor-pointer transition-colors ${
-                                          x.wu
-                                            ? 'bg-[#2a2008] border-[#d9ac3c]/60 text-[#d9ac3c] font-bold'
-                                            : 'bg-[#150c0c] border-[#3b1b18] text-[#f2e8d2]'
-                                        }`}
-                                      >
-                                        <input
-                                          type="checkbox"
-                                          checked={!!x.wu}
-                                          onChange={(e) =>
-                                            handleGenerateExerciseWarmup(
-                                              activeWeekIndex,
-                                              j,
-                                              e.target.checked
-                                            )
-                                          }
-                                          className="w-4 h-4 accent-[#d9ac3c] rounded bg-[#150c0c] border-[#3b1b18]"
-                                        />
-                                        <span>Aquecimento</span>
-                                      </label>
+                                      {!isCardio && !isMobility ? (
+                                        <label
+                                          className={`min-h-[40px] sm:min-h-[34px] px-3 py-1.5 rounded-xl border flex items-center gap-2 cursor-pointer transition-colors ${
+                                            x.wu
+                                              ? 'bg-[#2a2008] border-[#d9ac3c]/60 text-[#d9ac3c] font-bold'
+                                              : 'bg-[#150c0c] border-[#3b1b18] text-[#f2e8d2]'
+                                          }`}
+                                        >
+                                          <input
+                                            type="checkbox"
+                                            checked={!!x.wu}
+                                            onChange={(e) =>
+                                              handleGenerateExerciseWarmup(
+                                                activeWeekIndex,
+                                                j,
+                                                e.target.checked
+                                              )
+                                            }
+                                            className="w-4 h-4 accent-[#d9ac3c] rounded bg-[#150c0c] border-[#3b1b18]"
+                                          />
+                                          <span>Aquecimento</span>
+                                        </label>
+                                      ) : (
+                                        <span className="text-[11px] text-[#ab9a86] font-medium">
+                                          {isMobility
+                                            ? `${isIsoMobility ? 'Isometria' : 'Séries/Reps'} · ${
+                                                effectiveStretchType === 'estatico'
+                                                  ? 'Along. Estático'
+                                                  : 'Along. Dinâmico'
+                                              } · ${parsedRx.displaySummary}`
+                                            : `Prescrição em minutos · ${parsedRx.displaySummary}`}
+                                        </span>
+                                      )}
 
                                       <button
                                         type="button"
@@ -4199,6 +5098,8 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                         <span>
                                           {isAdvOpen
                                             ? 'Fechar Detalhes'
+                                            : isCardio
+                                            ? 'Progressão · Técnica'
                                             : 'Base 1RM · Progressão · Técnica'}
                                         </span>
                                       </button>
@@ -4447,7 +5348,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                               })()}
 
                               {/* Student Editable Accessory Load Strip */}
-                              {readOnly && isAccessory && (
+                              {readOnly && isAccessory && !isMobility && (
                                 <div className="p-3 rounded-xl bg-[#1a100e] border border-[#d9ac3c]/40 flex flex-wrap items-center justify-between gap-3 text-xs">
                                   <div className="flex items-center gap-2">
                                     <SlidersHorizontal className="w-4 h-4 text-[#d9ac3c] flex-none" />
@@ -4467,6 +5368,58 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                         handleAdjustAccessoryLoad(activeWeekIndex, j, val)
                                       }
                                     />
+                                  </div>
+                                </div>
+                              )}
+
+                              {/* Student Rest Duration Control Strip */}
+                              {readOnly && (
+                                <div className="px-3 py-2 rounded-xl bg-[#1a100e] border border-[#3b1b18] flex flex-wrap items-center justify-between gap-2 text-xs">
+                                  <div className="flex items-center gap-2">
+                                    <Clock className="w-4 h-4 text-[#d9ac3c] flex-none" />
+                                    <span className="text-[#f2e8d2] font-semibold">
+                                      Descanso:{' '}
+                                      <strong className="text-[#d9ac3c] tabular-nums">
+                                        {formatRestDuration(effectiveRestSec)}
+                                      </strong>
+                                    </span>
+                                  </div>
+                                  <div className="flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handleAdjustExerciseRest(
+                                          activeWeekIndex,
+                                          j,
+                                          effectiveRestSec - 15
+                                        )
+                                      }
+                                      className="min-h-[34px] px-2.5 rounded-lg bg-[#150c0c] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#f2e8d2] font-bold tabular-nums cursor-pointer"
+                                      title="Diminuir 15s no descanso deste exercício"
+                                    >
+                                      −15s
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handleAdjustExerciseRest(
+                                          activeWeekIndex,
+                                          j,
+                                          effectiveRestSec + 15
+                                        )
+                                      }
+                                      className="min-h-[34px] px-2.5 rounded-lg bg-[#150c0c] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#f2e8d2] font-bold tabular-nums cursor-pointer"
+                                      title="Aumentar 15s no descanso deste exercício"
+                                    >
+                                      +15s
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => onTriggerRestTimer(effectiveRestSec)}
+                                      className="min-h-[34px] px-3 rounded-lg bg-[#d9ac3c] text-black font-bold hover:brightness-110 cursor-pointer whitespace-nowrap"
+                                    >
+                                      Iniciar
+                                    </button>
                                   </div>
                                 </div>
                               )}
@@ -4722,7 +5675,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                               {/* Set execution rows */}
                               <div className="space-y-1.5 pt-1">
                                 {/* Automatic Warm-Up Routine Suggestion / Header */}
-                                {x.wu ? (
+                                {x.wu && !isCardio && !isMobility ? (
                                   <div className="space-y-1.5 p-2.5 rounded-xl bg-[#18100d] border border-[#3b1b18]">
                                     <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
                                       <div className="flex items-center gap-1.5 text-[11px]">
@@ -4858,7 +5811,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                     })}
                                   </div>
                                 ) : (
-                                  !readOnly && (
+                                  !readOnly && !isCardio && !isMobility && (
                                     <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#160f0d] border border-dashed border-[#3b1b18] text-xs">
                                       <span className="text-[#ab9a86] flex items-center gap-1.5">
                                         <Flame className="w-3.5 h-3.5 text-[#d9ac3c]" />
@@ -4913,9 +5866,15 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                             : 'bg-[#211312] border border-[#3b1b18] text-[#f2e8d2]'
                                         }`}
                                       >
-                                        <div className="min-w-[68px] sm:w-24 flex flex-col">
+                                        <div className="min-w-[74px] sm:w-24 flex flex-col">
                                           <span className="font-semibold text-[#f2e8d2]">
-                                            Série {sIdx + 1}
+                                            {parsedRx.unitLabel === 'min'
+                                              ? setsCount === 1
+                                                ? 'Cardio'
+                                                : `Bloco ${sIdx + 1}`
+                                              : parsedRx.isIsometry
+                                              ? `Isom. ${sIdx + 1}`
+                                              : `Série ${sIdx + 1}`}
                                           </span>
                                           {isFailedSet && failure && (
                                             <span className="text-[10px] font-bold text-[#c0261c]">
@@ -4924,7 +5883,13 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                           )}
                                         </div>
                                         <b className="flex-1 min-w-[96px] text-[#d9ac3c] text-xs sm:text-sm tabular-nums whitespace-nowrap">
-                                          {targetLoad ? `${targetLoad} kg` : 'Livre'} × {repsCount} reps
+                                          {parsedRx.unitLabel === 'min'
+                                            ? `${repsCount} min${targetLoad ? ` · ${targetLoad} kg` : ''}`
+                                            : parsedRx.isIsometry
+                                            ? `${repsCount}s sustentação`
+                                            : isMobility
+                                            ? `${repsCount} reps`
+                                            : `${targetLoad ? `${targetLoad} kg` : 'Livre'} × ${repsCount} reps`}
                                         </b>
                                         {readOnly ? (
                                           <div className="flex items-center gap-1.5 sm:gap-2 ml-auto flex-none">
@@ -4946,7 +5911,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                                 min="1"
                                                 max="10"
                                                 value={setRpe !== undefined ? setRpe : ''}
-                                                placeholder={String(x.r || 8)}
+                                                placeholder={String(x.r || (parsedRx.isDuration ? 7 : 8))}
                                                 onChange={(e) =>
                                                   handleSetRPE(
                                                     activeWeekIndex,
@@ -4974,18 +5939,20 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                             >
                                               {isDone ? '✔' : '○'}
                                             </button>
-                                            <button
-                                              type="button"
-                                              onClick={() =>
-                                                updateStudent((st) => {
-                                                  st.weeks[activeWeekIndex].ex[j].fp = sIdx;
-                                                })
-                                              }
-                                              className="w-9 h-9 flex-none rounded-full flex items-center justify-center border border-[#c0261c] text-[#c0261c] hover:bg-[#c0261c] hover:text-white text-xs font-bold cursor-pointer"
-                                              title="Registrar falha nesta série"
-                                            >
-                                              ✕
-                                            </button>
+                                            {!parsedRx.isDuration && (
+                                              <button
+                                                type="button"
+                                                onClick={() =>
+                                                  updateStudent((st) => {
+                                                    st.weeks[activeWeekIndex].ex[j].fp = sIdx;
+                                                  })
+                                                }
+                                                className="w-9 h-9 flex-none rounded-full flex items-center justify-center border border-[#c0261c] text-[#c0261c] hover:bg-[#c0261c] hover:text-white text-xs font-bold cursor-pointer"
+                                                title="Registrar falha nesta série"
+                                              >
+                                                ✕
+                                              </button>
+                                            )}
                                           </div>
                                         ) : (
                                           <div className="flex items-center gap-1.5 sm:gap-2 ml-auto flex-none">
@@ -5317,7 +6284,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                     };
 
                     const nextPendingIndex = workoutExercises.findIndex(({ x }) => {
-                      const total = parseInt((x.sr || '3x10').split(/x/i)[0]) || 0;
+                      const total = getExerciseSetsCount(x, store.lib);
                       const dnMap = x.dn || {};
                       const done = Object.keys(dnMap).filter((k) => k.startsWith('s') && dnMap[k]).length;
                       return total === 0 || done < total;
@@ -5367,6 +6334,40 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                           </div>
 
                           <div className="flex flex-wrap items-center gap-2 ml-auto w-full sm:w-auto justify-between sm:justify-end">
+                            {!readOnly && (
+                              <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#150c0c] border border-[#3b1b18] text-[11px]">
+                                <Clock className="w-3.5 h-3.5 text-[#d9ac3c] flex-none" />
+                                <span className="text-[#ab9a86] whitespace-nowrap">Descanso Aluno:</span>
+                                <select
+                                  value={student.defaultRestSec || 0}
+                                  onChange={(e) => {
+                                    const val = Number(e.target.value) || 0;
+                                    updateStudent(
+                                      (st) => {
+                                        if (val > 0) st.defaultRestSec = val;
+                                        else delete st.defaultRestSec;
+                                      },
+                                      { immediate: true }
+                                    );
+                                  }}
+                                  className="bg-transparent text-[#d9ac3c] font-bold focus:outline-none cursor-pointer tabular-nums"
+                                >
+                                  <option value={0} className="bg-[#150c0c] text-[#f2e8d2]">
+                                    Auto
+                                  </option>
+                                  {REST_TIME_PRESETS.map((sec) => (
+                                    <option
+                                      key={sec}
+                                      value={sec}
+                                      className="bg-[#150c0c] text-[#f2e8d2]"
+                                    >
+                                      {formatRestDuration(sec)}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                            )}
+
                             {!readOnly && workoutExercises.length > 0 && (
                               <button
                                 type="button"
@@ -5469,8 +6470,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                   className="flex gap-2 overflow-x-auto no-scrollbar py-1 scroll-smooth"
                                 >
                                   {workoutExercises.map(({ x: exItem }, idx) => {
-                                    const parts = (exItem.sr || '3x10').split(/x/i);
-                                    const total = parseInt(parts[0]) || 0;
+                                    const total = getExerciseSetsCount(exItem, store.lib);
                                     const dnMap = exItem.dn || {};
                                     const done = Object.keys(dnMap).filter(
                                       (k) => k.startsWith('s') && dnMap[k]
@@ -5525,7 +6525,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                   <div className="flex items-center justify-between gap-2 px-1">
                                     <div className="flex items-center gap-1.5">
                                       {workoutExercises.map(({ x: dotEx }, dIdx) => {
-                                        const total = parseInt((dotEx.sr || '3x10').split(/x/i)[0]) || 0;
+                                        const total = getExerciseSetsCount(dotEx, store.lib);
                                         const dnMap = dotEx.dn || {};
                                         const done = Object.keys(dnMap).filter(
                                           (k) => k.startsWith('s') && dnMap[k]
@@ -5695,8 +6695,13 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                 {/* Completion Notification if all sets of current exercise are done */}
                                 {(() => {
                                   const curr = workoutExercises[safeExIndex].x;
-                                  const total =
-                                    parseInt((curr.sr || '3x10').split(/x/i)[0]) || 0;
+                                  const currLib = getLibItem(curr.n);
+                                  const currRx = parseExercisePrescription(
+                                    curr.sr,
+                                    isCardioExercise(curr.n, store.lib),
+                                    (curr.mobilityMode || currLib?.mobilityMode) === 'isometria'
+                                  );
+                                  const total = currRx.setsCount;
                                   const dnMap = curr.dn || {};
                                   const done = Object.keys(dnMap).filter(
                                     (k) => k.startsWith('s') && dnMap[k]
@@ -5708,7 +6713,12 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                         <span className="text-[#d9ac3c] font-bold flex items-center gap-2">
                                           <span className="text-base">⚡</span>
                                           <span>
-                                            Todas as séries concluídas! Próximo:{' '}
+                                            {currRx.unitLabel === 'min'
+                                              ? 'Cardio concluído!'
+                                              : currRx.isIsometry
+                                              ? 'Isometria concluída!'
+                                              : 'Todas as séries concluídas!'}{' '}
+                                            Próximo:{' '}
                                             <strong className="text-[#f2e8d2]">
                                               {nextExercise?.n}
                                             </strong>

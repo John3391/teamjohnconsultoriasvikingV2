@@ -268,7 +268,7 @@ export default function App() {
       updatedLib = [...store.lib, updatedItem];
     }
     const updatedStore = { ...store, lib: updatedLib };
-    saveStore(updatedStore);
+    saveStore(updatedStore, { immediate: true });
     setStore(updatedStore);
   };
 
@@ -313,14 +313,14 @@ export default function App() {
       pending: updatedPending,
       students: [...store.students, newStudent],
     };
-    saveStore(updatedStore);
+    saveStore(updatedStore, { immediate: true });
     setStore(updatedStore);
   };
 
   const handleRejectPendingStudent = (id: string) => {
     const updatedPending = store.pending.filter((x) => x.id !== id);
     const updatedStore = { ...store, pending: updatedPending };
-    saveStore(updatedStore);
+    saveStore(updatedStore, { immediate: true });
     setStore(updatedStore);
   };
 
@@ -511,7 +511,7 @@ export default function App() {
                 if (confirmed) {
                   const updatedStudents = store.students.filter((s) => s.id !== id);
                   const updatedStore = { ...store, students: updatedStudents };
-                  saveStore(updatedStore);
+                  saveStore(updatedStore, { immediate: true });
                   setStore(updatedStore);
                   if (selectedStudentId === id) {
                     setSelectedStudentId(updatedStudents[0]?.id || null);
@@ -544,7 +544,7 @@ export default function App() {
               }}
               onNavigateToFinancial={() => navigateTo('fin')}
               onUpdateStore={(updatedStore) => {
-                saveStore(updatedStore);
+                saveStore(updatedStore, { immediate: true });
                 setStore(updatedStore);
               }}
             />
@@ -658,8 +658,16 @@ export default function App() {
         onNavigate={navigateTo}
       />
 
-      {/* Floating Rest Timer Pill */}
-      <RestTimer targetEndTime={restTargetTime} onClear={() => setRestTargetTime(null)} />
+      {/* Floating Rest Timer Bar */}
+      <RestTimer
+        targetEndTime={restTargetTime}
+        onClear={() => setRestTargetTime(null)}
+        onAdjustSeconds={(delta) =>
+          setRestTargetTime((prev) =>
+            prev ? Math.max(Date.now() + 5000, prev + delta * 1000) : null
+          )
+        }
+      />
 
       {/* AI Viking Coach Modal */}
       <AIConsultantModal

@@ -92,7 +92,7 @@ export const ApplyTemplateModal: React.FC<ApplyTemplateModalProps> = ({
     });
 
     const updatedStore: TeamStore = { ...store, students: updatedStudents };
-    saveStore(updatedStore);
+    saveStore(updatedStore, { immediate: true });
     onUpdateStore(updatedStore);
     onApplied?.(targetStudent.id, applyMode, generatedWeeks.length);
     onClose();

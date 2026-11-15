@@ -1,6 +1,6 @@
 import React from 'react';
 import { Student, TeamStore } from '../types';
-import { LIFTS, formatBRL, formatDateBR, getPaymentStatus, getExerciseLoad, getMethodologyMeta, getRpeColorStyle, getExerciseRecordedRpeStats, getDivisionMeta, getEquipmentMeta } from '../utils/calc';
+import { LIFTS, formatBRL, formatDateBR, getPaymentStatus, getExerciseLoad, getMethodologyMeta, getRpeColorStyle, getExerciseRecordedRpeStats, getDivisionMeta, getEquipmentMeta, isCardioExercise, parseExercisePrescription, getExerciseSetsCount } from '../utils/calc';
 import { saveStore } from '../utils/storage';
 import { DiarioBordo } from '../components/DiarioBordo';
 import { Bell, CheckCircle, Calendar, Play, Smartphone, ChevronRight, Pin } from 'lucide-react';
@@ -54,11 +54,10 @@ export const InicioView: React.FC<InicioViewProps> = ({
   let totalSets = 0;
   if (activeWeek) {
     activeWeek.ex.forEach((x) => {
-      const parts = (x.sr || '3x5').split(/x/i);
-      const s = parseInt(parts[0]) || 0;
+      const s = getExerciseSetsCount(x, store.lib);
       totalSets += s;
       const dnMap = x.dn || {};
-      doneSets += Object.keys(dnMap).filter((k) => k.startsWith('s') && dnMap[k]).length;
+      doneSets += Math.min(s, Object.keys(dnMap).filter((k) => k.startsWith('s') && dnMap[k]).length);
     });
   }
 
@@ -173,7 +172,7 @@ export const InicioView: React.FC<InicioViewProps> = ({
               {activeWeek.tr.map((L) => {
                 const dayEx = activeWeek.ex.filter((x) => x.d === L);
                 const dayTotalSets = dayEx.reduce(
-                  (acc, exItem) => acc + (parseInt((exItem.sr || '3x5').split(/x/i)[0]) || 0),
+                  (acc, exItem) => acc + getExerciseSetsCount(exItem, store.lib),
                   0
                 );
                 const dayDoneSets = dayEx.reduce((acc, exItem) => {
@@ -269,8 +268,18 @@ export const InicioView: React.FC<InicioViewProps> = ({
                     const hasVideo = store.lib.some(
                       (e) => e.n === x.n && (e.v || e.vf)
                     );
-                    const parts = (x.sr || '3x10').split(/x/i);
-                    const totalSets = parseInt(parts[0]) || 0;
+                    const isCardio = isCardioExercise(x.n, store.lib);
+                    const libItem = store.lib.find((e) => e.n === x.n);
+                    const isMobility =
+                      libItem?.g === 'Mobilidade' ||
+                      Boolean(x.mobilityMode) ||
+                      Boolean(x.stretchType);
+                    const parsedRx = parseExercisePrescription(
+                      x.sr,
+                      isCardio,
+                      (x.mobilityMode || libItem?.mobilityMode) === 'isometria'
+                    );
+                    const totalSets = parsedRx.setsCount;
                     const dnMap = x.dn || {};
                     const doneSets = Object.keys(dnMap).filter((k) => k.startsWith('s') && dnMap[k]).length;
                     const isAllDone = totalSets > 0 && doneSets >= totalSets;
@@ -333,11 +342,27 @@ export const InicioView: React.FC<InicioViewProps> = ({
                               </span>
                             )}
                           </div>
-                          <span className="text-[#ab9a86] block mt-0.5">
-                            {x.sr} {targetKg ? `· ${targetKg} kg` : ''} · RPE {x.r || 8}
+                          <span className="text-[#ab9a86] block mt-0.5 tabular-nums">
+                            {parsedRx.displaySummary}
+                            {isMobility
+                              ? ` · ${
+                                  (x.stretchType || libItem?.stretchType) === 'estatico'
+                                    ? 'Along. Estático'
+                                    : 'Along. Dinâmico'
+                                }`
+                              : ''}
+                            {targetKg ? ` · ${targetKg} kg` : ''} · RPE {x.r || (isCardio || isMobility ? 7 : 8)}
                             {totalSets > 0 && (
                               <span className="text-[#d9ac3c] ml-1.5 font-semibold">
-                                ({doneSets}/{totalSets} séries)
+                                ({doneSets}/{totalSets}{' '}
+                                {parsedRx.unitLabel === 'min'
+                                  ? totalSets === 1
+                                    ? 'concluído'
+                                    : 'blocos'
+                                  : parsedRx.isIsometry
+                                  ? 'isometrias'
+                                  : 'séries'}
+                                )
                               </span>
                             )}
                           </span>

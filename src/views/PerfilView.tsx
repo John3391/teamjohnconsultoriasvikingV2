@@ -6,6 +6,8 @@ import {
   iso,
   evaluateStudentBadges,
   EvaluatedBadge,
+  REST_TIME_PRESETS,
+  formatRestDuration,
 } from '../utils/calc';
 import { saveStore } from '../utils/storage';
 import { appConfirm, appToast } from '../components/AppDialogHost';
@@ -30,6 +32,7 @@ import {
   Scale,
   Utensils,
   Trash2,
+  Timer,
 } from 'lucide-react';
 
 interface PerfilViewProps {
@@ -215,6 +218,28 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
     saveStore(updatedStore);
     onUpdateStore(updatedStore);
     appToast('Registro de peso removido.', 'info');
+  };
+
+  const handleSaveDefaultRest = (seconds: number) => {
+    const updatedStudents = store.students.map((s) => {
+      if (s.id !== student.id) return s;
+      const next = { ...s };
+      if (seconds > 0) {
+        next.defaultRestSec = seconds;
+      } else {
+        delete next.defaultRestSec;
+      }
+      return next;
+    });
+    const updatedStore = { ...store, students: updatedStudents };
+    saveStore(updatedStore);
+    onUpdateStore(updatedStore);
+    appToast(
+      seconds > 0
+        ? `Descanso padrão atualizado para ${formatRestDuration(seconds)}.`
+        : 'Descanso padrão restaurado para o modo automático por exercício.',
+      'success'
+    );
   };
 
   const totalCurrentRm = LIFTS.reduce((acc, L) => acc + (student.rm[L] || 0), 0);
@@ -419,6 +444,53 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
                 </div>
               </div>
             )}
+
+            {/* Tempo de Descanso Padrão do Aluno */}
+            <div className="pt-3 border-t border-[#3b1b18]/70 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Timer className="w-4 h-4 text-[#d9ac3c]" />
+                  <div>
+                    <h4 className="text-xs font-bold text-[#f2e8d2]">
+                      Tempo de Descanso Padrão entre Séries
+                    </h4>
+                    <p className="text-[11px] text-[#ab9a86]">
+                      Usado quando o exercício não tiver um tempo específico definido. Você também pode ajustar por exercício durante o treino.
+                    </p>
+                  </div>
+                </div>
+                <span className="text-xs font-bold text-[#d9ac3c] tabular-nums">
+                  {student.defaultRestSec ? formatRestDuration(student.defaultRestSec) : 'Automático'}
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => handleSaveDefaultRest(0)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer transition-colors ${
+                    !student.defaultRestSec
+                      ? 'bg-[#d9ac3c] text-[#17130a] border-[#d9ac3c]'
+                      : 'bg-[#150c0c] text-[#ab9a86] border-[#3b1b18] hover:border-[#d9ac3c]/60'
+                  }`}
+                >
+                  Automático
+                </button>
+                {REST_TIME_PRESETS.map((sec) => (
+                  <button
+                    key={sec}
+                    type="button"
+                    onClick={() => handleSaveDefaultRest(sec)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer tabular-nums transition-colors ${
+                      student.defaultRestSec === sec
+                        ? 'bg-[#d9ac3c] text-[#17130a] border-[#d9ac3c]'
+                        : 'bg-[#150c0c] text-[#f2e8d2] border-[#3b1b18] hover:border-[#d9ac3c]/60'
+                    }`}
+                  >
+                    {formatRestDuration(sec)}
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
 
           {/* 1RM Lift Cards */}

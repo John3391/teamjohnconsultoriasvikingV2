@@ -8,11 +8,20 @@ import {
   PhaseType,
   TrainingMethodology,
   MuscleGroup,
+  MobilityPrescriptionMode,
+  StretchType,
 } from '../types';
 import {
   METHODOLOGIES,
   sanitizeTemplateWeeks,
   isPowerliftingExercise,
+  isCardioExercise,
+  isMobilityExercise,
+  CARDIO_DURATION_PRESETS,
+  MOBILITY_REP_PRESETS,
+  ISOMETRY_PRESETS,
+  REST_TIME_PRESETS,
+  formatRestDuration,
   iso,
   uid,
   genWeeks,
@@ -740,6 +749,21 @@ export const TemplateManager: React.FC<TemplateManagerProps> = ({
                   <div className="space-y-2.5">
                     {currentTabExercises.map(({ ex, idx }) => {
                       const usePct = ex.p > 0;
+                      const isCardio = isCardioExercise(ex.n, store.lib);
+                      const libItem = store.lib.find((l) => l.n === ex.n);
+                      const isMobility =
+                        libItem?.g === 'Mobilidade' ||
+                        Boolean(ex.mobilityMode) ||
+                        Boolean(ex.stretchType) ||
+                        isMobilityExercise(ex.n, store.lib);
+                      const effectiveMobilityMode: MobilityPrescriptionMode =
+                        ex.mobilityMode ||
+                        libItem?.mobilityMode ||
+                        (/^\d+\s*(?:x\s*\d+\s*)?(?:s|seg)/i.test(ex.sr || '') ? 'isometria' : 'reps');
+                      const effectiveStretchType: StretchType =
+                        ex.stretchType || libItem?.stretchType || 'dinamico';
+                      const isIso = effectiveMobilityMode === 'isometria';
+
                       return (
                         <div
                           key={idx}
@@ -777,10 +801,86 @@ export const TemplateManager: React.FC<TemplateManagerProps> = ({
                             </div>
                           </div>
 
+                          {isMobility && (
+                            <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                              <div className="inline-flex rounded-lg bg-[#211312] border border-[#3b1b18] p-0.5">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateCurrentBuilderWeek((w) => {
+                                      w.ex[idx].mobilityMode = 'reps';
+                                      if (/s$/i.test((w.ex[idx].sr || '').trim())) {
+                                        w.ex[idx].sr = '3x10';
+                                      }
+                                    })
+                                  }
+                                  className={`px-2 py-1 rounded-md font-semibold cursor-pointer ${
+                                    !isIso ? 'bg-[#d9ac3c] text-black' : 'text-[#ab9a86]'
+                                  }`}
+                                >
+                                  Séries/Reps
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateCurrentBuilderWeek((w) => {
+                                      w.ex[idx].mobilityMode = 'isometria';
+                                      if (!/s$/i.test((w.ex[idx].sr || '').trim())) {
+                                        w.ex[idx].sr = '3x30s';
+                                      }
+                                    })
+                                  }
+                                  className={`px-2 py-1 rounded-md font-semibold cursor-pointer ${
+                                    isIso ? 'bg-[#d9ac3c] text-black' : 'text-[#ab9a86]'
+                                  }`}
+                                >
+                                  Isometria
+                                </button>
+                              </div>
+
+                              <div className="inline-flex rounded-lg bg-[#211312] border border-[#3b1b18] p-0.5">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateCurrentBuilderWeek((w) => {
+                                      w.ex[idx].stretchType = 'dinamico';
+                                    })
+                                  }
+                                  className={`px-2 py-1 rounded-md font-semibold cursor-pointer ${
+                                    effectiveStretchType === 'dinamico'
+                                      ? 'bg-[#d9ac3c] text-black'
+                                      : 'text-[#ab9a86]'
+                                  }`}
+                                >
+                                  Along. Dinâmico
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateCurrentBuilderWeek((w) => {
+                                      w.ex[idx].stretchType = 'estatico';
+                                    })
+                                  }
+                                  className={`px-2 py-1 rounded-md font-semibold cursor-pointer ${
+                                    effectiveStretchType === 'estatico'
+                                      ? 'bg-[#d9ac3c] text-black'
+                                      : 'text-[#ab9a86]'
+                                  }`}
+                                >
+                                  Along. Estático
+                                </button>
+                              </div>
+                            </div>
+                          )}
+
                           <div className="grid grid-cols-2 sm:grid-cols-12 gap-2 items-end">
-                            <div className="sm:col-span-3">
+                            <div className={isCardio || isMobility ? 'col-span-2 sm:col-span-4' : 'sm:col-span-3'}>
                               <label className="block text-[10px] text-[#ab9a86] mb-1">
-                                Séries×Reps
+                                {isCardio
+                                  ? 'Duração (Minutos)'
+                                  : isMobility && isIso
+                                  ? 'Séries × Segundos (Isometria)'
+                                  : 'Séries×Reps'}
                               </label>
                               <input
                                 type="text"
@@ -790,51 +890,112 @@ export const TemplateManager: React.FC<TemplateManagerProps> = ({
                                     w.ex[idx].sr = e.target.value;
                                   })
                                 }
-                                placeholder="4x8"
+                                onBlur={() => {
+                                  const raw = (ex.sr || '').trim();
+                                  if (isCardio && /^\d+$/.test(raw)) {
+                                    updateCurrentBuilderWeek((w) => {
+                                      w.ex[idx].sr = `${raw}min`;
+                                    });
+                                  } else if (isMobility && isIso && /^\d+$/.test(raw)) {
+                                    updateCurrentBuilderWeek((w) => {
+                                      w.ex[idx].sr = `${raw}s`;
+                                    });
+                                  }
+                                }}
+                                placeholder={isCardio ? '20min' : isMobility && isIso ? '3x30s' : '4x8'}
                                 className="w-full min-h-[40px] bg-[#211312] border border-[#3b1b18] rounded-lg px-2 py-1 text-center text-[#f2e8d2] tabular-nums"
                               />
+                              {isCardio && (
+                                <div className="flex flex-wrap gap-1 mt-1.5">
+                                  {CARDIO_DURATION_PRESETS.map((minPreset) => (
+                                    <button
+                                      key={minPreset}
+                                      type="button"
+                                      onClick={() =>
+                                        updateCurrentBuilderWeek((w) => {
+                                          w.ex[idx].sr = minPreset;
+                                        })
+                                      }
+                                      className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border cursor-pointer tabular-nums whitespace-nowrap ${
+                                        (ex.sr || '').replace(/\s+/g, '').toLowerCase() === minPreset
+                                          ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
+                                          : 'bg-[#211312] text-[#ab9a86] border-[#3b1b18] hover:text-[#f2e8d2]'
+                                      }`}
+                                    >
+                                      {minPreset}
+                                    </button>
+                                  ))}
+                                </div>
+                              )}
+                              {isMobility && (
+                                <div className="flex flex-wrap gap-1 mt-1.5">
+                                  {(isIso ? ISOMETRY_PRESETS : MOBILITY_REP_PRESETS).map((preset) => (
+                                    <button
+                                      key={preset}
+                                      type="button"
+                                      onClick={() =>
+                                        updateCurrentBuilderWeek((w) => {
+                                          w.ex[idx].sr = preset;
+                                        })
+                                      }
+                                      className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border cursor-pointer tabular-nums whitespace-nowrap ${
+                                        (ex.sr || '').replace(/\s+/g, '').toLowerCase() === preset
+                                          ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
+                                          : 'bg-[#211312] text-[#ab9a86] border-[#3b1b18] hover:text-[#f2e8d2]'
+                                      }`}
+                                    >
+                                      {preset}
+                                    </button>
+                                  ))}
+                                </div>
+                              )}
                             </div>
 
-                            <div className="sm:col-span-3">
-                              <div className="flex items-center justify-between mb-1">
-                                <label className="text-[10px] text-[#ab9a86]">
-                                  {usePct ? '%1RM' : 'Carga (kg)'}
-                                </label>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    updateCurrentBuilderWeek((w) => {
-                                      if (w.ex[idx].p > 0) {
-                                        w.ex[idx].k = w.ex[idx].k || 40;
-                                        w.ex[idx].p = 0;
-                                      } else {
-                                        w.ex[idx].p = currentWeek.p || 75;
-                                        w.ex[idx].k = 0;
+                            {!isMobility && (
+                              <div className={isCardio ? 'sm:col-span-2' : 'sm:col-span-3'}>
+                                <div className="flex items-center justify-between mb-1">
+                                  <label className="text-[10px] text-[#ab9a86]">
+                                    {isCardio ? 'Carga (opc.)' : usePct ? '%1RM' : 'Carga (kg)'}
+                                  </label>
+                                  {!isCardio && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        updateCurrentBuilderWeek((w) => {
+                                          if (w.ex[idx].p > 0) {
+                                            w.ex[idx].k = w.ex[idx].k || 40;
+                                            w.ex[idx].p = 0;
+                                          } else {
+                                            w.ex[idx].p = currentWeek.p || 75;
+                                            w.ex[idx].k = 0;
+                                          }
+                                        })
                                       }
-                                    })
-                                  }
-                                  className="text-[10px] font-bold text-[#d9ac3c] underline cursor-pointer"
-                                >
-                                  {usePct ? 'Usar Kg' : 'Usar %'}
-                                </button>
+                                      className="text-[10px] font-bold text-[#d9ac3c] underline cursor-pointer"
+                                    >
+                                      {usePct ? 'Usar Kg' : 'Usar %'}
+                                    </button>
+                                  )}
+                                </div>
+                                <input
+                                  type="number"
+                                  inputMode="decimal"
+                                  value={usePct && !isCardio ? ex.p : ex.k}
+                                  onChange={(e) => {
+                                    const val = Number(e.target.value) || 0;
+                                    updateCurrentBuilderWeek((w) => {
+                                      if (usePct && !isCardio) {
+                                        w.ex[idx].p = val;
+                                      } else {
+                                        w.ex[idx].k = val;
+                                        w.ex[idx].p = 0;
+                                      }
+                                    });
+                                  }}
+                                  className="w-full min-h-[40px] bg-[#211312] border border-[#3b1b18] rounded-lg px-2 py-1 text-center text-[#d9ac3c] font-bold tabular-nums"
+                                />
                               </div>
-                              <input
-                                type="number"
-                                inputMode="decimal"
-                                value={usePct ? ex.p : ex.k}
-                                onChange={(e) => {
-                                  const val = Number(e.target.value) || 0;
-                                  updateCurrentBuilderWeek((w) => {
-                                    if (usePct) {
-                                      w.ex[idx].p = val;
-                                    } else {
-                                      w.ex[idx].k = val;
-                                    }
-                                  });
-                                }}
-                                className="w-full min-h-[40px] bg-[#211312] border border-[#3b1b18] rounded-lg px-2 py-1 text-center text-[#d9ac3c] font-bold tabular-nums"
-                              />
-                            </div>
+                            )}
 
                             <div className="sm:col-span-2">
                               <label className="block text-[10px] text-[#ab9a86] mb-1">RPE</label>
@@ -844,7 +1005,7 @@ export const TemplateManager: React.FC<TemplateManagerProps> = ({
                                 min="5"
                                 max="10"
                                 inputMode="decimal"
-                                value={ex.r || 8}
+                                value={ex.r || (isCardio || isMobility ? 7 : 8)}
                                 onChange={(e) =>
                                   updateCurrentBuilderWeek((w) => {
                                     w.ex[idx].r = Number(e.target.value) || 8;
@@ -854,7 +1015,29 @@ export const TemplateManager: React.FC<TemplateManagerProps> = ({
                               />
                             </div>
 
-                            <div className="sm:col-span-4">
+                            <div className="sm:col-span-2">
+                              <label className="block text-[10px] text-[#ab9a86] mb-1">Descanso</label>
+                              <select
+                                value={ex.restSec || 0}
+                                onChange={(e) =>
+                                  updateCurrentBuilderWeek((w) => {
+                                    const v = Number(e.target.value) || 0;
+                                    if (v > 0) w.ex[idx].restSec = v;
+                                    else delete w.ex[idx].restSec;
+                                  })
+                                }
+                                className="w-full min-h-[40px] bg-[#211312] border border-[#3b1b18] rounded-lg px-2 py-1 text-[11px] text-[#f2e8d2] tabular-nums"
+                              >
+                                <option value={0}>Auto</option>
+                                {REST_TIME_PRESETS.map((sec) => (
+                                  <option key={sec} value={sec}>
+                                    {formatRestDuration(sec)}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+
+                            <div className={isMobility ? 'col-span-2 sm:col-span-4' : 'sm:col-span-2'}>
                               <label className="block text-[10px] text-[#ab9a86] mb-1">Método</label>
                               <select
                                 value={ex.method || 'Tradicional'}
@@ -911,7 +1094,7 @@ export const TemplateManager: React.FC<TemplateManagerProps> = ({
                       </div>
 
                       <div className="flex gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-                        {(['all', 'Pernas', 'Peito', 'Costas', 'Ombros', 'Braços', 'Core'] as const).map(
+                        {(['all', 'Pernas', 'Peito', 'Costas', 'Ombros', 'Braços', 'Core', 'Cardio', 'Mobilidade'] as const).map(
                           (grp) => (
                             <button
                               key={grp}
@@ -949,14 +1132,32 @@ export const TemplateManager: React.FC<TemplateManagerProps> = ({
                                 type="button"
                                 onClick={() => {
                                   const isPwr = isPowerliftingExercise(libEx.n);
+                                  const isCardio = isCardioExercise(libEx.n, store.lib);
+                                  const isMob = libEx.g === 'Mobilidade';
+                                  const mobMode = libEx.mobilityMode || 'reps';
                                   const newItem: ExerciseSetItem = {
                                     d: builderTab,
                                     n: libEx.n,
-                                    sr: isPwr ? '4x5' : '3x12',
+                                    sr: isPwr
+                                      ? '4x5'
+                                      : isCardio
+                                      ? '20min'
+                                      : isMob
+                                      ? mobMode === 'isometria'
+                                        ? '3x30s'
+                                        : '3x10'
+                                      : '3x12',
                                     p: isPwr ? currentWeek.p || 75 : 0,
-                                    k: isPwr ? 0 : 25,
-                                    r: currentWeek.r || 8,
+                                    k: isPwr || isCardio || isMob ? 0 : 25,
+                                    r: isCardio || isMob ? 7 : currentWeek.r || 8,
                                     wu: isPwr ? 1 : 0,
+                                    ...(isMob
+                                      ? {
+                                          mobilityMode: mobMode,
+                                          stretchType: libEx.stretchType || 'dinamico',
+                                        }
+                                      : {}),
+                                    ...(libEx.defaultRestSec ? { restSec: libEx.defaultRestSec } : {}),
                                     method: libEx.defaultMethod || 'Tradicional',
                                     ...(libEx.defaultMethodDetail
                                       ? { methodDetail: libEx.defaultMethodDetail }
@@ -972,7 +1173,14 @@ export const TemplateManager: React.FC<TemplateManagerProps> = ({
                                   <span className="font-semibold text-[#f2e8d2] block truncate">
                                     {libEx.n}
                                   </span>
-                                  <span className="text-[10px] text-[#ab9a86]">{libEx.g}</span>
+                                  <span className="text-[10px] text-[#ab9a86]">
+                                    {libEx.g}
+                                    {libEx.g === 'Mobilidade'
+                                      ? ` · ${
+                                          libEx.mobilityMode === 'isometria' ? 'Isometria' : 'Séries/Reps'
+                                        } · ${libEx.stretchType === 'estatico' ? 'Estático' : 'Dinâmico'}`
+                                      : ''}
+                                  </span>
                                 </div>
                                 <span className="px-2.5 py-1 rounded-lg bg-[#d9ac3c]/15 border border-[#d9ac3c]/40 text-[#d9ac3c] font-bold text-[11px] flex-none">
                                   + Adicionar

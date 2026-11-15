@@ -1,5 +1,5 @@
-import { TeamStore, Student, ExerciseLibraryItem, UserSession, WorkoutTemplate, MuscleGroup, ChatMessage } from '../types';
-import { e1, iso, uid, hashPassword, genWeeks, COACH_HASH, isPowerliftingExercise, getExerciseStandardDescription } from './calc';
+import { TeamStore, Student, ExerciseLibraryItem, UserSession, WorkoutTemplate, MuscleGroup, ChatMessage, HabitPillar, DailyHabitEntry } from '../types';
+import { e1, iso, uid, hashPassword, genWeeks, COACH_HASH, isPowerliftingExercise, getExerciseStandardDescription, getExerciseSetsCount } from './calc';
 import {
   doc,
   setDoc,
@@ -18,6 +18,64 @@ const STORAGE_KEY = 'teamjohn_v1';
 const CHAT_STORAGE_KEY = 'teamjohn_chat_v1';
 const SESSION_KEY = 'teamjohn_v1_s';
 const COLLAPSED_KEY = 'teamjohn_v1_c';
+
+export const DEFAULT_HABIT_PILLARS: HabitPillar[] = [
+  {
+    id: 'hab_sono',
+    label: 'Sono de qualidade',
+    target: '7h a 9h por noite',
+    category: 'sono',
+    active: true,
+  },
+  {
+    id: 'hab_hidratacao',
+    label: 'Hidratação diária',
+    target: '2,5L+ de água',
+    category: 'hidratacao',
+    active: true,
+  },
+  {
+    id: 'hab_vegetais',
+    label: 'Vegetais e fibras',
+    target: '3+ porções no dia',
+    category: 'nutricao',
+    active: true,
+  },
+  {
+    id: 'hab_proteina',
+    label: 'Meta de proteína',
+    target: 'Distribuída nas refeições',
+    category: 'nutricao',
+    active: true,
+  },
+  {
+    id: 'hab_movimento',
+    label: 'Passos e mobilidade',
+    target: '8.000+ passos ou 10 min',
+    category: 'movimento',
+    active: true,
+  },
+];
+
+const createSeedHabitLogs = (isHighAdherence: boolean): DailyHabitEntry[] => {
+  const entries: DailyHabitEntry[] = [];
+  for (let offset = 6; offset >= 1; offset--) {
+    const d = new Date(Date.now() - offset * 864e5).toISOString().slice(0, 10);
+    const completedIds = isHighAdherence
+      ? offset % 3 === 0
+        ? ['hab_sono', 'hab_hidratacao', 'hab_vegetais', 'hab_proteina']
+        : ['hab_sono', 'hab_hidratacao', 'hab_vegetais', 'hab_proteina', 'hab_movimento']
+      : offset % 2 === 0
+      ? ['hab_sono', 'hab_hidratacao', 'hab_proteina']
+      : ['hab_hidratacao', 'hab_vegetais'];
+    entries.push({
+      d,
+      completedIds,
+      updatedAt: new Date(Date.now() - offset * 864e5).toISOString(),
+    });
+  }
+  return entries;
+};
 
 const baseExercises: { n: string; g: MuscleGroup }[] = [
   // Pernas
@@ -110,6 +168,153 @@ export const DEFAULT_LIBRARY: ExerciseLibraryItem[] = (() => {
       g: item.g,
       desc: `Postura: ${std.postura} Profundidade: ${std.profundidade} Trajetória: ${std.trajetoria}`,
       methodOptions: ['Tradicional', 'Top Set + Back-off', 'Pausa Isométrica', 'Wave Loading'],
+    });
+  });
+
+  const mobilityExercises: ExerciseLibraryItem[] = [
+    // Mobilidade · Séries / Repetições + Alongamento Dinâmico
+    {
+      n: 'Mobilidade de Tornozelo na Parede',
+      g: 'Mobilidade',
+      mobilityMode: 'reps',
+      stretchType: 'dinamico',
+      defaultRestSec: 30,
+      defaultMethod: 'Tradicional',
+      methodOptions: ['Tradicional', 'Tempo Controlado', 'Pausa Isométrica'],
+    },
+    {
+      n: 'Mobilidade de Quadril 90/90',
+      g: 'Mobilidade',
+      mobilityMode: 'reps',
+      stretchType: 'dinamico',
+      defaultRestSec: 30,
+      defaultMethod: 'Tempo Controlado',
+      methodOptions: ['Tradicional', 'Tempo Controlado', 'Pausa Isométrica'],
+    },
+    {
+      n: 'Rotação Torácica em 4 Apoios',
+      g: 'Mobilidade',
+      mobilityMode: 'reps',
+      stretchType: 'dinamico',
+      defaultRestSec: 30,
+      defaultMethod: 'Tradicional',
+      methodOptions: ['Tradicional', 'Tempo Controlado', 'Pausa Isométrica'],
+    },
+    {
+      n: 'Gato-Camelo (Mobilidade Espinhal)',
+      g: 'Mobilidade',
+      mobilityMode: 'reps',
+      stretchType: 'dinamico',
+      defaultRestSec: 30,
+      defaultMethod: 'Tempo Controlado',
+      methodOptions: ['Tradicional', 'Tempo Controlado'],
+    },
+    {
+      n: "World's Greatest Stretch (Mobilidade Global)",
+      g: 'Mobilidade',
+      mobilityMode: 'reps',
+      stretchType: 'dinamico',
+      defaultRestSec: 30,
+      defaultMethod: 'Tradicional',
+      methodOptions: ['Tradicional', 'Tempo Controlado', 'Bi-Set / Super-Set'],
+    },
+    {
+      n: 'Dissociação de Ombro com Bastão',
+      g: 'Mobilidade',
+      mobilityMode: 'reps',
+      stretchType: 'dinamico',
+      defaultRestSec: 30,
+      defaultMethod: 'Tradicional',
+      methodOptions: ['Tradicional', 'Tempo Controlado'],
+    },
+    {
+      n: 'Alongamento Dinâmico de Posterior (Leg Swing)',
+      g: 'Mobilidade',
+      mobilityMode: 'reps',
+      stretchType: 'dinamico',
+      defaultRestSec: 30,
+      defaultMethod: 'Tradicional',
+      methodOptions: ['Tradicional', 'Tempo Controlado'],
+    },
+    {
+      n: 'Alongamento Dinâmico de Quadril (Inchworm)',
+      g: 'Mobilidade',
+      mobilityMode: 'reps',
+      stretchType: 'dinamico',
+      defaultRestSec: 30,
+      defaultMethod: 'Tradicional',
+      methodOptions: ['Tradicional', 'Tempo Controlado'],
+    },
+    {
+      n: 'Alongamento Dinâmico de Ombros e Peitoral',
+      g: 'Mobilidade',
+      mobilityMode: 'reps',
+      stretchType: 'dinamico',
+      defaultRestSec: 30,
+      defaultMethod: 'Tradicional',
+      methodOptions: ['Tradicional', 'Tempo Controlado'],
+    },
+    // Mobilidade · Isometria + Alongamento Estático
+    {
+      n: 'Agachamento Profundo Isométrico (Pry Squat)',
+      g: 'Mobilidade',
+      mobilityMode: 'isometria',
+      stretchType: 'dinamico',
+      defaultRestSec: 30,
+      defaultMethod: 'Pausa Isométrica',
+      methodOptions: ['Tradicional', 'Pausa Isométrica', 'Tempo Controlado'],
+    },
+    {
+      n: 'Alongamento Estático de Flexores de Quadril (Couch Stretch)',
+      g: 'Mobilidade',
+      mobilityMode: 'isometria',
+      stretchType: 'estatico',
+      defaultRestSec: 30,
+      defaultMethod: 'Pausa Isométrica',
+      methodOptions: ['Tradicional', 'Pausa Isométrica'],
+    },
+    {
+      n: 'Alongamento Estático de Posterior',
+      g: 'Mobilidade',
+      mobilityMode: 'isometria',
+      stretchType: 'estatico',
+      defaultRestSec: 30,
+      defaultMethod: 'Pausa Isométrica',
+      methodOptions: ['Tradicional', 'Pausa Isométrica'],
+    },
+    {
+      n: 'Alongamento Estático de Peitoral na Parede',
+      g: 'Mobilidade',
+      mobilityMode: 'isometria',
+      stretchType: 'estatico',
+      defaultRestSec: 30,
+      defaultMethod: 'Pausa Isométrica',
+      methodOptions: ['Tradicional', 'Pausa Isométrica'],
+    },
+    {
+      n: 'Alongamento Estático de Piriforme / Glúteo',
+      g: 'Mobilidade',
+      mobilityMode: 'isometria',
+      stretchType: 'estatico',
+      defaultRestSec: 30,
+      defaultMethod: 'Pausa Isométrica',
+      methodOptions: ['Tradicional', 'Pausa Isométrica'],
+    },
+    {
+      n: 'Alongamento Estático de Dorsal na Barra',
+      g: 'Mobilidade',
+      mobilityMode: 'isometria',
+      stretchType: 'estatico',
+      defaultRestSec: 30,
+      defaultMethod: 'Pausa Isométrica',
+      methodOptions: ['Tradicional', 'Pausa Isométrica'],
+    },
+  ];
+  mobilityExercises.forEach((item) => {
+    const std = getExerciseStandardDescription(item.n, { n: item.n, g: item.g });
+    list.push({
+      ...item,
+      desc: `Postura: ${std.postura} Profundidade: ${std.profundidade} Trajetória: ${std.trajetoria}`,
     });
   });
 
@@ -1025,14 +1230,12 @@ const makeStudent = (
   const weeks = genWeeks(8, rm);
   const nowIso = iso(new Date());
 
-  // Mark first 4 weeks as published and populate realistic RPE logs for instant student experience
+  // Mark all starter weeks as published and populate realistic RPE logs for instant student experience
   weeks.forEach((w, idx) => {
-    if (idx < 4) {
-      w.pub = new Date(Date.now() - (4 - idx) * 864e5 * 7).toISOString();
-    }
+    w.pub = new Date(Date.now() - Math.max(0, 4 - idx) * 864e5 * 7).toISOString();
     if (idx < 3) {
       w.ex.forEach((x, exIdx) => {
-        const numSets = parseInt(x.sr) || 3;
+        const numSets = getExerciseSetsCount(x);
         x.dn = x.dn || {};
         x.rpe = x.rpe || {};
         for (let s = 0; s < numSets; s++) {
@@ -1106,6 +1309,8 @@ const makeStudent = (
         )
       : [lastWorkoutDate],
     badges: [],
+    habitPillars: DEFAULT_HABIT_PILLARS.map((p) => ({ ...p })),
+    habitLogs: createSeedHabitLogs(isRagnar),
     ps: nowIso,
     seen: nowIso,
     comps: [
@@ -1176,7 +1381,7 @@ export const createSeedData = (): TeamStore => {
     pending: [],
     lib: DEFAULT_LIBRARY,
     templates: DEFAULT_TEMPLATES,
-    pubm: 1,
+    pubm: 2,
   };
 };
 
@@ -1229,6 +1434,9 @@ export const normalizeStore = (raw: Partial<TeamStore> | null | undefined): Team
     }
   });
 
+  const CURRENT_PUB_MIGRATION = 2;
+  const needsPubReleaseMigration = typeof raw.pubm !== 'number' || raw.pubm < CURRENT_PUB_MIGRATION;
+
   const parsed: TeamStore = {
     name: raw.name || 'Team John Consultorias',
     logo: raw.logo ?? null,
@@ -1238,7 +1446,7 @@ export const normalizeStore = (raw: Partial<TeamStore> | null | undefined): Team
     removedLibNames: Array.isArray(raw.removedLibNames) ? [...raw.removedLibNames] : [],
     templates: mergedTemplates.length > 0 ? mergedTemplates : [...DEFAULT_TEMPLATES],
     removedTemplateIds: Array.from(removedTplSet).filter((id) => !presentTplIds.has(id)),
-    pubm: typeof raw.pubm === 'number' ? raw.pubm : 1,
+    pubm: CURRENT_PUB_MIGRATION,
   };
 
   const removedSet = new Set(parsed.removedLibNames || []);
@@ -1259,6 +1467,21 @@ export const normalizeStore = (raw: Partial<TeamStore> | null | undefined): Team
         ? {}
         : def.defaultMethod
         ? { defaultMethod: def.defaultMethod }
+        : {}),
+      ...(ex.mobilityMode
+        ? {}
+        : def.mobilityMode
+        ? { mobilityMode: def.mobilityMode }
+        : {}),
+      ...(ex.stretchType
+        ? {}
+        : def.stretchType
+        ? { stretchType: def.stretchType }
+        : {}),
+      ...(typeof ex.defaultRestSec === 'number'
+        ? {}
+        : typeof def.defaultRestSec === 'number'
+        ? { defaultRestSec: def.defaultRestSec }
         : {}),
     };
   });
@@ -1373,6 +1596,15 @@ export const normalizeStore = (raw: Partial<TeamStore> | null | undefined): Team
         : [];
     }
     s.badges = s.badges || [];
+    if (!Array.isArray(s.habitPillars) || s.habitPillars.length === 0) {
+      s.habitPillars = DEFAULT_HABIT_PILLARS.map((p) => ({ ...p }));
+    }
+    if (!Array.isArray(s.habitLogs)) {
+      s.habitLogs =
+        s.name.includes('Ragnar') || s.name.includes('Freya')
+          ? createSeedHabitLogs(s.name.includes('Ragnar'))
+          : [];
+    }
 
     if (!s.techniqueNotes) {
       s.techniqueNotes =
@@ -1389,9 +1621,17 @@ export const normalizeStore = (raw: Partial<TeamStore> | null | undefined): Team
     let hasAnyRpe = false;
     let hasAnyMethod = false;
     let hasTricepsExample = false;
+    const weekReleaseIso = new Date().toISOString();
+    const studentHasNoPublishedWeek =
+      s.weeks.length > 0 && !s.weeks.some((wk) => Boolean(wk.pub));
     s.weeks.forEach((w) => {
       w.tr = w.tr || ['A', 'B', 'C'];
       w.ex = w.ex || [];
+      if (needsPubReleaseMigration || studentHasNoPublishedWeek || w.pub === undefined) {
+        if (!w.pub) {
+          w.pub = weekReleaseIso;
+        }
+      }
       w.ex.forEach((x) => {
         if (x.wu == null) x.wu = isPowerliftingExercise(x.n) ? 1 : 0;
         if (x.rpe && Object.keys(x.rpe).length > 0) hasAnyRpe = true;
@@ -1462,7 +1702,7 @@ export const normalizeStore = (raw: Partial<TeamStore> | null | undefined): Team
     if (!hasAnyRpe && s.weeks.length > 0) {
       s.weeks.slice(0, 2).forEach((w, wIdx) => {
         w.ex.forEach((x, exIdx) => {
-          const numSets = parseInt(x.sr) || 3;
+          const numSets = getExerciseSetsCount(x);
           x.dn = x.dn || {};
           x.rpe = x.rpe || {};
           for (let st = 0; st < numSets; st++) {
@@ -1483,16 +1723,74 @@ export const normalizeStore = (raw: Partial<TeamStore> | null | undefined): Team
 
 const QUOTA_BLOCK_STORAGE_KEY = 'tj_firestore_quota_blocked_until';
 const UNSYNCED_FLAG_KEY = 'tj_local_unsynced_v1';
-const REMOTE_SYNC_DEBOUNCE_MS = 800;
+const REMOTE_SYNC_DEBOUNCE_MS = 220;
 const QUOTA_COOLDOWN_MS = 30 * 60 * 1000; // 30 minutes cooldown after resource-exhausted
+
+export type SyncStatusPhase = 'idle' | 'syncing' | 'synced' | 'offline' | 'quota';
+export interface SyncStatus {
+  phase: SyncStatusPhase;
+  lastSyncedAt: string | null;
+  hasPending: boolean;
+}
 
 let lastSyncedRemoteJson: string | null = null;
 let pendingRemoteStore: TeamStore | null = null;
 let remoteSyncTimer: number | null = null;
 let remoteSyncInFlight = false;
+let immediateSyncRequested = false;
 let quotaToastShown = false;
 let lastServerRefreshAt = 0;
 const inFlightReadMessageIds = new Set<string>();
+const syncStatusListeners = new Set<(status: SyncStatus) => void>();
+let currentSyncStatus: SyncStatus = {
+  phase: 'idle',
+  lastSyncedAt: null,
+  hasPending: false,
+};
+
+const updateSyncStatus = (patch: Partial<SyncStatus>) => {
+  currentSyncStatus = { ...currentSyncStatus, ...patch };
+  syncStatusListeners.forEach((cb) => {
+    try {
+      cb(currentSyncStatus);
+    } catch {}
+  });
+};
+
+export const getSyncStatus = (): SyncStatus => currentSyncStatus;
+
+export const subscribeToSyncStatus = (listener: (status: SyncStatus) => void) => {
+  syncStatusListeners.add(listener);
+  try {
+    listener(currentSyncStatus);
+  } catch {}
+  return () => {
+    syncStatusListeners.delete(listener);
+  };
+};
+
+export const releaseAllStudentsWeeks = (
+  store: TeamStore
+): { updatedStore: TeamStore; releasedCount: number } => {
+  const releaseIso = new Date().toISOString();
+  let releasedCount = 0;
+  const updatedStudents = store.students.map((s) => {
+    let changed = false;
+    const nextWeeks = s.weeks.map((w) => {
+      if (!w.pub) {
+        releasedCount++;
+        changed = true;
+        return { ...w, pub: releaseIso };
+      }
+      return w;
+    });
+    return changed ? { ...s, weeks: nextWeeks } : s;
+  });
+  return {
+    updatedStore: releasedCount > 0 ? { ...store, students: updatedStudents, pubm: 2 } : store,
+    releasedCount,
+  };
+};
 
 export const isQuotaExceededError = (err: unknown): boolean => {
   if (!err) return false;
@@ -1564,13 +1862,11 @@ const compactStoreForRemote = (store: TeamStore): TeamStore => {
     new Set([...(store.removedLibNames || []).filter((n) => !libNames.has(n)), ...removedBuiltIns])
   );
 
-  return JSON.parse(
-    JSON.stringify({
-      ...store,
-      lib: customOrModifiedLib,
-      removedLibNames: mergedRemoved,
-    })
-  );
+  return {
+    ...store,
+    lib: customOrModifiedLib,
+    removedLibNames: mergedRemoved,
+  };
 };
 
 const STORAGE_BACKUP_KEY = 'tj_team_store_backup_v2';
@@ -1596,25 +1892,46 @@ export const loadStore = (): TeamStore => {
 };
 
 export const syncStoreToFirebase = async (store: TeamStore): Promise<boolean> => {
-  if (isRemoteSyncQuotaBlocked()) return false;
+  if (isRemoteSyncQuotaBlocked()) {
+    updateSyncStatus({ phase: 'quota', hasPending: Boolean(pendingRemoteStore) });
+    return false;
+  }
   const compacted = compactStoreForRemote(store);
   const compactedJson = JSON.stringify(compacted);
   if (compactedJson === lastSyncedRemoteJson) {
     try { localStorage.removeItem(UNSYNCED_FLAG_KEY); } catch {}
+    updateSyncStatus({
+      phase: 'synced',
+      lastSyncedAt: currentSyncStatus.lastSyncedAt || new Date().toISOString(),
+      hasPending: Boolean(pendingRemoteStore),
+    });
     return true;
   }
 
   remoteSyncInFlight = true;
+  updateSyncStatus({ phase: 'syncing', hasPending: true });
   try {
-    await setDoc(doc(db, 'team_config', 'main_store'), compacted);
+    const cleanPayload = JSON.parse(compactedJson) as TeamStore;
+    await setDoc(doc(db, 'team_config', 'main_store'), cleanPayload);
     lastSyncedRemoteJson = compactedJson;
     try { localStorage.removeItem(UNSYNCED_FLAG_KEY); } catch {}
+    updateSyncStatus({
+      phase: 'synced',
+      lastSyncedAt: new Date().toISOString(),
+      hasPending: Boolean(pendingRemoteStore),
+    });
     return true;
   } catch (err) {
     if (isQuotaExceededError(err)) {
       tripQuotaCircuitBreaker();
+      updateSyncStatus({ phase: 'quota', hasPending: false });
       console.warn('Firestore daily write quota exceeded; remote sync paused (local backup active).');
       return false;
+    }
+    if (isConnectionError(err)) {
+      updateSyncStatus({ phase: 'offline', hasPending: true });
+    } else {
+      updateSyncStatus({ phase: 'offline', hasPending: true });
     }
     const code = typeof err === 'object' && err !== null ? String((err as any).code || '') : '';
     if (code === 'permission-denied') {
@@ -1635,6 +1952,9 @@ export const flushPendingStoreSync = async (): Promise<boolean> => {
   if (!pendingRemoteStore || remoteSyncInFlight || isRemoteSyncQuotaBlocked()) return false;
   const storeToSync = pendingRemoteStore;
   pendingRemoteStore = null;
+  const shouldFollowUpImmediately = immediateSyncRequested;
+  immediateSyncRequested = false;
+
   const ok = await syncStoreToFirebase(storeToSync);
   if (!ok && !isRemoteSyncQuotaBlocked()) {
     // Preserve unsynced state so it can retry when connection recovers
@@ -1643,10 +1963,15 @@ export const flushPendingStoreSync = async (): Promise<boolean> => {
     }
   }
   if (pendingRemoteStore && ok && !isRemoteSyncQuotaBlocked() && remoteSyncTimer === null) {
-    remoteSyncTimer = window.setTimeout(() => {
-      remoteSyncTimer = null;
+    if (shouldFollowUpImmediately || immediateSyncRequested) {
+      immediateSyncRequested = false;
       void flushPendingStoreSync();
-    }, REMOTE_SYNC_DEBOUNCE_MS);
+    } else {
+      remoteSyncTimer = window.setTimeout(() => {
+        remoteSyncTimer = null;
+        void flushPendingStoreSync();
+      }, REMOTE_SYNC_DEBOUNCE_MS);
+    }
   }
   return ok;
 };
@@ -1677,10 +2002,20 @@ export const refreshStoreFromServer = async (
       return { ok: true, updated: false };
     }
 
-    const normalized = normalizeStore(snap.data() as Partial<TeamStore>);
+    const rawData = snap.data() as Partial<TeamStore>;
+    const normalized = normalizeStore(rawData);
     const compactedJson = JSON.stringify(compactStoreForRemote(normalized));
     const changed = compactedJson !== lastSyncedRemoteJson;
-    lastSyncedRemoteJson = compactedJson;
+    if (typeof rawData?.pubm === 'number' && rawData.pubm >= 2) {
+      lastSyncedRemoteJson = compactedJson;
+    } else {
+      lastSyncedRemoteJson = null;
+    }
+    updateSyncStatus({
+      phase: 'synced',
+      lastSyncedAt: new Date().toISOString(),
+      hasPending: Boolean(pendingRemoteStore),
+    });
 
     // Only replace local state if there are no unsaved pending edits
     if (!pendingRemoteStore && remoteSyncTimer === null) {
@@ -1718,7 +2053,7 @@ if (typeof window !== 'undefined') {
         void flushPendingStoreSync();
       } else if (
         activeStoreListenerCallback &&
-        Date.now() - lastServerRefreshAt > 15000 &&
+        Date.now() - lastServerRefreshAt > 3000 &&
         !isRemoteSyncQuotaBlocked()
       ) {
         void refreshStoreFromServer(activeStoreListenerCallback);
@@ -1746,10 +2081,20 @@ export const subscribeToFirebaseStore = (onUpdate: (store: TeamStore) => void) =
       if (!snapshot.exists()) return;
       if (snapshot.metadata.hasPendingWrites) return;
 
-      const normalized = normalizeStore(snapshot.data() as Partial<TeamStore>);
+      const rawData = snapshot.data() as Partial<TeamStore>;
+      const normalized = normalizeStore(rawData);
       try {
-        lastSyncedRemoteJson = JSON.stringify(compactStoreForRemote(normalized));
+        if (typeof rawData?.pubm === 'number' && rawData.pubm >= 2) {
+          lastSyncedRemoteJson = JSON.stringify(compactStoreForRemote(normalized));
+        } else {
+          lastSyncedRemoteJson = null;
+        }
       } catch {}
+      updateSyncStatus({
+        phase: 'synced',
+        lastSyncedAt: new Date().toISOString(),
+        hasPending: Boolean(pendingRemoteStore),
+      });
 
       // Do not clobber unsaved local edits while a debounced write is pending or quota-blocked
       if (pendingRemoteStore !== null || remoteSyncTimer !== null) return;
@@ -1784,7 +2129,7 @@ export const subscribeToFirebaseStore = (onUpdate: (store: TeamStore) => void) =
   };
 };
 
-export const saveStore = (store: TeamStore) => {
+export const saveStore = (store: TeamStore, options?: { immediate?: boolean }) => {
   try {
     const jsonStr = JSON.stringify(store);
     localStorage.setItem(STORAGE_KEY, jsonStr);
@@ -1794,10 +2139,16 @@ export const saveStore = (store: TeamStore) => {
     console.error('Failed saving store to localStorage/backup:', e);
   }
 
-  if (isRemoteSyncQuotaBlocked()) return;
+  if (isRemoteSyncQuotaBlocked()) {
+    updateSyncStatus({ phase: 'quota', hasPending: true });
+    return;
+  }
 
   pendingRemoteStore = store;
-  if (typeof window === 'undefined') {
+  updateSyncStatus({ hasPending: true });
+
+  if (options?.immediate || typeof window === 'undefined') {
+    immediateSyncRequested = true;
     void flushPendingStoreSync();
     return;
   }
