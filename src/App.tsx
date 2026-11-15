@@ -25,8 +25,10 @@ import { MobileNav } from './components/MobileNav';
 import { RestTimer } from './components/RestTimer';
 import { AIConsultantModal } from './components/AIConsultantModal';
 import { MediaModal } from './components/MediaModal';
-import { Powerlifting1RMCalculatorModal } from './components/Powerlifting1RMCalculatorModal';
+import { Powerlifting1RMCalculatorModal, CalculatorTab } from './components/Powerlifting1RMCalculatorModal';
+import { MacroDietModal } from './components/MacroDietModal';
 import { AppDialogHost, appConfirm, appToast } from './components/AppDialogHost';
+import { Utensils, Calculator, Disc } from 'lucide-react';
 
 import { LoginView } from './views/LoginView';
 import { PainelView } from './views/PainelView';
@@ -61,6 +63,8 @@ export default function App() {
   const [restTargetTime, setRestTargetTime] = useState<number | null>(null);
   const [showAICoach, setShowAICoach] = useState<boolean>(false);
   const [show1RMCalculator, setShow1RMCalculator] = useState<boolean>(false);
+  const [calculatorTab, setCalculatorTab] = useState<CalculatorTab>('1rm');
+  const [showMacroDietModal, setShowMacroDietModal] = useState<boolean>(false);
 
   // Media Modal state
   const [mediaType, setMediaType] = useState<'zoom' | 'video_player' | 'video_edit' | null>(null);
@@ -397,7 +401,11 @@ export default function App() {
           onLogout={handleLogout}
           onOpenAICoach={() => setShowAICoach(true)}
           onOpenChat={() => navigateTo('chat')}
-          onOpen1RMCalculator={() => setShow1RMCalculator(true)}
+          onOpen1RMCalculator={() => {
+            setCalculatorTab('1rm');
+            setShow1RMCalculator(true);
+          }}
+          onOpenMacroDiet={() => setShowMacroDietModal(true)}
           onRefreshSync={handleRefreshSync}
           onAcceptPending={handleAcceptPendingStudent}
           onRejectPending={handleRejectPendingStudent}
@@ -406,6 +414,77 @@ export default function App() {
 
         {/* View Main Wrapper */}
         <main className="p-4 md:p-8 max-w-6xl mx-auto pb-24 md:pb-12 space-y-4">
+          {isStudentViewer && (
+            <section
+              aria-label="Dieta e Calculadoras"
+              className="rounded-2xl bg-[#150c0c] border border-[#3b1b18] p-3 sm:p-3.5"
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowMacroDietModal(true)}
+                  className="flex items-center gap-3 px-3.5 py-2.5 min-h-[46px] rounded-xl bg-[#1c1110] border border-[#34d399]/50 hover:border-[#34d399] hover:bg-[#211513] text-left transition-colors cursor-pointer"
+                >
+                  <span className="w-9 h-9 rounded-lg bg-[#34d399]/15 border border-[#34d399]/40 flex items-center justify-center shrink-0">
+                    <Utensils className="w-4 h-4 text-[#34d399]" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <strong className="text-xs font-bold text-[#f2e8d2] block truncate">
+                      Dieta & Macros
+                    </strong>
+                    <span className="text-[11px] text-[#ab9a86] block truncate tabular-nums">
+                      {currentStudent.macroGoal
+                        ? `${currentStudent.macroGoal.calories} kcal · ${currentStudent.macroGoal.proteinG}g P · ${currentStudent.macroGoal.carbsG}g C · ${currentStudent.macroGoal.fatG}g G`
+                        : 'Calcular calorias, P/C/G, água e refeições'}
+                    </span>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCalculatorTab('1rm');
+                    setShow1RMCalculator(true);
+                  }}
+                  className="flex items-center gap-3 px-3.5 py-2.5 min-h-[46px] rounded-xl bg-[#1c1110] border border-[#d9ac3c]/50 hover:border-[#d9ac3c] hover:bg-[#211513] text-left transition-colors cursor-pointer"
+                >
+                  <span className="w-9 h-9 rounded-lg bg-[#d9ac3c]/15 border border-[#d9ac3c]/40 flex items-center justify-center shrink-0">
+                    <Calculator className="w-4 h-4 text-[#d9ac3c]" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <strong className="text-xs font-bold text-[#f2e8d2] block truncate">
+                      Calculadora 1RM & RPE
+                    </strong>
+                    <span className="text-[11px] text-[#ab9a86] block truncate">
+                      Estimar 1RM e consultar matriz Reps × RPE
+                    </span>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCalculatorTab('plates');
+                    setShow1RMCalculator(true);
+                  }}
+                  className="flex items-center gap-3 px-3.5 py-2.5 min-h-[46px] rounded-xl bg-[#1c1110] border border-[#6fa8bf]/50 hover:border-[#6fa8bf] hover:bg-[#211513] text-left transition-colors cursor-pointer"
+                >
+                  <span className="w-9 h-9 rounded-lg bg-[#6fa8bf]/15 border border-[#6fa8bf]/40 flex items-center justify-center shrink-0">
+                    <Disc className="w-4 h-4 text-[#6fa8bf]" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <strong className="text-xs font-bold text-[#f2e8d2] block truncate">
+                      Calculadora %1RM & Anilhas
+                    </strong>
+                    <span className="text-[11px] text-[#ab9a86] block truncate">
+                      Calcular carga por % e anilhas na barra
+                    </span>
+                  </div>
+                </button>
+              </div>
+            </section>
+          )}
+
           <div className="text-[#d9ac3c]/50 text-xs tracking-[0.5em] font-mono mb-3">
             ᛒ ᛖ ᛗ ᛚ ᛜ ᛞ ᛟ
           </div>
@@ -589,10 +668,11 @@ export default function App() {
         onClose={() => setShowAICoach(false)}
       />
 
-      {/* Powerlifting 1RM Calculator Modal */}
+      {/* Powerlifting 1RM, RPE & Plates Calculator Modal */}
       <Powerlifting1RMCalculatorModal
         isOpen={show1RMCalculator}
         student={currentStudent}
+        initialTab={calculatorTab}
         onClose={() => setShow1RMCalculator(false)}
         onApplyRM={(liftName, calculatedRm) => {
           const updatedStudents = store.students.map((s) => {
@@ -608,6 +688,15 @@ export default function App() {
           saveStore(updatedStore);
           setStore(updatedStore);
         }}
+      />
+
+      {/* Diet & Macro Calculator Modal */}
+      <MacroDietModal
+        isOpen={showMacroDietModal}
+        store={store}
+        student={currentStudent}
+        onUpdateStore={setStore}
+        onClose={() => setShowMacroDietModal(false)}
       />
 
       {/* Exercise Media Modal */}

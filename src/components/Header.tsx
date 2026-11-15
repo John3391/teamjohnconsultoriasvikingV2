@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Menu, ChevronLeft, ChevronRight, Eye, Sword, LogOut, Bot, Bell, Check, X, UserPlus, MessageSquare, Calculator, RefreshCw } from 'lucide-react';
+import { Menu, ChevronLeft, ChevronRight, Eye, Sword, LogOut, Bot, Bell, Check, X, UserPlus, MessageSquare, Calculator, RefreshCw, Utensils } from 'lucide-react';
 import { UserSession, PendingStudent } from '../types';
 import { appConfirm } from './AppDialogHost';
 
@@ -20,6 +20,7 @@ interface HeaderProps {
   onOpenAICoach: () => void;
   onOpenChat: () => void;
   onOpen1RMCalculator: () => void;
+  onOpenMacroDiet?: () => void;
   onRefreshSync?: () => void;
   onAcceptPending: (id: string) => void;
   onRejectPending: (id: string) => void;
@@ -43,6 +44,7 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenAICoach,
   onOpenChat,
   onOpen1RMCalculator,
+  onOpenMacroDiet,
   onRefreshSync,
   onAcceptPending,
   onRejectPending,
@@ -244,11 +246,25 @@ export const Header: React.FC<HeaderProps> = ({
         )}
       </button>
 
+      {/* Diet & Macros Quick Button */}
+      {onOpenMacroDiet && (
+        <button
+          type="button"
+          onClick={onOpenMacroDiet}
+          className="flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-lg bg-[#211312] border border-[#34d399]/60 text-[#34d399] hover:border-[#34d399] hover:bg-[#34d399]/10 transition-all text-xs md:text-sm font-semibold shadow-md cursor-pointer whitespace-nowrap shrink-0"
+          title="Dieta & Calculadora de Macros"
+        >
+          <Utensils className="w-4 h-4 text-[#34d399]" />
+          <span className="hidden sm:inline">Dieta</span>
+        </button>
+      )}
+
       {/* 1RM Calculator Button */}
       <button
+        type="button"
         onClick={onOpen1RMCalculator}
-        className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#211312] border border-[#d9ac3c] text-[#d9ac3c] hover:border-[#e8c056] hover:bg-[#d9ac3c]/15 transition-all text-xs md:text-sm font-semibold shadow-md cursor-pointer"
-        title="Calculadora de 1RM & RPE"
+        className="flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-lg bg-[#211312] border border-[#d9ac3c] text-[#d9ac3c] hover:border-[#e8c056] hover:bg-[#d9ac3c]/15 transition-all text-xs md:text-sm font-semibold shadow-md cursor-pointer whitespace-nowrap shrink-0"
+        title="Calculadoras de 1RM, RPE & Anilhas"
       >
         <Calculator className="w-4 h-4 text-[#d9ac3c]" />
         <span className="hidden sm:inline">Calc 1RM</span>
