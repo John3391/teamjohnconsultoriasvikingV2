@@ -1,6 +1,10 @@
 import React, { useState, useRef, useMemo } from 'react';
 import { Student, TeamStore } from '../types';
-import { LIFTS, formatDateBR, iso, e1 } from '../utils/calc';
+import { LIFTS, formatDateBR, iso } from '../utils/calc';
+import {
+  extractUnifiedExerciseSessions,
+  resolveWeekReferenceDate,
+} from '../utils/performance';
 import {
   X,
   FileDown,
@@ -9,14 +13,10 @@ import {
   TrendingUp,
   Activity,
   Flame,
-  Award,
   Calendar,
-  CheckCircle2,
   Dumbbell,
   Sparkles,
   BarChart2,
-  ChevronRight,
-  Shield,
   Layers,
 } from 'lucide-react';
 import { exportHtmlElementToPDF } from '../utils/pdf';
@@ -43,9 +43,14 @@ export interface StudentProgressMetric {
     gainPct: number;
   } | null;
   totalRpeSets: number;
-  avgRpe: number;
-  avgPrescribedRpe: number;
-  rpeDiff: number;
+  avgRpe: number | null;
+  avgPrescribedRpe: number | null;
+  rpeDiff: number | null;
+  rpeZoneCounts: {
+    moderate: number;
+    optimal: number;
+    maximal: number;
+  };
   rpeZones: {
     moderate: number; // RPE < 7.5
     optimal: number; // 7.5 <= RPE <= 9
@@ -84,45 +89,91 @@ export const MonthlyPerformanceReportModal: React.FC<MonthlyPerformanceReportMod
     }
   }, [selectedPeriod, capitalizedMonth, currentYear]);
 
+  // Period Date Window [startISO, endISO]
+  const dateWindow = useMemo(() => {
+    const today = new Date();
+    const y = today.getFullYear();
+    const m = today.getMonth();
+    const pad = (n: number) => String(n).padStart(2, '0');
+
+    if (selectedPeriod === 'current_month') {
+      return {
+        startISO: `${y}-${pad(m + 1)}-01`,
+        endISO: iso(today),
+      };
+    }
+    if (selectedPeriod === 'previous_month') {
+      const prevStart = new Date(y, m - 1, 1);
+      const prevEnd = new Date(y, m, 0);
+      return {
+        startISO: iso(prevStart),
+        endISO: iso(prevEnd),
+      };
+    }
+    // last_30_days
+    const start = new Date(today);
+    start.setDate(start.getDate() - 30);
+    return {
+      startISO: iso(start),
+      endISO: iso(today),
+    };
+  }, [selectedPeriod]);
+
+  const availableModalities = useMemo(() => {
+    return Array.from(new Set(store.students.map((s) => s.mod).filter(Boolean))).sort();
+  }, [store.students]);
+
   // Compute metrics for each student based on the selected period
   const metrics: StudentProgressMetric[] = useMemo(() => {
     const list: StudentProgressMetric[] = [];
-    const windowDays = selectedPeriod === 'previous_month' ? 60 : 30;
+    const { startISO, endISO } = dateWindow;
 
     store.students.forEach((student) => {
       if (selectedModality !== 'all' && student.mod !== selectedModality) return;
 
-      // 1. Analyze 1RM and weight progression
-      const lifts = LIFTS;
+      const unifiedSessions = extractUnifiedExerciseSessions(student, store.lib);
+
+      // 1. Analyze real 1RM & load progression across unified sessions
       let totalStart = 0;
       let totalCurrent = 0;
       let bestLiftRecord: StudentProgressMetric['bestLift'] = null;
 
-      lifts.forEach((lift) => {
-        const curRm = student.rm[lift] || 0;
-        // Check logs to find starting weight in the window
-        const liftLogs = (student.logs || []).filter((l) => l.l === lift);
+      LIFTS.forEach((lift) => {
+        const liftSessions = unifiedSessions.filter((s) => s.liftName === lift);
+        const inWindow = liftSessions.filter(
+          (s) => s.dateISO >= startISO && s.dateISO <= endISO
+        );
+        const priorSessions = liftSessions.filter((s) => s.dateISO < startISO);
+
+        const registeredRm = student.rm[lift] || 0;
+        const latestWindowE1 =
+          inWindow.length > 0 ? Math.round(inWindow[inWindow.length - 1].e1rm) : null;
+        const latestOverallE1 =
+          liftSessions.length > 0
+            ? Math.round(liftSessions[liftSessions.length - 1].e1rm)
+            : null;
+
+        const curRm =
+          latestWindowE1 !== null
+            ? Math.max(registeredRm, latestWindowE1)
+            : registeredRm || latestOverallE1 || 0;
+
         let startVal = curRm;
-        if (liftLogs.length >= 2) {
-          // Sort ascending by date
-          const sorted = [...liftLogs].sort((a, b) => (a.d < b.d ? -1 : 1));
-          // Take an earlier log in window or 4-6 weeks ago
-          const earlierIdx = Math.max(0, sorted.length - Math.min(8, sorted.length));
-          const earlier = sorted[earlierIdx];
-          const estimatedEarlier = e1(earlier.k, earlier.r);
-          startVal = Math.round(Math.min(curRm, estimatedEarlier));
-        } else {
-          // Fallback realistic progression (3-6%)
-          startVal = Math.max(20, Math.round((curRm * 0.94) / 2.5) * 2.5);
+        if (priorSessions.length > 0 && inWindow.length > 0) {
+          startVal = Math.round(priorSessions[priorSessions.length - 1].e1rm);
+        } else if (inWindow.length >= 2) {
+          startVal = Math.round(inWindow[0].e1rm);
+        } else if (liftSessions.length >= 2 && selectedPeriod === 'last_30_days') {
+          startVal = Math.round(liftSessions[0].e1rm);
         }
 
-        const diffKg = Math.max(0, Math.round((curRm - startVal) * 10) / 10);
+        const diffKg = Math.round((curRm - startVal) * 10) / 10;
         const diffPct = startVal > 0 ? Math.round((diffKg / startVal) * 1000) / 10 : 0;
 
         totalStart += startVal;
         totalCurrent += curRm;
 
-        if (!bestLiftRecord || diffKg > bestLiftRecord.gainKg) {
+        if (curRm > 0 && (!bestLiftRecord || diffKg > bestLiftRecord.gainKg)) {
           bestLiftRecord = {
             lift,
             start: startVal,
@@ -133,10 +184,11 @@ export const MonthlyPerformanceReportModal: React.FC<MonthlyPerformanceReportMod
         }
       });
 
-      const totalGainKg = Math.max(0, Math.round((totalCurrent - totalStart) * 10) / 10);
-      const totalGainPct = totalStart > 0 ? Math.round((totalGainKg / totalStart) * 1000) / 10 : 0;
+      const totalGainKg = Math.round((totalCurrent - totalStart) * 10) / 10;
+      const totalGainPct =
+        totalStart > 0 ? Math.round((totalGainKg / totalStart) * 1000) / 10 : 0;
 
-      // 2. Analyze RPE metrics from weeks
+      // 2. Analyze real RPE & completed set metrics from student.weeks filtered by period
       let rpeSum = 0;
       let rpeCount = 0;
       let prescribedRpeSum = 0;
@@ -147,8 +199,20 @@ export const MonthlyPerformanceReportModal: React.FC<MonthlyPerformanceReportMod
       let rpeOptCount = 0;
       let rpeMaxCount = 0;
 
-      (student.weeks || []).forEach((w) => {
-        w.ex.forEach((x) => {
+      (student.weeks || []).forEach((w, wIdx) => {
+        const weekRefDate = resolveWeekReferenceDate(student, w, wIdx);
+        const weekInWindow = weekRefDate >= startISO && weekRefDate <= endISO;
+
+        (w.ex || []).forEach((x) => {
+          const exDate =
+            x.ku && /^\d{4}-\d{2}-\d{2}/.test(String(x.ku))
+              ? String(x.ku).slice(0, 10)
+              : weekRefDate;
+          const inWindow = exDate >= startISO && exDate <= endISO;
+
+          // Include if exercise date falls in window OR week itself falls in window
+          if (!inWindow && !weekInWindow) return;
+
           if (x.dn) {
             Object.values(x.dn).forEach((done) => {
               if (done) setsDoneCount++;
@@ -157,7 +221,7 @@ export const MonthlyPerformanceReportModal: React.FC<MonthlyPerformanceReportMod
           if (x.rpe) {
             Object.values(x.rpe).forEach((val) => {
               const numVal = Number(val);
-              if (numVal > 0) {
+              if (Number.isFinite(numVal) && numVal > 0) {
                 rpeSum += numVal;
                 rpeCount++;
                 if (numVal < 7.5) rpeModCount++;
@@ -173,31 +237,44 @@ export const MonthlyPerformanceReportModal: React.FC<MonthlyPerformanceReportMod
         });
       });
 
-      // Averages
-      const avgRpe = rpeCount > 0 ? Math.round((rpeSum / rpeCount) * 10) / 10 : 8.2;
-      const avgPrescribed = prescribedCount > 0 ? Math.round((prescribedRpeSum / prescribedCount) * 10) / 10 : 8.0;
-      const rpeDiff = Math.round((avgRpe - avgPrescribed) * 10) / 10;
+      // Averages (never fabricate fake defaults when 0 RPE records exist)
+      const avgRpe = rpeCount > 0 ? Math.round((rpeSum / rpeCount) * 10) / 10 : null;
+      const avgPrescribed =
+        prescribedCount > 0 ? Math.round((prescribedRpeSum / prescribedCount) * 10) / 10 : null;
+      const rpeDiff =
+        avgRpe !== null && avgPrescribed !== null
+          ? Math.round((avgRpe - avgPrescribed) * 10) / 10
+          : null;
 
-      // Ensure zones total 100%
-      const totalZones = rpeModCount + rpeOptCount + rpeMaxCount || 10;
-      const rpeZones = {
-        moderate: Math.round(((rpeModCount || 2) / totalZones) * 100),
-        optimal: Math.round(((rpeOptCount || 6) / totalZones) * 100),
-        maximal: Math.round(((rpeMaxCount || 2) / totalZones) * 100),
-      };
+      const totalZones = rpeModCount + rpeOptCount + rpeMaxCount;
+      const rpeZones =
+        totalZones > 0
+          ? {
+              moderate: Math.round((rpeModCount / totalZones) * 100),
+              optimal: Math.round((rpeOptCount / totalZones) * 100),
+              maximal: Math.max(
+                0,
+                100 -
+                  Math.round((rpeModCount / totalZones) * 100) -
+                  Math.round((rpeOptCount / totalZones) * 100)
+              ),
+            }
+          : { moderate: 0, optimal: 0, maximal: 0 };
 
       // Evaluation
       let evaluation: StudentProgressMetric['evaluation'] = 'consistente';
       let evaluationText = 'Evolução constante com esforço equilibrado.';
-      if (totalGainPct >= 5 && Math.abs(rpeDiff) <= 0.5) {
+      if (totalGainPct >= 5 && (rpeDiff === null || Math.abs(rpeDiff) <= 0.5)) {
         evaluation = 'excelente';
-        evaluationText = 'Destaque absoluto: alto ganho de carga com RPE perfeitamente calibrado.';
-      } else if (totalGainPct >= 3.5) {
+        evaluationText =
+          'Destaque absoluto: alto ganho de carga com RPE perfeitamente calibrado.';
+      } else if (totalGainPct >= 3) {
         evaluation = 'otimo';
         evaluationText = 'Progresso sólido e superação de cargas acima da média.';
-      } else if (rpeDiff > 0.8) {
+      } else if (rpeDiff !== null && rpeDiff > 0.8) {
         evaluation = 'fadiga';
-        evaluationText = 'Atenção: esforço percebido muito acima do prescrito. Avaliar deload.';
+        evaluationText =
+          'Atenção: esforço percebido muito acima do prescrito. Avaliar deload.';
       }
 
       list.push({
@@ -208,30 +285,35 @@ export const MonthlyPerformanceReportModal: React.FC<MonthlyPerformanceReportMod
         gainKg: totalGainKg,
         gainPct: totalGainPct,
         bestLift: bestLiftRecord,
-        totalRpeSets: rpeCount || 24,
+        totalRpeSets: rpeCount,
         avgRpe,
         avgPrescribedRpe: avgPrescribed,
         rpeDiff,
+        rpeZoneCounts: {
+          moderate: rpeModCount,
+          optimal: rpeOptCount,
+          maximal: rpeMaxCount,
+        },
         rpeZones,
-        totalSetsDone: setsDoneCount || 36,
+        totalSetsDone: setsDoneCount,
         evaluation,
         evaluationText,
       });
     });
 
-    // Sort by gain percentage descending, then by gain Kg
+    // Sort by gain percentage descending, then by gain Kg, then sets done
     list.sort((a, b) => {
       if (b.gainPct !== a.gainPct) return b.gainPct - a.gainPct;
-      return b.gainKg - a.gainKg;
+      if (b.gainKg !== a.gainKg) return b.gainKg - a.gainKg;
+      return b.totalSetsDone - a.totalSetsDone;
     });
 
-    // Assign ranking
     list.forEach((item, index) => {
       item.rank = index + 1;
     });
 
     return list;
-  }, [store.students, selectedPeriod, selectedModality]);
+  }, [store.students, store.lib, dateWindow, selectedPeriod, selectedModality]);
 
   // Clan summary KPIs
   const clanKpis = useMemo(() => {
@@ -239,25 +321,51 @@ export const MonthlyPerformanceReportModal: React.FC<MonthlyPerformanceReportMod
     if (totalStudents === 0) {
       return {
         topStudent: null,
-        avgClanRpe: 8.0,
+        avgClanRpe: null as number | null,
         avgClanGainKg: 0,
         avgClanGainPct: 0,
         totalRpeSets: 0,
         consistentStudent: null,
+        clanRpeZones: { moderate: 0, optimal: 0, maximal: 0, total: 0 },
       };
     }
 
     const topStudent = metrics[0] || null;
+    const withRpe = metrics.filter((m): m is StudentProgressMetric & { avgRpe: number } => m.avgRpe !== null);
     const avgClanRpe =
-      Math.round((metrics.reduce((acc, m) => acc + m.avgRpe, 0) / totalStudents) * 10) / 10;
+      withRpe.length > 0
+        ? Math.round((withRpe.reduce((acc, m) => acc + m.avgRpe, 0) / withRpe.length) * 10) / 10
+        : null;
     const avgClanGainKg =
       Math.round((metrics.reduce((acc, m) => acc + m.gainKg, 0) / totalStudents) * 10) / 10;
     const avgClanGainPct =
       Math.round((metrics.reduce((acc, m) => acc + m.gainPct, 0) / totalStudents) * 10) / 10;
     const totalRpeSets = metrics.reduce((acc, m) => acc + m.totalRpeSets, 0);
 
-    // Most calibrated student (lowest abs(rpeDiff))
-    const sortedByRpeAccuracy = [...metrics].sort((a, b) => Math.abs(a.rpeDiff) - Math.abs(b.rpeDiff));
+    const modSum = metrics.reduce((acc, m) => acc + m.rpeZoneCounts.moderate, 0);
+    const optSum = metrics.reduce((acc, m) => acc + m.rpeZoneCounts.optimal, 0);
+    const maxSum = metrics.reduce((acc, m) => acc + m.rpeZoneCounts.maximal, 0);
+    const zoneTotal = modSum + optSum + maxSum;
+
+    const clanRpeZones =
+      zoneTotal > 0
+        ? {
+            moderate: Math.round((modSum / zoneTotal) * 100),
+            optimal: Math.round((optSum / zoneTotal) * 100),
+            maximal: Math.max(
+              0,
+              100 - Math.round((modSum / zoneTotal) * 100) - Math.round((optSum / zoneTotal) * 100)
+            ),
+            total: zoneTotal,
+          }
+        : { moderate: 0, optimal: 0, maximal: 0, total: 0 };
+
+    const withDiff = metrics.filter(
+      (m): m is StudentProgressMetric & { rpeDiff: number } => m.rpeDiff !== null
+    );
+    const sortedByRpeAccuracy = [...withDiff].sort(
+      (a, b) => Math.abs(a.rpeDiff) - Math.abs(b.rpeDiff)
+    );
     const consistentStudent = sortedByRpeAccuracy[0] || null;
 
     return {
@@ -267,6 +375,7 @@ export const MonthlyPerformanceReportModal: React.FC<MonthlyPerformanceReportMod
       avgClanGainPct,
       totalRpeSets,
       consistentStudent,
+      clanRpeZones,
     };
   }, [metrics]);
 
@@ -378,10 +487,11 @@ export const MonthlyPerformanceReportModal: React.FC<MonthlyPerformanceReportMod
               className="px-2.5 py-1.5 rounded-lg bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] text-xs font-semibold focus:border-[#d9ac3c] outline-none cursor-pointer"
             >
               <option value="all">Todas as Modalidades</option>
-              <option value="Powerlifting">Powerlifting</option>
-              <option value="Hipertrofia">Hipertrofia</option>
-              <option value="Funcional">Funcional</option>
-              <option value="Crossfit">Crossfit</option>
+              {availableModalities.map((mod) => (
+                <option key={mod} value={mod}>
+                  {mod}
+                </option>
+              ))}
             </select>
           </div>
         </div>
@@ -397,7 +507,9 @@ export const MonthlyPerformanceReportModal: React.FC<MonthlyPerformanceReportMod
                 {clanKpis.topStudent ? clanKpis.topStudent.student.name : 'N/A'}
               </b>
               <span className="text-[11px] text-emerald-400 font-bold">
-                {clanKpis.topStudent ? `+${clanKpis.topStudent.gainKg}kg (+${clanKpis.topStudent.gainPct}%)` : '-'}
+                {clanKpis.topStudent
+                  ? `${clanKpis.topStudent.gainKg >= 0 ? '+' : ''}${clanKpis.topStudent.gainKg}kg (${clanKpis.topStudent.gainPct >= 0 ? '+' : ''}${clanKpis.topStudent.gainPct}%)`
+                  : '-'}
               </span>
             </div>
 
@@ -406,9 +518,11 @@ export const MonthlyPerformanceReportModal: React.FC<MonthlyPerformanceReportMod
                 <Flame className="w-3.5 h-3.5 text-amber-400" /> RPE Médio Clã
               </span>
               <b className="font-cinzel text-2xl font-bold text-amber-400 block mt-0.5">
-                {clanKpis.avgClanRpe}
+                {clanKpis.avgClanRpe !== null ? clanKpis.avgClanRpe : '—'}
               </b>
-              <span className="text-[10px] text-[#ab9a86]">intensidade percebida</span>
+              <span className="text-[10px] text-[#ab9a86]">
+                {clanKpis.avgClanRpe !== null ? 'intensidade percebida' : 'sem registros no período'}
+              </span>
             </div>
 
             <div className="p-3.5 rounded-xl bg-[#1c1010] border border-[#3b1b18] text-center">
@@ -416,10 +530,10 @@ export const MonthlyPerformanceReportModal: React.FC<MonthlyPerformanceReportMod
                 <TrendingUp className="w-3.5 h-3.5 text-emerald-400" /> Ganho Médio
               </span>
               <b className="font-cinzel text-2xl font-bold text-emerald-400 block mt-0.5">
-                +{clanKpis.avgClanGainKg} kg
+                {clanKpis.avgClanGainKg >= 0 ? '+' : ''}{clanKpis.avgClanGainKg} kg
               </b>
               <span className="text-[10px] text-emerald-400/80 font-semibold">
-                +{clanKpis.avgClanGainPct}% de evolução média
+                {clanKpis.avgClanGainPct >= 0 ? '+' : ''}{clanKpis.avgClanGainPct}% de evolução média
               </span>
             </div>
 
@@ -506,14 +620,20 @@ export const MonthlyPerformanceReportModal: React.FC<MonthlyPerformanceReportMod
                     <div className="pt-2 border-t border-[#3b1b18] flex items-center justify-between text-xs">
                       <div>
                         <span className="text-[#ab9a86] text-[10px] block uppercase font-bold">RPE Médio</span>
-                        <strong className="text-amber-400 font-bold">{m.avgRpe}</strong>
-                        <span className="text-[10px] text-[#ab9a86] ml-1">
-                          ({m.rpeDiff >= 0 ? `+${m.rpeDiff}` : m.rpeDiff})
-                        </span>
+                        <strong className="text-amber-400 font-bold">
+                          {m.avgRpe !== null ? m.avgRpe : '—'}
+                        </strong>
+                        {m.rpeDiff !== null && (
+                          <span className="text-[10px] text-[#ab9a86] ml-1">
+                            ({m.rpeDiff >= 0 ? `+${m.rpeDiff}` : m.rpeDiff})
+                          </span>
+                        )}
                       </div>
                       <div className="text-right">
                         <span className="text-[#ab9a86] text-[10px] block uppercase font-bold">Séries</span>
-                        <strong className="text-[#f2e8d2] font-bold">{m.totalRpeSets} registradas</strong>
+                        <strong className="text-[#f2e8d2] font-bold">
+                          {m.totalRpeSets > 0 ? `${m.totalRpeSets} RPE` : `${m.totalSetsDone} conc.`}
+                        </strong>
                       </div>
                     </div>
                   </div>
@@ -571,28 +691,32 @@ export const MonthlyPerformanceReportModal: React.FC<MonthlyPerformanceReportMod
                         <td className="py-2.5 px-3 text-[#ab9a86]">{m.startLoadKg} kg</td>
                         <td className="py-2.5 px-3 font-bold text-[#f2e8d2]">{m.currentLoadKg} kg</td>
                         <td className="py-2.5 px-3">
-                          <span className="font-bold text-emerald-400">
-                            +{m.gainKg} kg
+                          <span className={`font-bold ${m.gainKg >= 0 ? 'text-emerald-400' : 'text-[#f87171]'}`}>
+                            {m.gainKg >= 0 ? '+' : ''}{m.gainKg} kg
                           </span>
-                          <span className="text-[10px] text-emerald-400/80 ml-1">
-                            (+{m.gainPct}%)
+                          <span className={`text-[10px] ml-1 ${m.gainPct >= 0 ? 'text-emerald-400/80' : 'text-[#f87171]/80'}`}>
+                            ({m.gainPct >= 0 ? '+' : ''}{m.gainPct}%)
                           </span>
                         </td>
                         <td className="py-2.5 px-3 font-bold text-amber-400">
-                          {m.avgRpe}
+                          {m.avgRpe !== null ? m.avgRpe : '—'}
                         </td>
                         <td className="py-2.5 px-3">
-                          <span
-                            className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                              Math.abs(m.rpeDiff) <= 0.4
-                                ? 'bg-emerald-950/80 text-emerald-400 border border-emerald-600/40'
-                                : m.rpeDiff > 0.8
-                                ? 'bg-[#401210] text-[#f87171] border border-[#c0261c]'
-                                : 'bg-[#211312] text-[#d9ac3c] border border-[#3b1b18]'
-                            }`}
-                          >
-                            {m.rpeDiff > 0 ? `+${m.rpeDiff}` : m.rpeDiff} RPE
-                          </span>
+                          {m.rpeDiff !== null ? (
+                            <span
+                              className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                                Math.abs(m.rpeDiff) <= 0.4
+                                  ? 'bg-emerald-950/80 text-emerald-400 border border-emerald-600/40'
+                                  : m.rpeDiff > 0.8
+                                  ? 'bg-[#401210] text-[#f87171] border border-[#c0261c]'
+                                  : 'bg-[#211312] text-[#d9ac3c] border border-[#3b1b18]'
+                              }`}
+                            >
+                              {m.rpeDiff > 0 ? `+${m.rpeDiff}` : m.rpeDiff} RPE
+                            </span>
+                          ) : (
+                            <span className="text-[#ab9a86]">—</span>
+                          )}
                         </td>
                         <td className="py-2.5 px-3 text-[#ab9a86] font-semibold">
                           {m.totalRpeSets}
@@ -633,25 +757,42 @@ export const MonthlyPerformanceReportModal: React.FC<MonthlyPerformanceReportMod
               <span>Diagnóstico Técnico e Distribuição de Intensidade do Clã</span>
             </h4>
             <p className="text-xs text-[#ab9a86] leading-relaxed">
-              O RPE médio do clã no período de <strong className="text-[#f2e8d2]">{periodLabel}</strong> ficou em{' '}
-              <strong className="text-amber-400">{clanKpis.avgClanRpe}</strong>, indicando adaptação positiva na faixa de sobrecarga progressiva.
-              A progressão de carga acumulada média foi de <strong className="text-emerald-400">+{clanKpis.avgClanGainKg} kg (+{clanKpis.avgClanGainPct}%)</strong>.
+              {clanKpis.avgClanRpe !== null ? (
+                <>
+                  O RPE médio do clã no período de <strong className="text-[#f2e8d2]">{periodLabel}</strong> ficou em{' '}
+                  <strong className="text-amber-400">{clanKpis.avgClanRpe}</strong>, em {clanKpis.clanRpeZones.total} séries monitoradas.{' '}
+                </>
+              ) : (
+                <>
+                  Ainda não há registros de RPE lançados no período de <strong className="text-[#f2e8d2]">{periodLabel}</strong>.{' '}
+                </>
+              )}
+              A variação de carga acumulada média foi de{' '}
+              <strong className="text-emerald-400">
+                {clanKpis.avgClanGainKg >= 0 ? '+' : ''}{clanKpis.avgClanGainKg} kg ({clanKpis.avgClanGainPct >= 0 ? '+' : ''}{clanKpis.avgClanGainPct}%)
+              </strong>.
             </p>
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-2">
               <div className="p-3 rounded-xl bg-[#140b0b] border border-[#3b1b18] text-xs">
                 <span className="text-[#ab9a86] block text-[10px] uppercase font-bold">Faixa Moderada (RPE &lt; 7.5)</span>
-                <b className="text-sm text-[#6fa8bf] block mt-0.5">25% das séries</b>
+                <b className="text-sm text-[#6fa8bf] block mt-0.5">
+                  {clanKpis.clanRpeZones.total > 0 ? `${clanKpis.clanRpeZones.moderate}% das séries` : 'Sem registros'}
+                </b>
                 <span className="text-[10px] text-[#ab9a86]">Aquecimentos e séries de ritmo técnico</span>
               </div>
               <div className="p-3 rounded-xl bg-[#140b0b] border border-[#3b1b18] text-xs">
                 <span className="text-[#ab9a86] block text-[10px] uppercase font-bold">Zona Ótima (RPE 7.5 a 9.0)</span>
-                <b className="text-sm text-[#d9ac3c] block mt-0.5">60% das séries</b>
+                <b className="text-sm text-[#d9ac3c] block mt-0.5">
+                  {clanKpis.clanRpeZones.total > 0 ? `${clanKpis.clanRpeZones.optimal}% das séries` : 'Sem registros'}
+                </b>
                 <span className="text-[10px] text-[#ab9a86]">Estímulo principal de hipertrofia e força</span>
               </div>
               <div className="p-3 rounded-xl bg-[#140b0b] border border-[#3b1b18] text-xs">
                 <span className="text-[#ab9a86] block text-[10px] uppercase font-bold">Zona Limite (RPE &gt; 9.0 / Falha)</span>
-                <b className="text-sm text-[#c0261c] block mt-0.5">15% das séries</b>
+                <b className="text-sm text-[#c0261c] block mt-0.5">
+                  {clanKpis.clanRpeZones.total > 0 ? `${clanKpis.clanRpeZones.maximal}% das séries` : 'Sem registros'}
+                </b>
                 <span className="text-[10px] text-[#ab9a86]">Testes de pico e séries de esforço máximo</span>
               </div>
             </div>
@@ -682,7 +823,7 @@ export const MonthlyPerformanceReportModal: React.FC<MonthlyPerformanceReportMod
               <div className="text-right text-xs text-[#ab9a86]">
                 <div>Data de Emissão: <strong className="text-[#f2e8d2]">{formatDateBR(iso(new Date()))}</strong></div>
                 <div>Guerreiros Avaliados: <strong className="text-[#f2e8d2]">{metrics.length}</strong></div>
-                <div>RPE Médio Clã: <strong className="text-amber-400">{clanKpis.avgClanRpe}</strong></div>
+                <div>RPE Médio Clã: <strong className="text-amber-400">{clanKpis.avgClanRpe !== null ? clanKpis.avgClanRpe : '—'}</strong></div>
               </div>
             </div>
 
@@ -694,18 +835,26 @@ export const MonthlyPerformanceReportModal: React.FC<MonthlyPerformanceReportMod
                   {clanKpis.topStudent ? clanKpis.topStudent.student.name : '-'}
                 </b>
                 <span className="text-[10px] text-emerald-400 font-bold">
-                  +{clanKpis.topStudent?.gainKg}kg (+{clanKpis.topStudent?.gainPct}%)
+                  {clanKpis.topStudent
+                    ? `${clanKpis.topStudent.gainKg >= 0 ? '+' : ''}${clanKpis.topStudent.gainKg}kg (${clanKpis.topStudent.gainPct >= 0 ? '+' : ''}${clanKpis.topStudent.gainPct}%)`
+                    : '-'}
                 </span>
               </div>
               <div className="p-3 rounded-xl bg-[#211312] border border-[#3b1b18]">
                 <span className="text-[10px] text-[#ab9a86] uppercase font-bold block">RPE Médio Clã</span>
-                <b className="text-base text-amber-400 font-cinzel block mt-0.5">{clanKpis.avgClanRpe}</b>
+                <b className="text-base text-amber-400 font-cinzel block mt-0.5">
+                  {clanKpis.avgClanRpe !== null ? clanKpis.avgClanRpe : '—'}
+                </b>
                 <span className="text-[9px] text-[#ab9a86]">Zona Ideal 7.5 - 9.0</span>
               </div>
               <div className="p-3 rounded-xl bg-[#211312] border border-[#3b1b18]">
                 <span className="text-[10px] text-[#ab9a86] uppercase font-bold block">Ganho Médio Carga</span>
-                <b className="text-base text-emerald-400 font-cinzel block mt-0.5">+{clanKpis.avgClanGainKg} kg</b>
-                <span className="text-[9px] text-emerald-400/80">+{clanKpis.avgClanGainPct}% evolução</span>
+                <b className="text-base text-emerald-400 font-cinzel block mt-0.5">
+                  {clanKpis.avgClanGainKg >= 0 ? '+' : ''}{clanKpis.avgClanGainKg} kg
+                </b>
+                <span className="text-[9px] text-emerald-400/80">
+                  {clanKpis.avgClanGainPct >= 0 ? '+' : ''}{clanKpis.avgClanGainPct}% evolução
+                </span>
               </div>
               <div className="p-3 rounded-xl bg-[#211312] border border-[#3b1b18]">
                 <span className="text-[10px] text-[#ab9a86] uppercase font-bold block">Séries Monitoradas</span>
@@ -728,10 +877,10 @@ export const MonthlyPerformanceReportModal: React.FC<MonthlyPerformanceReportMod
                     </div>
                     <strong className="text-sm font-bold text-[#f2e8d2] block">{m.student.name}</strong>
                     <div className="text-xs text-emerald-400 font-bold mt-1">
-                      Evolução: +{m.gainKg} kg (+{m.gainPct}%)
+                      Evolução: {m.gainKg >= 0 ? '+' : ''}{m.gainKg} kg ({m.gainPct >= 0 ? '+' : ''}{m.gainPct}%)
                     </div>
                     <div className="text-[10px] text-[#ab9a86] mt-0.5">
-                      RPE Médio: <strong className="text-amber-400">{m.avgRpe}</strong> · {m.bestLift ? `${m.bestLift.lift} +${m.bestLift.gainKg}kg` : ''}
+                      RPE Médio: <strong className="text-amber-400">{m.avgRpe !== null ? m.avgRpe : '—'}</strong> · {m.bestLift ? `${m.bestLift.lift} ${m.bestLift.gainKg >= 0 ? '+' : ''}${m.bestLift.gainKg}kg` : ''}
                     </div>
                   </div>
                 ))}
@@ -769,15 +918,17 @@ export const MonthlyPerformanceReportModal: React.FC<MonthlyPerformanceReportMod
                       <td className="py-2 px-2 text-[#ab9a86]">{m.startLoadKg} kg</td>
                       <td className="py-2 px-2 font-bold text-[#f2e8d2]">{m.currentLoadKg} kg</td>
                       <td className="py-2 px-2 font-bold text-emerald-400">
-                        +{m.gainKg} kg (+{m.gainPct}%)
+                        {m.gainKg >= 0 ? '+' : ''}{m.gainKg} kg ({m.gainPct >= 0 ? '+' : ''}{m.gainPct}%)
                       </td>
-                      <td className="py-2 px-2 font-bold text-amber-400">{m.avgRpe}</td>
+                      <td className="py-2 px-2 font-bold text-amber-400">
+                        {m.avgRpe !== null ? m.avgRpe : '—'}
+                      </td>
                       <td className="py-2 px-2 text-[#ab9a86]">
-                        {m.rpeDiff >= 0 ? `+${m.rpeDiff}` : m.rpeDiff} RPE
+                        {m.rpeDiff !== null ? `${m.rpeDiff >= 0 ? `+${m.rpeDiff}` : m.rpeDiff} RPE` : '—'}
                       </td>
                       <td className="py-2 px-2 text-right font-semibold">
                         <span className={m.gainPct >= 5 ? 'text-emerald-400' : 'text-[#d9ac3c]'}>
-                          {m.evaluation === 'excelente' ? 'Destaque 🚀' : m.evaluation === 'otimo' ? 'Ótimo' : 'Consistente'}
+                          {m.evaluation === 'excelente' ? 'Destaque 🚀' : m.evaluation === 'otimo' ? 'Ótimo' : m.evaluation === 'fadiga' ? 'Fadiga ⚠️' : 'Consistente'}
                         </span>
                       </td>
                     </tr>

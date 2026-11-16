@@ -1,7 +1,7 @@
 import React, { useMemo, useState, useEffect } from 'react';
-import { Student } from '../types';
-import { LIFTS, e1, formatDateBR } from '../utils/calc';
-import { isDiarioLogEntry } from './DiarioBordo';
+import { ExerciseLibraryItem, Student } from '../types';
+import { LIFTS, formatDateBR } from '../utils/calc';
+import { extractUnifiedExerciseSessions } from '../utils/performance';
 import {
   ResponsiveContainer,
   LineChart,
@@ -18,6 +18,7 @@ import { Activity, Plus, RotateCcw } from 'lucide-react';
 
 interface RmHistoryChartProps {
   student: Student;
+  lib?: ExerciseLibraryItem[];
   onLogFirstLoad?: () => void;
 }
 
@@ -50,6 +51,8 @@ interface DateLiftDetail {
   weight: number;
   reps: number;
   isPR: boolean;
+  source: 'log' | 'workout';
+  avgRpe: number | null;
 }
 
 interface ChartPoint {
@@ -132,16 +135,24 @@ const RmCustomTooltip: React.FC<CustomTooltipProps> = ({
               </div>
 
               {detail && (
-                <div className="flex items-center justify-between gap-2 pl-4 text-[11px] text-[#ab9a86] tabular-nums">
-                  <span>
-                    Registro: {detail.weight} kg × {detail.reps}
-                    {detail.isPR ? ' · Novo PR' : ''}
-                  </span>
-                  {diff !== null && (
-                    <span className={diff >= 0 ? 'text-emerald-400' : 'text-[#f87171]'}>
-                      {diff >= 0 ? '+' : ''}
-                      {diff} kg
+                <div className="space-y-0.5 pl-4 text-[11px] text-[#ab9a86] tabular-nums">
+                  <div className="flex items-center justify-between gap-2">
+                    <span>
+                      {detail.source === 'workout' ? 'Treino' : 'Registro'}: {detail.weight} kg ×{' '}
+                      {detail.reps}
+                      {detail.isPR ? ' · Novo PR' : ''}
                     </span>
+                    {diff !== null && (
+                      <span className={diff >= 0 ? 'text-emerald-400' : 'text-[#f87171]'}>
+                        {diff >= 0 ? '+' : ''}
+                        {diff} kg
+                      </span>
+                    )}
+                  </div>
+                  {detail.avgRpe !== null && (
+                    <div className="text-[10px] text-amber-400">
+                      RPE médio: {detail.avgRpe}
+                    </div>
                   )}
                 </div>
               )}
@@ -153,21 +164,22 @@ const RmCustomTooltip: React.FC<CustomTooltipProps> = ({
   );
 };
 
-export const RmHistoryChart: React.FC<RmHistoryChartProps> = ({ student, onLogFirstLoad }) => {
+export const RmHistoryChart: React.FC<RmHistoryChartProps> = ({
+  student,
+  lib = [],
+  onLogFirstLoad,
+}) => {
   const [metricMode, setMetricMode] = useState<MetricMode>('e1rm');
   const [rangeFilter, setRangeFilter] = useState<RangeFilter>('all');
   const [selectedLifts, setSelectedLifts] = useState<string[]>([]);
 
-  // Extract all valid lift logs and build chronological history
+  // Extract all valid lift logs + executed workouts and build chronological history
   const model = useMemo(() => {
-    const validLogs = (student.logs || [])
-      .filter((x) => !isDiarioLogEntry(x) && x.k > 0 && x.d)
-      .slice()
-      .sort((a, b) => (a.d < b.d ? -1 : a.d > b.d ? 1 : 0));
+    const validSessions = extractUnifiedExerciseSessions(student, lib);
 
     const liftCountMap: Record<string, number> = {};
-    validLogs.forEach((l) => {
-      liftCountMap[l.l] = (liftCountMap[l.l] || 0) + 1;
+    validSessions.forEach((l) => {
+      liftCountMap[l.liftName] = (liftCountMap[l.liftName] || 0) + 1;
     });
 
     const allLifts = Object.keys(liftCountMap).sort((a, b) => {
@@ -190,10 +202,10 @@ export const RmHistoryChart: React.FC<RmHistoryChartProps> = ({ student, onLogFi
       }
     });
 
-    // Apply time-range filter relative to latest logged date
-    let filteredLogs = validLogs;
-    if (rangeFilter !== 'all' && validLogs.length > 0) {
-      const latestDateStr = validLogs[validLogs.length - 1].d.slice(0, 10);
+    // Apply time-range filter relative to latest session date
+    let filteredSessions = validSessions;
+    if (rangeFilter !== 'all' && validSessions.length > 0) {
+      const latestDateStr = validSessions[validSessions.length - 1].dateISO;
       const latestMs = new Date(latestDateStr + 'T12:00:00').getTime();
       const daysMap: Record<Exclude<RangeFilter, 'all'>, number> = {
         '30d': 30,
@@ -202,8 +214,8 @@ export const RmHistoryChart: React.FC<RmHistoryChartProps> = ({ student, onLogFi
         '1y': 365,
       };
       const cutoffMs = latestMs - daysMap[rangeFilter] * 86400000;
-      filteredLogs = validLogs.filter(
-        (l) => new Date(l.d.slice(0, 10) + 'T12:00:00').getTime() >= cutoffMs
+      filteredSessions = validSessions.filter(
+        (l) => new Date(l.dateISO + 'T12:00:00').getTime() >= cutoffMs
       );
     }
 
@@ -211,30 +223,42 @@ export const RmHistoryChart: React.FC<RmHistoryChartProps> = ({ student, onLogFi
     const dateSet = new Set<string>();
     const byDateLift: Record<
       string,
-      Record<string, { bestE1: number; bestRaw: number; bestWeight: number; bestReps: number }>
+      Record<
+        string,
+        {
+          bestE1: number;
+          bestRaw: number;
+          bestWeight: number;
+          bestReps: number;
+          source: 'log' | 'workout';
+          avgRpe: number | null;
+        }
+      >
     > = {};
 
-    filteredLogs.forEach((entry) => {
-      const d = entry.d.slice(0, 10);
-      const reps = entry.r > 0 ? entry.r : 1;
-      const est = Math.round(e1(entry.k, reps) * 10) / 10;
+    filteredSessions.forEach((entry) => {
+      const d = entry.dateISO;
       dateSet.add(d);
       if (!byDateLift[d]) byDateLift[d] = {};
-      const prev = byDateLift[d][entry.l];
+      const prev = byDateLift[d][entry.liftName];
       if (!prev) {
-        byDateLift[d][entry.l] = {
-          bestE1: est,
-          bestRaw: entry.k,
-          bestWeight: entry.k,
-          bestReps: reps,
+        byDateLift[d][entry.liftName] = {
+          bestE1: entry.e1rm,
+          bestRaw: entry.weight,
+          bestWeight: entry.weight,
+          bestReps: entry.reps,
+          source: entry.source,
+          avgRpe: entry.avgRpe,
         };
       } else {
-        const isBetterE1 = est > prev.bestE1;
-        byDateLift[d][entry.l] = {
-          bestE1: Math.max(prev.bestE1, est),
-          bestRaw: Math.max(prev.bestRaw, entry.k),
-          bestWeight: isBetterE1 ? entry.k : prev.bestWeight,
-          bestReps: isBetterE1 ? reps : prev.bestReps,
+        const isBetterE1 = entry.e1rm > prev.bestE1;
+        byDateLift[d][entry.liftName] = {
+          bestE1: Math.max(prev.bestE1, entry.e1rm),
+          bestRaw: Math.max(prev.bestRaw, entry.weight),
+          bestWeight: isBetterE1 ? entry.weight : prev.bestWeight,
+          bestReps: isBetterE1 ? entry.reps : prev.bestReps,
+          source: isBetterE1 ? entry.source : prev.source,
+          avgRpe: entry.avgRpe ?? prev.avgRpe,
         };
       }
     });
@@ -269,13 +293,14 @@ export const RmHistoryChart: React.FC<RmHistoryChartProps> = ({ student, onLogFi
             weight: rec.bestWeight,
             reps: rec.bestReps,
             isPR,
+            source: rec.source,
+            avgRpe: rec.avgRpe,
           };
 
           point[`${lift}__e1rm`] = Math.round(rec.bestE1);
           point[`${lift}__pr`] = Math.round(nextPR);
           point[`${lift}__raw`] = Math.round(rec.bestRaw * 10) / 10;
         } else {
-          // For cumulative PR mode, carry forward previous PR only after the lift's first log
           if (runningPR[lift]) {
             point[`${lift}__pr`] = Math.round(runningPR[lift]);
           } else {
@@ -294,9 +319,9 @@ export const RmHistoryChart: React.FC<RmHistoryChartProps> = ({ student, onLogFi
       liftColors,
       liftCountMap,
       points,
-      totalValidLogs: validLogs.length,
+      totalValidLogs: validSessions.length,
     };
-  }, [student.logs, rangeFilter]);
+  }, [student, lib, rangeFilter]);
 
   // Initialize / reconcile selected lifts when student changes
   useEffect(() => {
@@ -619,7 +644,7 @@ export const RmHistoryChart: React.FC<RmHistoryChartProps> = ({ student, onLogFi
                     name={lift}
                     stroke={color}
                     strokeWidth={2.5}
-                    dot={{ fill: color, r: 3.5, strokeWidth: 0 }}
+                    dot={{ fill: color, r: model.points.length <= 2 ? 5 : 3.5, strokeWidth: 0 }}
                     activeDot={{ r: 6.5, stroke: '#f2e8d2', strokeWidth: 1.5 }}
                     connectNulls
                     isAnimationActive={false}

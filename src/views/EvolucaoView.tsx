@@ -1,8 +1,12 @@
 import React, { useState, useRef, useMemo, useEffect } from 'react';
 import { Student, TeamStore } from '../types';
-import { LIFTS, e1, iso, formatDateBR, getExerciseLoad } from '../utils/calc';
+import { LIFTS, e1, iso, formatDateBR } from '../utils/calc';
 import { updateStudentInStore } from '../utils/storage';
 import { exportHtmlElementToPDF } from '../utils/pdf';
+import {
+  calculateStudentVolumeSummary,
+  extractUnifiedExerciseSessions,
+} from '../utils/performance';
 import { appConfirm, appPrompt, appToast } from '../components/AppDialogHost';
 import { DiarioBordo, isDiarioLogEntry } from '../components/DiarioBordo';
 import { RmHistoryChart } from '../components/RmHistoryChart';
@@ -73,6 +77,10 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
   const [bwDate, setBwDate] = useState<string>(iso(new Date()));
   const [bwWeight, setBwWeight] = useState<string>(String(student.bw || ''));
 
+  useEffect(() => {
+    setBwWeight(String(student.bw || ''));
+  }, [student.id, student.bw]);
+
   // Side-by-side two-exercise comparison state
   const [compareExA, setCompareExA] = useState<string>('Agachamento');
   const [compareExB, setCompareExB] = useState<string>('Supino');
@@ -87,21 +95,31 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
     return `${year}-W${String(weekNo).padStart(2, '0')}`;
   };
 
-  // Aggregation of logs into period buckets
-  const aggregateLogs = () => {
+  // Unified sessions combining manual load logs + executed prescribed workouts
+  const unifiedSessions = useMemo(
+    () => extractUnifiedExerciseSessions(student, store.lib),
+    [student, store.lib]
+  );
+
+  // Weekly prescribed vs executed tonnage summary
+  const weeklyVolumeSummary = useMemo(
+    () => calculateStudentVolumeSummary(student, store.lib),
+    [student, store.lib]
+  );
+
+  // Aggregation of unified performance sessions into period buckets
+  const aggData = useMemo(() => {
     const map: Record<string, { e: Record<string, number>; v: number }> = {};
 
-    student.logs.forEach((x) => {
-      if (isDiarioLogEntry(x) || !x.k || x.k <= 0) return;
-      const dateObj = new Date(x.d + 'T12:00:00');
-      let key = x.d.slice(0, 7); // monthly default
+    unifiedSessions.forEach((x) => {
+      const dateObj = new Date(x.dateISO + 'T12:00:00');
+      let key = x.dateISO.slice(0, 7); // monthly default
       if (periodFilter === 'w') key = getISOWeek(dateObj);
-      if (periodFilter === 'y') key = x.d.slice(0, 4);
+      if (periodFilter === 'y') key = x.dateISO.slice(0, 4);
 
       if (!map[key]) map[key] = { e: {}, v: 0 };
-      const currentE1RM = e1(x.k, x.r);
-      map[key].e[x.l] = Math.max(map[key].e[x.l] || 0, currentE1RM);
-      map[key].v += x.k * x.r;
+      map[key].e[x.liftName] = Math.max(map[key].e[x.liftName] || 0, x.e1rm);
+      map[key].v += x.tonnageKg;
     });
 
     let keys = Object.keys(map).sort();
@@ -118,9 +136,8 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
       values: keys.map((k) => (map[k].e[L] ? Math.round(map[k].e[L]) : null)),
     }));
 
-    const volumeValues = keys.map((k) => Math.round(map[k].v / 1000)); // Tons
+    const volumeValues = keys.map((k) => +(map[k].v / 1000).toFixed(2)); // Tons with decimals
 
-    // Prepare unified array for Recharts (both absolute e1RM and cumulative load gain curve)
     const baselines: Record<string, number | null> = {};
     series.forEach((s) => {
       const firstValid = s.values.find((v): v is number => v !== null && v > 0) ?? null;
@@ -159,41 +176,18 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
     });
 
     return { labels, series, volumeValues, chartData, baselines };
-  };
+  }, [unifiedSessions, periodFilter]);
 
-  const aggData = aggregateLogs();
-
-  // Build side-by-side comparison dataset across all logged exercises & performed week exercises
+  // Build side-by-side comparison dataset across all unified exercise sessions
   const comparisonModel = useMemo(() => {
     const exercisePointsMap: Record<string, { date: string; val: number }[]> = {};
 
-    const addPoint = (name: string, date: string, val: number) => {
-      if (!name || !date || !val || val <= 0) return;
-      if (!exercisePointsMap[name]) exercisePointsMap[name] = [];
-      exercisePointsMap[name].push({ date: date.slice(0, 10), val });
-    };
-
-    // 1. From student 1RM/load logs
-    (student.logs || []).forEach((l) => {
-      if (isDiarioLogEntry(l) || !l.k || l.k <= 0) return;
-      addPoint(l.l, l.d, Math.round(e1(l.k, l.r || 1)));
-    });
-
-    // 2. From performed prescribed week exercises
-    const planStart = (student.ps || iso(new Date())).slice(0, 10);
-    (student.weeks || []).forEach((w, wIdx) => {
-      (w.ex || []).forEach((ex) => {
-        const hasDone = Object.values(ex.dn || {}).some(Boolean);
-        if (!ex.ku && !hasDone) return;
-        const load = getExerciseLoad(student, ex);
-        if (load <= 0) return;
-        let dateStr = ex.ku ? ex.ku.slice(0, 10) : '';
-        if (!dateStr) {
-          const [y, m, d] = planStart.split('-').map(Number);
-          const dt = new Date(Date.UTC(y || 2026, (m || 1) - 1, (d || 1) + wIdx * 7));
-          dateStr = dt.toISOString().slice(0, 10);
-        }
-        addPoint(ex.n, dateStr, Math.round(load * 10) / 10);
+    unifiedSessions.forEach((sess) => {
+      if (!sess.liftName || !sess.dateISO || sess.e1rm <= 0) return;
+      if (!exercisePointsMap[sess.liftName]) exercisePointsMap[sess.liftName] = [];
+      exercisePointsMap[sess.liftName].push({
+        date: sess.dateISO,
+        val: Math.round(sess.e1rm * 10) / 10,
       });
     });
 
@@ -279,7 +273,7 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
           ? Math.round(((latestB - baseB) / baseB) * 1000) / 10
           : null,
     };
-  }, [student, periodFilter, compareExA, compareExB]);
+  }, [unifiedSessions, periodFilter, compareExA, compareExB]);
 
   useEffect(() => {
     const list = comparisonModel.availableExercises;
@@ -584,7 +578,7 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
         </div>
 
         {/* Interactive Recharts RM History Line Chart (All Lifts Chronological) */}
-        <RmHistoryChart student={student} onLogFirstLoad={handleJumpToLoadLogger} />
+        <RmHistoryChart student={student} lib={store.lib} onLogFirstLoad={handleJumpToLoadLogger} />
 
         {/* Recharts Line Chart Card - Strength Evolution (Absolute 1RM + Target Line) */}
         <div className="card-viking p-5 space-y-4">
@@ -1226,10 +1220,84 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
           </div>
         </div>
 
+        {/* Weekly Prescribed vs Executed Tonnage Chart */}
+        <div className="card-viking p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="font-cinzel text-base md:text-lg font-bold text-[#d9ac3c]">
+                Volume Prescrito vs Realizado por Semana (Toneladas)
+              </h3>
+              <span className="text-xs text-[#ab9a86]">
+                Acompanhamento semanal da carga planejada e do volume executado nos treinos
+              </span>
+            </div>
+
+            {weeklyVolumeSummary.weeks.length > 0 && (
+              <div className="flex items-center gap-3 px-3 py-1.5 rounded-xl bg-[#211312] border border-[#3b1b18] text-xs tabular-nums">
+                <span className="text-[#ab9a86]">
+                  Adesão Geral:{' '}
+                  <strong className="text-[#10b981] font-bold">
+                    {weeklyVolumeSummary.adherencePct}%
+                  </strong>
+                </span>
+                <span className="text-[#3b1b18]">|</span>
+                <span className="text-[#ab9a86]">
+                  Executado:{' '}
+                  <strong className="text-[#d9ac3c] font-bold">
+                    {weeklyVolumeSummary.totalExecutedTons} t
+                  </strong>
+                </span>
+              </div>
+            )}
+          </div>
+
+          <div className="pt-2">
+            {weeklyVolumeSummary.weeks.length > 0 ? (
+              <ResponsiveContainer width="100%" height={240}>
+                <BarChart
+                  data={weeklyVolumeSummary.weeks}
+                  margin={{ top: 10, right: 20, left: -10, bottom: 5 }}
+                >
+                  <CartesianGrid strokeDasharray="3 3" stroke="#3b1b18" />
+                  <XAxis dataKey="weekLabel" stroke="#ab9a86" fontSize={12} tickLine={false} />
+                  <YAxis stroke="#ab9a86" fontSize={12} tickLine={false} unit="t" />
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: '#150c0c',
+                      borderColor: '#d9ac3c',
+                      borderRadius: '12px',
+                      color: '#f2e8d2',
+                      fontSize: '12px',
+                    }}
+                    formatter={(value: any, name: any) => [`${value} t`, name]}
+                  />
+                  <Legend wrapperStyle={{ paddingTop: '8px', fontSize: '12px', fontWeight: 'bold' }} />
+                  <Bar
+                    dataKey="prescribedTons"
+                    name="Prescrito (t)"
+                    fill="#d9ac3c"
+                    radius={[4, 4, 0, 0]}
+                  />
+                  <Bar
+                    dataKey="executedTons"
+                    name="Realizado (t)"
+                    fill="#10b981"
+                    radius={[4, 4, 0, 0]}
+                  />
+                </BarChart>
+              </ResponsiveContainer>
+            ) : (
+              <div className="p-8 text-center text-[#ab9a86] bg-[#211312] rounded-xl border border-[#3b1b18]">
+                Nenhuma semana prescrita para este aluno.
+              </div>
+            )}
+          </div>
+        </div>
+
         {/* Recharts Volume Tonnage Bar Chart */}
         <div className="card-viking p-5 space-y-3">
           <h3 className="font-cinzel text-base md:text-lg font-bold text-[#d9ac3c]">
-            Volume Total Levantado (Toneladas)
+            Volume Total Levantado por Período (Toneladas)
           </h3>
           <div className="pt-2">
             {aggData.chartData.length > 0 ? (
@@ -1246,7 +1314,7 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
                       color: '#f2e8d2',
                       fontSize: '12px',
                     }}
-                    formatter={(value: any) => [`${value} Toneladas`, 'Volume Total']}
+                    formatter={(value: any) => [`${value} t`, 'Volume Total']}
                   />
                   <Bar dataKey="volume" name="Volume Total (t)" fill="#d9ac3c" radius={[4, 4, 0, 0]} />
                 </BarChart>
@@ -1259,39 +1327,54 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
           </div>
         </div>
 
-        {/* Log History Table Summary */}
+        {/* Unified Performance Sessions Table Summary */}
         <div className="card-viking p-5 space-y-3">
           <h3 className="font-cinzel text-base font-bold text-[#d9ac3c]">Histórico de Cargas Recentes</h3>
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs border-collapse">
-              <thead>
-                <tr className="text-[#ab9a86] border-b border-[#3b1b18] uppercase tracking-wider text-[10px]">
-                  <th className="py-2 px-2">Data</th>
-                  <th className="py-2 px-2">Exercício</th>
-                  <th className="py-2 px-2">Carga × Reps</th>
-                  <th className="py-2 px-2">e1RM</th>
-                </tr>
-              </thead>
-              <tbody>
-                {student.logs
-                  .filter((log) => !isDiarioLogEntry(log) && log.k > 0)
-                  .slice(-8)
-                  .reverse()
-                  .map((log, idx) => {
-                    const est1RM = Math.round(e1(log.k, log.r));
-                    return (
+            {unifiedSessions.length > 0 ? (
+              <table className="w-full text-left text-xs border-collapse">
+                <thead>
+                  <tr className="text-[#ab9a86] border-b border-[#3b1b18] uppercase tracking-wider text-[10px]">
+                    <th className="py-2 px-2">Data</th>
+                    <th className="py-2 px-2">Exercício</th>
+                    <th className="py-2 px-2">Origem</th>
+                    <th className="py-2 px-2">Carga × Reps</th>
+                    <th className="py-2 px-2">e1RM</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {unifiedSessions
+                    .slice(-10)
+                    .reverse()
+                    .map((sess, idx) => (
                       <tr key={idx} className="border-b border-[#3b1b18]/50">
-                        <td className="py-2 px-2 text-[#f2e8d2]">{formatDateBR(log.d)}</td>
-                        <td className="py-2 px-2 font-semibold text-[#f2e8d2]">{log.l}</td>
-                        <td className="py-2 px-2 text-[#d9ac3c] font-bold">
-                          {log.k} kg × {log.r}
+                        <td className="py-2 px-2 text-[#f2e8d2] tabular-nums">{formatDateBR(sess.dateISO)}</td>
+                        <td className="py-2 px-2 font-semibold text-[#f2e8d2]">{sess.liftName}</td>
+                        <td className="py-2 px-2">
+                          <span
+                            className={`px-2 py-0.5 rounded text-[10px] font-semibold border ${
+                              sess.source === 'workout'
+                                ? 'bg-[#10b981]/15 text-[#10b981] border-[#10b981]/40'
+                                : 'bg-[#d9ac3c]/15 text-[#d9ac3c] border-[#d9ac3c]/40'
+                            }`}
+                          >
+                            {sess.source === 'workout' ? 'Treino' : 'Manual'}
+                          </span>
                         </td>
-                        <td className="py-2 px-2 text-[#ab9a86]">{est1RM} kg</td>
+                        <td className="py-2 px-2 text-[#d9ac3c] font-bold tabular-nums">
+                          {sess.weight} kg × {sess.reps}
+                          {sess.sets > 1 ? ` (${sess.sets}s)` : ''}
+                        </td>
+                        <td className="py-2 px-2 text-[#ab9a86] tabular-nums">{Math.round(sess.e1rm)} kg</td>
                       </tr>
-                    );
-                  })}
-              </tbody>
-            </table>
+                    ))}
+                </tbody>
+              </table>
+            ) : (
+              <div className="p-6 text-center text-xs text-[#ab9a86] bg-[#211312] rounded-xl border border-[#3b1b18]">
+                Nenhuma carga executada ou registrada até o momento.
+              </div>
+            )}
           </div>
         </div>
       </div>

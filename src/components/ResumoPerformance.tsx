@@ -1,26 +1,20 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import * as d3 from 'd3';
-import { Student, TeamStore, PhaseType } from '../types';
+import { TeamStore } from '../types';
 import {
-  getExerciseLoad,
-  parseExercisePrescription,
-  isCardioExercise,
-  isMobilityExercise,
-  formatBRL,
-} from '../utils/calc';
+  calculateStudentVolumeSummary,
+  StudentVolumeSummary,
+  WeekVolumeData,
+} from '../utils/performance';
 import {
   TrendingUp,
   Dumbbell,
   Target,
   Trophy,
-  Users,
   ChevronRight,
-  Info,
-  Calendar,
   Layers,
   ArrowUpRight,
   ArrowDownRight,
-  Sparkles,
 } from 'lucide-react';
 
 interface ResumoPerformanceProps {
@@ -28,41 +22,12 @@ interface ResumoPerformanceProps {
   onSelectStudent?: (studentId: string, view: 'per' | 'evol') => void;
 }
 
-export interface WeekVolumeData {
-  weekIndex: number;
-  weekLabel: string;
-  phase: string;
-  intensityPct: number;
-  prescribedVolumeKg: number;
-  executedVolumeKg: number;
-  prescribedTons: number;
-  executedTons: number;
-  isPublished: boolean;
-  isFinished: boolean;
-  exercisesCount: number;
-  setsCount: number;
-  repsCount: number;
-}
-
-export interface StudentVolumeSummary {
-  studentId: string;
-  studentName: string;
-  studentMod: string;
-  studentDivision?: string;
-  photo: string | null;
-  totalPrescribedVolumeKg: number;
-  totalExecutedVolumeKg: number;
-  totalPrescribedTons: number;
-  totalExecutedTons: number;
-  adherencePct: number;
-  peakWeekIndex: number;
-  peakVolumeKg: number;
-  weeks: WeekVolumeData[];
-}
+export type { WeekVolumeData, StudentVolumeSummary };
 
 const PHASE_COLORS: Record<string, string> = {
   Acumulação: '#d9ac3c',
-  Intensificação: '#c0261c',
+  Intensificação: '#f59e0b',
+  Realização: '#c0261c',
   'Pico/Polimento': '#e11d48',
   Deload: '#22c55e',
   'Regeneração / Recuperação': '#14b8a6',
@@ -118,117 +83,15 @@ export const ResumoPerformance: React.FC<ResumoPerformanceProps> = ({
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [containerWidth, setContainerWidth] = useState<number>(700);
 
-  // Compute Volume for all students
+  // Compute Volume for all students using shared analytics module
   const allStudentsVolume = useMemo<StudentVolumeSummary[]>(() => {
-    return students.map((student) => {
-      const weeksData: WeekVolumeData[] = student.weeks.map((w, wIdx) => {
-        let weekPrescribedKg = 0;
-        let weekExecutedKg = 0;
-        let weekSets = 0;
-        let weekReps = 0;
-
-        (w.ex || []).forEach((x) => {
-          const isCardio = isCardioExercise(x.n, store.lib);
-          const isMob = isMobilityExercise(x.n, store.lib);
-          const parsed = parseExercisePrescription(x.sr, isCardio, isMob);
-
-          if (!parsed.isDuration) {
-            const sets = Math.max(1, parsed.setsCount || 1);
-            const reps = Math.max(1, parsed.repsOrMinutes || 1);
-            const load = getExerciseLoad(student, x);
-
-            // Working sets volume (sets * reps * load)
-            const exerciseTonnage = sets * reps * load;
-            weekPrescribedKg += exerciseTonnage;
-            weekSets += sets;
-            weekReps += sets * reps;
-
-            // Warmup sets volume if configured
-            if (x.wl && x.wl.length > 0) {
-              x.wl.forEach(([wKg, wR]) => {
-                weekPrescribedKg += (wKg || 0) * (wR || 0);
-              });
-            }
-
-            // Back-off sets volume if configured
-            if (x.bo && (x.bo.k || 0) > 0) {
-              const boLoad = x.bo.k || 0;
-              const boReps = Math.max(1, x.bo.n || 5);
-              const boTonnage = boReps * boLoad;
-              weekPrescribedKg += boTonnage;
-              weekSets += 1;
-              weekReps += boReps;
-            }
-
-            // Executed volume based on student checkmarks (dn: s0, s1, ...)
-            const doneKeys = Object.keys(x.dn || {}).filter(
-              (k) => k.startsWith('s') && x.dn?.[k]
-            );
-            const doneCount = doneKeys.length;
-
-            if (doneCount > 0) {
-              weekExecutedKg += doneCount * reps * load;
-              if (x.bo && x.dn?.['b0']) {
-                const boLoad = x.bo.k || 0;
-                const boReps = Math.max(1, x.bo.n || 5);
-                weekExecutedKg += boReps * boLoad;
-              }
-            } else if (w.fin || x.fin) {
-              weekExecutedKg += exerciseTonnage;
-            }
-          }
-        });
-
-        return {
-          weekIndex: wIdx,
-          weekLabel: `Sem ${wIdx + 1}`,
-          phase: w.ph || 'Base',
-          intensityPct: w.p || 0,
-          prescribedVolumeKg: Math.round(weekPrescribedKg),
-          executedVolumeKg: Math.round(weekExecutedKg),
-          prescribedTons: +(weekPrescribedKg / 1000).toFixed(2),
-          executedTons: +(weekExecutedKg / 1000).toFixed(2),
-          isPublished: Boolean(w.pub),
-          isFinished: Boolean(w.fin),
-          exercisesCount: (w.ex || []).length,
-          setsCount: weekSets,
-          repsCount: weekReps,
-        };
-      });
-
-      const totalPrescribed = weeksData.reduce((acc, w) => acc + w.prescribedVolumeKg, 0);
-      const totalExecuted = weeksData.reduce((acc, w) => acc + w.executedVolumeKg, 0);
-      const adherencePct =
-        totalPrescribed > 0
-          ? Math.min(100, Math.round((totalExecuted / totalPrescribed) * 100))
-          : 0;
-
-      let peakWeekIdx = 0;
-      let peakKg = 0;
-      weeksData.forEach((w) => {
-        if (w.prescribedVolumeKg > peakKg) {
-          peakKg = w.prescribedVolumeKg;
-          peakWeekIdx = w.weekIndex;
-        }
-      });
-
-      return {
-        studentId: student.id,
-        studentName: student.name,
-        studentMod: student.mod,
-        studentDivision: student.division,
-        photo: student.photo,
-        totalPrescribedVolumeKg: totalPrescribed,
-        totalExecutedVolumeKg: totalExecuted,
-        totalPrescribedTons: +(totalPrescribed / 1000).toFixed(2),
-        totalExecutedTons: +(totalExecuted / 1000).toFixed(2),
-        adherencePct,
-        peakWeekIndex: peakWeekIdx,
-        peakVolumeKg: peakKg,
-        weeks: weeksData,
-      };
-    });
+    return students.map((student) => calculateStudentVolumeSummary(student, store.lib));
   }, [students, store.lib]);
+
+  // Available modalities
+  const availableModalities = useMemo(() => {
+    return Array.from(new Set(students.map((s) => s.mod).filter(Boolean))).sort();
+  }, [students]);
 
   // Filtered students by modality
   const filteredStudentsVolume = useMemo(() => {
@@ -236,11 +99,20 @@ export const ResumoPerformance: React.FC<ResumoPerformanceProps> = ({
     return allStudentsVolume.filter((s) => s.studentMod === modalityFilter);
   }, [allStudentsVolume, modalityFilter]);
 
+  // Reconcile selectedStudentId if deleted or excluded by modality filter
+  useEffect(() => {
+    if (selectedStudentId === 'all') return;
+    const stillVisible = filteredStudentsVolume.some((s) => s.studentId === selectedStudentId);
+    if (!stillVisible) {
+      setSelectedStudentId('all');
+    }
+  }, [filteredStudentsVolume, selectedStudentId]);
+
   // Current active student if single-mode
   const singleStudent = useMemo(() => {
     if (selectedStudentId === 'all') return null;
-    return allStudentsVolume.find((s) => s.studentId === selectedStudentId) || null;
-  }, [allStudentsVolume, selectedStudentId]);
+    return filteredStudentsVolume.find((s) => s.studentId === selectedStudentId) || null;
+  }, [filteredStudentsVolume, selectedStudentId]);
 
   // Overall Clan Aggregate Metrics
   const clanAggregate = useMemo(() => {
@@ -255,7 +127,12 @@ export const ResumoPerformance: React.FC<ResumoPerformanceProps> = ({
 
     const totalWeeksPrescribed = list.reduce((acc, s) => acc + s.weeks.length, 0);
     const avgWeeklyPerStudentKg =
-      totalWeeksPrescribed > 0 ? Math.round(totalClanPrescribedKg / totalWeeksPrescribed) : 0;
+      totalWeeksPrescribed > 0
+        ? Math.round(
+            (lineMode === 'executed' ? totalClanExecutedKg : totalClanPrescribedKg) /
+              totalWeeksPrescribed
+          )
+        : 0;
     const avgWeeklyPerStudentTons = +(avgWeeklyPerStudentKg / 1000).toFixed(2);
 
     const overallAdherence =
@@ -269,8 +146,10 @@ export const ResumoPerformance: React.FC<ResumoPerformanceProps> = ({
 
     list.forEach((s) => {
       s.weeks.forEach((w) => {
-        if (w.prescribedVolumeKg > maxSingleWeekVolume) {
-          maxSingleWeekVolume = w.prescribedVolumeKg;
+        const refVol =
+          lineMode === 'executed' ? w.executedVolumeKg : w.prescribedVolumeKg;
+        if (refVol > maxSingleWeekVolume) {
+          maxSingleWeekVolume = refVol;
           maxSingleWeekStudent = s.studentName;
           maxSingleWeekIndex = w.weekIndex;
         }
@@ -325,7 +204,7 @@ export const ResumoPerformance: React.FC<ResumoPerformanceProps> = ({
       weeklyAveragePoints,
       maxWeeksCount,
     };
-  }, [filteredStudentsVolume]);
+  }, [filteredStudentsVolume, lineMode]);
 
   // Observe container size
   useEffect(() => {
@@ -341,8 +220,10 @@ export const ResumoPerformance: React.FC<ResumoPerformanceProps> = ({
     return () => observer.disconnect();
   }, []);
 
+  const svgWidth = Math.max(containerWidth, 560);
+
   // -------------------------------------------------------------
-  // D3 Chart Rendering
+  // D3 Chart Rendering (Does NOT depend on hoveredStudentId!)
   // -------------------------------------------------------------
   useEffect(() => {
     if (!svgRef.current) return;
@@ -350,11 +231,11 @@ export const ResumoPerformance: React.FC<ResumoPerformanceProps> = ({
     const svg = d3.select(svgRef.current);
     svg.selectAll('*').remove();
 
-    const margin = { top: 35, right: 35, bottom: 45, left: 60 };
-    const width = Math.max(300, containerWidth - margin.left - margin.right);
+    const margin = { top: 48, right: 35, bottom: 45, left: 60 };
+    const width = Math.max(300, svgWidth - margin.left - margin.right);
     const height = 300 - margin.top - margin.bottom;
 
-    svg.attr('viewBox', `0 0 ${containerWidth} 300`);
+    svg.attr('viewBox', `0 0 ${svgWidth} 300`).attr('width', svgWidth);
 
     const g = svg
       .append('g')
@@ -403,11 +284,10 @@ export const ResumoPerformance: React.FC<ResumoPerformanceProps> = ({
 
     // Determine week domain
     const maxWeeks = singleStudent
-      ? Math.max(singleStudent.weeks.length, 1)
-      : Math.max(clanAggregate.maxWeeksCount, 1);
+      ? singleStudent.weeks.length
+      : clanAggregate.maxWeeksCount;
 
     if (maxWeeks === 0 || (singleStudent && singleStudent.weeks.length === 0)) {
-      // Empty state inside SVG
       g.append('text')
         .attr('x', width / 2)
         .attr('y', height / 2)
@@ -422,30 +302,39 @@ export const ResumoPerformance: React.FC<ResumoPerformanceProps> = ({
     const weekDomain = Array.from({ length: maxWeeks }, (_, i) => i);
     const xScale = d3.scalePoint<number>().domain(weekDomain).range([0, width]).padding(0.35);
 
-    // Calculate Y domain max
-    let maxYValue = 10;
+    // Calculate Y domain max respecting lineMode
+    let maxYValue = 0;
     if (singleStudent) {
       singleStudent.weeks.forEach((w) => {
         const valP = metricUnit === 't' ? w.prescribedTons : w.prescribedVolumeKg;
         const valE = metricUnit === 't' ? w.executedTons : w.executedVolumeKg;
-        maxYValue = Math.max(maxYValue, valP, valE);
+        if (lineMode === 'both') maxYValue = Math.max(maxYValue, valP, valE);
+        else if (lineMode === 'prescribed') maxYValue = Math.max(maxYValue, valP);
+        else maxYValue = Math.max(maxYValue, valE);
       });
     } else {
       filteredStudentsVolume.forEach((s) => {
         s.weeks.forEach((w) => {
           const valP = metricUnit === 't' ? w.prescribedTons : w.prescribedVolumeKg;
-          maxYValue = Math.max(maxYValue, valP);
+          const valE = metricUnit === 't' ? w.executedTons : w.executedVolumeKg;
+          if (lineMode === 'executed') maxYValue = Math.max(maxYValue, valE);
+          else if (lineMode === 'prescribed') maxYValue = Math.max(maxYValue, valP);
+          else maxYValue = Math.max(maxYValue, valP, valE);
         });
       });
       clanAggregate.weeklyAveragePoints.forEach((p) => {
-        const val = metricUnit === 't' ? p.avgPrescribedTons : p.avgPrescribedKg;
-        maxYValue = Math.max(maxYValue, val);
+        const valP = metricUnit === 't' ? p.avgPrescribedTons : p.avgPrescribedKg;
+        const valE = metricUnit === 't' ? p.avgExecutedTons : p.avgExecutedKg;
+        if (lineMode === 'executed') maxYValue = Math.max(maxYValue, valE);
+        else maxYValue = Math.max(maxYValue, valP);
       });
     }
 
+    const safeMaxY = maxYValue > 0 ? maxYValue * 1.18 : metricUnit === 't' ? 5 : 1000;
+
     const yScale = d3
       .scaleLinear()
-      .domain([0, maxYValue * 1.18 || 10])
+      .domain([0, safeMaxY])
       .range([height, 0])
       .nice();
 
@@ -530,6 +419,18 @@ export const ResumoPerformance: React.FC<ResumoPerformanceProps> = ({
           .datum(studentData)
           .attr('fill', 'url(#d3-gold-area-grad)')
           .attr('d', areaGen);
+      } else if (lineMode === 'executed') {
+        const areaExecGen = d3
+          .area<WeekVolumeData>()
+          .x((d) => xScale(d.weekIndex) || 0)
+          .y0(height)
+          .y1((d) => yScale(metricUnit === 't' ? d.executedTons : d.executedVolumeKg))
+          .curve(d3.curveMonotoneX);
+
+        g.append('path')
+          .datum(studentData)
+          .attr('fill', 'url(#d3-green-area-grad)')
+          .attr('d', areaExecGen);
       }
 
       // Prescribed Line
@@ -549,15 +450,17 @@ export const ResumoPerformance: React.FC<ResumoPerformanceProps> = ({
           .attr('filter', 'url(#d3-viking-glow)')
           .attr('d', linePrescribed);
 
-        // Smooth entry transition
         const totalLength = (path.node() as SVGPathElement)?.getTotalLength() || 1000;
         path
           .attr('stroke-dasharray', `${totalLength} ${totalLength}`)
           .attr('stroke-dashoffset', totalLength)
           .transition()
-          .duration(700)
+          .duration(650)
           .ease(d3.easeCubicOut)
-          .attr('stroke-dashoffset', 0);
+          .attr('stroke-dashoffset', 0)
+          .on('end', () => {
+            path.attr('stroke-dasharray', null);
+          });
       }
 
       // Executed Line
@@ -574,7 +477,6 @@ export const ResumoPerformance: React.FC<ResumoPerformanceProps> = ({
           .attr('fill', 'none')
           .attr('stroke', '#10b981')
           .attr('stroke-width', lineMode === 'both' ? 2.5 : 3)
-          .attr('stroke-dasharray', lineMode === 'both' ? '4 3' : null)
           .attr('d', lineExecuted);
 
         const totalLength = (pathExec.node() as SVGPathElement)?.getTotalLength() || 1000;
@@ -582,42 +484,56 @@ export const ResumoPerformance: React.FC<ResumoPerformanceProps> = ({
           .attr('stroke-dasharray', `${totalLength} ${totalLength}`)
           .attr('stroke-dashoffset', totalLength)
           .transition()
-          .duration(850)
+          .duration(750)
           .ease(d3.easeCubicOut)
-          .attr('stroke-dashoffset', 0);
+          .attr('stroke-dashoffset', 0)
+          .on('end', () => {
+            pathExec.attr('stroke-dasharray', lineMode === 'both' ? '4 3' : null);
+          });
       }
 
+      const showEveryStep = studentData.length > 8 ? 2 : 1;
+
       // Data Points (Circles)
-      studentData.forEach((w) => {
+      studentData.forEach((w, idx) => {
         const cx = xScale(w.weekIndex) || 0;
         const cyPres = yScale(metricUnit === 't' ? w.prescribedTons : w.prescribedVolumeKg);
         const cyExec = yScale(metricUnit === 't' ? w.executedTons : w.executedVolumeKg);
 
         const phaseColor = PHASE_COLORS[w.phase] || '#d9ac3c';
+        const showLabel = idx % showEveryStep === 0 || idx === studentData.length - 1;
 
-        // Phase badge text on peak
-        g.append('text')
-          .attr('x', cx)
-          .attr('y', cyPres - 14)
-          .attr('text-anchor', 'middle')
-          .attr('fill', phaseColor)
-          .attr('font-size', '9.5px')
-          .attr('font-weight', '700')
-          .text(w.phase);
+        if (showLabel) {
+          const anchorY = lineMode === 'executed' ? cyExec : cyPres;
+          const labelY = Math.max(10, anchorY - 12);
+          const valY = Math.max(20, anchorY - 3);
+          const tonnageVal =
+            lineMode === 'executed' ? w.executedTons : w.prescribedTons;
+          const kgVal =
+            lineMode === 'executed' ? w.executedVolumeKg : w.prescribedVolumeKg;
 
-        // Intensity pill
-        g.append('text')
-          .attr('x', cx)
-          .attr('y', cyPres - 4)
-          .attr('text-anchor', 'middle')
-          .attr('fill', '#f2e8d2')
-          .attr('font-size', '9px')
-          .attr('font-weight', '600')
-          .text(
-            metricUnit === 't'
-              ? `${w.prescribedTons.toFixed(1)}t`
-              : `${Math.round(w.prescribedVolumeKg).toLocaleString('pt-BR')}kg`
-          );
+          g.append('text')
+            .attr('x', cx)
+            .attr('y', labelY)
+            .attr('text-anchor', 'middle')
+            .attr('fill', phaseColor)
+            .attr('font-size', '9px')
+            .attr('font-weight', '700')
+            .text(w.phase);
+
+          g.append('text')
+            .attr('x', cx)
+            .attr('y', valY)
+            .attr('text-anchor', 'middle')
+            .attr('fill', lineMode === 'executed' ? '#34d399' : '#f2e8d2')
+            .attr('font-size', '9px')
+            .attr('font-weight', '600')
+            .text(
+              metricUnit === 't'
+                ? `${tonnageVal.toFixed(1)}t`
+                : `${Math.round(kgVal).toLocaleString('pt-BR')}kg`
+            );
+        }
 
         // Prescribed Dot
         if (lineMode === 'both' || lineMode === 'prescribed') {
@@ -672,7 +588,7 @@ export const ResumoPerformance: React.FC<ResumoPerformanceProps> = ({
             .append('circle')
             .attr('cx', cx)
             .attr('cy', cyExec)
-            .attr('r', 4)
+            .attr('r', 4.5)
             .attr('fill', '#10b981')
             .attr('stroke', '#064e3b')
             .attr('stroke-width', 1.5)
@@ -680,7 +596,7 @@ export const ResumoPerformance: React.FC<ResumoPerformanceProps> = ({
 
           circleExec
             .on('mouseenter', (event) => {
-              circleExec.transition().duration(150).attr('r', 6.5);
+              circleExec.transition().duration(150).attr('r', 7);
               const [mX, mY] = d3.pointer(event, containerRef.current);
               setTooltip({
                 visible: true,
@@ -708,7 +624,7 @@ export const ResumoPerformance: React.FC<ResumoPerformanceProps> = ({
               });
             })
             .on('mouseleave', () => {
-              circleExec.transition().duration(150).attr('r', 4);
+              circleExec.transition().duration(150).attr('r', 4.5);
               setTooltip(null);
             });
         }
@@ -724,66 +640,107 @@ export const ResumoPerformance: React.FC<ResumoPerformanceProps> = ({
           .line<{
             weekIndex: number;
             avgPrescribedKg: number;
+            avgExecutedKg: number;
             avgPrescribedTons: number;
+            avgExecutedTons: number;
           }>()
           .x((d) => xScale(d.weekIndex) || 0)
-          .y((d) =>
-            yScale(metricUnit === 't' ? d.avgPrescribedTons : d.avgPrescribedKg)
-          )
+          .y((d) => {
+            if (lineMode === 'executed') {
+              return yScale(metricUnit === 't' ? d.avgExecutedTons : d.avgExecutedKg);
+            }
+            return yScale(metricUnit === 't' ? d.avgPrescribedTons : d.avgPrescribedKg);
+          })
           .curve(d3.curveMonotoneX);
 
         g.append('path')
           .datum(clanAggregate.weeklyAveragePoints)
           .attr('fill', 'none')
-          .attr('stroke', '#e2e8f0')
+          .attr('stroke', lineMode === 'executed' ? '#10b981' : '#e2e8f0')
           .attr('stroke-width', 2)
           .attr('stroke-dasharray', '5 4')
-          .attr('opacity', 0.5)
+          .attr('opacity', 0.45)
           .attr('d', lineAvg);
       }
 
-      // 2. Draw lines for each student
+      // 2. Draw lines for each student (hover styling applied via lightweight effect below)
       filteredStudentsVolume.forEach((st, sIdx) => {
         if (st.weeks.length === 0) return;
 
         const color = COLOR_PALETTE[sIdx % COLOR_PALETTE.length];
-        const isHovered = hoveredStudentId === st.studentId;
-        const isDimmed = hoveredStudentId !== null && !isHovered;
 
-        const lineGen = d3
-          .line<WeekVolumeData>()
-          .x((d) => xScale(d.weekIndex) || 0)
-          .y((d) => yScale(metricUnit === 't' ? d.prescribedTons : d.prescribedVolumeKg))
-          .curve(d3.curveMonotoneX);
+        if (lineMode === 'prescribed' || lineMode === 'both') {
+          const lineGen = d3
+            .line<WeekVolumeData>()
+            .x((d) => xScale(d.weekIndex) || 0)
+            .y((d) => yScale(metricUnit === 't' ? d.prescribedTons : d.prescribedVolumeKg))
+            .curve(d3.curveMonotoneX);
 
-        const path = g
-          .append('path')
-          .datum(st.weeks)
-          .attr('fill', 'none')
-          .attr('stroke', color)
-          .attr('stroke-width', isHovered ? 3.5 : 2.2)
-          .attr('opacity', isDimmed ? 0.18 : 1)
-          .attr('d', lineGen)
-          .attr('cursor', 'pointer');
+          g.append('path')
+            .datum(st.weeks)
+            .attr('class', 'student-line')
+            .attr('data-student-id', st.studentId)
+            .attr('data-base-width', '2.2')
+            .attr('fill', 'none')
+            .attr('stroke', color)
+            .attr('stroke-width', 2.2)
+            .attr('opacity', 0.9)
+            .attr('d', lineGen)
+            .attr('cursor', 'pointer')
+            .on('mouseenter', () => setHoveredStudentId(st.studentId))
+            .on('mouseleave', () => setHoveredStudentId(null))
+            .on('click', () => setSelectedStudentId(st.studentId));
+        }
 
-        if (isHovered) {
-          path.attr('filter', 'url(#d3-viking-glow)');
+        if (lineMode === 'executed' || lineMode === 'both') {
+          const lineExecGen = d3
+            .line<WeekVolumeData>()
+            .x((d) => xScale(d.weekIndex) || 0)
+            .y((d) => yScale(metricUnit === 't' ? d.executedTons : d.executedVolumeKg))
+            .curve(d3.curveMonotoneX);
+
+          g.append('path')
+            .datum(st.weeks)
+            .attr('class', 'student-line')
+            .attr('data-student-id', st.studentId)
+            .attr('data-base-width', lineMode === 'executed' ? '2.5' : '1.8')
+            .attr('fill', 'none')
+            .attr('stroke', color)
+            .attr('stroke-width', lineMode === 'executed' ? 2.5 : 1.8)
+            .attr('stroke-dasharray', lineMode === 'both' ? '4 3' : null)
+            .attr('opacity', lineMode === 'both' ? 0.7 : 0.95)
+            .attr('d', lineExecGen)
+            .attr('cursor', 'pointer')
+            .on('mouseenter', () => setHoveredStudentId(st.studentId))
+            .on('mouseleave', () => setHoveredStudentId(null))
+            .on('click', () => setSelectedStudentId(st.studentId));
         }
 
         // Draw points for each student
         st.weeks.forEach((w) => {
           const cx = xScale(w.weekIndex) || 0;
-          const cy = yScale(metricUnit === 't' ? w.prescribedTons : w.prescribedVolumeKg);
+          const cy = yScale(
+            lineMode === 'executed'
+              ? metricUnit === 't'
+                ? w.executedTons
+                : w.executedVolumeKg
+              : metricUnit === 't'
+              ? w.prescribedTons
+              : w.prescribedVolumeKg
+          );
 
           const circle = g
             .append('circle')
+            .attr('class', 'student-dot')
+            .attr('data-student-id', st.studentId)
+            .attr('data-color', color)
             .attr('cx', cx)
             .attr('cy', cy)
-            .attr('r', isHovered ? 5.5 : 3.5)
-            .attr('fill', isHovered ? color : '#211312')
+            .attr('r', 4)
+            .attr('fill', lineMode === 'executed' ? color : '#211312')
             .attr('stroke', color)
             .attr('stroke-width', 2)
-            .attr('opacity', isDimmed ? 0.18 : 1)
+            .attr('opacity', 0.95)
             .attr('cursor', 'pointer');
 
           circle
@@ -818,7 +775,7 @@ export const ResumoPerformance: React.FC<ResumoPerformanceProps> = ({
             })
             .on('mouseleave', () => {
               setHoveredStudentId(null);
-              circle.transition().duration(100).attr('r', 3.5);
+              circle.transition().duration(100).attr('r', 4);
               setTooltip(null);
             })
             .on('click', () => {
@@ -833,9 +790,44 @@ export const ResumoPerformance: React.FC<ResumoPerformanceProps> = ({
     clanAggregate,
     metricUnit,
     lineMode,
-    containerWidth,
-    hoveredStudentId,
+    svgWidth,
   ]);
+
+  // Lightweight Hover Highlight Effect (prevents SVG teardown/flicker)
+  useEffect(() => {
+    if (!svgRef.current || singleStudent) return;
+    const svg = d3.select(svgRef.current);
+
+    svg.selectAll<SVGPathElement, unknown>('.student-line').each(function () {
+      const el = d3.select(this);
+      const id = el.attr('data-student-id');
+      const baseWidth = Number(el.attr('data-base-width')) || 2.2;
+      const isHovered = hoveredStudentId !== null && id === hoveredStudentId;
+      const isDimmed = hoveredStudentId !== null && id !== hoveredStudentId;
+
+      el.attr('stroke-width', isHovered ? Math.max(3.5, baseWidth + 1.2) : baseWidth)
+        .attr('opacity', isDimmed ? 0.16 : 0.95)
+        .attr('filter', isHovered ? 'url(#d3-viking-glow)' : null);
+      if (isHovered) {
+        (this as SVGPathElement).parentNode?.appendChild(this);
+      }
+    });
+
+    svg.selectAll<SVGCircleElement, unknown>('.student-dot').each(function () {
+      const el = d3.select(this);
+      const id = el.attr('data-student-id');
+      const color = el.attr('data-color') || '#d9ac3c';
+      const isHovered = hoveredStudentId !== null && id === hoveredStudentId;
+      const isDimmed = hoveredStudentId !== null && id !== hoveredStudentId;
+
+      el.attr('r', isHovered ? 5.5 : 4)
+        .attr('fill', isHovered || lineMode === 'executed' ? color : '#211312')
+        .attr('opacity', isDimmed ? 0.16 : 0.95);
+      if (isHovered) {
+        (this as SVGCircleElement).parentNode?.appendChild(this);
+      }
+    });
+  }, [hoveredStudentId, singleStudent, lineMode]);
 
   return (
     <div className="card-viking p-5 space-y-5 border-[#d9ac3c]">
@@ -850,11 +842,11 @@ export const ResumoPerformance: React.FC<ResumoPerformanceProps> = ({
               <h3 className="font-cinzel text-base md:text-lg font-bold text-[#d9ac3c] flex items-center gap-2">
                 <span>Resumo de Performance</span>
                 <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#2a2008] border border-[#d9ac3c]/50 text-[#d9ac3c] font-sans font-bold uppercase tracking-wider">
-                  D3.js Tonnage
+                  Tonnage Semanal
                 </span>
               </h3>
               <p className="text-xs text-[#ab9a86]">
-                Evolução semanal do volume de carga total (sets × reps × kg) dos atletas
+                Evolução semanal do volume de carga total (séries × reps × kg) dos atletas
               </p>
             </div>
           </div>
@@ -862,16 +854,34 @@ export const ResumoPerformance: React.FC<ResumoPerformanceProps> = ({
 
         {/* Filters & Control Toggles */}
         <div className="flex flex-wrap items-center gap-2">
+          {/* Modality Filter */}
+          {availableModalities.length > 1 && (
+            <select
+              value={modalityFilter}
+              onChange={(e) => setModalityFilter(e.target.value)}
+              className="px-2.5 py-1.5 rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] text-xs font-semibold focus:border-[#d9ac3c] outline-none"
+            >
+              <option value="all">Todas Modalidades</option>
+              {availableModalities.map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))}
+            </select>
+          )}
+
           {/* Student Selector */}
           <select
             value={selectedStudentId}
             onChange={(e) => setSelectedStudentId(e.target.value)}
             className="px-3 py-1.5 rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] text-xs font-semibold focus:border-[#d9ac3c] outline-none"
           >
-            <option value="all">Visão Comparativa do Clã (Todos)</option>
-            {students.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name} ({s.mod})
+            <option value="all">
+              Visão Comparativa do Clã ({filteredStudentsVolume.length})
+            </option>
+            {filteredStudentsVolume.map((s) => (
+              <option key={s.studentId} value={s.studentId}>
+                {s.studentName} ({s.studentMod})
               </option>
             ))}
           </select>
@@ -905,43 +915,41 @@ export const ResumoPerformance: React.FC<ResumoPerformanceProps> = ({
           </div>
 
           {/* Line Mode Toggle (Prescribed / Executed / Both) */}
-          {singleStudent && (
-            <div className="flex items-center rounded-xl bg-[#211312] border border-[#3b1b18] p-0.5 text-xs">
-              <button
-                type="button"
-                onClick={() => setLineMode('both')}
-                className={`px-2 py-1 rounded-lg font-semibold transition-all cursor-pointer ${
-                  lineMode === 'both'
-                    ? 'bg-[#d9ac3c] text-black'
-                    : 'text-[#ab9a86] hover:text-[#f2e8d2]'
-                }`}
-              >
-                Ambos
-              </button>
-              <button
-                type="button"
-                onClick={() => setLineMode('prescribed')}
-                className={`px-2 py-1 rounded-lg font-semibold transition-all cursor-pointer ${
-                  lineMode === 'prescribed'
-                    ? 'bg-[#d9ac3c] text-black'
-                    : 'text-[#ab9a86] hover:text-[#f2e8d2]'
-                }`}
-              >
-                Prescrito
-              </button>
-              <button
-                type="button"
-                onClick={() => setLineMode('executed')}
-                className={`px-2 py-1 rounded-lg font-semibold transition-all cursor-pointer ${
-                  lineMode === 'executed'
-                    ? 'bg-[#10b981] text-black'
-                    : 'text-[#ab9a86] hover:text-[#f2e8d2]'
-                }`}
-              >
-                Realizado
-              </button>
-            </div>
-          )}
+          <div className="flex items-center rounded-xl bg-[#211312] border border-[#3b1b18] p-0.5 text-xs">
+            <button
+              type="button"
+              onClick={() => setLineMode('both')}
+              className={`px-2 py-1 rounded-lg font-semibold transition-all cursor-pointer ${
+                lineMode === 'both'
+                  ? 'bg-[#d9ac3c] text-black'
+                  : 'text-[#ab9a86] hover:text-[#f2e8d2]'
+              }`}
+            >
+              Ambos
+            </button>
+            <button
+              type="button"
+              onClick={() => setLineMode('prescribed')}
+              className={`px-2 py-1 rounded-lg font-semibold transition-all cursor-pointer ${
+                lineMode === 'prescribed'
+                  ? 'bg-[#d9ac3c] text-black'
+                  : 'text-[#ab9a86] hover:text-[#f2e8d2]'
+              }`}
+            >
+              Prescrito
+            </button>
+            <button
+              type="button"
+              onClick={() => setLineMode('executed')}
+              className={`px-2 py-1 rounded-lg font-semibold transition-all cursor-pointer ${
+                lineMode === 'executed'
+                  ? 'bg-[#10b981] text-black'
+                  : 'text-[#ab9a86] hover:text-[#f2e8d2]'
+              }`}
+            >
+              Realizado
+            </button>
+          </div>
 
           {/* Reset to Clan View */}
           {selectedStudentId !== 'all' && (
@@ -1056,7 +1064,7 @@ export const ResumoPerformance: React.FC<ResumoPerformanceProps> = ({
         <div className="overflow-x-auto no-scrollbar py-2">
           <svg
             ref={svgRef}
-            className="w-full h-auto min-w-[560px] select-none"
+            className="block h-auto select-none"
             style={{ minHeight: '300px' }}
           />
         </div>
@@ -1066,7 +1074,7 @@ export const ResumoPerformance: React.FC<ResumoPerformanceProps> = ({
           <div
             className="absolute z-30 pointer-events-none p-3 rounded-xl bg-[#1c1010]/95 border border-[#d9ac3c] shadow-2xl backdrop-blur-md text-xs space-y-1.5 min-w-[210px] transition-all duration-75"
             style={{
-              left: Math.min(Math.max(10, tooltip.x + 15), containerWidth - 230),
+              left: Math.min(Math.max(10, tooltip.x + 15), Math.max(10, containerWidth - 230)),
               top: Math.max(10, tooltip.y - 45),
             }}
           >
