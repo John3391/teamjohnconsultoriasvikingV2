@@ -91,12 +91,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
       {isOpenMobile && (
         <div
           onClick={onCloseMobile}
-          className="fixed inset-0 bg-black/70 backdrop-blur-xs z-25 md:hidden"
+          className="fixed inset-0 bg-black/75 backdrop-blur-xs z-30 md:hidden"
         />
       )}
 
       <aside
-        className={`fixed top-0 left-0 bottom-0 z-30 flex flex-col bg-gradient-to-b from-[#2a0907] to-[#0a0505] border-r border-[#d9ac3c] p-4 transition-all duration-300 ${
+        className={`fixed top-0 left-0 bottom-0 z-40 flex flex-col bg-gradient-to-b from-[#2a0907] to-[#0a0505] border-r border-[#d9ac3c] p-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] transition-all duration-300 ${
           collapsed ? 'w-20' : 'w-68'
         } ${
           isOpenMobile
@@ -107,8 +107,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {/* Mobile close button */}
         <div className="flex md:hidden justify-end mb-2">
           <button
+            type="button"
             onClick={onCloseMobile}
-            className="p-1.5 rounded-lg text-[#ab9a86] hover:text-[#f2e8d2]"
+            className="w-10 h-10 rounded-xl flex items-center justify-center text-[#ab9a86] hover:text-[#f2e8d2] cursor-pointer"
+            aria-label="Fechar menu lateral"
           >
             <X className="w-5 h-5" />
           </button>
@@ -143,8 +145,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <b className="font-cinzel text-[#d9ac3c] text-sm md:text-base leading-tight block truncate uppercase">
                 {teamName}
               </b>
-              <small className="block text-[#ab9a86] text-[10px] tracking-[0.2em]">
-                ᚠ ᚢ ᚦ ᚨ ᚱ ᚲ
+              <small className="block text-[#ab9a86] text-[10px] tracking-wider uppercase">
+                {isStudent ? 'Portal do Atleta' : 'Painel Técnico'}
               </small>
             </div>
           )}
@@ -167,6 +169,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             return (
               <button
                 key={item.id}
+                type="button"
                 onClick={() => {
                   onNavigate(item.id);
                   onCloseMobile();
@@ -176,32 +179,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     ? `${item.label} (${badgeCount} não lida${badgeCount > 1 ? 's' : ''})`
                     : item.label
                 }
-                className={`relative w-full flex items-center gap-3 px-3 py-3 rounded-xl text-left text-sm font-medium transition-all cursor-pointer ${
+                className={`relative w-full min-h-[44px] flex items-center gap-3 px-3 py-2.5 rounded-xl text-left text-sm font-medium transition-all cursor-pointer ${
                   isActive
                     ? 'bg-gradient-to-r from-[#4f120e] via-[#2b100d] to-transparent text-[#f2e8d2] ring-1 ring-[#d9ac3c]/50 shadow-inner'
                     : hasBadge && isChatItem
-                    ? 'bg-gradient-to-r from-[#45110e]/90 to-[#1c0c0b] text-[#f2e8d2] border border-[#c0261c]/80 shadow-[0_0_12px_rgba(192,38,28,0.28)] hover:border-[#d9ac3c]'
+                    ? 'bg-gradient-to-r from-[#45110e]/90 to-[#1c0c0b] text-[#f2e8d2] border border-[#c0261c]/80 shadow-[0_0_12px_rgba(192,38,28,0.25)] hover:border-[#d9ac3c]'
                     : 'text-[#ab9a86] hover:bg-[#211312] hover:text-[#f2e8d2]'
                 }`}
               >
                 <div className="relative w-6 h-6 flex-none flex items-center justify-center">
-                  {isChatItem ? (
-                    <MessageSquare
-                      className={`w-5 h-5 ${
-                        hasBadge
-                          ? 'text-[#d9ac3c] animate-pulse'
-                          : isActive
-                          ? 'text-[#d9ac3c]'
-                          : 'text-[#d9ac3c]/80'
-                      }`}
-                    />
-                  ) : (
-                    <i className="not-italic text-lg text-[#d9ac3c]">{item.rune}</i>
-                  )}
+                  {item.icon}
 
                   {/* Collapsed sidebar counter badge on icon */}
                   {hasBadge && collapsed && !isOpenMobile && (
-                    <span className="absolute -top-2 -right-2 min-w-[18px] h-[18px] px-1 rounded-full bg-[#c0261c] text-white text-[10px] font-bold flex items-center justify-center border border-[#d9ac3c] shadow-md animate-pulse leading-none">
+                    <span className="absolute -top-2 -right-2 min-w-[18px] h-[18px] px-1 rounded-full bg-[#c0261c] text-white text-[10px] font-bold flex items-center justify-center border border-[#d9ac3c] shadow-md leading-none">
                       {badgeLabel}
                     </span>
                   )}
@@ -211,11 +202,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   <span className="flex-1 truncate flex items-center justify-between gap-2">
                     <span className="truncate">{item.label}</span>
                     {hasBadge && (
-                      <span
-                        className={`px-2 py-0.5 text-[11px] font-bold rounded-full bg-[#c0261c] text-white border border-[#d9ac3c]/80 shadow-sm leading-tight ${
-                          isChatItem ? 'animate-pulse' : ''
-                        }`}
-                      >
+                      <span className="px-2 py-0.5 text-[11px] font-bold rounded-full bg-[#c0261c] text-white border border-[#d9ac3c]/80 shadow-sm leading-tight">
                         {badgeLabel}
                       </span>
                     )}
@@ -229,14 +216,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {/* Footer Logout */}
         <div className="pt-4 border-t border-[#3b1b18]">
           <button
+            type="button"
             onClick={async () => {
               if (await appConfirm('Deseja sair do aplicativo?', { title: 'Sair da Conta', confirmLabel: 'Sair', danger: true })) {
                 onLogout();
               }
             }}
-            className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-[#ab9a86] hover:text-[#c0261c] hover:bg-[#211312] transition-colors text-sm font-medium"
+            className="w-full min-h-[44px] flex items-center gap-3 px-3 py-2.5 rounded-xl text-[#ab9a86] hover:text-[#c0261c] hover:bg-[#211312] transition-colors text-sm font-medium cursor-pointer"
           >
-            <LogOut className="w-5 h-5 text-[#c0261c]" />
+            <LogOut className="w-5 h-5 text-[#c0261c] shrink-0" />
             {(!collapsed || isOpenMobile) && <span>Sair</span>}
           </button>
         </div>

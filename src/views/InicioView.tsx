@@ -48,18 +48,23 @@ export const InicioView: React.FC<InicioViewProps> = ({
     onUpdateStore(committed);
   };
 
-  const handleExportWorkoutPDF = (scope: 'week' | 'tab', tab?: string) => {
+  const handleExportWorkoutPDF = async (scope: 'week' | 'tab', tab?: string) => {
     if (activeWeekIndex < 0) return;
     try {
-      exportWorkoutPDF({
+      const result = await exportWorkoutPDF({
         store,
         student,
         scope,
         weekIndex: activeWeekIndex,
         tabLabel: tab,
       });
+      if (result.method === 'cancelled') return;
       appToast(
-        scope === 'tab' && tab
+        result.method === 'shared'
+          ? scope === 'tab' && tab
+            ? `PDF do Treino ${tab} pronto para salvar ou compartilhar!`
+            : `PDF da Semana ${activeWeekIndex + 1} pronto para salvar ou compartilhar!`
+          : scope === 'tab' && tab
           ? `PDF do Treino ${tab} baixado com sucesso!`
           : `PDF da Semana ${activeWeekIndex + 1} baixado com sucesso!`,
         'success'

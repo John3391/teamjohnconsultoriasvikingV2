@@ -31,6 +31,7 @@ import { MediaModal } from './components/MediaModal';
 import { Powerlifting1RMCalculatorModal, CalculatorTab } from './components/Powerlifting1RMCalculatorModal';
 import { MacroDietModal } from './components/MacroDietModal';
 import { AppDialogHost, appConfirm, appToast } from './components/AppDialogHost';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { Utensils, Calculator, Disc } from 'lucide-react';
 
 import { LoginView } from './views/LoginView';
@@ -238,8 +239,8 @@ export default function App() {
   };
 
   const handleToggleSidebar = () => {
-    if (window.innerWidth <= 820) {
-      setMobileOpen(!mobileOpen);
+    if (window.innerWidth < 768) {
+      setMobileOpen((prev) => !prev);
     } else {
       const nextCollapsed = !sidebarCollapsed;
       setSidebarCollapsed(nextCollapsed);
@@ -384,6 +385,7 @@ export default function App() {
           teamLogoUrl={store.logo}
           teamName={store.name}
         />
+        <OfflineIndicator />
         <AppDialogHost />
       </>
     );
@@ -441,7 +443,7 @@ export default function App() {
         />
 
         {/* View Main Wrapper */}
-        <main className="p-4 md:p-8 max-w-6xl mx-auto pb-24 md:pb-12 space-y-4">
+        <main className="px-3.5 py-4 sm:p-5 md:p-8 max-w-6xl mx-auto pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] md:pb-12 space-y-4">
           {isStudentViewer && (
             <section
               aria-label="Dieta e Calculadoras"
@@ -512,10 +514,6 @@ export default function App() {
               </div>
             </section>
           )}
-
-          <div className="text-[#d9ac3c]/50 text-xs tracking-[0.5em] font-mono mb-3">
-            ᛒ ᛖ ᛗ ᛚ ᛜ ᛞ ᛟ
-          </div>
 
           {currentView === 'painel' && (
             <PainelView
@@ -734,6 +732,7 @@ export default function App() {
         onUpdateExercise={handleUpdateExerciseLibraryItem}
       />
 
+      <OfflineIndicator />
       <AppDialogHost />
     </div>
   );

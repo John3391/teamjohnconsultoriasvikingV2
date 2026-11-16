@@ -19,6 +19,61 @@ import {
   parseExercisePrescription,
 } from './calc';
 
+export interface PDFExportResult {
+  filename: string;
+  method: 'shared' | 'saved' | 'cancelled';
+}
+
+// Unified mobile/PWA/desktop PDF delivery (Web Share API on mobile/standalone, Blob download fallback)
+export const deliverPDF = async (doc: jsPDF, filename: string): Promise<PDFExportResult> => {
+  const blob = doc.output('blob');
+
+  const isStandalone =
+    typeof window !== 'undefined' &&
+    (window.matchMedia?.('(display-mode: standalone)')?.matches ||
+      (window.navigator as { standalone?: boolean }).standalone === true);
+
+  const isMobileBrowser =
+    typeof navigator !== 'undefined' &&
+    /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+
+  // On mobile browsers and installed PWAs, prefer native Share Sheet so user can save to Files or share via WhatsApp
+  if ((isMobileBrowser || isStandalone) && typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+    try {
+      const file = new File([blob], filename, { type: 'application/pdf' });
+      const shareData: ShareData = {
+        files: [file],
+        title: filename.replace(/\.pdf$/i, ''),
+      };
+      if (!navigator.canShare || navigator.canShare(shareData)) {
+        await navigator.share(shareData);
+        return { filename, method: 'shared' };
+      }
+    } catch (err) {
+      if ((err as { name?: string })?.name === 'AbortError') {
+        return { filename, method: 'cancelled' };
+      }
+      // Fall through to anchor download if Web Share rejects for non-cancel reasons
+    }
+  }
+
+  // Standard cross-browser Blob download (no window.open / popup blockers)
+  const blobUrl = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = blobUrl;
+  link.download = filename;
+  link.rel = 'noopener';
+  link.style.display = 'none';
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  window.setTimeout(() => {
+    URL.revokeObjectURL(blobUrl);
+  }, 60_000);
+
+  return { filename, method: 'saved' };
+};
+
 // Remove emojis / non-latin-1 characters that Helvetica font in jsPDF cannot encode properly
 const cleanPdfText = (input?: string | number | null): string => {
   if (input === null || input === undefined) return '';
@@ -61,14 +116,14 @@ export interface ExportWorkoutPDFOptions {
   onlyPublished?: boolean;
 }
 
-export const exportWorkoutPDF = ({
+export const exportWorkoutPDF = async ({
   store,
   student,
   scope,
   weekIndex = 0,
   tabLabel,
   onlyPublished = false,
-}: ExportWorkoutPDFOptions): string => {
+}: ExportWorkoutPDFOptions): Promise<PDFExportResult> => {
   const doc = new jsPDF({
     orientation: 'portrait',
     unit: 'mm',
@@ -376,15 +431,18 @@ export const exportWorkoutPDF = ({
           loadSub = 'Carga fixa';
         }
 
+        const loadSubLines = loadSub ? doc.splitTextToSize(cleanPdfText(loadSub), 26) : [];
         const restText = formatRestShort(ex.restSec ?? student.defaultRestSec);
         const rpeText = isCardio || isMob || isRpg ? (ex.r ? `${ex.r}` : '-') : `${ex.r || week.r || 8}`;
         const srText = cleanPdfText(ex.sr || parsedPresc.displaySummary || '-');
+        const srLines = doc.splitTextToSize(srText, 25);
 
         const lineH = 3.9;
-        const rowHeight = Math.max(
-          9,
-          3.5 + nameWrapped.length * 4.2 + (detailWrapped.length > 0 ? detailWrapped.length * lineH + 1 : 0) + 2.2
-        );
+        const leftColHeight =
+          3.5 + nameWrapped.length * 4.2 + (detailWrapped.length > 0 ? detailWrapped.length * lineH + 1 : 0) + 2.2;
+        const loadColHeight = 5.5 + (loadSubLines.length > 0 ? 3.8 + loadSubLines.length * 3.4 : 0);
+        const srColHeight = 5.5 + srLines.length * 3.8;
+        const rowHeight = Math.max(9.5, leftColHeight, loadColHeight, srColHeight);
 
         if (y + rowHeight > bottomLimit) {
           doc.addPage();
@@ -424,18 +482,18 @@ export const exportWorkoutPDF = ({
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(8.5);
         doc.setTextColor(...C_TEXT);
-        doc.text(doc.splitTextToSize(srText, 25), marginX + 106, y + 5.2);
+        doc.text(srLines, marginX + 106, y + 5.2);
 
         // Load + %1RM
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(8.5);
         doc.setTextColor(...C_GOLD);
         doc.text(cleanPdfText(loadText), marginX + 134, y + 5.2);
-        if (loadSub) {
+        if (loadSubLines.length > 0) {
           doc.setFont('helvetica', 'normal');
           doc.setFontSize(7);
           doc.setTextColor(...C_MUTED);
-          doc.text(doc.splitTextToSize(cleanPdfText(loadSub), 26), marginX + 134, y + 9);
+          doc.text(loadSubLines, marginX + 134, y + 9);
         }
 
         // RPE
@@ -487,12 +545,11 @@ export const exportWorkoutPDF = ({
       ? `semana_${weeksToPrint[0].index + 1}`
       : 'periodizacao_completa';
   const filename = `treino_${slugifyFilename(student.name)}_${scopeSlug}_${dateStr}.pdf`;
-  doc.save(filename);
-  return filename;
+  return deliverPDF(doc, filename);
 };
 
 // Vector Financial Summary Report PDF (PainelView)
-export const exportFinancialReportPDF = (store: TeamStore): string => {
+export const exportFinancialReportPDF = async (store: TeamStore): Promise<PDFExportResult> => {
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
@@ -606,12 +663,25 @@ export const exportFinancialReportPDF = (store: TeamStore): string => {
     y += 7.5;
   });
 
+  // Page numbers footer
+  const totalPages = doc.getNumberOfPages();
+  for (let p = 1; p <= totalPages; p++) {
+    doc.setPage(p);
+    doc.setDrawColor(224, 214, 198);
+    doc.setLineWidth(0.25);
+    doc.line(marginX, pageHeight - 11, pageWidth - marginX, pageHeight - 11);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.5);
+    doc.setTextColor(105, 92, 82);
+    doc.text(cleanPdfText(`${store.name || 'Team John'} · Relatorio Financeiro`), marginX, pageHeight - 6.5);
+    doc.text(`Pagina ${p} de ${totalPages}`, pageWidth - marginX, pageHeight - 6.5, { align: 'right' });
+  }
+
   const filename = `relatorio_financeiro_consolidado_${iso(new Date())}.pdf`;
-  doc.save(filename);
-  return filename;
+  return deliverPDF(doc, filename);
 };
 
-// Sanitized html2canvas -> multi-page sliced A4 PDF (fixes Tailwind v4 oklch/oklab & pagination bugs)
+// Sanitized html2canvas -> multi-page sliced A4 PDF (fixes Tailwind v4 oklch/oklab, CORS taint, scrollY & smart page breaks)
 const resolveCssColorToRgba = (() => {
   let ctx: CanvasRenderingContext2D | null = null;
   const cache = new Map<string, string>();
@@ -636,7 +706,6 @@ const resolveCssColorToRgba = (() => {
         cache.set(trimmed, normalized);
         return normalized;
       }
-      // Pixel probe fallback
       ctx.clearRect(0, 0, 1, 1);
       ctx.fillStyle = trimmed;
       ctx.fillRect(0, 0, 1, 1);
@@ -655,6 +724,57 @@ const UNSUPPORTED_COLOR_FN_RE = /(?:oklch|oklab|color-mix|lab|lch)\([^()]*(?:\([
 const sanitizeCssTextForHtml2Canvas = (cssText: string): string =>
   cssText.replace(UNSUPPORTED_COLOR_FN_RE, (match) => resolveCssColorToRgba(match));
 
+const parseHexColorRgb = (hex: string): [number, number, number] => {
+  const clean = hex.replace('#', '');
+  if (clean.length === 6) {
+    return [
+      parseInt(clean.slice(0, 2), 16) || 8,
+      parseInt(clean.slice(2, 4), 16) || 5,
+      parseInt(clean.slice(4, 6), 16) || 5,
+    ];
+  }
+  return [8, 5, 5];
+};
+
+// Scan upwards from ideal slice cut inside last 14% of page height to find a clean background gap row
+const findCleanPageBreakY = (
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  idealEndY: number,
+  minEndY: number,
+  bgRgb: [number, number, number]
+): number => {
+  const searchHeight = Math.max(1, idealEndY - minEndY);
+  if (searchHeight < 12) return idealEndY;
+
+  try {
+    const imgData = ctx.getImageData(0, minEndY, width, searchHeight).data;
+    const stepX = Math.max(4, Math.floor(width / 120));
+    const [bgR, bgG, bgB] = bgRgb;
+
+    for (let row = searchHeight - 1; row >= 0; row--) {
+      let isCleanRow = true;
+      const rowOffset = row * width * 4;
+      for (let x = 0; x < width; x += stepX) {
+        const idx = rowOffset + x * 4;
+        const dr = Math.abs(imgData[idx] - bgR);
+        const dg = Math.abs(imgData[idx + 1] - bgG);
+        const db = Math.abs(imgData[idx + 2] - bgB);
+        if (dr > 14 || dg > 14 || db > 14) {
+          isCleanRow = false;
+          break;
+        }
+      }
+      if (isCleanRow) {
+        return minEndY + row;
+      }
+    }
+  } catch {
+    // Ignore if canvas cannot read pixels
+  }
+  return idealEndY;
+};
+
 export interface ExportElementToPDFOptions {
   element: HTMLElement;
   filename: string;
@@ -671,18 +791,21 @@ export const exportHtmlElementToPDF = async ({
   marginMm = 8,
   windowWidth = 1100,
   imageType = 'JPEG',
-}: ExportElementToPDFOptions): Promise<void> => {
+}: ExportElementToPDFOptions): Promise<PDFExportResult> => {
   try {
-    await (document as any).fonts?.ready;
+    await (document as unknown as { fonts?: { ready: Promise<unknown> } }).fonts?.ready;
   } catch {}
 
   const canvas = await html2canvas(element, {
     scale: 2,
     backgroundColor,
     useCORS: true,
-    allowTaint: true,
+    allowTaint: false,
     logging: false,
+    scrollX: 0,
+    scrollY: 0,
     windowWidth,
+    imageTimeout: 8000,
     onclone: (clonedDoc, clonedEl) => {
       // 1. Rewrite any <style> tags that contain Tailwind v4 oklch/oklab/color-mix expressions
       clonedDoc.querySelectorAll('style').forEach((styleTag) => {
@@ -691,7 +814,11 @@ export const exportHtmlElementToPDF = async ({
         }
       });
 
-      // 2. Make sure cloned element and any hidden wrapper ancestors render visibly offscreen
+      // 2. Ensure cloned element has stable target layout width & unhides hidden offscreen containers
+      clonedEl.style.width = `${windowWidth}px`;
+      clonedEl.style.maxWidth = 'none';
+      clonedEl.style.boxSizing = 'border-box';
+
       let cur: HTMLElement | null = clonedEl as HTMLElement;
       while (cur && cur.tagName !== 'BODY') {
         const s = cur.style;
@@ -699,10 +826,40 @@ export const exportHtmlElementToPDF = async ({
         if (cur.classList.contains('h-0') || s.height === '0px') s.height = 'auto';
         if (cur.classList.contains('w-0') || s.width === '0px') s.width = `${windowWidth}px`;
         if (cur.classList.contains('overflow-hidden')) s.overflow = 'visible';
+        if (cur.classList.contains('pointer-events-none')) s.position = 'static';
         cur = cur.parentElement;
       }
 
-      // 3. Inline-sanitize computed colors so html2canvas never receives oklch/oklab strings
+      // 3. Guard images against non-CORS tainting or broken loads
+      const origin = typeof window !== 'undefined' ? window.location.origin : '';
+      clonedEl.querySelectorAll('img').forEach((img) => {
+        const src = img.getAttribute('src') || '';
+        const isSafeInline = src.startsWith('data:') || src.startsWith('blob:') || src.startsWith('/');
+        const isSameOrigin = origin && src.startsWith(origin);
+        if (!isSafeInline && !isSameOrigin) {
+          img.style.display = 'none';
+        } else if (!img.complete || img.naturalWidth === 0) {
+          img.style.display = 'none';
+        }
+      });
+
+      // 4. Stabilize Recharts/D3 SVG sizing & visibility inside cloned tree
+      clonedEl.querySelectorAll('.recharts-wrapper, .recharts-responsive-container').forEach((wrapper) => {
+        if (wrapper instanceof HTMLElement) {
+          wrapper.style.overflow = 'visible';
+        }
+      });
+      clonedEl.querySelectorAll('svg').forEach((svg) => {
+        const rect = svg.getBoundingClientRect();
+        if (!svg.getAttribute('width') && rect.width > 0) {
+          svg.setAttribute('width', String(Math.round(rect.width)));
+        }
+        if (!svg.getAttribute('height') && rect.height > 0) {
+          svg.setAttribute('height', String(Math.round(rect.height)));
+        }
+      });
+
+      // 5. Inline-sanitize computed colors so html2canvas never receives oklch/oklab strings
       const allNodes = [clonedEl, ...Array.from(clonedEl.querySelectorAll('*'))];
       const win = clonedDoc.defaultView || window;
       const colorProps = [
@@ -722,9 +879,9 @@ export const exportHtmlElementToPDF = async ({
         const computed = win.getComputedStyle(node);
         const styleTarget = node.style;
         colorProps.forEach((prop) => {
-          const val = (computed as any)[prop] as string | undefined;
+          const val = (computed as unknown as Record<string, string | undefined>)[prop];
           if (val && /oklch|oklab|color-mix|\blab\(|\blch\(/i.test(val)) {
-            (styleTarget as any)[prop] = resolveCssColorToRgba(val);
+            (styleTarget as unknown as Record<string, string>)[prop] = resolveCssColorToRgba(val);
           }
         });
         if (computed.backgroundImage && /oklch|oklab|color-mix/i.test(computed.backgroundImage)) {
@@ -733,8 +890,9 @@ export const exportHtmlElementToPDF = async ({
         if (computed.boxShadow && /oklch|oklab|color-mix/i.test(computed.boxShadow)) {
           styleTarget.boxShadow = 'none';
         }
-        if ((computed as any).backdropFilter && (computed as any).backdropFilter !== 'none') {
-          (styleTarget as any).backdropFilter = 'none';
+        const backdropVal = (computed as unknown as { backdropFilter?: string }).backdropFilter;
+        if (backdropVal && backdropVal !== 'none') {
+          (styleTarget as unknown as { backdropFilter: string }).backdropFilter = 'none';
         }
       });
     },
@@ -755,16 +913,29 @@ export const exportHtmlElementToPDF = async ({
   const usableWidthMm = pageWidth - marginMm * 2;
   const usableHeightMm = pageHeight - marginMm * 2;
 
-  // Vertical pixel height per PDF page
   const pxPerMm = canvas.width / usableWidthMm;
-  const pageSliceHeightPx = Math.max(1, Math.floor(usableHeightMm * pxPerMm));
-  const totalSlices = Math.ceil(canvas.height / pageSliceHeightPx);
+  const maxSliceHeightPx = Math.max(100, Math.floor(usableHeightMm * pxPerMm));
+  const fullCtx = canvas.getContext('2d', { willReadFrequently: true });
+  const bgRgb = parseHexColorRgb(backgroundColor);
 
-  for (let i = 0; i < totalSlices; i++) {
-    if (i > 0) pdf.addPage();
-    const srcY = i * pageSliceHeightPx;
-    const srcH = Math.min(pageSliceHeightPx, canvas.height - srcY);
+  let srcY = 0;
+  let pageIndex = 0;
 
+  while (srcY < canvas.height) {
+    if (pageIndex > 0) pdf.addPage();
+
+    const remaining = canvas.height - srcY;
+    let sliceEndY = srcY + Math.min(maxSliceHeightPx, remaining);
+
+    if (remaining > maxSliceHeightPx && fullCtx) {
+      const searchStartY = srcY + Math.floor(maxSliceHeightPx * 0.84);
+      sliceEndY = findCleanPageBreakY(fullCtx, canvas.width, sliceEndY, searchStartY, bgRgb);
+      if (sliceEndY <= srcY + 60) {
+        sliceEndY = srcY + maxSliceHeightPx;
+      }
+    }
+
+    const srcH = Math.max(1, sliceEndY - srcY);
     const sliceCanvas = document.createElement('canvas');
     sliceCanvas.width = canvas.width;
     sliceCanvas.height = srcH;
@@ -777,9 +948,12 @@ export const exportHtmlElementToPDF = async ({
 
     const sliceHeightMm = srcH / pxPerMm;
     const mime = imageType === 'PNG' ? 'image/png' : 'image/jpeg';
-    const dataUrl = sliceCanvas.toDataURL(mime, 0.95);
+    const dataUrl = sliceCanvas.toDataURL(mime, 0.94);
     pdf.addImage(dataUrl, imageType, marginMm, marginMm, usableWidthMm, sliceHeightMm);
+
+    srcY = sliceEndY;
+    pageIndex++;
   }
 
-  pdf.save(filename);
+  return deliverPDF(pdf, filename);
 };

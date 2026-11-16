@@ -448,13 +448,13 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
     }
   }, [activeWeekIndex, student.weeks.length]);
 
-  const handleExportWorkoutPDF = (
+  const handleExportWorkoutPDF = async (
     scope: 'tab' | 'week' | 'cycle',
     weekIdx?: number,
     tab?: string
   ) => {
     try {
-      const file = exportWorkoutPDF({
+      const result = await exportWorkoutPDF({
         store,
         student,
         scope,
@@ -462,7 +462,13 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
         tabLabel: tab,
         onlyPublished: readOnly,
       });
-      appToast(`PDF gerado (${file})!`, 'success');
+      if (result.method === 'cancelled') return;
+      appToast(
+        result.method === 'shared'
+          ? `PDF pronto para salvar ou compartilhar (${result.filename})!`
+          : `PDF gerado (${result.filename})!`,
+        'success'
+      );
     } catch (err) {
       appToast(
         err instanceof Error ? err.message : 'Não foi possível gerar o PDF do treino.',
@@ -944,11 +950,15 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
   const planStartDate = new Date(planStart + 'T12:00:00');
   const mapWeeksCount = Math.max(mapWeekEntries.length, 1);
   const weeksCount = mapWeeksCount;
-  const barWidth = 44;
-  const svgWidth = Math.max(600, mapWeeksCount * barWidth + 70);
-  const svgHeight = 220;
-  const topPadding = 38;
-  const bottomPadding = 36;
+  const chartPlotStartX = 50;
+  const chartPlotRightPad = 20;
+  const minSlotWidth = 54;
+  const svgWidth = Math.max(600, mapWeeksCount * minSlotWidth + chartPlotStartX + chartPlotRightPad);
+  const slotWidth = (svgWidth - chartPlotStartX - chartPlotRightPad) / mapWeeksCount;
+  const barWidth = Math.min(46, Math.max(26, slotWidth - 14));
+  const svgHeight = 236;
+  const topPadding = 48;
+  const bottomPadding = 40;
 
   const getWeekIndexFromDate = (dateStr: string): number => {
     const d = new Date(dateStr + 'T12:00:00');
@@ -2125,316 +2135,342 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
         )}
 
         {/* Timeline SVG Waveform */}
-        <div className="overflow-x-auto no-scrollbar py-2">
-          <svg viewBox={`0 0 ${svgWidth} ${svgHeight}`} className="w-full h-auto min-w-[580px]">
-            <defs>
-              <filter id="glow-gold" x="-20%" y="-20%" width="140%" height="140%">
-                <feDropShadow dx="0" dy="0" stdDeviation="3" floodColor="#d9ac3c" floodOpacity="0.8" />
-              </filter>
-              <linearGradient id="new-gold-grad" x1="0%" y1="0%" x2="0%" y2="100%">
-                <stop offset="0%" stopColor="#fde047" />
-                <stop offset="100%" stopColor="#b45309" />
-              </linearGradient>
-            </defs>
+        {mapWeekEntries.length === 0 ? (
+          <div className="p-6 text-center rounded-xl bg-[#150c0c] border border-[#3b1b18] text-xs text-[#ab9a86]">
+            Nenhuma semana criada ainda para exibir o mapa da periodização.
+          </div>
+        ) : (
+        <div className="space-y-1">
+          <div className="overflow-x-auto no-scrollbar py-2">
+            <svg viewBox={`0 0 ${svgWidth} ${svgHeight}`} className="w-full h-auto min-w-[540px]">
+              <defs>
+                <filter id="glow-gold" x="-20%" y="-20%" width="140%" height="140%">
+                  <feDropShadow dx="0" dy="0" stdDeviation="3" floodColor="#d9ac3c" floodOpacity="0.8" />
+                </filter>
+                <linearGradient id="new-gold-grad" x1="0%" y1="0%" x2="0%" y2="100%">
+                  <stop offset="0%" stopColor="#fde047" />
+                  <stop offset="100%" stopColor="#b45309" />
+                </linearGradient>
+              </defs>
 
-            {/* Grid Y-lines */}
-            {[0, 1, 2, 3, 4].map((i) => {
-              const y = topPadding + (svgHeight - topPadding - bottomPadding) * (1 - i / 4);
-              return (
-                <g key={i}>
-                  <line
-                    x1="44"
-                    x2={svgWidth - 16}
-                    y1={y}
-                    y2={y}
-                    stroke="#3b1b18"
-                    strokeWidth="1"
-                    strokeDasharray="2 2"
-                  />
-                  <text
-                    x="38"
-                    y={y + 3.5}
-                    textAnchor="end"
-                    fill="#ab9a86"
-                    fontSize="10"
-                    fontFamily="sans-serif"
-                  >
-                    {i * 25}%
-                  </text>
-                </g>
-              );
-            })}
-
-            {/* Connecting intensity polyline */}
-            {mapWeekEntries.length > 1 && (
-              <path
-                d={mapWeekEntries
-                  .map(({ w }, i) => {
-                    const pct = Math.min(Math.max(w.p, 10), 100);
-                    const availableHeight = svgHeight - topPadding - bottomPadding;
-                    const barHeight = availableHeight * (pct / 100);
-                    const y = svgHeight - bottomPadding - barHeight;
-                    const x = 50 + i * barWidth + (barWidth - 10) / 2;
-                    return `${i === 0 ? 'M' : 'L'}${x} ${y}`;
-                  })
-                  .join(' ')}
-                fill="none"
-                stroke="#d9ac3c"
-                strokeWidth="1.5"
-                strokeDasharray="3 3"
-                opacity="0.35"
-              />
-            )}
-
-            {/* Week Bars */}
-            {mapWeekEntries.map(({ w, originalIndex }, i) => {
-              const pct = Math.min(Math.max(w.p, 10), 100);
-              const availableHeight = svgHeight - topPadding - bottomPadding;
-              const barHeight = availableHeight * (pct / 100);
-              const bw = barWidth - 10;
-              const x = 50 + i * barWidth;
-              const cx = x + bw / 2;
-              const barY = svgHeight - bottomPadding - barHeight;
-              const phaseColor = PHASE_COLORS[w.ph] || '#d9ac3c';
-
-              const isPublished = Boolean(w.pub);
-              const isNewlyPublished =
-                isPublished &&
-                (newlyPublishedWeekIndex === originalIndex ||
-                  newlyPublishedWeekIndex === -1 ||
-                  (readOnly && (!student.seen || (w.pub && w.pub > student.seen))));
-              const isFinished = Boolean(w.fin);
-              const isActive = originalIndex === activeWeekIndex || originalIndex === currentWeekIndex;
-
-              const handleWeekClick = () => {
-                if (isPublished || !readOnly) {
-                  setActiveWeekIndex(originalIndex);
-                  setActiveTab(w.tr[0] || 'A');
-                  if (newlyPublishedWeekIndex === originalIndex) {
-                    setNewlyPublishedWeekIndex(null);
-                  }
-                } else {
-                  appToast(
-                    `Semana ${originalIndex + 1} (${w.ph}) está no cronograma do seu treinador e será liberada em breve!`,
-                    'info'
-                  );
-                }
-              };
-
-              return (
-                <g
-                  key={originalIndex}
-                  className="cursor-pointer transition-all duration-200"
-                  onClick={handleWeekClick}
-                >
-                  <title>
-                    {`Semana ${originalIndex + 1}: ${w.ph} (${w.p}% 1RM) - ${
-                      isNewlyPublished
-                        ? '★ NOVA SEMANA PUBLICADA!'
-                        : isPublished
-                        ? 'Liberada para execução'
-                        : readOnly
-                        ? 'Em planejamento'
-                        : 'Rascunho do treinador'
-                    }`}
-                  </title>
-
-                  {/* Publication status badge above bar */}
-                  {isNewlyPublished ? (
-                    <g>
-                      <rect
-                        x={cx - 18}
-                        y={10}
-                        width={36}
-                        height={15}
-                        rx={7.5}
-                        fill="#d9ac3c"
-                        filter="url(#glow-gold)"
-                      />
-                      <text
-                        x={cx}
-                        y={21}
-                        textAnchor="middle"
-                        fill="#140a08"
-                        fontSize="8.5"
-                        fontWeight="800"
-                        letterSpacing="0.5"
-                      >
-                        ★ NOVA
-                      </text>
-                    </g>
-                  ) : isPublished ? (
-                    <g>
-                      <rect
-                        x={cx - 14}
-                        y={12}
-                        width={28}
-                        height={13}
-                        rx={6.5}
-                        fill="#132c1b"
-                        stroke="#22c55e"
-                        strokeWidth="0.8"
-                      />
-                      <text
-                        x={cx}
-                        y={21.5}
-                        textAnchor="middle"
-                        fill="#4ade80"
-                        fontSize="7.5"
-                        fontWeight="700"
-                      >
-                        {isFinished ? '✔ OK' : '✓ PUB'}
-                      </text>
-                    </g>
-                  ) : (
-                    <g>
-                      <rect
-                        x={cx - 15}
-                        y={12}
-                        width={30}
-                        height={13}
-                        rx={6.5}
-                        fill="#1d1413"
-                        stroke="#3b2522"
-                        strokeWidth="0.8"
-                      />
-                      <text
-                        x={cx}
-                        y={21.5}
-                        textAnchor="middle"
-                        fill="#736357"
-                        fontSize="7"
-                        fontWeight="600"
-                      >
-                        {readOnly ? 'BREVE' : 'RASC'}
-                      </text>
-                    </g>
-                  )}
-
-                  {/* Percentage label above the bar */}
-                  <text
-                    x={cx}
-                    y={barY - 5}
-                    textAnchor="middle"
-                    fill={isNewlyPublished ? '#fde047' : isPublished ? '#f2e8d2' : '#8c7b6c'}
-                    fontSize="9"
-                    fontWeight={isNewlyPublished || isActive ? '700' : '500'}
-                  >
-                    {w.p}%
-                  </text>
-
-                  {/* Main Bar */}
-                  <rect
-                    x={x}
-                    y={barY}
-                    width={bw}
-                    height={barHeight}
-                    rx="4"
-                    fill={isNewlyPublished ? 'url(#new-gold-grad)' : phaseColor}
-                    stroke={
-                      isNewlyPublished
-                        ? '#ffffff'
-                        : isPublished
-                        ? phaseColor
-                        : '#6d4c41'
-                    }
-                    strokeWidth={isNewlyPublished ? 2 : isPublished ? 1 : 1.2}
-                    strokeDasharray={!isPublished ? '3 3' : undefined}
-                    opacity={isFinished ? 0.45 : !isPublished ? 0.35 : 1}
-                    filter={isNewlyPublished ? 'url(#glow-gold)' : undefined}
-                  />
-
-                  {/* Finished checkmark on the bar if completed */}
-                  {isFinished && (
-                    <text
-                      x={cx}
-                      y={barY + barHeight / 2 + 4}
-                      textAnchor="middle"
-                      fill="#f2e8d2"
-                      fontSize="11"
-                      fontWeight="bold"
-                    >
-                      ✓
-                    </text>
-                  )}
-
-                  {/* Active week pointer arrow */}
-                  {isActive && (
-                    <path
-                      d={`M${cx - 4} 2 h8 l-4 6 z`}
-                      fill="#d9ac3c"
-                    />
-                  )}
-
-                  {/* Week Number (S1, S2, etc.) */}
-                  <text
-                    x={cx}
-                    y={svgHeight - bottomPadding + 14}
-                    textAnchor="middle"
-                    fill={isNewlyPublished ? '#d9ac3c' : isPublished ? '#f2e8d2' : '#736357'}
-                    fontSize="10.5"
-                    fontWeight={isNewlyPublished || isActive ? '700' : '600'}
-                  >
-                    S{originalIndex + 1}
-                  </text>
-
-                  {/* Publication status label */}
-                  <text
-                    x={cx}
-                    y={svgHeight - bottomPadding + 26}
-                    textAnchor="middle"
-                    fill={
-                      isNewlyPublished
-                        ? '#d9ac3c'
-                        : isPublished
-                        ? '#22c55e'
-                        : readOnly
-                        ? '#736357'
-                        : '#ab9a86'
-                    }
-                    fontSize="7.5"
-                    fontWeight={isNewlyPublished ? '700' : '500'}
-                  >
-                    {isNewlyPublished
-                      ? '★ Nova'
-                      : isPublished
-                      ? isFinished
-                        ? 'Feita'
-                        : 'Liberada'
-                      : readOnly
-                      ? 'Em breve'
-                      : 'Rascunho'}
-                  </text>
-                </g>
-              );
-            })}
-
-            {/* Competition Markers */}
-            {(student.comps || []).map((c) => {
-              const compWeekIdx = getWeekIndexFromDate(c.d);
-              if (compWeekIdx >= 0 && compWeekIdx < mapWeekEntries.length) {
-                const cx = 50 + compWeekIdx * barWidth + (barWidth - 10) / 2;
+              {/* Grid Y-lines */}
+              {[0, 1, 2, 3, 4].map((i) => {
+                const y = topPadding + (svgHeight - topPadding - bottomPadding) * (1 - i / 4);
                 return (
-                  <g key={c.id}>
+                  <g key={i}>
                     <line
-                      x1={cx}
-                      x2={cx}
-                      y1={topPadding}
-                      y2={svgHeight - bottomPadding}
-                      stroke="#c0261c"
-                      strokeWidth="2"
-                      strokeDasharray="4 3"
+                      x1="44"
+                      x2={svgWidth - 16}
+                      y1={y}
+                      y2={y}
+                      stroke="#3b1b18"
+                      strokeWidth="1"
+                      strokeDasharray="2 2"
                     />
-                    <text x={cx} y={topPadding - 4} textAnchor="middle" fontSize="13">
-                      🏆
+                    <text
+                      x="38"
+                      y={y + 3.5}
+                      textAnchor="end"
+                      fill="#ab9a86"
+                      fontSize="10"
+                      fontFamily="sans-serif"
+                    >
+                      {i * 25}%
                     </text>
                   </g>
                 );
-              }
-              return null;
-            })}
-          </svg>
+              })}
+
+              {/* Connecting intensity polyline */}
+              {mapWeekEntries.length > 1 && (
+                <path
+                  d={mapWeekEntries
+                    .map(({ w }, i) => {
+                      const pct = Math.min(Math.max(w.p, 10), 100);
+                      const availableHeight = svgHeight - topPadding - bottomPadding;
+                      const barHeight = availableHeight * (pct / 100);
+                      const y = svgHeight - bottomPadding - barHeight;
+                      const cx = chartPlotStartX + i * slotWidth + slotWidth / 2;
+                      return `${i === 0 ? 'M' : 'L'}${cx} ${y}`;
+                    })
+                    .join(' ')}
+                  fill="none"
+                  stroke="#d9ac3c"
+                  strokeWidth="1.5"
+                  strokeDasharray="3 3"
+                  opacity="0.4"
+                />
+              )}
+
+              {/* Week Bars */}
+              {mapWeekEntries.map(({ w, originalIndex }, i) => {
+                const pct = Math.min(Math.max(w.p, 10), 100);
+                const availableHeight = svgHeight - topPadding - bottomPadding;
+                const barHeight = availableHeight * (pct / 100);
+                const cx = chartPlotStartX + i * slotWidth + slotWidth / 2;
+                const x = cx - barWidth / 2;
+                const barY = svgHeight - bottomPadding - barHeight;
+                const phaseColor = PHASE_COLORS[w.ph] || '#d9ac3c';
+
+                const isPublished = Boolean(w.pub);
+                const isNewlyPublished =
+                  isPublished &&
+                  (newlyPublishedWeekIndex === originalIndex ||
+                    newlyPublishedWeekIndex === -1 ||
+                    (readOnly && (!student.seen || (w.pub && w.pub > student.seen))));
+                const isFinished = Boolean(w.fin);
+                const isActive = originalIndex === activeWeekIndex || originalIndex === currentWeekIndex;
+
+                const handleWeekClick = () => {
+                  if (isPublished || !readOnly) {
+                    setActiveWeekIndex(originalIndex);
+                    setActiveTab(w.tr[0] || 'A');
+                    if (newlyPublishedWeekIndex === originalIndex) {
+                      setNewlyPublishedWeekIndex(null);
+                    }
+                  } else {
+                    appToast(
+                      `Semana ${originalIndex + 1} (${w.ph}) está no cronograma do seu treinador e será liberada em breve!`,
+                      'info'
+                    );
+                  }
+                };
+
+                return (
+                  <g
+                    key={originalIndex}
+                    className="cursor-pointer transition-all duration-200"
+                    onClick={handleWeekClick}
+                  >
+                    <title>
+                      {`Semana ${originalIndex + 1}: ${w.ph} (${w.p}% 1RM) - ${
+                        isNewlyPublished
+                          ? '★ NOVA SEMANA PUBLICADA!'
+                          : isPublished
+                          ? 'Liberada para execução'
+                          : readOnly
+                          ? 'Em planejamento'
+                          : 'Rascunho do treinador'
+                      }`}
+                    </title>
+
+                    {/* Active week selection background highlight */}
+                    {isActive && (
+                      <rect
+                        x={x - 4}
+                        y={topPadding - 16}
+                        width={barWidth + 8}
+                        height={svgHeight - topPadding - bottomPadding + 20}
+                        rx="7"
+                        fill="#d9ac3c"
+                        fillOpacity="0.08"
+                        stroke="#d9ac3c"
+                        strokeOpacity="0.45"
+                        strokeWidth="1"
+                      />
+                    )}
+
+                    {/* Publication status badge above bar */}
+                    {isNewlyPublished ? (
+                      <g>
+                        <rect
+                          x={cx - 18}
+                          y={12}
+                          width={36}
+                          height={15}
+                          rx={7.5}
+                          fill="#d9ac3c"
+                          filter="url(#glow-gold)"
+                        />
+                        <text
+                          x={cx}
+                          y={22.5}
+                          textAnchor="middle"
+                          fill="#140a08"
+                          fontSize="8.5"
+                          fontWeight="800"
+                          letterSpacing="0.5"
+                        >
+                          ★ NOVA
+                        </text>
+                      </g>
+                    ) : isPublished ? (
+                      <g>
+                        <rect
+                          x={cx - 14}
+                          y={13}
+                          width={28}
+                          height={13}
+                          rx={6.5}
+                          fill="#132c1b"
+                          stroke="#22c55e"
+                          strokeWidth="0.8"
+                        />
+                        <text
+                          x={cx}
+                          y={22}
+                          textAnchor="middle"
+                          fill="#4ade80"
+                          fontSize="7.5"
+                          fontWeight="700"
+                        >
+                          {isFinished ? '✔ OK' : '✓ PUB'}
+                        </text>
+                      </g>
+                    ) : (
+                      <g>
+                        <rect
+                          x={cx - 15}
+                          y={13}
+                          width={30}
+                          height={13}
+                          rx={6.5}
+                          fill="#1d1413"
+                          stroke="#3b2522"
+                          strokeWidth="0.8"
+                        />
+                        <text
+                          x={cx}
+                          y={22}
+                          textAnchor="middle"
+                          fill="#736357"
+                          fontSize="7"
+                          fontWeight="600"
+                        >
+                          {readOnly ? 'BREVE' : 'RASC'}
+                        </text>
+                      </g>
+                    )}
+
+                    {/* Active week pointer arrow above badge */}
+                    {isActive && (
+                      <path
+                        d={`M${cx - 4} 2 h8 l-4 6 z`}
+                        fill="#d9ac3c"
+                      />
+                    )}
+
+                    {/* Percentage label above the bar */}
+                    <text
+                      x={cx}
+                      y={barY - 6}
+                      textAnchor="middle"
+                      fill={isNewlyPublished ? '#fde047' : isPublished ? '#f2e8d2' : '#8c7b6c'}
+                      fontSize="9.5"
+                      fontWeight={isNewlyPublished || isActive ? '700' : '500'}
+                    >
+                      {w.p}%
+                    </text>
+
+                    {/* Main Bar */}
+                    <rect
+                      x={x}
+                      y={barY}
+                      width={barWidth}
+                      height={barHeight}
+                      rx="4"
+                      fill={isNewlyPublished ? 'url(#new-gold-grad)' : phaseColor}
+                      stroke={
+                        isNewlyPublished
+                          ? '#ffffff'
+                          : isPublished
+                          ? phaseColor
+                          : '#6d4c41'
+                      }
+                      strokeWidth={isNewlyPublished ? 2 : isPublished ? 1 : 1.2}
+                      strokeDasharray={!isPublished ? '3 3' : undefined}
+                      opacity={isFinished ? 0.5 : !isPublished ? 0.35 : 1}
+                      filter={isNewlyPublished ? 'url(#glow-gold)' : undefined}
+                    />
+
+                    {/* Finished checkmark on the bar if completed */}
+                    {isFinished && (
+                      <text
+                        x={cx}
+                        y={barY + barHeight / 2 + 4}
+                        textAnchor="middle"
+                        fill="#f2e8d2"
+                        fontSize="11"
+                        fontWeight="bold"
+                      >
+                        ✓
+                      </text>
+                    )}
+
+                    {/* Week Number (S1, S2, etc.) */}
+                    <text
+                      x={cx}
+                      y={svgHeight - bottomPadding + 15}
+                      textAnchor="middle"
+                      fill={isNewlyPublished ? '#d9ac3c' : isPublished ? '#f2e8d2' : '#736357'}
+                      fontSize="10.5"
+                      fontWeight={isNewlyPublished || isActive ? '700' : '600'}
+                    >
+                      S{originalIndex + 1}
+                    </text>
+
+                    {/* Publication status label */}
+                    <text
+                      x={cx}
+                      y={svgHeight - bottomPadding + 28}
+                      textAnchor="middle"
+                      fill={
+                        isNewlyPublished
+                          ? '#d9ac3c'
+                          : isPublished
+                          ? '#22c55e'
+                          : readOnly
+                          ? '#736357'
+                          : '#ab9a86'
+                      }
+                      fontSize="7.5"
+                      fontWeight={isNewlyPublished ? '700' : '500'}
+                    >
+                      {isNewlyPublished
+                        ? '★ Nova'
+                        : isPublished
+                        ? isFinished
+                          ? 'Feita'
+                          : 'Liberada'
+                        : readOnly
+                        ? 'Em breve'
+                        : 'Rascunho'}
+                    </text>
+                  </g>
+                );
+              })}
+
+              {/* Competition Markers */}
+              {(student.comps || []).map((c) => {
+                const compWeekIdx = getWeekIndexFromDate(c.d);
+                if (compWeekIdx >= 0 && compWeekIdx < mapWeekEntries.length) {
+                  const cx = chartPlotStartX + compWeekIdx * slotWidth + slotWidth / 2;
+                  return (
+                    <g key={c.id}>
+                      <line
+                        x1={cx}
+                        x2={cx}
+                        y1={topPadding}
+                        y2={svgHeight - bottomPadding}
+                        stroke="#c0261c"
+                        strokeWidth="2"
+                        strokeDasharray="4 3"
+                      />
+                      <text x={cx} y={topPadding - 5} textAnchor="middle" fontSize="13">
+                        🏆
+                      </text>
+                    </g>
+                  );
+                }
+                return null;
+              })}
+            </svg>
+          </div>
+          <div className="sm:hidden text-[10px] text-[#ab9a86] text-center">
+            Arraste lateralmente e toque em uma semana para abrir
+          </div>
         </div>
+        )}
 
         {/* Legend */}
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-[#ab9a86] pt-3 border-t border-[#3b1b18]">

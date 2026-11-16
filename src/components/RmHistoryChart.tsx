@@ -399,7 +399,7 @@ export const RmHistoryChart: React.FC<RmHistoryChartProps> = ({
   );
 
   return (
-    <div className="card-viking p-5 space-y-4">
+    <div className="card-viking p-3.5 sm:p-5 space-y-4">
       {/* Header & Interactive Metric / Range Controls */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div>
@@ -583,19 +583,20 @@ export const RmHistoryChart: React.FC<RmHistoryChartProps> = ({
           <ResponsiveContainer width="100%" height={model.points.length >= 3 ? 370 : 320}>
             <LineChart
               data={model.points}
-              margin={{ top: 14, right: 20, left: -6, bottom: 8 }}
+              margin={{ top: 14, right: 16, left: 0, bottom: 8 }}
             >
               <CartesianGrid strokeDasharray="3 3" stroke="#3b1b18" />
               <XAxis
                 dataKey="dateLabel"
                 stroke="#ab9a86"
-                fontSize={12}
+                fontSize={11}
                 tickLine={false}
                 minTickGap={18}
               />
               <YAxis
+                width={54}
                 stroke="#ab9a86"
-                fontSize={12}
+                fontSize={11}
                 tickLine={false}
                 domain={['auto', 'auto']}
                 unit="kg"

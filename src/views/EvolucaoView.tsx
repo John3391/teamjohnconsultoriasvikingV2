@@ -305,15 +305,22 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
     try {
       const dateStr = iso(new Date());
       const fileName = `relatorio_evolucao_${student.name.toLowerCase().replace(/\s+/g, '_')}_${dateStr}.pdf`;
-      await exportHtmlElementToPDF({
+      const result = await exportHtmlElementToPDF({
         element: reportRef.current,
         filename: fileName,
         backgroundColor: '#080505',
         marginMm: 8,
         windowWidth: 1100,
-        imageType: 'PNG',
+        imageType: 'JPEG',
       });
-      appToast('Relatório PDF exportado com sucesso!', 'success');
+      if (result.method !== 'cancelled') {
+        appToast(
+          result.method === 'shared'
+            ? 'Relatório PDF pronto para salvar ou compartilhar!'
+            : 'Relatório PDF exportado com sucesso!',
+          'success'
+        );
+      }
     } catch (err) {
       console.error('Failed generating PDF:', err);
       appToast('Erro ao gerar relatório PDF.', 'error');
@@ -614,13 +621,14 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
           <div className="pt-1">
             {aggData.chartData.length > 0 ? (
               <ResponsiveContainer width="100%" height={320}>
-                <LineChart data={aggData.chartData} margin={{ top: 14, right: 20, left: -10, bottom: 5 }}>
+                <LineChart data={aggData.chartData} margin={{ top: 14, right: 16, left: -8, bottom: 5 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#3b1b18" />
-                  <XAxis dataKey="period" stroke="#ab9a86" fontSize={12} tickLine={false} />
+                  <XAxis dataKey="period" stroke="#ab9a86" fontSize={11} tickLine={false} minTickGap={14} />
                   <YAxis
                     stroke="#ab9a86"
-                    fontSize={12}
+                    fontSize={11}
                     tickLine={false}
+                    width={52}
                     domain={['auto', 'auto']}
                     unit="kg"
                   />
@@ -660,9 +668,10 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
                       name="Agachamento"
                       stroke="#d9ac3c"
                       strokeWidth={3}
-                      dot={{ fill: '#d9ac3c', r: 4 }}
+                      dot={{ fill: '#d9ac3c', r: aggData.chartData.length <= 2 ? 5 : 4 }}
                       activeDot={{ r: 7 }}
                       connectNulls
+                      isAnimationActive={false}
                     />
                   )}
                   {(focusedLift === 'all' || focusedLift === 'Supino') && (
@@ -672,9 +681,10 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
                       name="Supino"
                       stroke="#c0261c"
                       strokeWidth={3}
-                      dot={{ fill: '#c0261c', r: 4 }}
+                      dot={{ fill: '#c0261c', r: aggData.chartData.length <= 2 ? 5 : 4 }}
                       activeDot={{ r: 7 }}
                       connectNulls
+                      isAnimationActive={false}
                     />
                   )}
                   {(focusedLift === 'all' || focusedLift === 'Terra') && (
@@ -684,9 +694,10 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
                       name="Terra"
                       stroke="#6fa8bf"
                       strokeWidth={3}
-                      dot={{ fill: '#6fa8bf', r: 4 }}
+                      dot={{ fill: '#6fa8bf', r: aggData.chartData.length <= 2 ? 5 : 4 }}
                       activeDot={{ r: 7 }}
                       connectNulls
+                      isAnimationActive={false}
                     />
                   )}
                 </LineChart>
@@ -778,13 +789,14 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
           <div className="pt-1">
             {aggData.chartData.length > 0 ? (
               <ResponsiveContainer width="100%" height={300}>
-                <LineChart data={aggData.chartData} margin={{ top: 10, right: 20, left: -10, bottom: 5 }}>
+                <LineChart data={aggData.chartData} margin={{ top: 10, right: 16, left: -8, bottom: 5 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#3b1b18" />
-                  <XAxis dataKey="period" stroke="#ab9a86" fontSize={12} tickLine={false} />
+                  <XAxis dataKey="period" stroke="#ab9a86" fontSize={11} tickLine={false} minTickGap={14} />
                   <YAxis
                     stroke="#ab9a86"
-                    fontSize={12}
+                    fontSize={11}
                     tickLine={false}
+                    width={52}
                     domain={['auto', 'auto']}
                     unit={gainMode === 'kg' ? 'kg' : '%'}
                   />
@@ -815,6 +827,7 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
                     dot={{ fill: '#d9ac3c', r: 3.5 }}
                     activeDot={{ r: 6.5 }}
                     connectNulls
+                    isAnimationActive={false}
                   />
                   <Line
                     type="monotone"
@@ -825,6 +838,7 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
                     dot={{ fill: '#c0261c', r: 3.5 }}
                     activeDot={{ r: 6.5 }}
                     connectNulls
+                    isAnimationActive={false}
                   />
                   <Line
                     type="monotone"
@@ -835,6 +849,7 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
                     dot={{ fill: '#6fa8bf', r: 3.5 }}
                     activeDot={{ r: 6.5 }}
                     connectNulls
+                    isAnimationActive={false}
                   />
                   <Line
                     type="monotone"
@@ -846,6 +861,7 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
                     dot={{ fill: '#34d399', r: 4 }}
                     activeDot={{ r: 7 }}
                     connectNulls
+                    isAnimationActive={false}
                   />
                 </LineChart>
               </ResponsiveContainer>
@@ -1065,14 +1081,15 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
               <ResponsiveContainer width="100%" height={300}>
                 <LineChart
                   data={comparisonModel.chartData}
-                  margin={{ top: 10, right: 20, left: -10, bottom: 5 }}
+                  margin={{ top: 10, right: 16, left: -8, bottom: 5 }}
                 >
                   <CartesianGrid strokeDasharray="3 3" stroke="#3b1b18" />
-                  <XAxis dataKey="period" stroke="#ab9a86" fontSize={12} tickLine={false} />
+                  <XAxis dataKey="period" stroke="#ab9a86" fontSize={11} tickLine={false} minTickGap={14} />
                   <YAxis
                     stroke="#ab9a86"
-                    fontSize={12}
+                    fontSize={11}
                     tickLine={false}
+                    width={52}
                     domain={['auto', 'auto']}
                     unit={compareMode === 'kg' ? 'kg' : '%'}
                   />
@@ -1107,9 +1124,10 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
                     name={compareExA}
                     stroke="#d9ac3c"
                     strokeWidth={3}
-                    dot={{ fill: '#d9ac3c', r: 4 }}
+                    dot={{ fill: '#d9ac3c', r: comparisonModel.chartData.length <= 2 ? 5 : 4 }}
                     activeDot={{ r: 7 }}
                     connectNulls
+                    isAnimationActive={false}
                   />
                   {compareExB !== compareExA && (
                     <Line
@@ -1118,9 +1136,10 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
                       name={compareExB}
                       stroke="#6fa8bf"
                       strokeWidth={3}
-                      dot={{ fill: '#6fa8bf', r: 4 }}
+                      dot={{ fill: '#6fa8bf', r: comparisonModel.chartData.length <= 2 ? 5 : 4 }}
                       activeDot={{ r: 7 }}
                       connectNulls
+                      isAnimationActive={false}
                     />
                   )}
                 </LineChart>
@@ -1179,13 +1198,14 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
           <div className="pt-2">
             {bwChartData.length > 0 ? (
               <ResponsiveContainer width="100%" height={260}>
-                <LineChart data={bwChartData} margin={{ top: 10, right: 20, left: -10, bottom: 5 }}>
+                <LineChart data={bwChartData} margin={{ top: 10, right: 16, left: -8, bottom: 5 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#3b1b18" />
-                  <XAxis dataKey="date" stroke="#ab9a86" fontSize={12} tickLine={false} />
+                  <XAxis dataKey="date" stroke="#ab9a86" fontSize={11} tickLine={false} minTickGap={14} />
                   <YAxis
                     stroke="#ab9a86"
-                    fontSize={12}
+                    fontSize={11}
                     tickLine={false}
+                    width={52}
                     domain={['dataMin - 2', 'dataMax + 2']}
                     unit="kg"
                   />
@@ -1209,6 +1229,7 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
                     strokeWidth={3}
                     dot={{ fill: '#34d399', r: 5 }}
                     activeDot={{ r: 8 }}
+                    isAnimationActive={false}
                   />
                 </LineChart>
               </ResponsiveContainer>
@@ -1256,11 +1277,11 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
               <ResponsiveContainer width="100%" height={240}>
                 <BarChart
                   data={weeklyVolumeSummary.weeks}
-                  margin={{ top: 10, right: 20, left: -10, bottom: 5 }}
+                  margin={{ top: 10, right: 16, left: -8, bottom: 5 }}
                 >
                   <CartesianGrid strokeDasharray="3 3" stroke="#3b1b18" />
-                  <XAxis dataKey="weekLabel" stroke="#ab9a86" fontSize={12} tickLine={false} />
-                  <YAxis stroke="#ab9a86" fontSize={12} tickLine={false} unit="t" />
+                  <XAxis dataKey="weekLabel" stroke="#ab9a86" fontSize={11} tickLine={false} />
+                  <YAxis stroke="#ab9a86" fontSize={11} tickLine={false} width={48} unit="t" />
                   <Tooltip
                     contentStyle={{
                       backgroundColor: '#150c0c',
@@ -1277,12 +1298,14 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
                     name="Prescrito (t)"
                     fill="#d9ac3c"
                     radius={[4, 4, 0, 0]}
+                    isAnimationActive={false}
                   />
                   <Bar
                     dataKey="executedTons"
                     name="Realizado (t)"
                     fill="#10b981"
                     radius={[4, 4, 0, 0]}
+                    isAnimationActive={false}
                   />
                 </BarChart>
               </ResponsiveContainer>
@@ -1302,10 +1325,10 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
           <div className="pt-2">
             {aggData.chartData.length > 0 ? (
               <ResponsiveContainer width="100%" height={220}>
-                <BarChart data={aggData.chartData} margin={{ top: 10, right: 20, left: -10, bottom: 5 }}>
+                <BarChart data={aggData.chartData} margin={{ top: 10, right: 16, left: -8, bottom: 5 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#3b1b18" />
-                  <XAxis dataKey="period" stroke="#ab9a86" fontSize={12} tickLine={false} />
-                  <YAxis stroke="#ab9a86" fontSize={12} tickLine={false} unit="t" />
+                  <XAxis dataKey="period" stroke="#ab9a86" fontSize={11} tickLine={false} />
+                  <YAxis stroke="#ab9a86" fontSize={11} tickLine={false} width={48} unit="t" />
                   <Tooltip
                     contentStyle={{
                       backgroundColor: '#150c0c',
@@ -1316,7 +1339,13 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
                     }}
                     formatter={(value: any) => [`${value} t`, 'Volume Total']}
                   />
-                  <Bar dataKey="volume" name="Volume Total (t)" fill="#d9ac3c" radius={[4, 4, 0, 0]} />
+                  <Bar
+                    dataKey="volume"
+                    name="Volume Total (t)"
+                    fill="#d9ac3c"
+                    radius={[4, 4, 0, 0]}
+                    isAnimationActive={false}
+                  />
                 </BarChart>
               </ResponsiveContainer>
             ) : (

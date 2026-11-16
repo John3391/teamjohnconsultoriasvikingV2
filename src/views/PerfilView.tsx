@@ -12,6 +12,7 @@ import {
 import { updateStudentInStore } from '../utils/storage';
 import { appConfirm, appToast } from '../components/AppDialogHost';
 import { DietMacroCalculator } from '../components/DietMacroCalculator';
+import { PWAInstallButton } from '../components/PWAInstallButton';
 import {
   Camera,
   LogOut,
@@ -275,6 +276,8 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
           />
         </label>
       </div>
+
+      <PWAInstallButton variant="banner" />
 
       {/* Profile Navigation Tabs */}
       <div className="grid grid-cols-2 gap-2 p-1.5 rounded-2xl bg-[#150c0c] border border-[#3b1b18]">

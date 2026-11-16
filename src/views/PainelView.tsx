@@ -1,6 +1,6 @@
-import React, { useState, useRef } from 'react';
+import React, { useState } from 'react';
 import { Student, TeamStore } from '../types';
-import { LIFTS, getPaymentStatus, formatDateBR, formatBRL, iso, getExerciseSetsCount } from '../utils/calc';
+import { LIFTS, getPaymentStatus, formatDateBR, formatBRL, getExerciseSetsCount } from '../utils/calc';
 import { exportBackupJSON, updateStudentInStore, updateStudentsBatchInStore } from '../utils/storage';
 import { exportFinancialReportPDF } from '../utils/pdf';
 import { appToast } from '../components/AppDialogHost';
@@ -61,7 +61,6 @@ export const PainelView: React.FC<PainelViewProps> = ({
   const [isGeneratingPDF, setIsGeneratingPDF] = useState(false);
   const [isMonthlyReportModalOpen, setIsMonthlyReportModalOpen] = useState(false);
   const [goalStudentFilter, setGoalStudentFilter] = useState<string>('all');
-  const pdfReportRef = useRef<HTMLDivElement>(null);
 
   const totalWeeks = students.reduce((acc, s) => acc + s.weeks.length, 0);
   const totalLogs = students.reduce(
@@ -209,12 +208,19 @@ export const PainelView: React.FC<PainelViewProps> = ({
     onUpdateStore?.(committed);
   };
 
-  const handleExportFinancialPDF = () => {
+  const handleExportFinancialPDF = async () => {
     if (isGeneratingPDF) return;
     setIsGeneratingPDF(true);
     try {
-      exportFinancialReportPDF(store);
-      appToast('Relatório financeiro exportado em PDF com sucesso!', 'success');
+      const result = await exportFinancialReportPDF(store);
+      if (result.method !== 'cancelled') {
+        appToast(
+          result.method === 'shared'
+            ? 'Relatório financeiro pronto para salvar ou compartilhar!'
+            : 'Relatório financeiro exportado em PDF com sucesso!',
+          'success'
+        );
+      }
     } catch (err) {
       console.error('Erro ao gerar PDF financeiro:', err);
       appToast('Ocorreu um erro ao gerar o relatório em PDF.', 'error');
@@ -363,7 +369,7 @@ export const PainelView: React.FC<PainelViewProps> = ({
               <button
                 type="button"
                 onClick={handleReleaseAllStudentsWeeks}
-                className="min-h-[40px] px-3.5 py-2 rounded-xl bg-emerald-500/20 border border-emerald-400/60 text-emerald-300 hover:bg-emerald-500/30 font-bold text-xs flex items-center gap-2 shadow-md transition-all cursor-pointer whitespace-nowrap"
+                className="min-h-[44px] px-3.5 py-2 rounded-xl bg-emerald-500/20 border border-emerald-400/60 text-emerald-300 hover:bg-emerald-500/30 font-bold text-xs flex items-center gap-2 shadow-md transition-all cursor-pointer whitespace-nowrap"
               >
                 <Send className="w-4 h-4" />
                 <span>Liberar Semanas ({unpublishedWeeks})</span>
@@ -372,7 +378,7 @@ export const PainelView: React.FC<PainelViewProps> = ({
 
             <button
               onClick={() => setIsMonthlyReportModalOpen(true)}
-              className="min-h-[40px] px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#d9ac3c] to-[#b88a22] text-[#17130a] font-bold text-xs hover:brightness-110 flex items-center gap-2 shadow-md transition-all cursor-pointer whitespace-nowrap"
+              className="min-h-[44px] px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#d9ac3c] to-[#b88a22] text-[#17130a] font-bold text-xs hover:brightness-110 flex items-center gap-2 shadow-md transition-all cursor-pointer whitespace-nowrap"
             >
               <BarChart2 className="w-4 h-4" />
               <span>Relatório RPE & Cargas (PDF)</span>
@@ -381,7 +387,7 @@ export const PainelView: React.FC<PainelViewProps> = ({
             <button
               onClick={handleExportFinancialPDF}
               disabled={isGeneratingPDF}
-              className="px-3.5 py-2 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#f2e8d2] font-bold text-xs flex items-center gap-2 disabled:opacity-50 transition-all cursor-pointer whitespace-nowrap"
+              className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#f2e8d2] font-bold text-xs flex items-center gap-2 disabled:opacity-50 transition-all cursor-pointer whitespace-nowrap"
             >
               {isGeneratingPDF ? (
                 <>
@@ -398,7 +404,7 @@ export const PainelView: React.FC<PainelViewProps> = ({
 
             <button
               onClick={() => exportBackupJSON(store)}
-              className="px-3.5 py-2 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#f2e8d2] font-bold text-xs flex items-center gap-2 transition-all cursor-pointer whitespace-nowrap"
+              className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#f2e8d2] font-bold text-xs flex items-center gap-2 transition-all cursor-pointer whitespace-nowrap"
             >
               <Download className="w-4 h-4 text-[#d9ac3c]" />
               <span>Backup (JSON)</span>
@@ -1045,105 +1051,6 @@ export const PainelView: React.FC<PainelViewProps> = ({
               </div>
             );
           })}
-        </div>
-      </div>
-
-      {/* Hidden Template for PDF Financial Report */}
-      <div className="overflow-hidden h-0 w-0 opacity-0 pointer-events-none absolute -left-[9999px] top-0">
-        <div
-          ref={pdfReportRef}
-          className="p-8 bg-[#0d0707] text-[#f2e8d2] font-sans w-[800px] space-y-6 border-4 border-[#d9ac3c]"
-        >
-          <div className="flex items-center justify-between border-b-2 border-[#d9ac3c] pb-4">
-            <div>
-              <h1 className="font-cinzel text-2xl font-bold text-[#d9ac3c] uppercase tracking-wider">
-                {store.name}
-              </h1>
-              <p className="text-xs text-[#ab9a86] uppercase tracking-widest mt-1">
-                Relatório Consolidado de Status Financeiro do Clã
-              </p>
-            </div>
-            <div className="text-right text-xs text-[#ab9a86]">
-              <div>
-                Data de Emissão: <strong className="text-[#f2e8d2]">{formatDateBR(iso(new Date()))}</strong>
-              </div>
-              <div>
-                Guerreiros Ativos: <strong className="text-[#f2e8d2]">{students.length}</strong>
-              </div>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-4 gap-3 text-center">
-            <div className="p-3 rounded-xl bg-[#211312] border border-[#3b1b18]">
-              <span className="text-[10px] text-[#ab9a86] uppercase font-bold block">
-                Receita Prevista
-              </span>
-              <b className="text-base text-[#d9ac3c] font-cinzel block mt-0.5">
-                {formatBRL(totalExpectedRev)}
-              </b>
-            </div>
-            <div className="p-3 rounded-xl bg-[#211312] border border-[#3b1b18]">
-              <span className="text-[10px] text-[#ab9a86] uppercase font-bold block">
-                Em Dia / Recebido
-              </span>
-              <b className="text-base text-[#6fa8bf] font-cinzel block mt-0.5">
-                {formatBRL(totalOkRev)}
-              </b>
-            </div>
-            <div className="p-3 rounded-xl bg-[#211312] border border-[#3b1b18]">
-              <span className="text-[10px] text-[#ab9a86] uppercase font-bold block">Atrasos</span>
-              <b className="text-base text-[#c0261c] font-cinzel block mt-0.5">
-                {formatBRL(totalOverdueRev)}
-              </b>
-            </div>
-            <div className="p-3 rounded-xl bg-[#211312] border border-[#3b1b18]">
-              <span className="text-[10px] text-[#ab9a86] uppercase font-bold block">
-                Atrasados
-              </span>
-              <b className="text-base text-[#c0261c] font-cinzel block mt-0.5">
-                {overdueStudents.length} alunos
-              </b>
-            </div>
-          </div>
-
-          <table className="w-full text-left text-xs border-collapse">
-            <thead>
-              <tr className="border-b border-[#3b1b18] text-[#ab9a86] uppercase">
-                <th className="py-2 px-2">Aluno</th>
-                <th className="py-2 px-2">Modalidade</th>
-                <th className="py-2 px-2">Plano</th>
-                <th className="py-2 px-2">Valor Mensal</th>
-                <th className="py-2 px-2">Vencimento</th>
-                <th className="py-2 px-2 text-right">Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {students.map((s, idx) => {
-                const st = getPaymentStatus(s);
-                return (
-                  <tr
-                    key={s.id}
-                    className={`border-b border-[#211312] ${
-                      idx % 2 === 0 ? 'bg-[#150c0c]' : 'bg-[#1a0f0e]'
-                    }`}
-                  >
-                    <td className="py-2 px-2 font-bold text-[#f2e8d2]">{s.name}</td>
-                    <td className="py-2 px-2 text-[#ab9a86]">{s.mod}</td>
-                    <td className="py-2 px-2 text-[#f2e8d2]">{s.pay?.plan || 'Mensal'}</td>
-                    <td className="py-2 px-2 font-bold text-[#d9ac3c]">
-                      {formatBRL(s.pay?.val || 0)}
-                    </td>
-                    <td className="py-2 px-2 text-[#ab9a86]">
-                      {s.pay?.due ? formatDateBR(s.pay.due) : 'Sem data'}
-                    </td>
-                    <td className="py-2 px-2 text-right font-bold" style={{ color: st.c }}>
-                      {st.t}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
         </div>
       </div>
 

@@ -386,7 +386,7 @@ export const MonthlyPerformanceReportModal: React.FC<MonthlyPerformanceReportMod
     try {
       const dateStr = iso(new Date());
       const periodFileStr = selectedPeriod === 'current_month' ? 'mes_atual' : selectedPeriod;
-      await exportHtmlElementToPDF({
+      const result = await exportHtmlElementToPDF({
         element: pdfRef.current,
         filename: `relatorio_mensal_rpe_evolucao_${periodFileStr}_${dateStr}.pdf`,
         backgroundColor: '#0a0606',
@@ -394,7 +394,14 @@ export const MonthlyPerformanceReportModal: React.FC<MonthlyPerformanceReportMod
         windowWidth: 900,
         imageType: 'JPEG',
       });
-      appToast('Relatório mensal exportado em PDF com sucesso!', 'success');
+      if (result.method !== 'cancelled') {
+        appToast(
+          result.method === 'shared'
+            ? 'Relatório mensal pronto para salvar ou compartilhar!'
+            : 'Relatório mensal exportado em PDF com sucesso!',
+          'success'
+        );
+      }
     } catch (err) {
       console.error('Erro ao gerar relatório em PDF:', err);
       appToast('Ocorreu um erro ao gerar o arquivo PDF.', 'error');

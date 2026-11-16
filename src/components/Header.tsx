@@ -1,7 +1,25 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Menu, ChevronLeft, ChevronRight, Eye, Sword, LogOut, Bot, Bell, Check, X, UserPlus, MessageSquare, Calculator, RefreshCw, Utensils } from 'lucide-react';
+import {
+  Menu,
+  ChevronLeft,
+  ChevronRight,
+  Eye,
+  Sword,
+  LogOut,
+  Bot,
+  Bell,
+  Check,
+  X,
+  UserPlus,
+  MessageSquare,
+  Calculator,
+  RefreshCw,
+  Utensils,
+  SlidersHorizontal,
+} from 'lucide-react';
 import { UserSession, PendingStudent } from '../types';
 import { appConfirm } from './AppDialogHost';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface HeaderProps {
   title: string;
@@ -52,13 +70,18 @@ export const Header: React.FC<HeaderProps> = ({
 }) => {
   const isStudent = session?.r === 'a';
   const [showNotifications, setShowNotifications] = useState(false);
+  const [showToolsMenu, setShowToolsMenu] = useState(false);
   const popoverRef = useRef<HTMLDivElement>(null);
+  const toolsPopoverRef = useRef<HTMLDivElement>(null);
 
-  // Close dropdown on outside click
+  // Close dropdowns on outside click
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
       if (popoverRef.current && !popoverRef.current.contains(e.target as Node)) {
         setShowNotifications(false);
+      }
+      if (toolsPopoverRef.current && !toolsPopoverRef.current.contains(e.target as Node)) {
+        setShowToolsMenu(false);
       }
     };
     document.addEventListener('mousedown', handleClickOutside);
@@ -67,53 +90,79 @@ export const Header: React.FC<HeaderProps> = ({
 
   const pendingCount = pendingStudents.length;
 
+  const handleConfirmLogout = async () => {
+    setShowToolsMenu(false);
+    if (
+      await appConfirm('Deseja sair do aplicativo?', {
+        title: 'Sair da Conta',
+        confirmLabel: 'Sair',
+        danger: true,
+      })
+    ) {
+      onLogout();
+    }
+  };
+
   return (
-    <header className="sticky top-0 z-20 flex items-center gap-2 md:gap-3 px-3 py-2.5 md:px-6 md:py-3 bg-[#0a0505]/90 backdrop-blur-md border-b border-[#3b1b18]">
+    <header className="sticky top-0 z-20 flex items-center gap-2 md:gap-2.5 px-3 py-2.5 pt-[max(0.625rem,env(safe-area-inset-top))] md:px-6 md:py-3 bg-[#0a0505]/95 backdrop-blur-md border-b border-[#3b1b18]">
       <button
+        type="button"
         onClick={onToggleSidebar}
-        className="flex items-center justify-center w-9 h-9 md:w-10 md:h-10 rounded-lg bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c] transition-colors"
+        className="flex items-center justify-center w-10 h-10 rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c] transition-colors shrink-0 cursor-pointer"
         title="Abrir / Fechar menu"
+        aria-label="Abrir ou fechar menu"
       >
         <Menu className="w-5 h-5 text-[#d9ac3c]" />
       </button>
 
-      <button
-        onClick={onNavigateBack}
-        disabled={!canNavigateBack}
-        className="flex items-center justify-center w-9 h-9 md:w-10 md:h-10 rounded-lg bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] disabled:opacity-30 disabled:cursor-not-allowed hover:enabled:border-[#d9ac3c] transition-colors"
-        title="Voltar"
-      >
-        <ChevronLeft className="w-5 h-5" />
-      </button>
+      <div className="hidden sm:flex items-center gap-1.5 shrink-0">
+        <button
+          type="button"
+          onClick={onNavigateBack}
+          disabled={!canNavigateBack}
+          className="flex items-center justify-center w-10 h-10 rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] disabled:opacity-30 disabled:cursor-not-allowed hover:enabled:border-[#d9ac3c] transition-colors cursor-pointer"
+          title="Voltar"
+          aria-label="Voltar página"
+        >
+          <ChevronLeft className="w-5 h-5" />
+        </button>
 
-      <button
-        onClick={onNavigateForward}
-        disabled={!canNavigateForward}
-        className="flex items-center justify-center w-9 h-9 md:w-10 md:h-10 rounded-lg bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] disabled:opacity-30 disabled:cursor-not-allowed hover:enabled:border-[#d9ac3c] transition-colors"
-        title="Avançar"
-      >
-        <ChevronRight className="w-5 h-5" />
-      </button>
+        <button
+          type="button"
+          onClick={onNavigateForward}
+          disabled={!canNavigateForward}
+          className="flex items-center justify-center w-10 h-10 rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] disabled:opacity-30 disabled:cursor-not-allowed hover:enabled:border-[#d9ac3c] transition-colors cursor-pointer"
+          title="Avançar"
+          aria-label="Avançar página"
+        >
+          <ChevronRight className="w-5 h-5" />
+        </button>
+      </div>
 
-      <h1 className="flex-1 font-cinzel text-base md:text-xl font-bold text-[#d9ac3c] truncate ml-1">
+      <h1 className="flex-1 min-w-0 font-cinzel text-sm sm:text-base md:text-xl font-bold text-[#d9ac3c] truncate ml-0.5">
         {title}
       </h1>
 
       {/* Notification Bell Dropdown (For Coach) */}
       {!isStudent && (
-        <div className="relative" ref={popoverRef}>
+        <div className="relative shrink-0" ref={popoverRef}>
           <button
-            onClick={() => setShowNotifications(!showNotifications)}
-            className={`relative flex items-center justify-center w-9 h-9 md:w-10 md:h-10 rounded-lg bg-[#211312] border transition-all ${
+            type="button"
+            onClick={() => {
+              setShowToolsMenu(false);
+              setShowNotifications(!showNotifications);
+            }}
+            className={`relative flex items-center justify-center w-10 h-10 rounded-xl bg-[#211312] border transition-all cursor-pointer ${
               pendingCount > 0
                 ? 'border-[#c0261c] text-[#d9ac3c]'
                 : 'border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2] hover:border-[#d9ac3c]'
             }`}
             title="Notificações de Cadastro"
+            aria-label="Notificações de cadastro"
           >
-            <Bell className={`w-5 h-5 ${pendingCount > 0 ? 'animate-bounce text-[#d9ac3c]' : ''}`} />
+            <Bell className={`w-5 h-5 ${pendingCount > 0 ? 'text-[#d9ac3c]' : ''}`} />
             {pendingCount > 0 && (
-              <span className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-[#c0261c] text-white font-bold text-[10px] flex items-center justify-center border border-[#d9ac3c] shadow-md animate-pulse">
+              <span className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-[#c0261c] text-white font-bold text-[10px] flex items-center justify-center border border-[#d9ac3c] shadow-md">
                 {pendingCount}
               </span>
             )}
@@ -121,7 +170,7 @@ export const Header: React.FC<HeaderProps> = ({
 
           {/* Dropdown Popover */}
           {showNotifications && (
-            <div className="absolute right-0 mt-2 w-80 md:w-96 bg-[#150c0c] border border-[#d9ac3c] rounded-2xl shadow-2xl p-4 z-50 space-y-3 animate-fade-in">
+            <div className="absolute right-0 mt-2 w-[calc(100vw-1.5rem)] max-w-sm bg-[#150c0c] border border-[#d9ac3c] rounded-2xl shadow-2xl p-4 z-50 space-y-3 animate-fade-in">
               <div className="flex items-center justify-between pb-2 border-b border-[#3b1b18]">
                 <h3 className="font-cinzel text-sm font-bold text-[#d9ac3c] flex items-center gap-2">
                   <UserPlus className="w-4 h-4 text-[#d9ac3c]" />
@@ -159,18 +208,16 @@ export const Header: React.FC<HeaderProps> = ({
 
                       <div className="flex gap-2 pt-1 border-t border-[#3b1b18]/60">
                         <button
-                          onClick={() => {
-                            onAcceptPending(p.id);
-                          }}
-                          className="flex-1 py-1.5 rounded-lg bg-[#d9ac3c] text-black font-bold text-xs flex items-center justify-center gap-1 hover:brightness-110"
+                          type="button"
+                          onClick={() => onAcceptPending(p.id)}
+                          className="flex-1 min-h-[38px] py-1.5 rounded-lg bg-[#d9ac3c] text-black font-bold text-xs flex items-center justify-center gap-1 hover:brightness-110 cursor-pointer"
                         >
                           <Check className="w-3.5 h-3.5" /> Aceitar
                         </button>
                         <button
-                          onClick={() => {
-                            onRejectPending(p.id);
-                          }}
-                          className="flex-1 py-1.5 rounded-lg bg-[#c0261c] text-white font-bold text-xs flex items-center justify-center gap-1 hover:bg-[#a01f17]"
+                          type="button"
+                          onClick={() => onRejectPending(p.id)}
+                          className="flex-1 min-h-[38px] py-1.5 rounded-lg bg-[#c0261c] text-white font-bold text-xs flex items-center justify-center gap-1 hover:bg-[#a01f17] cursor-pointer"
                         >
                           <X className="w-3.5 h-3.5" /> Recusar
                         </button>
@@ -186,11 +233,12 @@ export const Header: React.FC<HeaderProps> = ({
 
               {pendingCount > 0 && (
                 <button
+                  type="button"
                   onClick={() => {
                     setShowNotifications(false);
                     onGoToPanel();
                   }}
-                  className="w-full py-2 rounded-xl bg-[#211312] border border-[#3b1b18] text-[#d9ac3c] hover:border-[#d9ac3c] text-xs font-bold transition-colors"
+                  className="w-full min-h-[40px] py-2 rounded-xl bg-[#211312] border border-[#3b1b18] text-[#d9ac3c] hover:border-[#d9ac3c] text-xs font-bold transition-colors cursor-pointer"
                 >
                   Ver no Painel do Treinador →
                 </button>
@@ -200,27 +248,13 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
       )}
 
-      {/* Sync / Atualizar Button */}
-      {onRefreshSync && (
-        <button
-          type="button"
-          onClick={onRefreshSync}
-          disabled={isSyncing}
-          className="flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-lg bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c] hover:text-[#d9ac3c] disabled:opacity-60 transition-colors text-xs md:text-sm font-semibold cursor-pointer"
-          title="Atualizar dados e treinos do servidor"
-          aria-label="Atualizar dados e treinos"
-        >
-          <RefreshCw className={`w-4 h-4 text-[#d9ac3c] ${isSyncing ? 'animate-spin' : ''}`} />
-          <span className="hidden md:inline">{isSyncing ? 'Atualizando...' : 'Atualizar'}</span>
-        </button>
-      )}
-
-      {/* Chat Quick Button */}
+      {/* Chat Quick Button (always visible) */}
       <button
+        type="button"
         onClick={onOpenChat}
-        className={`relative flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-lg border transition-all text-xs md:text-sm font-semibold cursor-pointer ${
+        className={`relative flex items-center justify-center gap-1.5 px-2.5 sm:px-3 min-h-[40px] rounded-xl border transition-all text-xs md:text-sm font-semibold cursor-pointer shrink-0 ${
           unreadChatCount > 0
-            ? 'bg-gradient-to-r from-[#4b130f] to-[#211312] border-[#c0261c] text-[#f2e8d2] shadow-[0_0_12px_rgba(192,38,28,0.45)] hover:border-[#d9ac3c]'
+            ? 'bg-gradient-to-r from-[#4b130f] to-[#211312] border-[#c0261c] text-[#f2e8d2] shadow-[0_0_12px_rgba(192,38,28,0.35)] hover:border-[#d9ac3c]'
             : 'bg-[#211312] border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c]'
         }`}
         title={
@@ -230,88 +264,225 @@ export const Header: React.FC<HeaderProps> = ({
             ? 'Chat com o Treinador (mensagens e vídeos)'
             : 'Mensagens dos Alunos'
         }
+        aria-label="Abrir chat"
       >
-        <div className="relative flex items-center justify-center">
-          <MessageSquare
-            className={`w-4 h-4 md:w-4.5 md:h-4.5 ${
-              unreadChatCount > 0 ? 'text-[#d9ac3c] animate-pulse' : 'text-[#d9ac3c]'
-            }`}
-          />
-        </div>
+        <MessageSquare className="w-4 h-4 text-[#d9ac3c]" />
         <span className="hidden sm:inline">Chat</span>
         {unreadChatCount > 0 && (
-          <span className="absolute -top-1.5 -right-1.5 min-w-[20px] h-5 px-1 rounded-full bg-[#c0261c] text-white font-bold text-[10px] flex items-center justify-center border border-[#d9ac3c] shadow-md animate-pulse leading-none">
+          <span className="absolute -top-1.5 -right-1.5 min-w-[20px] h-5 px-1 rounded-full bg-[#c0261c] text-white font-bold text-[10px] flex items-center justify-center border border-[#d9ac3c] shadow-md leading-none">
             {unreadChatCount > 99 ? '99+' : unreadChatCount}
           </span>
         )}
       </button>
 
-      {/* Diet & Macros Quick Button */}
-      {onOpenMacroDiet && (
+      {/* Desktop Inline Toolbar */}
+      <div className="hidden lg:flex items-center gap-2 shrink-0">
+        <PWAInstallButton variant="compact" />
+
+        {onRefreshSync && (
+          <button
+            type="button"
+            onClick={onRefreshSync}
+            disabled={isSyncing}
+            className="flex items-center gap-1.5 px-3 min-h-[40px] rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c] hover:text-[#d9ac3c] disabled:opacity-60 transition-colors text-xs font-semibold cursor-pointer whitespace-nowrap"
+            title="Atualizar dados e treinos do servidor"
+          >
+            <RefreshCw className={`w-4 h-4 text-[#d9ac3c] ${isSyncing ? 'animate-spin' : ''}`} />
+            <span>{isSyncing ? 'Atualizando...' : 'Atualizar'}</span>
+          </button>
+        )}
+
+        {onOpenMacroDiet && (
+          <button
+            type="button"
+            onClick={onOpenMacroDiet}
+            className="flex items-center gap-1.5 px-3 min-h-[40px] rounded-xl bg-[#211312] border border-[#34d399]/60 text-[#34d399] hover:border-[#34d399] hover:bg-[#34d399]/10 transition-all text-xs font-semibold cursor-pointer whitespace-nowrap"
+            title="Dieta & Calculadora de Macros"
+          >
+            <Utensils className="w-4 h-4 text-[#34d399]" />
+            <span>Dieta</span>
+          </button>
+        )}
+
         <button
           type="button"
-          onClick={onOpenMacroDiet}
-          className="flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-lg bg-[#211312] border border-[#34d399]/60 text-[#34d399] hover:border-[#34d399] hover:bg-[#34d399]/10 transition-all text-xs md:text-sm font-semibold shadow-md cursor-pointer whitespace-nowrap shrink-0"
-          title="Dieta & Calculadora de Macros"
+          onClick={onOpen1RMCalculator}
+          className="flex items-center gap-1.5 px-3 min-h-[40px] rounded-xl bg-[#211312] border border-[#d9ac3c] text-[#d9ac3c] hover:border-[#e8c056] hover:bg-[#d9ac3c]/15 transition-all text-xs font-semibold cursor-pointer whitespace-nowrap"
+          title="Calculadoras de 1RM, RPE & Anilhas"
         >
-          <Utensils className="w-4 h-4 text-[#34d399]" />
-          <span className="hidden sm:inline">Dieta</span>
+          <Calculator className="w-4 h-4 text-[#d9ac3c]" />
+          <span>Calc 1RM</span>
         </button>
-      )}
 
-      {/* 1RM Calculator Button */}
-      <button
-        type="button"
-        onClick={onOpen1RMCalculator}
-        className="flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-lg bg-[#211312] border border-[#d9ac3c] text-[#d9ac3c] hover:border-[#e8c056] hover:bg-[#d9ac3c]/15 transition-all text-xs md:text-sm font-semibold shadow-md cursor-pointer whitespace-nowrap shrink-0"
-        title="Calculadoras de 1RM, RPE & Anilhas"
-      >
-        <Calculator className="w-4 h-4 text-[#d9ac3c]" />
-        <span className="hidden sm:inline">Calc 1RM</span>
-      </button>
-
-      {/* AI Coach Button */}
-      <button
-        onClick={onOpenAICoach}
-        className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-gradient-to-r from-[#5a0f0a] to-[#211312] border border-[#d9ac3c] text-[#f2e8d2] hover:border-[#e8c056] transition-all text-xs md:text-sm font-semibold shadow-md"
-        title="Consultor Viking AI"
-      >
-        <Bot className="w-4 h-4 text-[#d9ac3c]" />
-        <span className="hidden sm:inline">Mimir AI</span>
-      </button>
-
-      {/* Mode Switcher for Coach */}
-      {!isStudent && (
         <button
-          onClick={onToggleReadOnly}
-          className="flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#3b1b18] bg-[#211312] text-[#f2e8d2] hover:border-[#d9ac3c] transition-colors text-xs md:text-sm font-semibold"
+          type="button"
+          onClick={onOpenAICoach}
+          className="flex items-center gap-1.5 px-3 min-h-[40px] rounded-xl bg-gradient-to-r from-[#5a0f0a] to-[#211312] border border-[#d9ac3c] text-[#f2e8d2] hover:border-[#e8c056] transition-all text-xs font-semibold cursor-pointer whitespace-nowrap"
+          title="Consultor Viking AI"
         >
-          {readOnlyMode ? (
-            <>
-              <Eye className="w-4 h-4 text-[#efe6d2]" />
-              <span className="hidden sm:inline">Modo aluno</span>
-            </>
-          ) : (
-            <>
-              <Sword className="w-4 h-4 text-[#d9ac3c]" />
-              <span className="hidden sm:inline">Modo treinador</span>
-            </>
-          )}
+          <Bot className="w-4 h-4 text-[#d9ac3c]" />
+          <span>Mimir AI</span>
         </button>
-      )}
 
-      {/* Logout button */}
-      <button
-        onClick={async () => {
-          if (await appConfirm('Deseja sair do aplicativo?', { title: 'Sair da Conta', confirmLabel: 'Sair', danger: true })) {
-            onLogout();
-          }
-        }}
-        className="flex items-center justify-center w-9 h-9 md:w-10 md:h-10 rounded-lg bg-[#211312] border border-[#c0261c] text-[#c0261c] hover:bg-[#c0261c] hover:text-white transition-colors"
-        title="Sair do app"
-      >
-        <LogOut className="w-4 h-4" />
-      </button>
+        {!isStudent && (
+          <button
+            type="button"
+            onClick={onToggleReadOnly}
+            className="flex items-center gap-1.5 px-3 min-h-[40px] rounded-xl border border-[#3b1b18] bg-[#211312] text-[#f2e8d2] hover:border-[#d9ac3c] transition-colors text-xs font-semibold cursor-pointer whitespace-nowrap"
+          >
+            {readOnlyMode ? (
+              <>
+                <Eye className="w-4 h-4 text-[#efe6d2]" />
+                <span>Modo aluno</span>
+              </>
+            ) : (
+              <>
+                <Sword className="w-4 h-4 text-[#d9ac3c]" />
+                <span>Modo treinador</span>
+              </>
+            )}
+          </button>
+        )}
+
+        <button
+          type="button"
+          onClick={handleConfirmLogout}
+          className="flex items-center justify-center w-10 h-10 rounded-xl bg-[#211312] border border-[#c0261c] text-[#c0261c] hover:bg-[#c0261c] hover:text-white transition-colors cursor-pointer"
+          title="Sair do app"
+          aria-label="Sair do app"
+        >
+          <LogOut className="w-4 h-4" />
+        </button>
+      </div>
+
+      {/* Mobile / Tablet Compact Tools Popover (< lg) */}
+      <div className="relative lg:hidden shrink-0" ref={toolsPopoverRef}>
+        <button
+          type="button"
+          onClick={() => {
+            setShowNotifications(false);
+            setShowToolsMenu((prev) => !prev);
+          }}
+          className={`flex items-center justify-center gap-1.5 px-2.5 h-10 rounded-xl border transition-colors text-xs font-semibold cursor-pointer ${
+            showToolsMenu
+              ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
+              : 'bg-[#211312] border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c]'
+          }`}
+          title="Ferramentas e opções rápidas"
+          aria-label="Abrir ferramentas e opções rápidas"
+        >
+          <SlidersHorizontal className="w-4 h-4" />
+          <span className="hidden sm:inline">Ferramentas</span>
+        </button>
+
+        {showToolsMenu && (
+          <div className="absolute right-0 mt-2 w-64 bg-[#150c0c] border border-[#d9ac3c] rounded-2xl shadow-2xl p-3 z-50 space-y-2 animate-fade-in">
+            <div className="px-1 pb-1.5 border-b border-[#3b1b18] flex items-center justify-between">
+              <span className="font-cinzel text-xs font-bold text-[#d9ac3c] uppercase tracking-wider">
+                Ferramentas Rápidas
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowToolsMenu(false)}
+                className="text-[#ab9a86] hover:text-[#f2e8d2] p-1 cursor-pointer"
+                aria-label="Fechar menu rápido"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {onRefreshSync && (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowToolsMenu(false);
+                  onRefreshSync();
+                }}
+                disabled={isSyncing}
+                className="w-full flex items-center gap-2.5 px-3 py-2.5 min-h-[44px] rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c] text-xs font-semibold cursor-pointer text-left"
+              >
+                <RefreshCw className={`w-4 h-4 text-[#d9ac3c] shrink-0 ${isSyncing ? 'animate-spin' : ''}`} />
+                <span>{isSyncing ? 'Atualizando dados...' : 'Atualizar do Servidor'}</span>
+              </button>
+            )}
+
+            {onOpenMacroDiet && (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowToolsMenu(false);
+                  onOpenMacroDiet();
+                }}
+                className="w-full flex items-center gap-2.5 px-3 py-2.5 min-h-[44px] rounded-xl bg-[#211312] border border-[#34d399]/50 text-[#34d399] hover:border-[#34d399] text-xs font-semibold cursor-pointer text-left"
+              >
+                <Utensils className="w-4 h-4 shrink-0" />
+                <span>Dieta & Macros</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                setShowToolsMenu(false);
+                onOpen1RMCalculator();
+              }}
+              className="w-full flex items-center gap-2.5 px-3 py-2.5 min-h-[44px] rounded-xl bg-[#211312] border border-[#d9ac3c]/50 text-[#d9ac3c] hover:border-[#d9ac3c] text-xs font-semibold cursor-pointer text-left"
+            >
+              <Calculator className="w-4 h-4 shrink-0" />
+              <span>Calc 1RM, RPE & Anilhas</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setShowToolsMenu(false);
+                onOpenAICoach();
+              }}
+              className="w-full flex items-center gap-2.5 px-3 py-2.5 min-h-[44px] rounded-xl bg-gradient-to-r from-[#5a0f0a] to-[#211312] border border-[#d9ac3c]/70 text-[#f2e8d2] text-xs font-semibold cursor-pointer text-left"
+            >
+              <Bot className="w-4 h-4 text-[#d9ac3c] shrink-0" />
+              <span>Mimir AI (Consultor)</span>
+            </button>
+
+            {!isStudent && (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowToolsMenu(false);
+                  onToggleReadOnly();
+                }}
+                className="w-full flex items-center gap-2.5 px-3 py-2.5 min-h-[44px] rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c] text-xs font-semibold cursor-pointer text-left"
+              >
+                {readOnlyMode ? (
+                  <>
+                    <Eye className="w-4 h-4 text-[#efe6d2] shrink-0" />
+                    <span>Alternar para Treinador</span>
+                  </>
+                ) : (
+                  <>
+                    <Sword className="w-4 h-4 text-[#d9ac3c] shrink-0" />
+                    <span>Visualizar como Aluno</span>
+                  </>
+                )}
+              </button>
+            )}
+
+            <PWAInstallButton
+              variant="menu-item"
+              onActionComplete={() => setShowToolsMenu(false)}
+            />
+
+            <button
+              type="button"
+              onClick={handleConfirmLogout}
+              className="w-full flex items-center gap-2.5 px-3 py-2.5 min-h-[44px] rounded-xl bg-[#211312] border border-[#c0261c]/70 text-[#f87171] hover:bg-[#c0261c] hover:text-white text-xs font-bold cursor-pointer text-left transition-colors"
+            >
+              <LogOut className="w-4 h-4 shrink-0" />
+              <span>Sair do Aplicativo</span>
+            </button>
+          </div>
+        )}
+      </div>
     </header>
   );
 };

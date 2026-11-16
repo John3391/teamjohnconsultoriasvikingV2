@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { TeamStore, UserSession, Modality, PowerliftingDivision, PendingStudent } from '../types';
 import { hashPassword, COACH_HASH, uid, POWERLIFTING_DIVISIONS } from '../utils/calc';
 import { saveStore } from '../utils/storage';
+import { PWAInstallButton } from '../components/PWAInstallButton';
 
 
 interface LoginViewProps {
@@ -134,8 +135,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto p-4 flex items-center justify-center bg-[#080505]">
-      <div className="w-full max-w-md bg-gradient-to-b from-[#250f0d] to-[#0d0707] border border-[#d9ac3c] rounded-2xl p-6 md:p-8 shadow-[0_0_70px_rgba(192,38,28,0.35)]">
+    <div className="fixed inset-0 z-50 overflow-y-auto px-4 py-6 pt-[max(1.5rem,env(safe-area-inset-top))] pb-[max(2rem,env(safe-area-inset-bottom))] flex items-start sm:items-center justify-center bg-[#080505]">
+      <div className="w-full max-w-md my-auto bg-gradient-to-b from-[#250f0d] to-[#0d0707] border border-[#d9ac3c] rounded-2xl p-5 sm:p-6 md:p-8 shadow-[0_0_70px_rgba(192,38,28,0.35)]">
         {/* Logo */}
         <div className="w-20 h-20 mx-auto mb-3 rounded-full border-2 border-[#d9ac3c] bg-[#211312] overflow-hidden flex items-center justify-center shadow-md">
           {teamLogoUrl ? (
@@ -162,19 +163,20 @@ export const LoginView: React.FC<LoginViewProps> = ({
         <h1 className="font-cinzel text-xl md:text-2xl font-bold text-center text-[#d9ac3c] uppercase tracking-wide">
           {teamName}
         </h1>
-        <div className="text-center text-[#d9ac3c]/50 text-xs tracking-[0.4em] my-2 font-mono">
-          ᚠ ᚢ ᚦ ᚨ ᚱ ᚲ
-        </div>
+        <p className="text-center text-[#ab9a86] text-xs mt-1 mb-4">
+          Treinos, Periodização & Evolução de Carga
+        </p>
 
         {/* Tab selector */}
-        <div className="flex gap-1.5 my-5 p-1 bg-[#211312] border border-[#3b1b18] rounded-xl">
+        <div className="flex gap-1.5 my-4 p-1 bg-[#211312] border border-[#3b1b18] rounded-xl">
           <button
+            type="button"
             onClick={() => {
               setTab('c');
               setMessage('');
               setPassword('');
             }}
-            className={`flex-1 py-2 text-xs font-semibold rounded-lg transition-all ${
+            className={`flex-1 min-h-[42px] py-2 text-xs font-semibold rounded-lg transition-all cursor-pointer ${
               tab === 'c'
                 ? 'bg-gradient-to-r from-[#c0261c] to-[#8f1a12] text-white shadow-md border border-[#d9ac3c]'
                 : 'text-[#ab9a86] hover:text-[#f2e8d2]'
@@ -183,12 +185,13 @@ export const LoginView: React.FC<LoginViewProps> = ({
             Treinador
           </button>
           <button
+            type="button"
             onClick={() => {
               setTab('a');
               setMessage('');
               setPassword('');
             }}
-            className={`flex-1 py-2 text-xs font-semibold rounded-lg transition-all ${
+            className={`flex-1 min-h-[42px] py-2 text-xs font-semibold rounded-lg transition-all cursor-pointer ${
               tab === 'a'
                 ? 'bg-gradient-to-r from-[#c0261c] to-[#8f1a12] text-white shadow-md border border-[#d9ac3c]'
                 : 'text-[#ab9a86] hover:text-[#f2e8d2]'
@@ -197,12 +200,13 @@ export const LoginView: React.FC<LoginViewProps> = ({
             Aluno
           </button>
           <button
+            type="button"
             onClick={() => {
               setTab('n');
               setMessage('');
               setPassword('');
             }}
-            className={`flex-1 py-2 text-xs font-semibold rounded-lg transition-all ${
+            className={`flex-1 min-h-[42px] py-2 text-xs font-semibold rounded-lg transition-all cursor-pointer ${
               tab === 'n'
                 ? 'bg-gradient-to-r from-[#c0261c] to-[#8f1a12] text-white shadow-md border border-[#d9ac3c]'
                 : 'text-[#ab9a86] hover:text-[#f2e8d2]'
@@ -221,7 +225,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 type="text"
                 value="treinador"
                 readOnly
-                className="w-full bg-[#211312] border border-[#3b1b18] rounded-xl px-4 py-2.5 text-sm text-[#f2e8d2] opacity-80 cursor-not-allowed"
+                className="w-full bg-[#211312] border border-[#3b1b18] rounded-xl px-4 py-2.5 text-base sm:text-sm text-[#f2e8d2] opacity-80 cursor-not-allowed"
               />
             </div>
             <div>
@@ -231,13 +235,13 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="Digite sua senha de treinador"
-                className="w-full bg-[#211312] border border-[#3b1b18] rounded-xl px-4 py-2.5 text-sm text-[#f2e8d2] focus:outline-none focus:border-[#d9ac3c]"
+                className="w-full bg-[#211312] border border-[#3b1b18] rounded-xl px-4 py-2.5 text-base sm:text-sm text-[#f2e8d2] focus:outline-none focus:border-[#d9ac3c]"
                 autoFocus
               />
             </div>
             <button
               type="submit"
-              className="w-full py-3 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-sm hover:brightness-110 transition-all shadow-md mt-2 cursor-pointer"
+              className="w-full min-h-[46px] py-3 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-sm hover:brightness-110 transition-all shadow-md mt-2 cursor-pointer"
             >
               Entrar como Treinador
             </button>
@@ -253,7 +257,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 value={user}
                 onChange={(e) => setUser(e.target.value)}
                 placeholder="Ex: ragnar"
-                className="w-full bg-[#211312] border border-[#3b1b18] rounded-xl px-4 py-2.5 text-sm text-[#f2e8d2] focus:outline-none focus:border-[#d9ac3c]"
+                className="w-full bg-[#211312] border border-[#3b1b18] rounded-xl px-4 py-2.5 text-base sm:text-sm text-[#f2e8d2] focus:outline-none focus:border-[#d9ac3c]"
                 autoFocus
               />
             </div>
@@ -264,12 +268,12 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="Sua senha"
-                className="w-full bg-[#211312] border border-[#3b1b18] rounded-xl px-4 py-2.5 text-sm text-[#f2e8d2] focus:outline-none focus:border-[#d9ac3c]"
+                className="w-full bg-[#211312] border border-[#3b1b18] rounded-xl px-4 py-2.5 text-base sm:text-sm text-[#f2e8d2] focus:outline-none focus:border-[#d9ac3c]"
               />
             </div>
             <button
               type="submit"
-              className="w-full py-3 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-sm hover:brightness-110 transition-all shadow-md mt-2"
+              className="w-full min-h-[46px] py-3 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-sm hover:brightness-110 transition-all shadow-md mt-2 cursor-pointer"
             >
               Entrar como Aluno
             </button>
@@ -285,7 +289,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 value={regName}
                 onChange={(e) => setRegName(e.target.value)}
                 placeholder="Seu nome"
-                className="w-full bg-[#211312] border border-[#3b1b18] rounded-xl px-4 py-2 text-sm text-[#f2e8d2] focus:outline-none focus:border-[#d9ac3c]"
+                className="w-full bg-[#211312] border border-[#3b1b18] rounded-xl px-4 py-2 text-base sm:text-sm text-[#f2e8d2] focus:outline-none focus:border-[#d9ac3c]"
                 required
               />
             </div>
@@ -295,7 +299,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
               <select
                 value={regMod}
                 onChange={(e) => setRegMod(e.target.value as Modality)}
-                className="w-full bg-[#211312] border border-[#3b1b18] rounded-xl px-4 py-2 text-sm text-[#f2e8d2] focus:outline-none focus:border-[#d9ac3c]"
+                className="w-full bg-[#211312] border border-[#3b1b18] rounded-xl px-4 py-2 text-base sm:text-sm text-[#f2e8d2] focus:outline-none focus:border-[#d9ac3c]"
               >
                 <option value="Powerlifting">Powerlifting</option>
                 <option value="Hipertrofia">Hipertrofia</option>
@@ -316,7 +320,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                       key={div.id}
                       type="button"
                       onClick={() => setRegDivision(div.id)}
-                      className={`px-2 py-2 rounded-xl text-[11px] font-bold border transition-colors cursor-pointer ${
+                      className={`px-2 py-2 min-h-[40px] rounded-xl text-[11px] font-bold border transition-colors cursor-pointer ${
                         regDivision === div.id
                           ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
                           : 'bg-[#211312] text-[#ab9a86] border-[#3b1b18] hover:text-[#f2e8d2]'
@@ -340,7 +344,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   onChange={(e) =>
                     setRegRm({ ...regRm, Agachamento: +e.target.value || 0 })
                   }
-                  className="bg-[#211312] border border-[#3b1b18] rounded-xl px-3 py-2 text-sm text-[#f2e8d2] text-center focus:outline-none focus:border-[#d9ac3c]"
+                  className="bg-[#211312] border border-[#3b1b18] rounded-xl px-3 py-2 text-base sm:text-sm text-[#f2e8d2] text-center focus:outline-none focus:border-[#d9ac3c]"
                 />
                 <input
                   type="number"
@@ -348,7 +352,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   onChange={(e) =>
                     setRegRm({ ...regRm, Supino: +e.target.value || 0 })
                   }
-                  className="bg-[#211312] border border-[#3b1b18] rounded-xl px-3 py-2 text-sm text-[#f2e8d2] text-center focus:outline-none focus:border-[#d9ac3c]"
+                  className="bg-[#211312] border border-[#3b1b18] rounded-xl px-3 py-2 text-base sm:text-sm text-[#f2e8d2] text-center focus:outline-none focus:border-[#d9ac3c]"
                 />
                 <input
                   type="number"
@@ -356,7 +360,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   onChange={(e) =>
                     setRegRm({ ...regRm, Terra: +e.target.value || 0 })
                   }
-                  className="bg-[#211312] border border-[#3b1b18] rounded-xl px-3 py-2 text-sm text-[#f2e8d2] text-center focus:outline-none focus:border-[#d9ac3c]"
+                  className="bg-[#211312] border border-[#3b1b18] rounded-xl px-3 py-2 text-base sm:text-sm text-[#f2e8d2] text-center focus:outline-none focus:border-[#d9ac3c]"
                 />
               </div>
             </div>
@@ -368,7 +372,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 value={user}
                 onChange={(e) => setUser(e.target.value)}
                 placeholder="Ex: ragnar.viking"
-                className="w-full bg-[#211312] border border-[#3b1b18] rounded-xl px-4 py-2 text-sm text-[#f2e8d2] focus:outline-none focus:border-[#d9ac3c]"
+                className="w-full bg-[#211312] border border-[#3b1b18] rounded-xl px-4 py-2 text-base sm:text-sm text-[#f2e8d2] focus:outline-none focus:border-[#d9ac3c]"
                 required
               />
             </div>
@@ -381,7 +385,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 type="password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                className="w-full bg-[#211312] border border-[#3b1b18] rounded-xl px-4 py-2 text-sm text-[#f2e8d2] focus:outline-none focus:border-[#d9ac3c]"
+                className="w-full bg-[#211312] border border-[#3b1b18] rounded-xl px-4 py-2 text-base sm:text-sm text-[#f2e8d2] focus:outline-none focus:border-[#d9ac3c]"
                 required
               />
             </div>
@@ -400,7 +404,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
             <button
               type="submit"
-              className="w-full py-3 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-sm hover:brightness-110 transition-all shadow-md mt-2"
+              className="w-full min-h-[46px] py-3 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-sm hover:brightness-110 transition-all shadow-md mt-2 cursor-pointer"
             >
               Solicitar Cadastro
             </button>
@@ -412,6 +416,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
             {message}
           </div>
         )}
+
+        <PWAInstallButton variant="banner" />
       </div>
     </div>
   );

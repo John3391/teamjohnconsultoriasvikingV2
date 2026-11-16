@@ -220,7 +220,11 @@ export const ResumoPerformance: React.FC<ResumoPerformanceProps> = ({
     return () => observer.disconnect();
   }, []);
 
-  const svgWidth = Math.max(containerWidth, 560);
+  const maxWeeksCount = singleStudent
+    ? singleStudent.weeks.length
+    : clanAggregate.maxWeeksCount;
+  const svgWidth =
+    maxWeeksCount > 6 ? Math.max(containerWidth, 560) : Math.max(containerWidth, 310);
 
   // -------------------------------------------------------------
   // D3 Chart Rendering (Does NOT depend on hoveredStudentId!)
@@ -231,11 +235,22 @@ export const ResumoPerformance: React.FC<ResumoPerformanceProps> = ({
     const svg = d3.select(svgRef.current);
     svg.selectAll('*').remove();
 
-    const margin = { top: 48, right: 35, bottom: 45, left: 60 };
-    const width = Math.max(300, svgWidth - margin.left - margin.right);
+    const isNarrow = svgWidth < 460;
+    const margin = {
+      top: 44,
+      right: isNarrow ? 20 : 35,
+      bottom: 42,
+      left: isNarrow ? 48 : 60,
+    };
+    const width = Math.max(220, svgWidth - margin.left - margin.right);
     const height = 300 - margin.top - margin.bottom;
 
     svg.attr('viewBox', `0 0 ${svgWidth} 300`).attr('width', svgWidth);
+
+    // Tap background to dismiss tooltip on mobile
+    svg.on('click', () => {
+      setTooltip(null);
+    });
 
     const g = svg
       .append('g')
@@ -535,13 +550,41 @@ export const ResumoPerformance: React.FC<ResumoPerformanceProps> = ({
             );
         }
 
+        const buildSingleTooltip = (event: MouseEvent) => {
+          const [mX, mY] = d3.pointer(event, containerRef.current);
+          return {
+            visible: true,
+            x: mX,
+            y: mY,
+            studentName: singleStudent.studentName,
+            studentPhoto: singleStudent.photo,
+            weekIndex: w.weekIndex,
+            weekLabel: w.weekLabel,
+            phase: w.phase,
+            intensityPct: w.intensityPct,
+            prescribedKg: w.prescribedVolumeKg,
+            executedKg: w.executedVolumeKg,
+            prescribedTons: w.prescribedTons,
+            executedTons: w.executedTons,
+            sets: w.setsCount,
+            reps: w.repsCount,
+            adherence:
+              w.prescribedVolumeKg > 0
+                ? Math.min(
+                    100,
+                    Math.round((w.executedVolumeKg / w.prescribedVolumeKg) * 100)
+                  )
+                : 0,
+          };
+        };
+
         // Prescribed Dot
         if (lineMode === 'both' || lineMode === 'prescribed') {
           const circle = g
             .append('circle')
             .attr('cx', cx)
             .attr('cy', cyPres)
-            .attr('r', 5)
+            .attr('r', 5.5)
             .attr('fill', '#211312')
             .attr('stroke', '#d9ac3c')
             .attr('stroke-width', 2.5)
@@ -550,35 +593,19 @@ export const ResumoPerformance: React.FC<ResumoPerformanceProps> = ({
           circle
             .on('mouseenter', (event) => {
               circle.transition().duration(150).attr('r', 7.5).attr('fill', '#d9ac3c');
-              const [mX, mY] = d3.pointer(event, containerRef.current);
-              setTooltip({
-                visible: true,
-                x: mX,
-                y: mY,
-                studentName: singleStudent.studentName,
-                studentPhoto: singleStudent.photo,
-                weekIndex: w.weekIndex,
-                weekLabel: w.weekLabel,
-                phase: w.phase,
-                intensityPct: w.intensityPct,
-                prescribedKg: w.prescribedVolumeKg,
-                executedKg: w.executedVolumeKg,
-                prescribedTons: w.prescribedTons,
-                executedTons: w.executedTons,
-                sets: w.setsCount,
-                reps: w.repsCount,
-                adherence:
-                  w.prescribedVolumeKg > 0
-                    ? Math.min(
-                        100,
-                        Math.round((w.executedVolumeKg / w.prescribedVolumeKg) * 100)
-                      )
-                    : 0,
-              });
+              setTooltip(buildSingleTooltip(event));
             })
             .on('mouseleave', () => {
-              circle.transition().duration(150).attr('r', 5).attr('fill', '#211312');
+              circle.transition().duration(150).attr('r', 5.5).attr('fill', '#211312');
               setTooltip(null);
+            })
+            .on('click', (event: MouseEvent) => {
+              event.stopPropagation();
+              setTooltip((prev) =>
+                prev && prev.weekIndex === w.weekIndex && prev.studentName === singleStudent.studentName
+                  ? null
+                  : buildSingleTooltip(event)
+              );
             });
         }
 
@@ -588,7 +615,7 @@ export const ResumoPerformance: React.FC<ResumoPerformanceProps> = ({
             .append('circle')
             .attr('cx', cx)
             .attr('cy', cyExec)
-            .attr('r', 4.5)
+            .attr('r', 5)
             .attr('fill', '#10b981')
             .attr('stroke', '#064e3b')
             .attr('stroke-width', 1.5)
@@ -597,35 +624,19 @@ export const ResumoPerformance: React.FC<ResumoPerformanceProps> = ({
           circleExec
             .on('mouseenter', (event) => {
               circleExec.transition().duration(150).attr('r', 7);
-              const [mX, mY] = d3.pointer(event, containerRef.current);
-              setTooltip({
-                visible: true,
-                x: mX,
-                y: mY,
-                studentName: singleStudent.studentName,
-                studentPhoto: singleStudent.photo,
-                weekIndex: w.weekIndex,
-                weekLabel: w.weekLabel,
-                phase: w.phase,
-                intensityPct: w.intensityPct,
-                prescribedKg: w.prescribedVolumeKg,
-                executedKg: w.executedVolumeKg,
-                prescribedTons: w.prescribedTons,
-                executedTons: w.executedTons,
-                sets: w.setsCount,
-                reps: w.repsCount,
-                adherence:
-                  w.prescribedVolumeKg > 0
-                    ? Math.min(
-                        100,
-                        Math.round((w.executedVolumeKg / w.prescribedVolumeKg) * 100)
-                      )
-                    : 0,
-              });
+              setTooltip(buildSingleTooltip(event));
             })
             .on('mouseleave', () => {
-              circleExec.transition().duration(150).attr('r', 4.5);
+              circleExec.transition().duration(150).attr('r', 5);
               setTooltip(null);
+            })
+            .on('click', (event: MouseEvent) => {
+              event.stopPropagation();
+              setTooltip((prev) =>
+                prev && prev.weekIndex === w.weekIndex && prev.studentName === singleStudent.studentName
+                  ? null
+                  : buildSingleTooltip(event)
+              );
             });
         }
       });
@@ -830,18 +841,18 @@ export const ResumoPerformance: React.FC<ResumoPerformanceProps> = ({
   }, [hoveredStudentId, singleStudent, lineMode]);
 
   return (
-    <div className="card-viking p-5 space-y-5 border-[#d9ac3c]">
+    <div className="card-viking p-3.5 sm:p-5 space-y-5 border-[#d9ac3c]">
       {/* Header with Title and Primary Controls */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-3 border-b border-[#3b1b18]">
         <div>
           <div className="flex items-center gap-2.5">
-            <span className="p-2 rounded-xl bg-[#d9ac3c]/15 text-[#d9ac3c]">
+            <span className="p-2 rounded-xl bg-[#d9ac3c]/15 text-[#d9ac3c] shrink-0">
               <TrendingUp className="w-5 h-5" />
             </span>
-            <div>
-              <h3 className="font-cinzel text-base md:text-lg font-bold text-[#d9ac3c] flex items-center gap-2">
+            <div className="min-w-0">
+              <h3 className="font-cinzel text-base md:text-lg font-bold text-[#d9ac3c] flex flex-wrap items-center gap-2">
                 <span>Resumo de Performance</span>
-                <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#2a2008] border border-[#d9ac3c]/50 text-[#d9ac3c] font-sans font-bold uppercase tracking-wider">
+                <span className="text-[10px] px-2 py-0.5 rounded-md bg-[#2a2008] border border-[#d9ac3c]/50 text-[#d9ac3c] font-sans font-bold uppercase tracking-wider">
                   Tonnage Semanal
                 </span>
               </h3>
@@ -859,7 +870,7 @@ export const ResumoPerformance: React.FC<ResumoPerformanceProps> = ({
             <select
               value={modalityFilter}
               onChange={(e) => setModalityFilter(e.target.value)}
-              className="px-2.5 py-1.5 rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] text-xs font-semibold focus:border-[#d9ac3c] outline-none"
+              className="px-3 py-2 min-h-[40px] rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] text-xs font-semibold focus:border-[#d9ac3c] outline-none"
             >
               <option value="all">Todas Modalidades</option>
               {availableModalities.map((m) => (
@@ -874,7 +885,7 @@ export const ResumoPerformance: React.FC<ResumoPerformanceProps> = ({
           <select
             value={selectedStudentId}
             onChange={(e) => setSelectedStudentId(e.target.value)}
-            className="px-3 py-1.5 rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] text-xs font-semibold focus:border-[#d9ac3c] outline-none"
+            className="px-3 py-2 min-h-[40px] rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] text-xs font-semibold focus:border-[#d9ac3c] outline-none max-w-full"
           >
             <option value="all">
               Visão Comparativa do Clã ({filteredStudentsVolume.length})
@@ -887,11 +898,11 @@ export const ResumoPerformance: React.FC<ResumoPerformanceProps> = ({
           </select>
 
           {/* Metric Unit Toggle */}
-          <div className="flex items-center rounded-xl bg-[#211312] border border-[#3b1b18] p-0.5 text-xs">
+          <div className="flex items-center rounded-xl bg-[#211312] border border-[#3b1b18] p-1 text-xs">
             <button
               type="button"
               onClick={() => setMetricUnit('t')}
-              className={`px-2.5 py-1 rounded-lg font-semibold transition-all cursor-pointer ${
+              className={`px-2.5 py-1.5 min-h-[34px] rounded-lg font-semibold transition-all cursor-pointer whitespace-nowrap ${
                 metricUnit === 't'
                   ? 'bg-[#d9ac3c] text-black shadow'
                   : 'text-[#ab9a86] hover:text-[#f2e8d2]'
@@ -903,7 +914,7 @@ export const ResumoPerformance: React.FC<ResumoPerformanceProps> = ({
             <button
               type="button"
               onClick={() => setMetricUnit('kg')}
-              className={`px-2.5 py-1 rounded-lg font-semibold transition-all cursor-pointer ${
+              className={`px-2.5 py-1.5 min-h-[34px] rounded-lg font-semibold transition-all cursor-pointer whitespace-nowrap ${
                 metricUnit === 'kg'
                   ? 'bg-[#d9ac3c] text-black shadow'
                   : 'text-[#ab9a86] hover:text-[#f2e8d2]'
@@ -915,11 +926,11 @@ export const ResumoPerformance: React.FC<ResumoPerformanceProps> = ({
           </div>
 
           {/* Line Mode Toggle (Prescribed / Executed / Both) */}
-          <div className="flex items-center rounded-xl bg-[#211312] border border-[#3b1b18] p-0.5 text-xs">
+          <div className="flex items-center rounded-xl bg-[#211312] border border-[#3b1b18] p-1 text-xs">
             <button
               type="button"
               onClick={() => setLineMode('both')}
-              className={`px-2 py-1 rounded-lg font-semibold transition-all cursor-pointer ${
+              className={`px-2.5 py-1.5 min-h-[34px] rounded-lg font-semibold transition-all cursor-pointer whitespace-nowrap ${
                 lineMode === 'both'
                   ? 'bg-[#d9ac3c] text-black'
                   : 'text-[#ab9a86] hover:text-[#f2e8d2]'
@@ -930,7 +941,7 @@ export const ResumoPerformance: React.FC<ResumoPerformanceProps> = ({
             <button
               type="button"
               onClick={() => setLineMode('prescribed')}
-              className={`px-2 py-1 rounded-lg font-semibold transition-all cursor-pointer ${
+              className={`px-2.5 py-1.5 min-h-[34px] rounded-lg font-semibold transition-all cursor-pointer whitespace-nowrap ${
                 lineMode === 'prescribed'
                   ? 'bg-[#d9ac3c] text-black'
                   : 'text-[#ab9a86] hover:text-[#f2e8d2]'
@@ -941,7 +952,7 @@ export const ResumoPerformance: React.FC<ResumoPerformanceProps> = ({
             <button
               type="button"
               onClick={() => setLineMode('executed')}
-              className={`px-2 py-1 rounded-lg font-semibold transition-all cursor-pointer ${
+              className={`px-2.5 py-1.5 min-h-[34px] rounded-lg font-semibold transition-all cursor-pointer whitespace-nowrap ${
                 lineMode === 'executed'
                   ? 'bg-[#10b981] text-black'
                   : 'text-[#ab9a86] hover:text-[#f2e8d2]'
@@ -956,7 +967,7 @@ export const ResumoPerformance: React.FC<ResumoPerformanceProps> = ({
             <button
               type="button"
               onClick={() => setSelectedStudentId('all')}
-              className="px-2.5 py-1.5 rounded-xl bg-[#1c1212] border border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2] text-xs font-semibold cursor-pointer"
+              className="px-3 py-2 min-h-[40px] rounded-xl bg-[#1c1212] border border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2] text-xs font-semibold cursor-pointer whitespace-nowrap"
             >
               Voltar ao Clã
             </button>

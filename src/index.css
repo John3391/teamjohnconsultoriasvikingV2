@@ -13,15 +13,31 @@
     --ic: #efe6d2;
   }
 
+  html {
+    overflow-x: clip;
+  }
+
   body {
     background: radial-gradient(ellipse 80% 50% at 50% -10%, #5a0f0a 0%, transparent 70%),
                 radial-gradient(ellipse 60% 40% at 100% 100%, #3d2a06 0%, transparent 70%),
                 repeating-linear-gradient(135deg, rgba(255, 255, 255, 0.02) 0 2px, transparent 2px 16px),
                 #080505;
-    background-attachment: fixed;
+    background-attachment: scroll;
     color: var(--tx);
     font-family: 'Inter', system-ui, -apple-system, sans-serif;
-    min-height: 100vh;
+    min-height: 100dvh;
+    overflow-x: clip;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  @media (min-width: 768px) {
+    body {
+      background-attachment: fixed;
+    }
+  }
+
+  button, a, [role="button"] {
+    touch-action: manipulation;
   }
 
   h1, h2, h3, h4, .font-cinzel {
