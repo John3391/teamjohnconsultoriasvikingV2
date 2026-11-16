@@ -314,15 +314,7 @@ export const Header: React.FC<HeaderProps> = ({
           <span>Calc 1RM</span>
         </button>
 
-        <button
-          type="button"
-          onClick={onOpenAICoach}
-          className="flex items-center gap-1.5 px-3 min-h-[40px] rounded-xl bg-gradient-to-r from-[#5a0f0a] to-[#211312] border border-[#d9ac3c] text-[#f2e8d2] hover:border-[#e8c056] transition-all text-xs font-semibold cursor-pointer whitespace-nowrap"
-          title="Consultor Viking AI"
-        >
-          <Bot className="w-4 h-4 text-[#d9ac3c]" />
-          <span>Mimir AI</span>
-        </button>
+
 
         {!isStudent && (
           <button
@@ -432,17 +424,7 @@ export const Header: React.FC<HeaderProps> = ({
               <span>Calc 1RM, RPE & Anilhas</span>
             </button>
 
-            <button
-              type="button"
-              onClick={() => {
-                setShowToolsMenu(false);
-                onOpenAICoach();
-              }}
-              className="w-full flex items-center gap-2.5 px-3 py-2.5 min-h-[44px] rounded-xl bg-gradient-to-r from-[#5a0f0a] to-[#211312] border border-[#d9ac3c]/70 text-[#f2e8d2] text-xs font-semibold cursor-pointer text-left"
-            >
-              <Bot className="w-4 h-4 text-[#d9ac3c] shrink-0" />
-              <span>Mimir AI (Consultor)</span>
-            </button>
+
 
             {!isStudent && (
               <button

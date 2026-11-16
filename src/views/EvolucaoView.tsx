@@ -10,12 +10,13 @@ import {
 import { appConfirm, appPrompt, appToast } from '../components/AppDialogHost';
 import { DiarioBordo, isDiarioLogEntry } from '../components/DiarioBordo';
 import { RmHistoryChart } from '../components/RmHistoryChart';
+import { BodyWeightChart } from '../components/BodyWeightChart';
+import { RmGoalsSection } from '../components/RmGoalsSection';
 import {
   Plus,
   Edit,
   Trash2,
   LineChart as LineChartIcon,
-  Scale,
   FileDown,
   Loader2,
   TrendingUp,
@@ -58,6 +59,7 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
   const [isGeneratingPDF, setIsGeneratingPDF] = useState(false);
   const reportRef = useRef<HTMLDivElement>(null);
   const loadWeightInputRef = useRef<HTMLInputElement>(null);
+  const bwWeightInputRef = useRef<HTMLInputElement>(null);
 
   const handleJumpToLoadLogger = () => {
     const el = document.getElementById('manual-load-logger');
@@ -65,6 +67,14 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
       el.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
     setTimeout(() => loadWeightInputRef.current?.focus(), 250);
+  };
+
+  const handleJumpToBwLogger = () => {
+    const el = document.getElementById('bw-logger');
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+    setTimeout(() => bwWeightInputRef.current?.focus(), 250);
   };
 
   // Load logger state
@@ -100,6 +110,17 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
     () => extractUnifiedExerciseSessions(student, store.lib),
     [student, store.lib]
   );
+
+  // Latest all-time e1RM per main lift for RM goal fallback
+  const latestRmByLift = useMemo(() => {
+    const map: Record<string, number> = {};
+    unifiedSessions.forEach((sess) => {
+      if (sess.e1rm > 0) {
+        map[sess.liftName] = Math.round(sess.e1rm);
+      }
+    });
+    return map;
+  }, [unifiedSessions]);
 
   // Weekly prescribed vs executed tonnage summary
   const weeklyVolumeSummary = useMemo(
@@ -286,16 +307,9 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
     }
   }, [comparisonModel.availableExercises, compareExA, compareExB]);
 
-  // Prepare Bodyweight Chart Data for Recharts
+  // Sorted bodyweight history for table & current bodyweight readout
   const bwLogsList = [...(student.bwLogs || [])].sort((a, b) => (a.d < b.d ? -1 : 1));
-  const bwChartData = bwLogsList.map((item) => ({
-    date: formatDateBR(item.d),
-    bw: item.bw,
-  }));
-
-  const initialBw = bwLogsList.length > 0 ? bwLogsList[0].bw : student.bw || 0;
   const currentBw = bwLogsList.length > 0 ? bwLogsList[bwLogsList.length - 1].bw : student.bw || 0;
-  const bwDiff = Math.round((currentBw - initialBw) * 10) / 10;
 
   // PDF Export Handler
   const handleExportPDF = async () => {
@@ -583,6 +597,14 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
             );
           })}
         </div>
+
+        {/* RM Goals Section (Target Setting + Progress % Bar Chart) */}
+        <RmGoalsSection
+          student={student}
+          readOnly={readOnly}
+          currentRms={latestRmByLift}
+          onUpdateStore={onUpdateStore}
+        />
 
         {/* Interactive Recharts RM History Line Chart (All Lifts Chronological) */}
         <RmHistoryChart student={student} lib={store.lib} onLogFirstLoad={handleJumpToLoadLogger} />
@@ -1173,73 +1195,8 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
             )}
         </div>
 
-        {/* Recharts Bodyweight (bw) Line Chart Card */}
-        <div className="card-viking p-5 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h3 className="font-cinzel text-base md:text-lg font-bold text-[#d9ac3c] flex items-center gap-2">
-                <Scale className="w-5 h-5 text-[#34d399]" />
-                <span>Evolução do Peso Corporal (BW)</span>
-              </h3>
-              <span className="text-xs text-[#ab9a86]">
-                Monitoramento de ganho ou perda de massa muscular/gordura
-              </span>
-            </div>
-
-            <div className="px-3 py-1.5 rounded-xl bg-[#211312] border border-[#3b1b18] text-xs">
-              <span className="text-[#ab9a86]">Peso Atual: </span>
-              <strong className="text-[#34d399] font-bold">{currentBw} kg</strong>
-              <span className={`ml-2 font-bold ${bwDiff >= 0 ? 'text-[#34d399]' : 'text-[#c0261c]'}`}>
-                ({bwDiff >= 0 ? '+' : ''}{bwDiff} kg)
-              </span>
-            </div>
-          </div>
-
-          <div className="pt-2">
-            {bwChartData.length > 0 ? (
-              <ResponsiveContainer width="100%" height={260}>
-                <LineChart data={bwChartData} margin={{ top: 10, right: 16, left: -8, bottom: 5 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#3b1b18" />
-                  <XAxis dataKey="date" stroke="#ab9a86" fontSize={11} tickLine={false} minTickGap={14} />
-                  <YAxis
-                    stroke="#ab9a86"
-                    fontSize={11}
-                    tickLine={false}
-                    width={52}
-                    domain={['dataMin - 2', 'dataMax + 2']}
-                    unit="kg"
-                  />
-                  <Tooltip
-                    contentStyle={{
-                      backgroundColor: '#150c0c',
-                      borderColor: '#34d399',
-                      borderRadius: '12px',
-                      color: '#f2e8d2',
-                      fontSize: '12px',
-                      fontWeight: 'bold',
-                    }}
-                    itemStyle={{ color: '#f2e8d2' }}
-                    formatter={(value: any) => [`${value} kg`, 'Peso Corporal']}
-                  />
-                  <Line
-                    type="monotone"
-                    dataKey="bw"
-                    name="Peso Corporal (kg)"
-                    stroke="#34d399"
-                    strokeWidth={3}
-                    dot={{ fill: '#34d399', r: 5 }}
-                    activeDot={{ r: 8 }}
-                    isAnimationActive={false}
-                  />
-                </LineChart>
-              </ResponsiveContainer>
-            ) : (
-              <div className="p-8 text-center text-[#ab9a86] bg-[#211312] rounded-xl border border-[#3b1b18]">
-                Nenhuma medição de peso corporal registrada.
-              </div>
-            )}
-          </div>
-        </div>
+        {/* Recharts Bodyweight (bwLogs) Line Chart Component */}
+        <BodyWeightChart student={student} onLogFirstBw={handleJumpToBwLogger} />
 
         {/* Weekly Prescribed vs Executed Tonnage Chart */}
         <div className="card-viking p-5 space-y-3">
@@ -1409,7 +1366,7 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
       </div>
 
       {/* Bodyweight Registration Form & Log List */}
-      <div className="card-viking p-5 space-y-3">
+      <div id="bw-logger" className="card-viking p-5 space-y-3">
         <h4 className="text-xs font-bold text-[#d9ac3c] uppercase tracking-wider">
           Registrar Nova Medição de Peso Corporal
         </h4>
@@ -1422,6 +1379,7 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
             required
           />
           <input
+            ref={bwWeightInputRef}
             type="number"
             step="0.1"
             placeholder="Peso Corporal (kg)"

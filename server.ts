@@ -3,6 +3,7 @@ import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI, Type } from '@google/genai';
 import dotenv from 'dotenv';
 import fs from 'fs';
+import http from 'http';
 import path from 'path';
 import crypto from 'crypto';
 
@@ -13,7 +14,8 @@ fs.mkdirSync(CHAT_UPLOADS_DIR, { recursive: true });
 
 async function startServer() {
   const app = express();
-  const port = process.env.PORT || 3000;
+  const httpServer = http.createServer(app);
+  const port = Number(process.env.PORT) || 3000;
 
   app.use(
     '/api/chat/media',
@@ -648,8 +650,31 @@ ${
 
   // Serve Vite in development mode
   if (process.env.NODE_ENV !== 'production') {
+    const isHmrDisabled = process.env.DISABLE_HMR === 'true';
     const vite = await createViteServer({
-      server: { middlewareMode: true, port: 3000, host: '0.0.0.0' },
+      plugins: isHmrDisabled
+        ? [
+            {
+              name: 'disable-vite-client-ws',
+              transform(code, id) {
+                if (id.replace(/\\/g, '/').endsWith('vite/dist/client/client.mjs')) {
+                  return code.replace(
+                    'const createWebSocketModuleRunnerTransport = (',
+                    'const createWebSocketModuleRunnerTransport = () => ({ async connect() {}, async disconnect() {}, async send() {} }); const __unusedCreateWebSocketModuleRunnerTransport = ('
+                  );
+                }
+              },
+            },
+          ]
+        : [],
+      server: {
+        middlewareMode: true,
+        host: '0.0.0.0',
+        port,
+        ...(isHmrDisabled
+          ? { hmr: false, ws: false, watch: null }
+          : { ws: { server: httpServer } }),
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -660,7 +685,7 @@ ${
     });
   }
 
-  app.listen(port, () => {
+  httpServer.listen(port, () => {
     console.log(`Server running on http://0.0.0.0:${port}`);
   });
 }
