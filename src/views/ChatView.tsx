@@ -282,19 +282,45 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const recorder = new MediaRecorder(stream);
+      const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
+      const isApple = /iPad|iPhone|iPod|Macintosh/i.test(ua) && (navigator.maxTouchPoints || 0) > 1 || /iPad|iPhone|iPod/i.test(ua);
+      const preferredMimeTypes = isApple
+        ? ['audio/mp4;codecs=mp4a.40.2', 'audio/mp4', 'audio/aac', 'audio/webm;codecs=opus', 'audio/webm']
+        : ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus', 'audio/ogg'];
+
+      let chosenMimeType = '';
+      if (typeof MediaRecorder.isTypeSupported === 'function') {
+        chosenMimeType = preferredMimeTypes.find((mime) => MediaRecorder.isTypeSupported(mime)) || '';
+      }
+
+      let recorder: MediaRecorder;
+      try {
+        recorder = chosenMimeType
+          ? new MediaRecorder(stream, { mimeType: chosenMimeType })
+          : new MediaRecorder(stream);
+      } catch {
+        recorder = new MediaRecorder(stream);
+      }
+
       audioChunksRef.current = [];
 
       recorder.ondataavailable = (ev) => {
-        if (ev.data.size > 0) audioChunksRef.current.push(ev.data);
+        if (ev.data && ev.data.size > 0) audioChunksRef.current.push(ev.data);
       };
 
       recorder.onstop = () => {
         stream.getTracks().forEach((t) => t.stop());
-        const mimeType = recorder.mimeType || 'audio/webm';
+        const mimeType = recorder.mimeType || chosenMimeType || (isApple ? 'audio/mp4' : 'audio/webm');
         const blob = new Blob(audioChunksRef.current, { type: mimeType });
         if (blob.size > 0) {
-          const ext = mimeType.includes('mp4') ? 'm4a' : mimeType.includes('ogg') ? 'ogg' : 'webm';
+          const ext =
+            mimeType.includes('mp4') || mimeType.includes('aac')
+              ? 'm4a'
+              : mimeType.includes('ogg')
+              ? 'ogg'
+              : mimeType.includes('wav')
+              ? 'wav'
+              : 'webm';
           if (stagedFile?.previewUrl) URL.revokeObjectURL(stagedFile.previewUrl);
           setStagedFile({
             blob,
@@ -314,7 +340,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
         setRecordSeconds((s) => s + 1);
       }, 1000);
     } catch {
-      setErrorMsg('Permita o uso do microfone para gravar mensagem de voz.');
+      setErrorMsg('Permita o uso do microfone nas configurações do navegador para gravar mensagem de voz.');
     }
   };
 
@@ -747,8 +773,22 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
                       {/* Audio Attachment */}
                       {msg.mediaType === 'audio' && msg.mediaUrl && (
-                        <div className="p-2 rounded-xl bg-[#120a09] border border-[#3b1b18]">
-                          <audio src={msg.mediaUrl} controls className="w-full max-w-[260px] h-9" />
+                        <div className="p-2 rounded-xl bg-[#120a09] border border-[#3b1b18] space-y-1">
+                          <audio
+                            src={msg.mediaUrl}
+                            controls
+                            preload="metadata"
+                            className="w-full max-w-[260px] h-9"
+                          />
+                          <a
+                            href={msg.mediaUrl}
+                            download={msg.mediaName || 'audio.m4a'}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-block text-[10px] text-[#ab9a86] hover:text-[#d9ac3c] underline"
+                          >
+                            Abrir / baixar áudio
+                          </a>
                         </div>
                       )}
 
@@ -962,7 +1002,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 />
               )}
               {stagedFile.mediaType === 'audio' && (
-                <audio src={stagedFile.previewUrl} controls className="h-8 max-w-[200px]" />
+                <audio src={stagedFile.previewUrl} controls preload="metadata" className="h-8 max-w-[200px]" />
               )}
               <div className="flex-1 min-w-0">
                 <strong className="text-xs text-[#f2e8d2] block truncate">
@@ -1090,6 +1130,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
             <textarea
               rows={1}
               value={text}
+              enterKeyHint="send"
               onChange={(e) => setText(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.shiftKey) {
@@ -1102,13 +1143,13 @@ export const ChatView: React.FC<ChatViewProps> = ({
                   ? 'Adicione uma observação sobre o arquivo...'
                   : 'Digite sua mensagem ou anexe um vídeo...'
               }
-              className="flex-1 bg-[#211312] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-xl px-3.5 py-2.5 text-sm text-[#f2e8d2] focus:outline-none resize-none max-h-28"
+              className="flex-1 bg-[#211312] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-xl px-3.5 py-2.5 text-base sm:text-sm text-[#f2e8d2] focus:outline-none resize-none max-h-28"
             />
 
             <button
               type="submit"
               disabled={sending || (!text.trim() && !stagedFile && !linkUrl.trim())}
-              className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-sm disabled:opacity-45 hover:brightness-110 transition-all flex items-center gap-1.5 flex-none cursor-pointer"
+              className="px-4 py-2.5 min-h-[42px] rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-sm disabled:opacity-45 hover:brightness-110 transition-all flex items-center gap-1.5 flex-none cursor-pointer"
             >
               {sending ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
@@ -1124,14 +1165,14 @@ export const ChatView: React.FC<ChatViewProps> = ({
             <button
               type="button"
               onClick={() => setShowLinkInput((v) => !v)}
-              className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#211312] border border-[#3b1b18] text-[#ab9a86] hover:text-[#d9ac3c]"
+              className="flex items-center gap-1 px-2.5 py-1.5 min-h-[34px] rounded-lg bg-[#211312] border border-[#3b1b18] text-[#ab9a86] hover:text-[#d9ac3c]"
             >
               <Link2 className="w-3 h-3" /> Link de vídeo
             </button>
             <button
               type="button"
               onClick={() => setShowExercisePicker((v) => !v)}
-              className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#211312] border border-[#3b1b18] text-[#ab9a86] hover:text-[#d9ac3c]"
+              className="flex items-center gap-1 px-2.5 py-1.5 min-h-[34px] rounded-lg bg-[#211312] border border-[#3b1b18] text-[#ab9a86] hover:text-[#d9ac3c]"
             >
               <Tag className="w-3 h-3" /> Marcar exercício
             </button>
@@ -1148,14 +1189,14 @@ export const ChatView: React.FC<ChatViewProps> = ({
           <button
             type="button"
             onClick={() => setZoomImageUrl(null)}
-            className="absolute top-4 right-4 p-2 rounded-full bg-[#211312] border border-[#d9ac3c] text-[#f2e8d2]"
+            className="absolute top-[max(1rem,env(safe-area-inset-top))] right-4 p-2.5 rounded-full bg-[#211312] border border-[#d9ac3c] text-[#f2e8d2]"
           >
             <X className="w-5 h-5" />
           </button>
           <img
             src={zoomImageUrl}
             alt="Zoom"
-            className="max-w-full max-h-[85vh] rounded-xl border border-[#d9ac3c]/50 object-contain"
+            className="max-w-full max-h-[85dvh] rounded-xl border border-[#d9ac3c]/50 object-contain"
           />
         </div>
       )}

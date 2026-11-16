@@ -414,7 +414,7 @@ export const MonthlyPerformanceReportModal: React.FC<MonthlyPerformanceReportMod
 
   return (
     <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-6 overflow-y-auto animate-fade-in">
-      <div className="card-viking p-5 md:p-7 max-w-5xl w-full border-[#d9ac3c] shadow-2xl relative my-6 max-h-[92vh] flex flex-col">
+      <div className="card-viking p-5 md:p-7 max-w-5xl w-full border-[#d9ac3c] shadow-2xl relative my-4 sm:my-6 max-h-[92dvh] flex flex-col">
         {/* Modal Top Header Bar */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-[#3b1b18] flex-none">
           <div className="flex items-center gap-3">

@@ -537,7 +537,7 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
                       <input
                         type="file"
                         accept="image/*"
-                        hidden
+                        className="sr-only"
                         onChange={(e) => {
                           if (e.target.files?.[0]) handleUpdatePhoto(s.id, e.target.files[0]);
                         }}
@@ -579,7 +579,7 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
       {/* Create Modal */}
       {showCreateModal && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-[#150c0c] border border-[#d9ac3c] rounded-2xl w-full max-w-md max-h-[90vh] overflow-y-auto p-6 space-y-4">
+          <div className="bg-[#150c0c] border border-[#d9ac3c] rounded-2xl w-full max-w-md max-h-[90dvh] overflow-y-auto p-6 space-y-4">
             <div className="flex justify-between items-center pb-2 border-b border-[#3b1b18]">
               <h2 className="font-cinzel text-lg font-bold text-[#d9ac3c]">Novo Aluno</h2>
               <button onClick={() => setShowCreateModal(false)} className="text-[#ab9a86]">

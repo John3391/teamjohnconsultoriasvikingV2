@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Download, Smartphone, Share, PlusSquare, X, CheckCircle2 } from 'lucide-react';
+import { Download, Smartphone, Share, PlusSquare, X, CheckCircle2, Compass } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 
 interface PWAInstallButtonProps {
@@ -11,14 +11,21 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
   variant = 'banner',
   onActionComplete,
 }) => {
-  const { canInstall, isInstalled, isIOS, promptInstall } = usePWAInstall();
+  const {
+    canInstall,
+    isInstalled,
+    isIOS,
+    isIOSNonSafari,
+    isInAppBrowser,
+    promptInstall,
+  } = usePWAInstall();
   const [showInstructions, setShowInstructions] = useState(false);
 
   if (isInstalled) return null;
 
   const isMobileBrowser =
     typeof navigator !== 'undefined' &&
-    /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+    (/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || isIOS);
 
   // Only show in compact desktop header if native prompt is actually available;
   // On mobile or banner/menu-item, show native install or clear Safari/Chrome Home Screen guide
@@ -54,7 +61,9 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
                 {canInstall ? 'Instalar no Celular (App)' : 'Usar em Tela Cheia no Celular'}
               </strong>
               <span className="text-[11px] text-[#ab9a86] block truncate">
-                Acesso direto pela tela inicial, sem barras do navegador
+                {isIOS
+                  ? 'Compatível com Safari no iPhone/iPad e tela cheia'
+                  : 'Funciona direto no navegador ou na tela inicial do Android'}
               </span>
             </div>
           </div>
@@ -110,7 +119,11 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
                     Abrir como App no Celular
                   </h3>
                   <p className="text-[11px] text-[#ab9a86]">
-                    {isIOS ? 'iPhone / iPad (Safari)' : 'Android / Navegador Móvel'}
+                    {isIOS
+                      ? isIOSNonSafari
+                        ? 'iPhone / iPad · Navegador Alternativo'
+                        : 'iPhone / iPad (Safari)'
+                      : 'Android · Chrome / Edge'}
                   </p>
                 </div>
               </div>
@@ -126,6 +139,20 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
 
             {isIOS ? (
               <ol className="space-y-3 text-xs text-[#f2e8d2]">
+                {(isIOSNonSafari || isInAppBrowser) && (
+                  <li className="flex items-start gap-3 p-3 rounded-xl bg-[#2a150f] border border-[#d9ac3c]/50">
+                    <span className="w-6 h-6 rounded-full bg-[#d9ac3c] text-black font-bold flex items-center justify-center shrink-0">
+                      <Compass className="w-3.5 h-3.5" />
+                    </span>
+                    <div className="space-y-1">
+                      <strong className="block text-[#d9ac3c]">Dica para iPhone</strong>
+                      <span className="text-[#f2e8d2]/90 block leading-relaxed">
+                        Você já pode usar tudo normalmente neste navegador, mas para criar o ícone na Tela de Início no iOS, abra este link no <strong className="text-[#d9ac3c]">Safari</strong> (ou toque em Compartilhar ↑).
+                      </span>
+                    </div>
+                  </li>
+                )}
+
                 <li className="flex items-start gap-3 p-3 rounded-xl bg-[#211312] border border-[#3b1b18]">
                   <span className="w-6 h-6 rounded-full bg-[#d9ac3c] text-black font-bold flex items-center justify-center shrink-0">
                     1
@@ -133,7 +160,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
                   <div className="space-y-1">
                     <strong className="block text-[#f2e8d2]">Toque em Compartilhar</strong>
                     <span className="text-[#ab9a86] flex items-center gap-1 flex-wrap">
-                      No Safari, toque no ícone <Share className="w-3.5 h-3.5 text-[#d9ac3c] inline" /> na barra inferior.
+                      No Safari, toque no ícone <Share className="w-3.5 h-3.5 text-[#d9ac3c] inline" /> na barra inferior (ou superior no iPad).
                     </span>
                   </div>
                 </li>
@@ -162,6 +189,19 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
               </ol>
             ) : (
               <ol className="space-y-3 text-xs text-[#f2e8d2]">
+                {isInAppBrowser && (
+                  <li className="flex items-start gap-3 p-3 rounded-xl bg-[#2a150f] border border-[#d9ac3c]/50">
+                    <span className="w-6 h-6 rounded-full bg-[#d9ac3c] text-black font-bold flex items-center justify-center shrink-0">
+                      !
+                    </span>
+                    <div className="space-y-1">
+                      <strong className="block text-[#d9ac3c]">Abra no Chrome ou Edge</strong>
+                      <span className="text-[#f2e8d2]/90 block leading-relaxed">
+                        Se abriu pelo WhatsApp/Instagram, toque nos 3 pontinhos (⋮) e escolha <strong className="text-[#d9ac3c]">"Abrir no Chrome"</strong> para baixar PDFs e instalar sem bloqueios.
+                      </span>
+                    </div>
+                  </li>
+                )}
                 <li className="flex items-start gap-3 p-3 rounded-xl bg-[#211312] border border-[#3b1b18]">
                   <span className="w-6 h-6 rounded-full bg-[#d9ac3c] text-black font-bold flex items-center justify-center shrink-0">
                     1

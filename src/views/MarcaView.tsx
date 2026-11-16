@@ -129,7 +129,7 @@ export const MarcaView: React.FC<MarcaViewProps> = ({ store, onUpdateStore }) =>
               <input
                 type="file"
                 accept="image/*"
-                hidden
+                className="sr-only"
                 onChange={(e) => {
                   if (e.target.files?.[0]) handleLogoUpload(e.target.files[0]);
                 }}
@@ -184,7 +184,7 @@ export const MarcaView: React.FC<MarcaViewProps> = ({ store, onUpdateStore }) =>
             <input
               type="file"
               accept=".json,application/json"
-              hidden
+              className="sr-only"
               onChange={(e) => {
                 if (e.target.files?.[0]) {
                   handleImportBackup(e.target.files[0]);

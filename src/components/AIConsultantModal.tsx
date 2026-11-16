@@ -167,11 +167,11 @@ export const AIConsultantModal: React.FC<AIConsultantModalProps> = ({
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4 animate-fade-in"
+      className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 animate-fade-in"
     >
-      <div className="bg-[#150c0c] border border-[#d9ac3c] rounded-2xl w-full max-w-2xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
+      <div className="bg-[#150c0c] border-t sm:border border-[#d9ac3c] rounded-t-2xl sm:rounded-2xl w-full max-w-2xl h-[92dvh] sm:h-auto sm:max-h-[90dvh] flex flex-col shadow-2xl overflow-hidden">
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-[#3b1b18] bg-[#211312]">
+        <div className="flex items-center justify-between px-4 sm:px-6 py-3.5 sm:py-4 border-b border-[#3b1b18] bg-[#211312]">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-full border border-[#d9ac3c] bg-[#4f120e] flex items-center justify-center">
               <Bot className="w-6 h-6 text-[#d9ac3c]" />
@@ -285,24 +285,25 @@ export const AIConsultantModal: React.FC<AIConsultantModalProps> = ({
         </div>
 
         {/* Input Footer */}
-        <div className="p-4 border-t border-[#3b1b18] bg-[#150c0c] flex gap-2">
+        <div className="p-3.5 sm:p-4 pb-[max(0.875rem,env(safe-area-inset-bottom))] sm:pb-4 border-t border-[#3b1b18] bg-[#150c0c] flex gap-2">
           <input
             type="text"
+            enterKeyHint="send"
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter') handleAsk();
             }}
             placeholder="Pergunte ao Mimir sobre treino, cargas, RPE..."
-            className="flex-1 bg-[#211312] border border-[#3b1b18] rounded-xl px-4 py-2.5 text-sm text-[#f2e8d2] focus:outline-none focus:border-[#d9ac3c]"
+            className="flex-1 bg-[#211312] border border-[#3b1b18] rounded-xl px-4 py-2.5 text-base sm:text-sm text-[#f2e8d2] focus:outline-none focus:border-[#d9ac3c]"
           />
           <button
             onClick={() => handleAsk()}
             disabled={loading || !prompt.trim()}
-            className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-sm disabled:opacity-50 hover:brightness-110 transition-all flex items-center gap-2 cursor-pointer"
+            className="px-4 sm:px-5 py-2.5 min-h-[42px] rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-sm disabled:opacity-50 hover:brightness-110 transition-all flex items-center gap-2 cursor-pointer"
           >
             <Send className="w-4 h-4" />
-            <span>Perguntar</span>
+            <span className="hidden sm:inline">Perguntar</span>
           </button>
         </div>
       </div>

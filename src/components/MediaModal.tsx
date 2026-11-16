@@ -119,25 +119,25 @@ export const MediaModal: React.FC<MediaModalProps> = ({
       onClick={(e) => {
         if (e.target === e.currentTarget && !uploading) onClose();
       }}
-      className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
     >
-      <div className="bg-[#150c0c] border border-[#d9ac3c] rounded-2xl w-full max-w-xl overflow-hidden shadow-2xl">
+      <div className="bg-[#150c0c] border-t sm:border border-[#d9ac3c] rounded-t-2xl sm:rounded-2xl w-full max-w-xl overflow-hidden shadow-2xl">
         {/* Modal Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-[#3b1b18] bg-[#211312]">
-          <h2 className="font-cinzel text-lg font-bold text-[#d9ac3c] truncate">
+        <div className="flex items-center justify-between px-4 sm:px-6 py-3.5 sm:py-4 border-b border-[#3b1b18] bg-[#211312]">
+          <h2 className="font-cinzel text-base sm:text-lg font-bold text-[#d9ac3c] truncate">
             {exercise.n}
           </h2>
           <button
             onClick={onClose}
             disabled={uploading}
-            className="p-1.5 rounded-lg text-[#ab9a86] hover:text-[#f2e8d2] hover:bg-[#3b1b18] disabled:opacity-40"
+            className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg text-[#ab9a86] hover:text-[#f2e8d2] hover:bg-[#3b1b18] disabled:opacity-40 cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Modal Body */}
-        <div className="p-6 max-h-[82vh] overflow-y-auto">
+        <div className="p-4 sm:p-6 max-h-[85dvh] overflow-y-auto pb-[max(1.25rem,env(safe-area-inset-bottom))]">
           {/* Zoom Image View */}
           {type === 'zoom' && (
             <div className="flex flex-col items-center justify-center">
@@ -145,7 +145,7 @@ export const MediaModal: React.FC<MediaModalProps> = ({
                 <img
                   src={exercise.im}
                   alt={exercise.n}
-                  className="w-full max-h-[70vh] object-contain rounded-xl border border-[#3b1b18]"
+                  className="w-full max-h-[68dvh] object-contain rounded-xl border border-[#3b1b18]"
                 />
               ) : (
                 <div className="w-full h-48 rounded-xl bg-[#211312] border border-[#3b1b18] flex items-center justify-center text-[#ab9a86]">

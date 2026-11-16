@@ -3379,7 +3379,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
 
         return (
         <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-xs flex items-end md:items-center justify-center p-0 md:p-4">
-          <div className="bg-[#150c0c] border-t md:border border-[#d9ac3c] rounded-none md:rounded-2xl w-full max-w-3xl h-[100dvh] md:h-auto md:max-h-[92vh] flex flex-col shadow-2xl overflow-hidden animate-slide-up">
+          <div className="bg-[#150c0c] border-t md:border border-[#d9ac3c] rounded-none md:rounded-2xl w-full max-w-3xl h-[100dvh] md:h-auto md:max-h-[92dvh] flex flex-col shadow-2xl overflow-hidden animate-slide-up">
             {/* Sheet Header with Live Session Progress */}
             <div className="shrink-0 border-b border-[#3b1b18] bg-[#211312]">
               <div className="flex items-center justify-between gap-2 px-3.5 py-3 md:px-6 md:py-4">
@@ -4400,7 +4400,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                         )}
                       </div>
 
-                      <div className="space-y-2 max-h-[48vh] overflow-y-auto pr-1">
+                      <div className="space-y-2 max-h-[48dvh] overflow-y-auto pr-1">
                         {visibleLib.map((e) => {
                           const pwrInfo = POWERLIFTING_VARIATIONS[e.n];
                           const isBatchSelected = batchSelectedEx.includes(e.n);

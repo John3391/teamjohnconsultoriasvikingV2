@@ -5,6 +5,34 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
 }
 
+const detectMobileEnvironment = () => {
+  if (typeof navigator === 'undefined') {
+    return {
+      isIOS: false,
+      isAndroid: false,
+      isIOSNonSafari: false,
+      isInAppBrowser: false,
+    };
+  }
+  const ua = navigator.userAgent || '';
+  const isIPadOS =
+    navigator.platform === 'MacIntel' && (navigator.maxTouchPoints || 0) > 1;
+  const isIOS =
+    (/iPad|iPhone|iPod/.test(ua) || isIPadOS) &&
+    !(window as unknown as { MSStream?: unknown }).MSStream;
+  const isAndroid = /Android/i.test(ua);
+  const isIOSNonSafari = isIOS && /CriOS|FxiOS|EdgiOS|OPiOS|DuckDuckGo/i.test(ua);
+  const isInAppBrowser =
+    /FBAN|FBAV|Instagram|WhatsApp|Line|MicroMessenger|wv\)/i.test(ua);
+
+  return {
+    isIOS,
+    isAndroid,
+    isIOSNonSafari,
+    isInAppBrowser,
+  };
+};
+
 export function usePWAInstall() {
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(
     () => (window.__tjDeferredInstallPrompt as BeforeInstallPromptEvent | undefined) || null
@@ -13,22 +41,20 @@ export function usePWAInstall() {
     if (typeof window === 'undefined') return false;
     return (
       window.matchMedia('(display-mode: standalone)').matches ||
+      window.matchMedia('(display-mode: fullscreen)').matches ||
       (window.navigator as { standalone?: boolean }).standalone === true
     );
   });
-  const [isIOS, setIsIOS] = useState(false);
+  const [env, setEnv] = useState(detectMobileEnvironment);
 
   useEffect(() => {
     const checkStandalone = () =>
       window.matchMedia('(display-mode: standalone)').matches ||
+      window.matchMedia('(display-mode: fullscreen)').matches ||
       (window.navigator as { standalone?: boolean }).standalone === true;
 
     setIsInstalled(checkStandalone());
-
-    const ios =
-      /iPad|iPhone|iPod/.test(navigator.userAgent) &&
-      !(window as unknown as { MSStream?: unknown }).MSStream;
-    setIsIOS(ios);
+    setEnv(detectMobileEnvironment());
 
     const mediaQuery = window.matchMedia('(display-mode: standalone)');
     const handleDisplayChange = (e: MediaQueryListEvent) => {
@@ -83,7 +109,10 @@ export function usePWAInstall() {
   return {
     canInstall: Boolean(deferredPrompt),
     isInstalled,
-    isIOS,
+    isIOS: env.isIOS,
+    isAndroid: env.isAndroid,
+    isIOSNonSafari: env.isIOSNonSafari,
+    isInAppBrowser: env.isInAppBrowser,
     promptInstall,
   };
 }

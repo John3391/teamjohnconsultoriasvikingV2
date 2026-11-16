@@ -1025,7 +1025,7 @@ export const PainelView: React.FC<PainelViewProps> = ({
                     <input
                       type="file"
                       accept="image/*"
-                      hidden
+                      className="sr-only"
                       onChange={(e) => {
                         if (e.target.files?.[0]) onUpdatePhoto(s.id, e.target.files[0]);
                       }}

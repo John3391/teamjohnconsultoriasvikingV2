@@ -642,7 +642,7 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
                             <input
                               type="file"
                               accept="image/*"
-                              hidden
+                              className="sr-only"
                               onChange={(ev) => {
                                 if (ev.target.files?.[0]) {
                                   processImage(ev.target.files[0], (url) => setNewExPhoto(url));
@@ -1347,7 +1347,7 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
                           <input
                             type="file"
                             accept="image/*"
-                            hidden
+                            className="sr-only"
                             onChange={(ev) => {
                               if (ev.target.files?.[0]) handleSetImage(e.n, ev.target.files[0]);
                             }}
@@ -1766,7 +1766,7 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
                             <input
                               type="file"
                               accept="image/*"
-                              hidden
+                              className="sr-only"
                               onChange={(ev) => {
                                 if (ev.target.files?.[0]) {
                                   processImage(ev.target.files[0], (url) => setDraftPhoto(url));

@@ -15,6 +15,8 @@
 
   html {
     overflow-x: clip;
+    -webkit-text-size-adjust: 100%;
+    overscroll-behavior-y: contain;
   }
 
   body {
@@ -27,6 +29,7 @@
     font-family: 'Inter', system-ui, -apple-system, sans-serif;
     min-height: 100dvh;
     overflow-x: clip;
+    overscroll-behavior-y: contain;
     -webkit-tap-highlight-color: transparent;
   }
 
@@ -36,8 +39,9 @@
     }
   }
 
-  button, a, [role="button"] {
+  button, a, label, [role="button"] {
     touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
   }
 
   h1, h2, h3, h4, .font-cinzel {
@@ -49,6 +53,15 @@
   :focus-visible {
     outline: 2px solid #d9ac3c;
     outline-offset: 2px;
+  }
+}
+
+/* Prevent iOS Safari & Chrome-on-iOS auto-zoom when tapping inputs smaller than 16px */
+@media (max-width: 767px) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]),
+  select,
+  textarea {
+    font-size: 16px !important;
   }
 }
 

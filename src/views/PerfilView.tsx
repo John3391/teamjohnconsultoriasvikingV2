@@ -269,7 +269,7 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
           <input
             type="file"
             accept="image/*"
-            hidden
+            className="sr-only"
             onChange={(e) => {
               if (e.target.files?.[0]) handleUpdatePhoto(e.target.files[0]);
             }}

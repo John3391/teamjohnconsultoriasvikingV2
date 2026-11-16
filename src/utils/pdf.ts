@@ -31,11 +31,13 @@ export const deliverPDF = async (doc: jsPDF, filename: string): Promise<PDFExpor
   const isStandalone =
     typeof window !== 'undefined' &&
     (window.matchMedia?.('(display-mode: standalone)')?.matches ||
+      window.matchMedia?.('(display-mode: fullscreen)')?.matches ||
       (window.navigator as { standalone?: boolean }).standalone === true);
 
   const isMobileBrowser =
     typeof navigator !== 'undefined' &&
-    /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+    (/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ||
+      (navigator.platform === 'MacIntel' && (navigator.maxTouchPoints || 0) > 1));
 
   // On mobile browsers and installed PWAs, prefer native Share Sheet so user can save to Files or share via WhatsApp
   if ((isMobileBrowser || isStandalone) && typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
@@ -45,7 +47,15 @@ export const deliverPDF = async (doc: jsPDF, filename: string): Promise<PDFExpor
         files: [file],
         title: filename.replace(/\.pdf$/i, ''),
       };
-      if (!navigator.canShare || navigator.canShare(shareData)) {
+      let canShareFiles = true;
+      if (typeof navigator.canShare === 'function') {
+        try {
+          canShareFiles = navigator.canShare(shareData);
+        } catch {
+          canShareFiles = false;
+        }
+      }
+      if (canShareFiles) {
         await navigator.share(shareData);
         return { filename, method: 'shared' };
       }
@@ -53,11 +63,11 @@ export const deliverPDF = async (doc: jsPDF, filename: string): Promise<PDFExpor
       if ((err as { name?: string })?.name === 'AbortError') {
         return { filename, method: 'cancelled' };
       }
-      // Fall through to anchor download if Web Share rejects for non-cancel reasons
+      // Fall through cleanly to Blob anchor download (e.g. NotAllowedError if async render exceeded Safari gesture window)
     }
   }
 
-  // Standard cross-browser Blob download (no window.open / popup blockers)
+  // Standard cross-browser Blob download (safe for Chrome Android & iOS Safari Files/Downloads)
   const blobUrl = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = blobUrl;
@@ -69,7 +79,7 @@ export const deliverPDF = async (doc: jsPDF, filename: string): Promise<PDFExpor
   document.body.removeChild(link);
   window.setTimeout(() => {
     URL.revokeObjectURL(blobUrl);
-  }, 60_000);
+  }, 120_000);
 
   return { filename, method: 'saved' };
 };

@@ -2980,15 +2980,25 @@ export const saveSidebarCollapsed = (col: boolean) => {
   } catch (e) {}
 };
 
-// IndexedDB Helper for Local Video Blobs
+// IndexedDB Helper for Local Video Blobs (guarded for mobile private browsing)
 const openIDB = (): Promise<IDBDatabase> => {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open('tj_videos_db', 1);
-    request.onupgradeneeded = () => {
-      request.result.createObjectStore('videos');
-    };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
+    if (typeof indexedDB === 'undefined') {
+      reject(new Error('IndexedDB indisponível'));
+      return;
+    }
+    try {
+      const request = indexedDB.open('tj_videos_db', 1);
+      request.onupgradeneeded = () => {
+        if (!request.result.objectStoreNames.contains('videos')) {
+          request.result.createObjectStore('videos');
+        }
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    } catch (err) {
+      reject(err);
+    }
   });
 };
 
@@ -3003,23 +3013,29 @@ export const saveVideoBlob = async (key: string, blob: Blob): Promise<void> => {
 };
 
 export const getVideoBlob = async (key: string): Promise<Blob | null> => {
-  const db = await openIDB();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction('videos', 'readonly');
-    const req = tx.objectStore('videos').get(key);
-    req.onsuccess = () => resolve(req.result || null);
-    req.onerror = () => reject(req.error);
-  });
+  try {
+    const db = await openIDB();
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction('videos', 'readonly');
+      const req = tx.objectStore('videos').get(key);
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => reject(req.error);
+    });
+  } catch {
+    return null;
+  }
 };
 
 export const removeVideoBlob = async (key: string): Promise<void> => {
-  const db = await openIDB();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction('videos', 'readwrite');
-    tx.objectStore('videos').delete(key);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
+  try {
+    const db = await openIDB();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction('videos', 'readwrite');
+      tx.objectStore('videos').delete(key);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch {}
 };
 
 // JSON Data Backup & Restore Helpers
@@ -3032,10 +3048,13 @@ export const exportBackupJSON = (store: TeamStore) => {
   const a = document.createElement('a');
   a.href = url;
   a.download = `backup_team_john_${dateStr}.json`;
+  a.style.display = 'none';
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  window.setTimeout(() => {
+    URL.revokeObjectURL(url);
+  }, 60_000);
 };
 
 export const importBackupJSON = (file: File): Promise<TeamStore> => {

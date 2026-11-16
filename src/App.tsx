@@ -25,7 +25,7 @@ import {
 import { Header } from './components/Header';
 import { Sidebar, ViewType } from './components/Sidebar';
 import { MobileNav } from './components/MobileNav';
-import { RestTimer } from './components/RestTimer';
+import { RestTimer, primeRestTimerAudio } from './components/RestTimer';
 import { AIConsultantModal } from './components/AIConsultantModal';
 import { MediaModal } from './components/MediaModal';
 import { Powerlifting1RMCalculatorModal, CalculatorTab } from './components/Powerlifting1RMCalculatorModal';
@@ -89,7 +89,7 @@ export default function App() {
   const [chatExerciseRef, setChatExerciseRef] = useState<string | null>(null);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
 
-  // Subscribe to real-time Firebase Firestore database updates & pull fresh server state on mount
+  // Subscribe to real-time Firebase Firestore database updates & sync on mobile browser resume/reconnect
   useEffect(() => {
     const unsubscribe = subscribeToFirebaseStore((remoteStore) => {
       setStore(remoteStore);
@@ -97,7 +97,28 @@ export default function App() {
     void refreshStoreFromServer((remoteStore) => {
       setStore(remoteStore);
     });
-    return () => unsubscribe();
+
+    let lastResumeSyncAt = Date.now();
+    const triggerResumeSync = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      const now = Date.now();
+      if (now - lastResumeSyncAt < 10_000) return;
+      lastResumeSyncAt = now;
+      void refreshStoreFromServer((remoteStore) => {
+        setStore(remoteStore);
+      });
+    };
+
+    document.addEventListener('visibilitychange', triggerResumeSync);
+    window.addEventListener('pageshow', triggerResumeSync);
+    window.addEventListener('online', triggerResumeSync);
+
+    return () => {
+      unsubscribe();
+      document.removeEventListener('visibilitychange', triggerResumeSync);
+      window.removeEventListener('pageshow', triggerResumeSync);
+      window.removeEventListener('online', triggerResumeSync);
+    };
   }, []);
 
   // Subscribe to real-time Chat messages
@@ -392,7 +413,7 @@ export default function App() {
   }
 
   return (
-    <div className="flex min-h-screen bg-[#080505] text-[#f2e8d2]">
+    <div className="flex min-h-dvh bg-[#080505] text-[#f2e8d2]">
       {/* Sidebar */}
       <Sidebar
         currentView={currentView}
@@ -585,7 +606,10 @@ export default function App() {
               readOnly={readOnlyMode}
               onUpdateStore={applyStoreCommit}
               onSelectStudentId={(id) => setSelectedStudentId(id)}
-              onTriggerRestTimer={(seconds) => setRestTargetTime(Date.now() + seconds * 1000)}
+              onTriggerRestTimer={(seconds) => {
+                primeRestTimerAudio();
+                setRestTargetTime(Date.now() + seconds * 1000);
+              }}
               onOpenVideoPlayer={(name) => openMediaModal(name, 'video_player')}
               onOpenVideoEdit={(name) => openMediaModal(name, 'video_edit')}
               onOpenImageZoom={(name) => openMediaModal(name, 'zoom')}
