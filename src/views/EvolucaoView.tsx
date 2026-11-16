@@ -12,6 +12,7 @@ import { DiarioBordo, isDiarioLogEntry } from '../components/DiarioBordo';
 import { RmHistoryChart } from '../components/RmHistoryChart';
 import { BodyWeightChart } from '../components/BodyWeightChart';
 import { RmGoalsSection } from '../components/RmGoalsSection';
+import { CardioRankingSection } from '../components/CardioRankingSection';
 import {
   Plus,
   Edit,
@@ -605,6 +606,9 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
           currentRms={latestRmByLift}
           onUpdateStore={onUpdateStore}
         />
+
+        {/* Team Cardio Ranking Section */}
+        <CardioRankingSection students={store.students} lib={store.lib} />
 
         {/* Interactive Recharts RM History Line Chart (All Lifts Chronological) */}
         <RmHistoryChart student={student} lib={store.lib} onLogFirstLoad={handleJumpToLoadLogger} />

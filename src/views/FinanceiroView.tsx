@@ -4,6 +4,7 @@ import { formatBRL, formatDateBR, getPaymentStatus, addMonthsToISO, PLAN_MONTHS,
 import { saveStore } from '../utils/storage';
 import { DollarSign, Check, Edit, History, X, Trash2 } from 'lucide-react';
 import { appConfirm } from '../components/AppDialogHost';
+import { RevenueChart } from '../components/RevenueChart';
 
 interface FinanceiroViewProps {
   store: TeamStore;
@@ -180,6 +181,11 @@ export const FinanceiroView: React.FC<FinanceiroViewProps> = ({ store, onUpdateS
           </span>
         </div>
       </div>
+
+      {/* Monthly Revenue History Bar Chart */}
+      <RevenueChart store={store} />
+
+      {/* Students Financial Table */}
 
       {/* Student Payment Cards */}
       <div className="space-y-3">
