@@ -13,6 +13,7 @@ import { RmHistoryChart } from '../components/RmHistoryChart';
 import { BodyWeightChart } from '../components/BodyWeightChart';
 import { RmGoalsSection } from '../components/RmGoalsSection';
 import { CardioRankingSection } from '../components/CardioRankingSection';
+import { BadgesSection } from '../components/BadgesSection';
 import {
   Plus,
   Edit,
@@ -606,6 +607,9 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
           currentRms={latestRmByLift}
           onUpdateStore={onUpdateStore}
         />
+
+        {/* Salão de Conquistas & Medalhas */}
+        <BadgesSection student={student} lib={store.lib} />
 
         {/* Team Cardio Ranking Section */}
         <CardioRankingSection students={store.students} lib={store.lib} />
