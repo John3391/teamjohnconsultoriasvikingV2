@@ -8,10 +8,11 @@ import {
   TeamStore,
   TrainingMethodology,
 } from '../types';
-import { saveStore } from '../utils/storage';
+import { getLatestStore, saveStore } from '../utils/storage';
 import {
   METHODOLOGIES,
   REST_TIME_PRESETS,
+  RPG_CHAIN_LABELS,
   formatRestDuration,
   getRecommendedMethodologies,
   getExerciseStandardDescription,
@@ -156,6 +157,9 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
     setDraftGroup(ex.g);
     setDraftMobilityMode(ex.mobilityMode || 'reps');
     setDraftStretchType(ex.stretchType || 'dinamico');
+    setDraftRpgChain(ex.rpgChain || 'cadeia_mestra');
+    setDraftRpgInjuryTarget(ex.rpgInjuryTarget || '');
+    setDraftRpgProtocolNote(ex.rpgProtocolNote || '');
     setDraftDefaultRestSec(ex.defaultRestSec || 0);
     setDraftPhoto(ex.im || null);
     setDraftVideoUrl(ex.v || '');
@@ -183,10 +187,19 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
       ...(newExGroup === 'Mobilidade'
         ? { mobilityMode: newExMobilityMode, stretchType: newExStretchType }
         : {}),
+      ...(newExGroup === 'RPG'
+        ? {
+            rpgChain: newExRpgChain,
+            ...(newExRpgInjuryTarget.trim() ? { rpgInjuryTarget: newExRpgInjuryTarget.trim() } : {}),
+            ...(newExRpgProtocolNote.trim() ? { rpgProtocolNote: newExRpgProtocolNote.trim() } : {}),
+          }
+        : {}),
       ...(newExDefaultRestSec > 0
         ? { defaultRestSec: newExDefaultRestSec }
         : newExGroup === 'Mobilidade'
         ? { defaultRestSec: 30 }
+        : newExGroup === 'RPG'
+        ? { defaultRestSec: 45 }
         : {}),
       ...(newExPhoto ? { im: newExPhoto } : {}),
       ...(newExVideoUrl.trim() ? { v: newExVideoUrl.trim() } : {}),
@@ -209,13 +222,14 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
       return;
     }
 
+    const latest = getLatestStore();
     const newItem = buildNewExerciseItem(name);
-    const updatedRemoved = (store.removedLibNames || []).filter(
+    const updatedRemoved = (latest.removedLibNames || []).filter(
       (r) => r.toLowerCase() !== newItem.n.toLowerCase()
     );
     const updatedStore: TeamStore = {
-      ...store,
-      lib: [newItem, ...store.lib],
+      ...latest,
+      lib: [newItem, ...latest.lib],
       removedLibNames: updatedRemoved,
     };
 
@@ -226,6 +240,8 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
     setNewExVideoUrl('');
     setNewExPhoto(null);
     setNewExDesc('');
+    setNewExRpgInjuryTarget('');
+    setNewExRpgProtocolNote('');
 
     if (openEditorAfter) {
       openUnifiedEditor(newItem);
@@ -262,13 +278,14 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
       return;
     }
 
+    const latest = getLatestStore();
     const addedLower = new Set(uniqueNewItems.map((i) => i.n.toLowerCase()));
-    const updatedRemoved = (store.removedLibNames || []).filter(
+    const updatedRemoved = (latest.removedLibNames || []).filter(
       (r) => !addedLower.has(r.toLowerCase())
     );
     const updatedStore: TeamStore = {
-      ...store,
-      lib: [...uniqueNewItems, ...store.lib],
+      ...latest,
+      lib: [...uniqueNewItems, ...latest.lib],
       removedLibNames: updatedRemoved,
     };
 
@@ -278,6 +295,8 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
       [...uniqueNewItems.map((i) => i.n), ...prev].slice(0, 15)
     );
     setBatchText('');
+    setNewExRpgInjuryTarget('');
+    setNewExRpgProtocolNote('');
     setFeedbackBanner({
       msg: `${uniqueNewItems.length} exercício(s) inserido(s) de uma vez em ${newExGroup}!`,
       editName: uniqueNewItems[0].n,
@@ -305,7 +324,8 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
       ? draftMethodOptions
       : [draftDefaultMethod, ...draftMethodOptions];
 
-    const updatedLib = store.lib.map((ex) => {
+    const latest = getLatestStore();
+    const updatedLib = latest.lib.map((ex) => {
       if (ex.n !== editingEx.n) return ex;
       const {
         defaultMethodDetail: _removedDetail,
@@ -315,6 +335,9 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
         mobilityMode: _removedMobMode,
         stretchType: _removedStretch,
         defaultRestSec: _removedRest,
+        rpgChain: _removedRpgChain,
+        rpgInjuryTarget: _removedRpgTarget,
+        rpgProtocolNote: _removedRpgNote,
         ...rest
       } = ex;
       return {
@@ -330,6 +353,17 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
         ...(draftGroup === 'Mobilidade'
           ? { mobilityMode: draftMobilityMode, stretchType: draftStretchType }
           : {}),
+        ...(draftGroup === 'RPG'
+          ? {
+              rpgChain: draftRpgChain,
+              ...(draftRpgInjuryTarget.trim()
+                ? { rpgInjuryTarget: draftRpgInjuryTarget.trim() }
+                : {}),
+              ...(draftRpgProtocolNote.trim()
+                ? { rpgProtocolNote: draftRpgProtocolNote.trim() }
+                : {}),
+            }
+          : {}),
         ...(draftDefaultRestSec > 0 ? { defaultRestSec: draftDefaultRestSec } : {}),
         ...(draftPhoto ? { im: draftPhoto } : {}),
         ...(draftVideoUrl.trim() ? { v: draftVideoUrl.trim() } : {}),
@@ -338,23 +372,24 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
 
     const updatedStudents =
       cleanedName !== editingEx.n
-        ? store.students.map((s) => ({
+        ? latest.students.map((s) => ({
             ...s,
+            updatedAt: new Date().toISOString(),
             weeks: s.weeks.map((w) => ({
               ...w,
               ex: w.ex.map((x) => (x.n === editingEx.n ? { ...x, n: cleanedName } : x)),
             })),
           }))
-        : store.students;
+        : latest.students;
 
-    const nextRemoved = new Set(store.removedLibNames || []);
+    const nextRemoved = new Set(latest.removedLibNames || []);
     if (cleanedName !== editingEx.n) {
       nextRemoved.add(editingEx.n);
     }
     nextRemoved.delete(cleanedName);
 
     const updatedStore: TeamStore = {
-      ...store,
+      ...latest,
       lib: updatedLib,
       students: updatedStudents,
       removedLibNames: Array.from(nextRemoved),
@@ -371,8 +406,9 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
 
   const handleSetImage = (name: string, file: File) => {
     processImage(file, (url) => {
-      const updatedLib = store.lib.map((ex) => (ex.n === name ? { ...ex, im: url } : ex));
-      const updatedStore = { ...store, lib: updatedLib };
+      const latest = getLatestStore();
+      const updatedLib = latest.lib.map((ex) => (ex.n === name ? { ...ex, im: url } : ex));
+      const updatedStore = { ...latest, lib: updatedLib };
       saveStore(updatedStore);
       onUpdateStore(updatedStore);
     });
@@ -386,9 +422,10 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
         danger: true,
       })
     ) {
-      const updatedLib = store.lib.filter((ex) => ex.n !== name);
-      const nextRemoved = Array.from(new Set([...(store.removedLibNames || []), name]));
-      const updatedStore = { ...store, lib: updatedLib, removedLibNames: nextRemoved };
+      const latest = getLatestStore();
+      const updatedLib = latest.lib.filter((ex) => ex.n !== name);
+      const nextRemoved = Array.from(new Set([...(latest.removedLibNames || []), name]));
+      const updatedStore = { ...latest, lib: updatedLib, removedLibNames: nextRemoved };
       saveStore(updatedStore);
       onUpdateStore(updatedStore);
       appToast(`"${name}" removido da biblioteca.`, 'info');
@@ -738,6 +775,55 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
                     </div>
                   )}
 
+                  {/* RPG Configuration when RPG is selected */}
+                  {newExGroup === 'RPG' && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-xl bg-[#1a0f0e] border border-[#d9ac3c]/40 text-xs">
+                      <div className="space-y-1">
+                        <label className="text-[#d9ac3c] font-bold block">Cadeia Postural (RPG)</label>
+                        <select
+                          value={newExRpgChain}
+                          onChange={(e) => setNewExRpgChain(e.target.value as RpgChain)}
+                          className="w-full min-h-[38px] bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-2.5 py-1.5 text-[#f2e8d2] focus:outline-none"
+                        >
+                          {Object.entries(RPG_CHAIN_LABELS).map(([key, info]) => (
+                            <option key={key} value={key}>
+                              {info.label}
+                            </option>
+                          ))}
+                        </select>
+                        <p className="text-[10px] text-[#ab9a86]">
+                          {RPG_CHAIN_LABELS[newExRpgChain]?.desc}
+                        </p>
+                      </div>
+                      <div className="space-y-2">
+                        <div>
+                          <label className="text-[#d9ac3c] font-bold block mb-1">
+                            Região / Alvo Clínico
+                          </label>
+                          <input
+                            type="text"
+                            value={newExRpgInjuryTarget}
+                            onChange={(e) => setNewExRpgInjuryTarget(e.target.value)}
+                            placeholder="Ex: Lombalgia, Escápula, Hérnia L4-L5"
+                            className="w-full min-h-[38px] bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-2.5 py-1.5 text-[#f2e8d2] focus:outline-none"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[#ab9a86] font-semibold block mb-1">
+                            Nota / Alerta do Protocolo RPG
+                          </label>
+                          <input
+                            type="text"
+                            value={newExRpgProtocolNote}
+                            onChange={(e) => setNewExRpgProtocolNote(e.target.value)}
+                            placeholder="Ex: Expiração lenta contínua; evitar compensação lombar"
+                            className="w-full min-h-[38px] bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-2.5 py-1.5 text-[#f2e8d2] focus:outline-none"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
                   {/* Quick Methodology Chips */}
                   <div className="space-y-1.5 pt-1">
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -920,6 +1006,50 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
                                 Estático
                               </button>
                             </div>
+                          </div>
+                        </div>
+                      )}
+                      {newExGroup === 'RPG' && (
+                        <div className="space-y-2 p-2.5 rounded-xl bg-[#1a0f0e] border border-[#d9ac3c]/40 text-xs">
+                          <div>
+                            <label className="text-[11px] font-bold text-[#d9ac3c] block mb-1">
+                              Cadeia Postural do Lote
+                            </label>
+                            <select
+                              value={newExRpgChain}
+                              onChange={(e) => setNewExRpgChain(e.target.value as RpgChain)}
+                              className="w-full bg-[#150c0c] border border-[#3b1b18] rounded-lg px-2 py-1.5 text-xs text-[#f2e8d2]"
+                            >
+                              {Object.entries(RPG_CHAIN_LABELS).map(([key, info]) => (
+                                <option key={key} value={key}>
+                                  {info.label}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div>
+                            <label className="text-[11px] font-semibold text-[#ab9a86] block mb-1">
+                              Alvo Clínico (opcional)
+                            </label>
+                            <input
+                              type="text"
+                              value={newExRpgInjuryTarget}
+                              onChange={(e) => setNewExRpgInjuryTarget(e.target.value)}
+                              placeholder="Ex: Lombalgia, Cervicalgia"
+                              className="w-full bg-[#150c0c] border border-[#3b1b18] rounded-lg px-2 py-1.5 text-xs text-[#f2e8d2]"
+                            />
+                          </div>
+                          <div>
+                            <label className="text-[11px] font-semibold text-[#ab9a86] block mb-1">
+                              Protocolo / Alerta (opcional)
+                            </label>
+                            <input
+                              type="text"
+                              value={newExRpgProtocolNote}
+                              onChange={(e) => setNewExRpgProtocolNote(e.target.value)}
+                              placeholder="Ex: Expiração ativa e auto-crescimento"
+                              className="w-full bg-[#150c0c] border border-[#3b1b18] rounded-lg px-2 py-1.5 text-xs text-[#f2e8d2]"
+                            />
                           </div>
                         </div>
                       )}
@@ -1527,6 +1657,57 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
                             >
                               Along. Estático
                             </button>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* RPG Chain & Protocol when draftGroup === 'RPG' */}
+                    {draftGroup === 'RPG' && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded-xl bg-[#1a0f0e] border border-[#d9ac3c]/40">
+                        <div className="space-y-1">
+                          <label className="text-[#d9ac3c] font-bold block">
+                            Cadeia Postural (RPG)
+                          </label>
+                          <select
+                            value={draftRpgChain}
+                            onChange={(e) => setDraftRpgChain(e.target.value as RpgChain)}
+                            className="w-full bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-2.5 py-2 text-xs text-[#f2e8d2] focus:outline-none"
+                          >
+                            {Object.entries(RPG_CHAIN_LABELS).map(([key, info]) => (
+                              <option key={key} value={key}>
+                                {info.label}
+                              </option>
+                            ))}
+                          </select>
+                          <p className="text-[10px] text-[#ab9a86]">
+                            {RPG_CHAIN_LABELS[draftRpgChain]?.desc}
+                          </p>
+                        </div>
+                        <div className="space-y-2">
+                          <div>
+                            <label className="text-[#d9ac3c] font-bold block mb-1">
+                              Região / Alvo Clínico
+                            </label>
+                            <input
+                              type="text"
+                              value={draftRpgInjuryTarget}
+                              onChange={(e) => setDraftRpgInjuryTarget(e.target.value)}
+                              placeholder="Ex: Lombalgia, Cervical, Escápula"
+                              className="w-full bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-2.5 py-1.5 text-xs text-[#f2e8d2] focus:outline-none"
+                            />
+                          </div>
+                          <div>
+                            <label className="text-[#ab9a86] font-semibold block mb-1">
+                              Nota / Alerta Clínico RPG
+                            </label>
+                            <input
+                              type="text"
+                              value={draftRpgProtocolNote}
+                              onChange={(e) => setDraftRpgProtocolNote(e.target.value)}
+                              placeholder="Ex: Manter pelve neutra durante expiração"
+                              className="w-full bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-2.5 py-1.5 text-xs text-[#f2e8d2] focus:outline-none"
+                            />
                           </div>
                         </div>
                       </div>

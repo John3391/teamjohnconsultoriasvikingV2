@@ -87,6 +87,27 @@
         },
         "lastWorkoutTime": {
           "type": "string"
+        },
+        "updatedAt": {
+          "type": "string"
+        },
+        "defaultRestSec": {
+          "type": "number"
+        },
+        "scheduledWorkouts": {
+          "type": "object"
+        },
+        "checkInDates": {
+          "type": "array"
+        },
+        "checkInDayOfWeek": {
+          "type": "number"
+        },
+        "remindedAt": {
+          "type": "string"
+        },
+        "ps": {
+          "type": "string"
         }
       },
       "required": ["id", "name", "user", "mod", "rm"]

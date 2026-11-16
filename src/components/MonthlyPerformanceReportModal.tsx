@@ -19,8 +19,7 @@ import {
   Shield,
   Layers,
 } from 'lucide-react';
-import jsPDF from 'jspdf';
-import html2canvas from 'html2canvas';
+import { exportHtmlElementToPDF } from '../utils/pdf';
 import { appToast } from './AppDialogHost';
 
 interface MonthlyPerformanceReportModalProps {
@@ -271,41 +270,22 @@ export const MonthlyPerformanceReportModal: React.FC<MonthlyPerformanceReportMod
     };
   }, [metrics]);
 
-  // Export report to PDF via html2canvas & jsPDF with multi-page handling
+  // Export report to PDF via sanitized multi-page exporter
   const handleGeneratePDF = async () => {
     if (!pdfRef.current) return;
     setIsGeneratingPDF(true);
     try {
-      const element = pdfRef.current;
-      const canvas = await html2canvas(element, {
-        scale: 2,
-        backgroundColor: '#0a0606',
-        useCORS: true,
-        logging: false,
-      });
-
-      const imgData = canvas.toDataURL('image/jpeg', 0.95);
-      const pdf = new jsPDF('p', 'mm', 'a4');
-      const pdfWidth = pdf.internal.pageSize.getWidth();
-      const pageHeight = pdf.internal.pageSize.getHeight();
-      const pdfHeight = (canvas.height * pdfWidth) / canvas.width;
-
-      let heightLeft = pdfHeight;
-      let position = 0;
-
-      pdf.addImage(imgData, 'JPEG', 0, position, pdfWidth, pdfHeight);
-      heightLeft -= pageHeight;
-
-      while (heightLeft > 5) {
-        position -= pageHeight;
-        pdf.addPage();
-        pdf.addImage(imgData, 'JPEG', 0, position, pdfWidth, pdfHeight);
-        heightLeft -= pageHeight;
-      }
-
       const dateStr = iso(new Date());
       const periodFileStr = selectedPeriod === 'current_month' ? 'mes_atual' : selectedPeriod;
-      pdf.save(`relatorio_mensal_rpe_evolucao_${periodFileStr}_${dateStr}.pdf`);
+      await exportHtmlElementToPDF({
+        element: pdfRef.current,
+        filename: `relatorio_mensal_rpe_evolucao_${periodFileStr}_${dateStr}.pdf`,
+        backgroundColor: '#0a0606',
+        marginMm: 6,
+        windowWidth: 900,
+        imageType: 'JPEG',
+      });
+      appToast('Relatório mensal exportado em PDF com sucesso!', 'success');
     } catch (err) {
       console.error('Erro ao gerar relatório em PDF:', err);
       appToast('Ocorreu um erro ao gerar o arquivo PDF.', 'error');

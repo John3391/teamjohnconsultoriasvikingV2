@@ -246,6 +246,7 @@ export interface Student {
   remindedAt?: string; // ISO date when coach sent workout reminder
   lastWorkoutDate?: string; // YYYY-MM-DD date of last recorded workout set
   lastWorkoutTime?: string; // ISO string with precise time (e.g. 2026-11-12T03:30:00Z) of last recorded activity
+  updatedAt?: string; // ISO timestamp of last update to this student document
 }
 
 export interface PendingStudent {

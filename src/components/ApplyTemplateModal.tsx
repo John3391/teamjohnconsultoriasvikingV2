@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { TeamStore, WorkoutTemplate } from '../types';
 import { instantiateTemplateWeeks } from '../utils/calc';
-import { saveStore } from '../utils/storage';
+import { updateStudentsBatchInStore } from '../utils/storage';
 import { X, Layers, Check, Users, CalendarPlus, RefreshCw, Send, Search } from 'lucide-react';
 
 interface ApplyTemplateModalProps {
@@ -11,7 +11,7 @@ interface ApplyTemplateModalProps {
   preselectedStudentId?: string;
   onClose: () => void;
   onUpdateStore: (newStore: TeamStore) => void;
-  onApplied?: (studentId: string, mode: 'append' | 'replace', weeksAdded: number) => void;
+  onApplied?: (studentId: string, mode: 'append' | 'replace', weeksAdded: number, targetCount?: number) => void;
 }
 
 export const ApplyTemplateModal: React.FC<ApplyTemplateModalProps> = ({
@@ -23,13 +23,14 @@ export const ApplyTemplateModal: React.FC<ApplyTemplateModalProps> = ({
   onUpdateStore,
   onApplied,
 }) => {
-  const [targetStudentId, setTargetStudentId] = useState<string>(
-    preselectedStudentId || store.students[0]?.id || ''
+  const [selectedStudentIds, setSelectedStudentIds] = useState<string[]>(() =>
+    preselectedStudentId ? [preselectedStudentId] : store.students[0]?.id ? [store.students[0].id] : []
   );
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>(
     template?.id || store.templates?.[0]?.id || ''
   );
   const [tplSearch, setTplSearch] = useState<string>('');
+  const [studentSearch, setStudentSearch] = useState<string>('');
   const [applyMode, setApplyMode] = useState<'append' | 'replace'>('append');
   const [cycleName, setCycleName] = useState<string>('');
   const [autoPublish, setAutoPublish] = useState<boolean>(true);
@@ -54,11 +55,13 @@ export const ApplyTemplateModal: React.FC<ApplyTemplateModalProps> = ({
 
   useEffect(() => {
     if (isOpen) {
-      setTargetStudentId(preselectedStudentId || store.students[0]?.id || '');
+      const initId = preselectedStudentId || store.students[0]?.id || '';
+      setSelectedStudentIds(initId ? [initId] : []);
       const initialTpl = template || templates[0] || null;
       setSelectedTemplateId(initialTpl?.id || '');
       setCycleName(initialTpl?.name || '');
       setTplSearch('');
+      setStudentSearch('');
       setApplyMode(
         preselectedStudentId &&
           (store.students.find((s) => s.id === preselectedStudentId)?.weeks.length || 0) === 0
@@ -71,30 +74,51 @@ export const ApplyTemplateModal: React.FC<ApplyTemplateModalProps> = ({
 
   if (!isOpen) return null;
 
-  const targetStudent = store.students.find((s) => s.id === targetStudentId);
+  const filteredStudents = store.students.filter((s) => {
+    const q = studentSearch.trim().toLowerCase();
+    if (!q) return true;
+    return s.name.toLowerCase().includes(q) || s.mod.toLowerCase().includes(q);
+  });
+
+  const toggleStudentSelection = (id: string) => {
+    setSelectedStudentIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
 
   const handleConfirmApply = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeTemplate || !targetStudent) return;
+    if (!activeTemplate || selectedStudentIds.length === 0) return;
 
-    const generatedWeeks = instantiateTemplateWeeks(activeTemplate, targetStudent.rm, {
-      cycleName: cycleName.trim() || activeTemplate.name,
-      autoPublish,
-    });
+    const validTargets = store.students.filter((s) => selectedStudentIds.includes(s.id));
+    if (validTargets.length === 0) return;
 
-    const updatedStudents = store.students.map((s) => {
-      if (s.id !== targetStudent.id) return s;
-      if (applyMode === 'replace') {
-        return { ...s, weeks: generatedWeeks };
-      }
-      const existingWeeks = s.weeks.map((w) => (w.cy ? w : { ...w, cy: 'Ciclo Anterior' }));
-      return { ...s, weeks: [...existingWeeks, ...generatedWeeks] };
-    });
+    const chosenCycleName = cycleName.trim() || activeTemplate.name;
+    let weeksAddedCount = activeTemplate.weeks.length;
 
-    const updatedStore: TeamStore = { ...store, students: updatedStudents };
-    saveStore(updatedStore, { immediate: true });
-    onUpdateStore(updatedStore);
-    onApplied?.(targetStudent.id, applyMode, generatedWeeks.length);
+    // Instantiate independently for each selected student so 1RM, logs, and weeks stay strictly isolated
+    const batchTargets = validTargets.map((targetStudent) => ({
+      studentId: targetStudent.id,
+      mutator: (draft: typeof targetStudent) => {
+        const generatedWeeks = instantiateTemplateWeeks(activeTemplate, draft.rm, {
+          cycleName: chosenCycleName,
+          autoPublish,
+        });
+        weeksAddedCount = generatedWeeks.length;
+        if (applyMode === 'replace') {
+          draft.weeks = generatedWeeks;
+        } else {
+          const existingWeeks = (draft.weeks || []).map((w) =>
+            w.cy ? w : { ...w, cy: 'Ciclo Anterior' }
+          );
+          draft.weeks = [...existingWeeks, ...generatedWeeks];
+        }
+      },
+    }));
+
+    const committedStore = updateStudentsBatchInStore(batchTargets, { immediate: true });
+    onUpdateStore(committedStore);
+    onApplied?.(validTargets[0].id, applyMode, weeksAddedCount, validTargets.length);
     onClose();
   };
 
@@ -111,10 +135,10 @@ export const ApplyTemplateModal: React.FC<ApplyTemplateModalProps> = ({
             </span>
             <div className="min-w-0">
               <h3 className="font-cinzel text-base sm:text-lg font-bold text-[#d9ac3c] truncate">
-                Aplicar Modelo de Treino
+                Aplicar & Repassar Modelo de Treino
               </h3>
               <p className="text-[11px] sm:text-xs text-[#ab9a86]">
-                Aplique o modelo pronto no aluno em poucos toques.
+                Cada aluno recebe uma cópia individual e independente com sua própria carga.
               </p>
             </div>
           </div>
@@ -161,7 +185,7 @@ export const ApplyTemplateModal: React.FC<ApplyTemplateModalProps> = ({
                     </div>
                   )}
 
-                  <div className="space-y-1.5 max-h-48 overflow-y-auto pr-0.5">
+                  <div className="space-y-1.5 max-h-44 overflow-y-auto pr-0.5">
                     {filteredTemplates.map((t) => {
                       const isSelected = activeTemplate.id === t.id;
                       return (
@@ -215,24 +239,79 @@ export const ApplyTemplateModal: React.FC<ApplyTemplateModalProps> = ({
                 )}
               </div>
 
-              {/* Target Student Selector */}
-              <div>
-                <label className="text-[#ab9a86] font-semibold mb-1.5 flex items-center gap-1.5">
-                  <Users className="w-3.5 h-3.5 text-[#d9ac3c]" />
-                  <span>Aluno de Destino</span>
-                </label>
-                <select
-                  value={targetStudentId}
-                  onChange={(e) => setTargetStudentId(e.target.value)}
-                  disabled={Boolean(preselectedStudentId)}
-                  className="w-full min-h-[44px] bg-[#211312] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-xl px-3 py-2.5 text-sm text-[#f2e8d2] focus:outline-none disabled:opacity-75"
-                >
-                  {store.students.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name} ({s.mod} · {s.weeks.length} sem. atuais)
-                    </option>
-                  ))}
-                </select>
+              {/* Target Students Multi-Selector */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-[#ab9a86] font-semibold flex items-center gap-1.5">
+                    <Users className="w-3.5 h-3.5 text-[#d9ac3c]" />
+                    <span>Alunos de Destino ({selectedStudentIds.length} selecionado(s))</span>
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedStudentIds(store.students.map((s) => s.id))}
+                      className="text-[11px] text-[#d9ac3c] hover:underline font-semibold cursor-pointer"
+                    >
+                      Todos
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSelectedStudentIds(preselectedStudentId ? [preselectedStudentId] : [])
+                      }
+                      className="text-[11px] text-[#ab9a86] hover:text-[#f2e8d2] cursor-pointer"
+                    >
+                      Limpar
+                    </button>
+                  </div>
+                </div>
+
+                {store.students.length > 4 && (
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-[#ab9a86] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={studentSearch}
+                      onChange={(e) => setStudentSearch(e.target.value)}
+                      placeholder="Buscar aluno..."
+                      className="w-full min-h-[38px] bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-xl pl-8 pr-3 py-1.5 text-xs text-[#f2e8d2] focus:outline-none"
+                    />
+                  </div>
+                )}
+
+                <div className="space-y-1.5 max-h-40 overflow-y-auto pr-0.5">
+                  {filteredStudents.map((s) => {
+                    const checked = selectedStudentIds.includes(s.id);
+                    return (
+                      <button
+                        key={s.id}
+                        type="button"
+                        onClick={() => toggleStudentSelection(s.id)}
+                        className={`w-full min-h-[42px] px-3 py-2 rounded-xl border text-left transition-all cursor-pointer flex items-center justify-between gap-2 ${
+                          checked
+                            ? 'bg-[#2a2008] border-[#d9ac3c] text-[#f2e8d2]'
+                            : 'bg-[#170e0e] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2]'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <strong className="text-xs text-[#f2e8d2] block truncate">{s.name}</strong>
+                          <span className="text-[10px] text-[#ab9a86] block">
+                            {s.mod} · {s.weeks.length} sem. atuais
+                          </span>
+                        </div>
+                        <span
+                          className={`w-5 h-5 rounded-md border flex items-center justify-center flex-none ${
+                            checked
+                              ? 'bg-[#d9ac3c] border-[#d9ac3c] text-black'
+                              : 'border-[#5a4a42] bg-[#150c0c]'
+                          }`}
+                        >
+                          {checked && <Check className="w-3.5 h-3.5 stroke-[3]" />}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
               {/* Application Mode */}
@@ -298,7 +377,7 @@ export const ApplyTemplateModal: React.FC<ApplyTemplateModalProps> = ({
                   <div>
                     <strong className="text-[#f2e8d2] block">Publicar semanas automaticamente</strong>
                     <span className="text-[11px] text-[#ab9a86]">
-                      Libera imediatamente para visualização do aluno
+                      Libera imediatamente para visualização de cada aluno
                     </span>
                   </div>
                 </div>
@@ -321,10 +400,15 @@ export const ApplyTemplateModal: React.FC<ApplyTemplateModalProps> = ({
               </button>
               <button
                 type="submit"
-                className="flex-1 sm:flex-none min-h-[44px] px-5 py-2 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold hover:brightness-110 flex items-center justify-center gap-1.5 shadow-md cursor-pointer whitespace-nowrap"
+                disabled={selectedStudentIds.length === 0}
+                className="flex-1 sm:flex-none min-h-[44px] px-5 py-2 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold hover:brightness-110 flex items-center justify-center gap-1.5 shadow-md cursor-pointer whitespace-nowrap disabled:opacity-50"
               >
                 <Check className="w-4 h-4" />
-                <span>Aplicar Modelo</span>
+                <span>
+                  {selectedStudentIds.length > 1
+                    ? `Repassar para ${selectedStudentIds.length} Alunos`
+                    : 'Aplicar Modelo'}
+                </span>
               </button>
             </div>
           </form>
@@ -333,4 +417,3 @@ export const ApplyTemplateModal: React.FC<ApplyTemplateModalProps> = ({
     </div>
   );
 };
-

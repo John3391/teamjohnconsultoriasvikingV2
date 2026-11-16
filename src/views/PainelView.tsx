@@ -1,7 +1,8 @@
 import React, { useState, useRef } from 'react';
 import { Student, TeamStore } from '../types';
 import { LIFTS, getPaymentStatus, formatDateBR, formatBRL, iso, getExerciseSetsCount } from '../utils/calc';
-import { exportBackupJSON, releaseAllStudentsWeeks } from '../utils/storage';
+import { exportBackupJSON, updateStudentInStore, updateStudentsBatchInStore } from '../utils/storage';
+import { exportFinancialReportPDF } from '../utils/pdf';
 import { appToast } from '../components/AppDialogHost';
 import {
   Check,
@@ -26,8 +27,6 @@ import {
   DollarSign,
   Send,
 } from 'lucide-react';
-import jsPDF from 'jspdf';
-import html2canvas from 'html2canvas';
 import { MonthlyPerformanceReportModal } from '../components/MonthlyPerformanceReportModal';
 import { TrainingCalendar } from '../components/TrainingCalendar';
 import { GoalsSection } from '../components/GoalsSection';
@@ -116,12 +115,29 @@ export const PainelView: React.FC<PainelViewProps> = ({
   const weekCompletionRate = totalWeeks > 0 ? Math.round((completedWeeks / totalWeeks) * 100) : 0;
 
   const handleReleaseAllStudentsWeeks = () => {
-    const { updatedStore, releasedCount } = releaseAllStudentsWeeks(store);
-    if (releasedCount === 0) {
+    const releaseIso = new Date().toISOString();
+    const targets: { studentId: string; mutator: (draft: Student) => void }[] = [];
+    let releasedCount = 0;
+
+    students.forEach((s) => {
+      const pendingCount = (s.weeks || []).filter((w) => !w.pub).length;
+      if (pendingCount > 0) {
+        releasedCount += pendingCount;
+        targets.push({
+          studentId: s.id,
+          mutator: (draft) => {
+            draft.weeks = (draft.weeks || []).map((w) => (w.pub ? w : { ...w, pub: releaseIso }));
+          },
+        });
+      }
+    });
+
+    if (releasedCount === 0 || targets.length === 0) {
       appToast('Todos os alunos já estão com suas semanas liberadas.', 'info');
       return;
     }
-    onUpdateStore?.(updatedStore);
+    const committed = updateStudentsBatchInStore(targets, { immediate: true, bumpPubm: 2 });
+    onUpdateStore?.(committed);
     appToast(`${releasedCount} semana(s) liberada(s) imediatamente para todos os alunos!`, 'success');
   };
 
@@ -185,49 +201,19 @@ export const PainelView: React.FC<PainelViewProps> = ({
   unreadFeedbacks.sort((a, b) => (a.date < b.date ? 1 : -1));
 
   const handleMarkFeedbackRead = (studentId: string, weekIdx: number, exIdx: number) => {
-    const updatedStudents = store.students.map((s) => {
-      if (s.id !== studentId) return s;
-      const cloned: Student = JSON.parse(JSON.stringify(s));
-      if (cloned.weeks[weekIdx]?.ex[exIdx]) {
-        cloned.weeks[weekIdx].ex[exIdx].fbn = 0;
+    const committed = updateStudentInStore(studentId, (st) => {
+      if (st.weeks[weekIdx]?.ex[exIdx]) {
+        st.weeks[weekIdx].ex[exIdx].fbn = 0;
       }
-      return cloned;
     });
-    onUpdateStore?.({ ...store, students: updatedStudents });
+    onUpdateStore?.(committed);
   };
 
-  const handleExportFinancialPDF = async () => {
-    if (!pdfReportRef.current) return;
+  const handleExportFinancialPDF = () => {
+    if (isGeneratingPDF) return;
     setIsGeneratingPDF(true);
     try {
-      const canvas = await html2canvas(pdfReportRef.current, {
-        scale: 2,
-        backgroundColor: '#0d0707',
-        useCORS: true,
-        allowTaint: true,
-        logging: false,
-        windowWidth: 1000,
-      });
-      const imgData = canvas.toDataURL('image/jpeg', 0.95);
-      const pdf = new jsPDF('p', 'mm', 'a4');
-      const pdfWidth = pdf.internal.pageSize.getWidth();
-      const pdfPageHeight = pdf.internal.pageSize.getHeight();
-      const imgHeight = (canvas.height * pdfWidth) / canvas.width;
-
-      let heightLeft = imgHeight;
-      let position = 0;
-
-      pdf.addImage(imgData, 'JPEG', 0, position, pdfWidth, imgHeight);
-      heightLeft -= pdfPageHeight;
-
-      while (heightLeft > 0) {
-        position = heightLeft - imgHeight;
-        pdf.addPage();
-        pdf.addImage(imgData, 'JPEG', 0, position, pdfWidth, imgHeight);
-        heightLeft -= pdfPageHeight;
-      }
-
-      pdf.save(`relatorio_financeiro_consolidado_${iso(new Date())}.pdf`);
+      exportFinancialReportPDF(store);
       appToast('Relatório financeiro exportado em PDF com sucesso!', 'success');
     } catch (err) {
       console.error('Erro ao gerar PDF financeiro:', err);

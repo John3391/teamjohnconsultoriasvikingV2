@@ -58,12 +58,16 @@ import {
   sanitizeTemplateWeeks,
 } from '../utils/calc';
 import {
+  getLatestStore,
   saveStore,
+  updateStudentInStore,
+  updateStudentsBatchInStore,
   subscribeToSyncStatus,
   getSyncStatus,
   flushPendingStoreSync,
   SyncStatus,
 } from '../utils/storage';
+import { exportWorkoutPDF } from '../utils/pdf';
 import { appConfirm, appToast } from '../components/AppDialogHost';
 import { DiarioBordo } from '../components/DiarioBordo';
 import { ApplyTemplateModal } from '../components/ApplyTemplateModal';
@@ -99,6 +103,9 @@ import {
   Zap,
   Sparkles,
   CheckCircle,
+  FileDown,
+  Share2,
+  Users,
 } from 'lucide-react';
 
 interface PctInputProps {
@@ -399,6 +406,125 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
     return subscribeToSyncStatus(setSyncStatus);
   }, []);
 
+  // Share / Repassar Semana modal state
+  const [shareWeekIndex, setShareWeekIndex] = useState<number | null>(null);
+  const [shareTargetStudentIds, setShareTargetStudentIds] = useState<string[]>([]);
+  const [shareMode, setShareMode] = useState<'append' | 'replace'>('append');
+  const [sharePublish, setSharePublish] = useState<boolean>(true);
+  const [shareStudentSearch, setShareStudentSearch] = useState<string>('');
+
+  // Reset transient editing/drawer/modal state when switching between students so workouts never mix in UI
+  const prevStudentIdRef = useRef<string>(student.id);
+  useEffect(() => {
+    if (prevStudentIdRef.current !== student.id) {
+      prevStudentIdRef.current = student.id;
+      if (!initialWorkoutConfig) {
+        setActiveWeekIndex(null);
+        setActiveTab(student.weeks[0]?.tr[0] || 'A');
+        setCurrentExIndex(0);
+      }
+      setShowPicker(false);
+      setPendingPickerEx(null);
+      setBatchSelectedEx([]);
+      setSearchQuery('');
+      setCollapsedExercises({});
+      setOpenMethodPanels({});
+      setOpenAdvancedPanels({});
+      setNewlyPublishedWeekIndex(null);
+      setShowCycleModal(false);
+      setShowCompModal(false);
+      setShowNoteModal(false);
+      setShowApplyTemplateModal(false);
+      setShowSaveTemplateModal(false);
+      setCalendarModalDate(null);
+      setShareWeekIndex(null);
+      setShareTargetStudentIds([]);
+    }
+  }, [student.id, initialWorkoutConfig, student.weeks]);
+
+  useEffect(() => {
+    if (activeWeekIndex !== null && activeWeekIndex >= student.weeks.length) {
+      setActiveWeekIndex(null);
+    }
+  }, [activeWeekIndex, student.weeks.length]);
+
+  const handleExportWorkoutPDF = (
+    scope: 'tab' | 'week' | 'cycle',
+    weekIdx?: number,
+    tab?: string
+  ) => {
+    try {
+      const file = exportWorkoutPDF({
+        store,
+        student,
+        scope,
+        weekIndex: weekIdx ?? 0,
+        tabLabel: tab,
+        onlyPublished: readOnly,
+      });
+      appToast(`PDF gerado (${file})!`, 'success');
+    } catch (err) {
+      appToast(
+        err instanceof Error ? err.message : 'Não foi possível gerar o PDF do treino.',
+        'error'
+      );
+    }
+  };
+
+  const handleOpenShareWeek = (weekIdx: number) => {
+    setShareWeekIndex(weekIdx);
+    setShareTargetStudentIds([]);
+    setShareMode('append');
+    setSharePublish(true);
+    setShareStudentSearch('');
+  };
+
+  const handleConfirmShareWeek = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (shareWeekIndex === null || !student.weeks[shareWeekIndex]) return;
+    if (shareTargetStudentIds.length === 0) {
+      appToast('Selecione pelo menos um aluno para repassar esta semana.', 'info');
+      return;
+    }
+
+    const sourceWeek = student.weeks[shareWeekIndex];
+    const nowIso = new Date().toISOString();
+    let updatedCount = 0;
+
+    const committed = updateStudentsBatchInStore(
+      shareTargetStudentIds.map((studentId) => ({
+        studentId,
+        mutator: (targetSt: Student) => {
+          const cleanWeek = sanitizeTemplateWeeks([sourceWeek])[0];
+          cleanWeek.pub = sharePublish ? nowIso : undefined;
+          cleanWeek.fin = null;
+          cleanWeek.completedTabs = [];
+          // Keep % 1RM exercises dynamically computed from the target student's 1RM
+          cleanWeek.ex = cleanWeek.ex.map((ex) => ({
+            ...ex,
+            k: ex.p > 0 ? 0 : ex.k,
+          }));
+
+          if (shareMode === 'replace' && targetSt.weeks.length > 0) {
+            targetSt.weeks[targetSt.weeks.length - 1] = cleanWeek;
+          } else {
+            targetSt.weeks.push(cleanWeek);
+          }
+          updatedCount += 1;
+        },
+      })),
+      { immediate: true }
+    );
+
+    onUpdateStore(committed);
+    setShareWeekIndex(null);
+    setShareTargetStudentIds([]);
+    appToast(
+      `Semana ${shareWeekIndex + 1} repassada individualmente para ${updatedCount} aluno(s)!`,
+      'success'
+    );
+  };
+
   const handleSaveScheduledWorkout = (e: React.FormEvent) => {
     e.preventDefault();
     if (!calendarModalDate) return;
@@ -436,38 +562,87 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
     }
   };
 
-  // Copy/Paste Week state & handlers
-  const [copiedWeekData, setCopiedWeekData] = useState<WeekPeriod | null>(() => {
+  // Copy/Paste Week state & handlers (scoped cleanly with sourceStudentId so logs never leak across students)
+  type CopiedWeekPayload = {
+    sourceStudentId: string;
+    sourceStudentName: string;
+    week: WeekPeriod;
+  };
+
+  const [copiedWeekPayload, setCopiedWeekPayload] = useState<CopiedWeekPayload | null>(() => {
     try {
       const raw = localStorage.getItem('tj_copied_week');
-      return raw ? JSON.parse(raw) : null;
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.week && Array.isArray(parsed.week.ex)) {
+        return parsed as CopiedWeekPayload;
+      }
+      if (parsed && Array.isArray(parsed.ex)) {
+        return {
+          sourceStudentId: '',
+          sourceStudentName: '',
+          week: parsed as WeekPeriod,
+        };
+      }
+      return null;
     } catch (e) {
       return null;
     }
   });
+  const copiedWeekData = copiedWeekPayload?.week || null;
+
+  const buildSanitizedPastedWeek = (
+    sourceWeek: WeekPeriod,
+    targetStudentId: string,
+    sourceStudentId?: string
+  ): WeekPeriod => {
+    const clean = sanitizeTemplateWeeks([sourceWeek])[0];
+    clean.pub = new Date().toISOString();
+    clean.fin = null;
+    clean.completedTabs = [];
+    // If pasted across different students, clear stale fixed k values on % 1RM exercises so target student's 1RM calculates load
+    if (!sourceStudentId || sourceStudentId !== targetStudentId) {
+      clean.ex = clean.ex.map((ex) => ({
+        ...ex,
+        k: ex.p > 0 ? 0 : ex.k,
+      }));
+    }
+    return clean;
+  };
 
   const handleCopyWeek = (week: WeekPeriod) => {
-    const cloned = JSON.parse(JSON.stringify(week));
-    setCopiedWeekData(cloned);
+    const payload: CopiedWeekPayload = {
+      sourceStudentId: student.id,
+      sourceStudentName: student.name,
+      week: sanitizeTemplateWeeks([week])[0],
+    };
+    setCopiedWeekPayload(payload);
     try {
-      localStorage.setItem('tj_copied_week', JSON.stringify(cloned));
+      localStorage.setItem('tj_copied_week', JSON.stringify(payload));
     } catch (e) {}
-    appToast(`Semana ${week.ph} (${week.p}% 1RM) copiada com sucesso!`, 'success');
+    appToast(`Semana ${week.ph} (${week.p}% 1RM) copiada de ${student.name}!`, 'success');
   };
 
   const handlePasteWeekAsNew = () => {
     if (!copiedWeekData) return;
+    const isCrossStudent = copiedWeekPayload?.sourceStudentId && copiedWeekPayload.sourceStudentId !== student.id;
     updateStudent(
       (st) => {
-        const cloned: WeekPeriod = JSON.parse(JSON.stringify(copiedWeekData));
-        cloned.pub = cloned.pub || new Date().toISOString();
-        cloned.fin = null;
-        cloned.completedTabs = [];
+        const cloned = buildSanitizedPastedWeek(
+          copiedWeekData,
+          st.id,
+          copiedWeekPayload?.sourceStudentId
+        );
         st.weeks.push(cloned);
       },
       { immediate: true }
     );
-    appToast('Semana colada e liberada imediatamente ao final!', 'success');
+    appToast(
+      isCrossStudent
+        ? `Semana colada e adaptada para ${student.name}!`
+        : 'Semana colada e liberada imediatamente ao final!',
+      'success'
+    );
   };
 
   const handlePasteWeekReplace = async (index: number) => {
@@ -481,13 +656,16 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
     ) {
       updateStudent(
         (st) => {
-          const cloned: WeekPeriod = JSON.parse(JSON.stringify(copiedWeekData));
-          cloned.pub = cloned.pub || new Date().toISOString();
+          const cloned = buildSanitizedPastedWeek(
+            copiedWeekData,
+            st.id,
+            copiedWeekPayload?.sourceStudentId
+          );
           st.weeks[index] = cloned;
         },
         { immediate: true }
       );
-      appToast(`Semana ${index + 1} substituída e entregue com sucesso!`, 'success');
+      appToast(`Semana ${index + 1} de ${student.name} substituída e entregue com sucesso!`, 'success');
     }
   };
   const [workoutViewMode, setWorkoutViewMode] = useState<'focus' | 'accordion' | 'list'>(() => {
@@ -662,9 +840,10 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
       createdAt: today,
       updatedAt: today,
     };
+    const latest = getLatestStore();
     const updatedStore: TeamStore = {
-      ...store,
-      templates: [newTpl, ...(store.templates || [])],
+      ...latest,
+      templates: [newTpl, ...(latest.templates || [])],
     };
     saveStore(updatedStore, { immediate: true });
     onUpdateStore(updatedStore);
@@ -776,19 +955,14 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
     return Math.floor((d.getTime() - planStartDate.getTime()) / 864e5 / 7);
   };
 
-  // State update helpers
+  // State update helpers (strictly isolated to active student.id against latest authoritative store)
   const updateStudent = (mutator: (st: Student) => void, options?: { immediate?: boolean }) => {
-    const updatedStudents = store.students.map((s) => {
-      if (s.id === student.id) {
-        const clone: Student = JSON.parse(JSON.stringify(s));
-        mutator(clone);
-        return clone;
-      }
-      return s;
+    const updatedStore = updateStudentInStore(student.id, mutator, {
+      immediate: options?.immediate,
     });
-    const updatedStore = { ...store, students: updatedStudents };
-    saveStore(updatedStore, { immediate: options?.immediate });
-    onUpdateStore(updatedStore);
+    if (updatedStore) {
+      onUpdateStore(updatedStore);
+    }
   };
 
   // Week Operations
@@ -1442,8 +1616,9 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
       return;
     }
 
+    const latest = getLatestStore();
     const updatedStore: TeamStore = {
-      ...store,
+      ...latest,
       lib: [
         {
           n: trimmed,
@@ -1453,7 +1628,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
             ? { mobilityMode: 'reps', stretchType: 'dinamico', defaultRestSec: 30 }
             : {}),
         },
-        ...store.lib,
+        ...latest.lib,
       ],
     };
     saveStore(updatedStore, { immediate: true });
@@ -2728,9 +2903,20 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                 </button>
               )}
             </div>
-            {!readOnly && (
+            {(displayedWeekEntries.length > 0 || !readOnly) && (
               <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
-                {student.weeks.some((w) => !w.pub) && (
+                {displayedWeekEntries.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => handleExportWorkoutPDF('cycle')}
+                    className="min-h-[42px] sm:min-h-0 px-3 py-2 sm:py-1.5 rounded-xl bg-[#211312] border border-[#d9ac3c]/60 text-[#d9ac3c] hover:bg-[#d9ac3c] hover:text-black font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
+                    title="Exportar toda a periodização publicada em PDF"
+                  >
+                    <FileDown className="w-3.5 h-3.5" />
+                    <span>PDF Ciclo</span>
+                  </button>
+                )}
+                {!readOnly && student.weeks.some((w) => !w.pub) && (
                   <button
                     type="button"
                     onClick={handlePublishAllWeeks}
@@ -2740,7 +2926,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                     <span>Liberar Todas</span>
                   </button>
                 )}
-                {copiedWeekData && (
+                {!readOnly && copiedWeekData && (
                   <button
                     type="button"
                     onClick={handlePasteWeekAsNew}
@@ -2750,39 +2936,43 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                     📋 Colar Semana ({copiedWeekData.ph})
                   </button>
                 )}
-                <button
-                  type="button"
-                  onClick={handleAddWeek}
-                  className="min-h-[42px] sm:min-h-0 px-3 py-2 sm:py-1.5 rounded-xl bg-[#d9ac3c] text-black font-bold text-xs hover:brightness-110 flex items-center justify-center gap-1.5 cursor-pointer"
-                >
-                  <Plus className="w-4 h-4" />
-                  <span>+ Semana</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowApplyTemplateModal(true)}
-                  className="min-h-[42px] sm:min-h-0 px-3 py-2 sm:py-1.5 rounded-xl bg-[#211312] border border-[#d9ac3c]/60 text-[#d9ac3c] font-bold text-xs hover:bg-[#d9ac3c] hover:text-black flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
-                >
-                  <Layers className="w-4 h-4" />
-                  <span>Usar Modelo</span>
-                </button>
-                {student.weeks.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => handleOpenSaveTemplateModal('all')}
-                    className="min-h-[42px] sm:min-h-0 px-3 py-2 sm:py-1.5 rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] font-semibold text-xs hover:border-[#d9ac3c] flex items-center justify-center gap-1.5 cursor-pointer"
-                  >
-                    <BookmarkPlus className="w-4 h-4 text-[#d9ac3c]" />
-                    <span>Salvar Modelo</span>
-                  </button>
+                {!readOnly && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={handleAddWeek}
+                      className="min-h-[42px] sm:min-h-0 px-3 py-2 sm:py-1.5 rounded-xl bg-[#d9ac3c] text-black font-bold text-xs hover:brightness-110 flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Plus className="w-4 h-4" />
+                      <span>+ Semana</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowApplyTemplateModal(true)}
+                      className="min-h-[42px] sm:min-h-0 px-3 py-2 sm:py-1.5 rounded-xl bg-[#211312] border border-[#d9ac3c]/60 text-[#d9ac3c] font-bold text-xs hover:bg-[#d9ac3c] hover:text-black flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                    >
+                      <Layers className="w-4 h-4" />
+                      <span>Usar Modelo</span>
+                    </button>
+                    {student.weeks.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => handleOpenSaveTemplateModal('all')}
+                        className="min-h-[42px] sm:min-h-0 px-3 py-2 sm:py-1.5 rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] font-semibold text-xs hover:border-[#d9ac3c] flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <BookmarkPlus className="w-4 h-4 text-[#d9ac3c]" />
+                        <span>Salvar Modelo</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={handleGenerateCycle}
+                      className="min-h-[42px] sm:min-h-0 px-3 py-2 sm:py-1.5 rounded-xl border border-[#3b1b18] text-[#f2e8d2] font-semibold text-xs hover:border-[#d9ac3c] flex items-center justify-center cursor-pointer"
+                    >
+                      Gerar Ciclo ({getDivisionMeta(student.division).shortLabel})
+                    </button>
+                  </>
                 )}
-                <button
-                  type="button"
-                  onClick={handleGenerateCycle}
-                  className="min-h-[42px] sm:min-h-0 px-3 py-2 sm:py-1.5 rounded-xl border border-[#3b1b18] text-[#f2e8d2] font-semibold text-xs hover:border-[#d9ac3c] flex items-center justify-center cursor-pointer"
-                >
-                  Gerar Ciclo ({getDivisionMeta(student.division).shortLabel})
-                </button>
               </div>
             )}
           </div>
@@ -2883,40 +3073,60 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                       )}
                     </div>
 
-                    <div className="flex items-center justify-between sm:justify-end gap-2.5">
+                    <div className="flex items-center justify-between sm:justify-end gap-2.5 flex-wrap">
                       <span className="text-xs text-[#ab9a86] tabular-nums">
                         {w.p}% · RPE {w.r}
                       </span>
-                      {!readOnly && (
-                        <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
-                          <button
-                            type="button"
-                            onClick={() => handleCopyWeek(w)}
-                            className="min-h-[38px] sm:min-h-0 px-2.5 py-1.5 sm:py-1 rounded-lg bg-[#211312] border border-[#3b1b18] text-[#ab9a86] hover:text-[#d9ac3c] hover:border-[#d9ac3c] text-[11px] font-bold cursor-pointer"
-                            title="Copiar estrutura desta semana"
-                          >
-                            📋 Copiar
-                          </button>
-                          {copiedWeekData && (
+                      <div className="flex items-center gap-1.5 flex-wrap" onClick={(e) => e.stopPropagation()}>
+                        <button
+                          type="button"
+                          onClick={() => handleExportWorkoutPDF('week', originalIndex)}
+                          className="min-h-[38px] sm:min-h-0 px-2.5 py-1.5 sm:py-1 rounded-lg bg-[#211312] border border-[#3b1b18] text-[#d9ac3c] hover:border-[#d9ac3c] text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                          title="Baixar ficha desta semana em PDF"
+                        >
+                          <FileDown className="w-3.5 h-3.5" />
+                          <span>PDF</span>
+                        </button>
+                        {!readOnly && (
+                          <>
                             <button
                               type="button"
-                              onClick={() => handlePasteWeekReplace(originalIndex)}
-                              className="min-h-[38px] sm:min-h-0 px-2.5 py-1.5 sm:py-1 rounded-lg bg-[#211312] border border-[#d9ac3c] text-[#d9ac3c] hover:bg-[#d9ac3c] hover:text-black text-[11px] font-bold cursor-pointer"
-                              title="Colar semana copiada substituindo esta"
+                              onClick={() => handleOpenShareWeek(originalIndex)}
+                              className="min-h-[38px] sm:min-h-0 px-2.5 py-1.5 sm:py-1 rounded-lg bg-[#211312] border border-[#d9ac3c]/50 text-[#d9ac3c] hover:bg-[#d9ac3c] hover:text-black text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-colors"
+                              title="Repassar esta semana individualmente para outros alunos"
                             >
-                              📥 Colar
+                              <Share2 className="w-3.5 h-3.5" />
+                              <span>Repassar</span>
                             </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteWeek(originalIndex)}
-                            className="min-w-[38px] min-h-[38px] sm:min-w-0 sm:min-h-0 flex items-center justify-center p-1.5 text-[#c0261c] hover:bg-[#c0261c]/20 rounded-lg cursor-pointer"
-                            title="Excluir semana"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
-                      )}
+                            <button
+                              type="button"
+                              onClick={() => handleCopyWeek(w)}
+                              className="min-h-[38px] sm:min-h-0 px-2.5 py-1.5 sm:py-1 rounded-lg bg-[#211312] border border-[#3b1b18] text-[#ab9a86] hover:text-[#d9ac3c] hover:border-[#d9ac3c] text-[11px] font-bold cursor-pointer"
+                              title="Copiar estrutura desta semana"
+                            >
+                              📋 Copiar
+                            </button>
+                            {copiedWeekData && (
+                              <button
+                                type="button"
+                                onClick={() => handlePasteWeekReplace(originalIndex)}
+                                className="min-h-[38px] sm:min-h-0 px-2.5 py-1.5 sm:py-1 rounded-lg bg-[#211312] border border-[#d9ac3c] text-[#d9ac3c] hover:bg-[#d9ac3c] hover:text-black text-[11px] font-bold cursor-pointer"
+                                title="Colar semana copiada substituindo esta"
+                              >
+                                📥 Colar
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteWeek(originalIndex)}
+                              className="min-w-[38px] min-h-[38px] sm:min-w-0 sm:min-h-0 flex items-center justify-center p-1.5 text-[#c0261c] hover:bg-[#c0261c]/20 rounded-lg cursor-pointer"
+                              title="Excluir semana"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </>
+                        )}
+                      </div>
                     </div>
                   </div>
 
@@ -3184,6 +3394,25 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                 </div>
 
                 <div className="flex items-center gap-1.5 flex-none">
+                  <button
+                    type="button"
+                    onClick={() => handleExportWorkoutPDF('tab', activeWeekIndex, activeTab)}
+                    className="min-h-[38px] px-2.5 py-1.5 rounded-xl bg-[#150c0c] border border-[#d9ac3c]/50 text-[#d9ac3c] hover:bg-[#d9ac3c] hover:text-black text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap"
+                    title={`Exportar Treino ${activeTab} em PDF`}
+                  >
+                    <FileDown className="w-3.5 h-3.5" />
+                    <span className="hidden xs:inline">PDF {activeTab}</span>
+                    <span className="xs:hidden">PDF</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleExportWorkoutPDF('week', activeWeekIndex)}
+                    className="hidden sm:flex min-h-[38px] px-2.5 py-1.5 rounded-xl bg-[#150c0c] border border-[#3b1b18] text-[#ab9a86] hover:text-[#d9ac3c] hover:border-[#d9ac3c] text-[11px] font-semibold items-center gap-1 cursor-pointer transition-colors whitespace-nowrap"
+                    title="Exportar toda a semana em PDF"
+                  >
+                    <FileDown className="w-3.5 h-3.5" />
+                    <span>PDF Sem.</span>
+                  </button>
                   {!readOnly && (
                     <button
                       type="button"
@@ -7505,16 +7734,204 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
           preselectedStudentId={student.id}
           onClose={() => setShowApplyTemplateModal(false)}
           onUpdateStore={onUpdateStore}
-          onApplied={(_stId, mode, weeksAdded) => {
+          onApplied={(_stId, mode, weeksAdded, targetCount = 1) => {
             appToast(
-              `${weeksAdded} semana(s) ${
-                mode === 'append' ? 'adicionadas ao final' : 'aplicadas'
-              } em ${student.name}!`,
+              targetCount > 1
+                ? `${weeksAdded} semana(s) ${
+                    mode === 'append' ? 'adicionadas ao final' : 'aplicadas'
+                  } individualmente para ${targetCount} alunos!`
+                : `${weeksAdded} semana(s) ${
+                    mode === 'append' ? 'adicionadas ao final' : 'aplicadas'
+                  } em ${student.name}!`,
               'success'
             );
           }}
         />
       )}
+
+      {/* Share / Repassar Semana Individualmente para Outros Alunos */}
+      {!readOnly && shareWeekIndex !== null && student.weeks[shareWeekIndex] && (() => {
+        const shareableStudents = store.students.filter((s) =>
+          s.name.toLowerCase().includes(shareStudentSearch.trim().toLowerCase()) ||
+          s.mod.toLowerCase().includes(shareStudentSearch.trim().toLowerCase())
+        );
+        const toggleShareTarget = (id: string) => {
+          setShareTargetStudentIds((prev) =>
+            prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+          );
+        };
+        return (
+          <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
+            <div className="bg-[#150c0c] border border-[#d9ac3c] rounded-t-2xl sm:rounded-2xl w-full max-w-lg max-h-[90dvh] flex flex-col overflow-hidden shadow-2xl animate-slide-up">
+              <div className="shrink-0 p-4 sm:p-5 border-b border-[#3b1b18] bg-[#1a0f0e] flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <h2 className="font-cinzel text-base sm:text-lg font-bold text-[#d9ac3c] flex items-center gap-2">
+                    <Share2 className="w-4 h-4 flex-none" />
+                    <span className="truncate">
+                      Repassar Semana {shareWeekIndex + 1} ({student.weeks[shareWeekIndex].ph})
+                    </span>
+                  </h2>
+                  <p className="text-[11px] text-[#ab9a86]">
+                    Cada aluno recebe uma cópia limpa e independente recalculada pelo próprio 1RM, sem misturar treinos nem registros.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShareWeekIndex(null)}
+                  className="min-w-[38px] min-h-[38px] flex items-center justify-center rounded-lg text-[#ab9a86] hover:text-[#f2e8d2] cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <form onSubmit={handleConfirmShareWeek} className="flex-1 flex flex-col overflow-hidden text-xs">
+                <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-3.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[#d9ac3c] font-bold flex items-center gap-1.5">
+                      <Users className="w-4 h-4" />
+                      <span>Selecionar Alunos ({shareTargetStudentIds.length})</span>
+                    </span>
+                    <div className="flex items-center gap-2 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setShareTargetStudentIds(
+                            store.students.filter((s) => s.id !== student.id).map((s) => s.id)
+                          )
+                        }
+                        className="text-[#d9ac3c] hover:underline font-semibold cursor-pointer"
+                      >
+                        Todos outros
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShareTargetStudentIds([])}
+                        className="text-[#ab9a86] hover:text-[#f2e8d2] cursor-pointer"
+                      >
+                        Limpar
+                      </button>
+                    </div>
+                  </div>
+
+                  <input
+                    type="text"
+                    value={shareStudentSearch}
+                    onChange={(e) => setShareStudentSearch(e.target.value)}
+                    placeholder="Buscar aluno por nome ou modalidade..."
+                    className="w-full min-h-[40px] bg-[#211312] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-xl px-3 py-2 text-xs text-[#f2e8d2] focus:outline-none"
+                  />
+
+                  <div className="max-h-52 overflow-y-auto space-y-1.5 pr-1">
+                    {shareableStudents.map((st) => {
+                      const checked = shareTargetStudentIds.includes(st.id);
+                      const isOrigin = st.id === student.id;
+                      return (
+                        <button
+                          key={st.id}
+                          type="button"
+                          onClick={() => toggleShareTarget(st.id)}
+                          className={`w-full p-2.5 rounded-xl border text-left flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                            checked
+                              ? 'bg-[#2a2008] border-[#d9ac3c] text-[#f2e8d2]'
+                              : 'bg-[#211312] border-[#3b1b18] text-[#ab9a86] hover:border-[#d9ac3c]/50'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <strong className="block text-xs text-[#f2e8d2] truncate">
+                              {st.name}{' '}
+                              {isOrigin && (
+                                <span className="text-[10px] text-[#d9ac3c] font-normal">
+                                  (origem)
+                                </span>
+                              )}
+                            </strong>
+                            <span className="text-[10px] text-[#ab9a86]">
+                              {st.mod} · {st.weeks.length} sem · 1RM {st.rm.Agachamento || 0}/
+                              {st.rm.Supino || 0}/{st.rm.Terra || 0} kg
+                            </span>
+                          </div>
+                          <span
+                            className={`w-5 h-5 rounded-md border flex items-center justify-center flex-none ${
+                              checked
+                                ? 'bg-[#d9ac3c] border-[#d9ac3c] text-black'
+                                : 'bg-[#150c0c] border-[#3b1b18]'
+                            }`}
+                          >
+                            {checked && <Check className="w-3.5 h-3.5" />}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setShareMode('append')}
+                      className={`p-2.5 rounded-xl border text-left cursor-pointer ${
+                        shareMode === 'append'
+                          ? 'bg-[#2a2008] border-[#d9ac3c] text-[#f2e8d2]'
+                          : 'bg-[#211312] border-[#3b1b18] text-[#ab9a86]'
+                      }`}
+                    >
+                      <strong className="block text-xs text-[#d9ac3c]">Adicionar ao Final</strong>
+                      <span className="text-[10px] block mt-0.5">
+                        Preserva 100% das semanas já salvas no aluno.
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShareMode('replace')}
+                      className={`p-2.5 rounded-xl border text-left cursor-pointer ${
+                        shareMode === 'replace'
+                          ? 'bg-[#2a2008] border-[#d9ac3c] text-[#f2e8d2]'
+                          : 'bg-[#211312] border-[#3b1b18] text-[#ab9a86]'
+                      }`}
+                    >
+                      <strong className="block text-xs text-[#d9ac3c]">Atualizar Última</strong>
+                      <span className="text-[10px] block mt-0.5">
+                        Substitui a última semana do aluno (ou adiciona se vazio).
+                      </span>
+                    </button>
+                  </div>
+
+                  <label className="flex items-center gap-2 p-2.5 rounded-xl bg-[#1a0f0e] border border-[#3b1b18] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={sharePublish}
+                      onChange={(e) => setSharePublish(e.target.checked)}
+                      className="accent-[#d9ac3c]"
+                    />
+                    <span className="text-xs text-[#f2e8d2] font-semibold">
+                      Publicar imediatamente para os alunos selecionados
+                    </span>
+                  </label>
+                </div>
+
+                <div className="shrink-0 flex gap-2 px-4 py-3 sm:px-5 border-t border-[#3b1b18] bg-[#1a0f0e] pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+                  <button
+                    type="button"
+                    onClick={() => setShareWeekIndex(null)}
+                    className="min-h-[44px] px-4 py-2 rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] font-semibold cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={shareTargetStudentIds.length === 0}
+                    className="flex-1 min-h-[44px] py-2 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-sm hover:brightness-110 disabled:opacity-40 cursor-pointer flex items-center justify-center gap-1.5"
+                  >
+                    <Send className="w-4 h-4" />
+                    <span>
+                      Repassar para {shareTargetStudentIds.length || 0} Aluno(s)
+                    </span>
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Save Current Periodization / Week as Reusable Model Modal */}
       {!readOnly && showSaveTemplateModal && (

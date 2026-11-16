@@ -1,7 +1,8 @@
 import React, { useState, useRef, useMemo, useEffect } from 'react';
 import { Student, TeamStore } from '../types';
 import { LIFTS, e1, iso, formatDateBR, getExerciseLoad } from '../utils/calc';
-import { saveStore } from '../utils/storage';
+import { updateStudentInStore } from '../utils/storage';
+import { exportHtmlElementToPDF } from '../utils/pdf';
 import { appConfirm, appPrompt, appToast } from '../components/AppDialogHost';
 import { DiarioBordo, isDiarioLogEntry } from '../components/DiarioBordo';
 import { RmHistoryChart } from '../components/RmHistoryChart';
@@ -31,8 +32,6 @@ import {
   Legend,
   ReferenceLine,
 } from 'recharts';
-import jsPDF from 'jspdf';
-import html2canvas from 'html2canvas';
 
 interface EvolucaoViewProps {
   store: TeamStore;
@@ -310,44 +309,16 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
     setIsGeneratingPDF(true);
 
     try {
-      const element = reportRef.current;
-      const canvas = await html2canvas(element, {
-        scale: 2,
-        backgroundColor: '#080505',
-        useCORS: true,
-        allowTaint: true,
-        logging: false,
-        windowWidth: 1200,
-      });
-
-      const imgData = canvas.toDataURL('image/png');
-      const pdf = new jsPDF({
-        orientation: 'portrait',
-        unit: 'mm',
-        format: 'a4',
-      });
-
-      const pdfWidth = pdf.internal.pageSize.getWidth();
-      const pdfHeight = pdf.internal.pageSize.getHeight();
-      const imgWidth = pdfWidth - 20; // 10mm margins
-      const imgHeight = (canvas.height * imgWidth) / canvas.width;
-
-      let heightLeft = imgHeight;
-      let position = 10; // 10mm top margin
-
-      pdf.addImage(imgData, 'PNG', 10, position, imgWidth, imgHeight);
-      heightLeft -= pdfHeight - 20;
-
-      while (heightLeft > 0) {
-        position = heightLeft - imgHeight + 10;
-        pdf.addPage();
-        pdf.addImage(imgData, 'PNG', 10, position, imgWidth, imgHeight);
-        heightLeft -= pdfHeight - 20;
-      }
-
       const dateStr = iso(new Date());
       const fileName = `relatorio_evolucao_${student.name.toLowerCase().replace(/\s+/g, '_')}_${dateStr}.pdf`;
-      pdf.save(fileName);
+      await exportHtmlElementToPDF({
+        element: reportRef.current,
+        filename: fileName,
+        backgroundColor: '#080505',
+        marginMm: 8,
+        windowWidth: 1100,
+        imageType: 'PNG',
+      });
       appToast('Relatório PDF exportado com sucesso!', 'success');
     } catch (err) {
       console.error('Failed generating PDF:', err);
@@ -365,21 +336,14 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
 
     if (!k || !r || k <= 0 || r <= 0) return;
 
-    const updatedStudents = store.students.map((s) => {
-      if (s.id === student.id) {
-        const newLogs = [...s.logs, { d: logDate, l: logLift, k, r }];
-        newLogs.sort((a, b) => (a.d < b.d ? -1 : 1));
-        const newRM = { ...s.rm };
-        newRM[logLift] = Math.max(newRM[logLift] || 0, Math.round(e1(k, r)));
-
-        return { ...s, logs: newLogs, rm: newRM };
-      }
-      return s;
+    const committed = updateStudentInStore(student.id, (s) => {
+      const newLogs = [...(s.logs || []), { d: logDate, l: logLift, k, r }];
+      newLogs.sort((a, b) => (a.d < b.d ? -1 : 1));
+      s.logs = newLogs;
+      s.rm = s.rm || {};
+      s.rm[logLift] = Math.max(s.rm[logLift] || 0, Math.round(e1(k, r)));
     });
-
-    const updatedStore = { ...store, students: updatedStudents };
-    saveStore(updatedStore);
-    onUpdateStore(updatedStore);
+    onUpdateStore(committed);
 
     setLogWeight('');
     setLogReps('');
@@ -393,18 +357,12 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
         danger: true,
       })
     ) {
-      const updatedStudents = store.students.map((s) => {
-        if (s.id === student.id) {
-          const newLogs = [...s.logs];
-          newLogs.splice(index, 1);
-          return { ...s, logs: newLogs };
-        }
-        return s;
+      const committed = updateStudentInStore(student.id, (s) => {
+        const newLogs = [...(s.logs || [])];
+        newLogs.splice(index, 1);
+        s.logs = newLogs;
       });
-
-      const updatedStore = { ...store, students: updatedStudents };
-      saveStore(updatedStore);
-      onUpdateStore(updatedStore);
+      onUpdateStore(committed);
     }
   };
 
@@ -441,20 +399,14 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
     const k = Number.isFinite(parsedK) && parsedK > 0 ? parsedK : log.k;
     const r = Number.isFinite(parsedR) && parsedR > 0 ? parsedR : log.r;
 
-    const updatedStudents = store.students.map((s) => {
-      if (s.id === student.id) {
-        const newLogs = [...s.logs];
-        newLogs[index] = { ...log, k, r };
-        const newRM = { ...s.rm };
-        newRM[log.l] = Math.max(newRM[log.l] || 0, Math.round(e1(k, r)));
-        return { ...s, logs: newLogs, rm: newRM };
-      }
-      return s;
+    const committed = updateStudentInStore(student.id, (s) => {
+      const newLogs = [...(s.logs || [])];
+      newLogs[index] = { ...log, k, r };
+      s.logs = newLogs;
+      s.rm = s.rm || {};
+      s.rm[log.l] = Math.max(s.rm[log.l] || 0, Math.round(e1(k, r)));
     });
-
-    const updatedStore = { ...store, students: updatedStudents };
-    saveStore(updatedStore);
-    onUpdateStore(updatedStore);
+    onUpdateStore(committed);
     appToast('Registro de carga atualizado.', 'success');
   };
 
@@ -464,26 +416,19 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
     const w = parseFloat(bwWeight);
     if (!w || w <= 0) return;
 
-    const updatedStudents = store.students.map((s) => {
-      if (s.id === student.id) {
-        const logs = [...(s.bwLogs || [])];
-        const existingIdx = logs.findIndex((item) => item.d === bwDate);
-        if (existingIdx >= 0) {
-          logs[existingIdx].bw = w;
-        } else {
-          logs.push({ d: bwDate, bw: w });
-        }
-        logs.sort((a, b) => (a.d < b.d ? -1 : 1));
-        const latestBw = logs[logs.length - 1]?.bw || w;
-
-        return { ...s, bw: latestBw, bwLogs: logs };
+    const committed = updateStudentInStore(student.id, (s) => {
+      const logs = [...(s.bwLogs || [])];
+      const existingIdx = logs.findIndex((item) => item.d === bwDate);
+      if (existingIdx >= 0) {
+        logs[existingIdx].bw = w;
+      } else {
+        logs.push({ d: bwDate, bw: w });
       }
-      return s;
+      logs.sort((a, b) => (a.d < b.d ? -1 : 1));
+      s.bw = logs[logs.length - 1]?.bw || w;
+      s.bwLogs = logs;
     });
-
-    const updatedStore = { ...store, students: updatedStudents };
-    saveStore(updatedStore);
-    onUpdateStore(updatedStore);
+    onUpdateStore(committed);
 
     setBwWeight('');
   };
@@ -496,19 +441,13 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
         danger: true,
       })
     ) {
-      const updatedStudents = store.students.map((s) => {
-        if (s.id === student.id) {
-          const logs = [...(s.bwLogs || [])];
-          logs.splice(index, 1);
-          const latestBw = logs.length > 0 ? logs[logs.length - 1].bw : s.bw;
-          return { ...s, bw: latestBw, bwLogs: logs };
-        }
-        return s;
+      const committed = updateStudentInStore(student.id, (s) => {
+        const logs = [...(s.bwLogs || [])];
+        logs.splice(index, 1);
+        s.bw = logs.length > 0 ? logs[logs.length - 1].bw : s.bw;
+        s.bwLogs = logs;
       });
-
-      const updatedStore = { ...store, students: updatedStudents };
-      saveStore(updatedStore);
-      onUpdateStore(updatedStore);
+      onUpdateStore(committed);
     }
   };
 

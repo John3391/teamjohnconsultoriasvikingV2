@@ -26,7 +26,7 @@ import {
   uid,
   genWeeks,
 } from '../utils/calc';
-import { saveStore } from '../utils/storage';
+import { getLatestStore, saveStore } from '../utils/storage';
 import { appConfirm } from './AppDialogHost';
 import {
   Plus,
@@ -142,6 +142,7 @@ export const TemplateManager: React.FC<TemplateManagerProps> = ({
 
   const handleDuplicateTemplate = (tpl: WorkoutTemplate) => {
     const today = iso(new Date());
+    const latest = getLatestStore();
     const copy: WorkoutTemplate = {
       ...tpl,
       id: `tpl_${uid()}`,
@@ -151,8 +152,8 @@ export const TemplateManager: React.FC<TemplateManagerProps> = ({
       updatedAt: today,
     };
     const updatedStore: TeamStore = {
-      ...store,
-      templates: [copy, ...templates],
+      ...latest,
+      templates: [copy, ...(latest.templates || [])],
     };
     saveStore(updatedStore);
     onUpdateStore(updatedStore);
@@ -169,10 +170,11 @@ export const TemplateManager: React.FC<TemplateManagerProps> = ({
     ) {
       return;
     }
-    const nextRemoved = Array.from(new Set([...(store.removedTemplateIds || []), tpl.id]));
+    const latest = getLatestStore();
+    const nextRemoved = Array.from(new Set([...(latest.removedTemplateIds || []), tpl.id]));
     const updatedStore: TeamStore = {
-      ...store,
-      templates: templates.filter((t) => t.id !== tpl.id),
+      ...latest,
+      templates: (latest.templates || []).filter((t) => t.id !== tpl.id),
       removedTemplateIds: nextRemoved,
     };
     saveStore(updatedStore);
@@ -268,9 +270,11 @@ export const TemplateManager: React.FC<TemplateManagerProps> = ({
       ])
     );
 
+    const latest = getLatestStore();
+    const latestTemplates = latest.templates || [];
     let nextTemplates: WorkoutTemplate[];
     if (editingTemplateId) {
-      nextTemplates = templates.map((t) =>
+      nextTemplates = latestTemplates.map((t) =>
         t.id === editingTemplateId
           ? {
               ...t,
@@ -298,10 +302,10 @@ export const TemplateManager: React.FC<TemplateManagerProps> = ({
         createdAt: today,
         updatedAt: today,
       };
-      nextTemplates = [created, ...templates];
+      nextTemplates = [created, ...latestTemplates];
     }
 
-    const updatedStore: TeamStore = { ...store, templates: nextTemplates };
+    const updatedStore: TeamStore = { ...latest, templates: nextTemplates };
     saveStore(updatedStore);
     onUpdateStore(updatedStore);
     setIsBuilderOpen(false);
@@ -1237,7 +1241,15 @@ export const TemplateManager: React.FC<TemplateManagerProps> = ({
         template={applyingTemplate}
         onClose={() => setApplyingTemplate(null)}
         onUpdateStore={onUpdateStore}
-        onApplied={(studentId, mode, weeksAdded) => {
+        onApplied={(studentId, mode, weeksAdded, targetCount = 1) => {
+          if (targetCount > 1) {
+            showToast(
+              `${weeksAdded} semana(s) ${
+                mode === 'append' ? 'adicionadas ao final' : 'aplicadas'
+              } individualmente em ${targetCount} alunos!`
+            );
+            return;
+          }
           const stName = store.students.find((s) => s.id === studentId)?.name || 'aluno';
           showToast(
             `${weeksAdded} semana(s) ${

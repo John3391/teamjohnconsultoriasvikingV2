@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Student, Modality, TeamStore, PowerliftingDivision } from '../types';
 import { LIFTS, hashPassword, uid, genWeeks, instantiateTemplateWeeks, POWERLIFTING_DIVISIONS, getDivisionMeta } from '../utils/calc';
-import { saveStore } from '../utils/storage';
+import { deleteStudentFromStore, getLatestStore, saveStore, updateStudentInStore } from '../utils/storage';
 import { Plus, Camera, Edit, Trash2, Calendar, TrendingUp, X, Target, Layers, AlertTriangle, Clock, Tag, Search } from 'lucide-react';
 import { ApplyTemplateModal } from '../components/ApplyTemplateModal';
 import { appConfirm, appToast } from '../components/AppDialogHost';
@@ -155,6 +155,7 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
       logs: [],
       ps: new Date().toISOString().slice(0, 10),
       comps: [],
+      updatedAt: new Date().toISOString(),
       pay: {
         plan: 'Mensal',
         val: 200,
@@ -164,9 +165,10 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
       },
     };
 
+    const latest = getLatestStore();
     const updatedStore = {
-      ...store,
-      students: [...store.students, newStudent],
+      ...latest,
+      students: [...latest.students, newStudent],
     };
 
     saveStore(updatedStore, { immediate: true });
@@ -218,8 +220,9 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
       return;
     }
 
-    const updatedStudents = store.students.map((s) => {
-      if (s.id === editingStudent.id) {
+    const updatedStore = updateStudentInStore(
+      editingStudent.id,
+      (s) => {
         const updatedGoals: NonNullable<Student['rmGoals']> = { ...(s.rmGoals || {}) };
         LIFTS.forEach((L) => {
           updatedGoals[L] = {
@@ -228,26 +231,24 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
             updatedAt: new Date().toISOString().slice(0, 10),
           };
         });
-        return {
-          ...s,
-          name: editName.trim(),
-          mod: editMod,
-          ...(editMod === 'Powerlifting' ? { division: editDivision } : {}),
-          tags: editTags,
-          bw: editBw,
-          rm: { ...s.rm, ...editRm },
-          rmTargets: { ...editRmTargets },
-          rmGoals: updatedGoals,
-          user: u,
-          ph: editPassword.length >= 4 ? hashPassword(editPassword) : s.ph,
-        };
-      }
-      return s;
-    });
-
-    const updatedStore = { ...store, students: updatedStudents };
-    saveStore(updatedStore);
-    onUpdateStore(updatedStore);
+        s.name = editName.trim();
+        s.mod = editMod;
+        if (editMod === 'Powerlifting') {
+          s.division = editDivision;
+        }
+        s.tags = editTags;
+        s.bw = editBw;
+        s.rm = { ...s.rm, ...editRm };
+        s.rmTargets = { ...editRmTargets };
+        s.rmGoals = updatedGoals;
+        s.user = u;
+        if (editPassword.length >= 4) {
+          s.ph = hashPassword(editPassword);
+        }
+      },
+      { immediate: true }
+    );
+    if (updatedStore) onUpdateStore(updatedStore);
     setEditingStudent(null);
     appToast('Alterações salvas com sucesso!', 'success');
   };
@@ -258,9 +259,7 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
       { title: 'Excluir Aluno', confirmLabel: 'Excluir', danger: true }
     );
     if (confirmed) {
-      const updatedStudents = store.students.filter((s) => s.id !== id);
-      const updatedStore = { ...store, students: updatedStudents };
-      saveStore(updatedStore);
+      const updatedStore = deleteStudentFromStore(id);
       onUpdateStore(updatedStore);
       appToast('Aluno removido.', 'info');
     }
@@ -268,10 +267,14 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
 
   const handleUpdatePhoto = (id: string, file: File) => {
     processImage(file, (url) => {
-      const updatedStudents = store.students.map((s) => (s.id === id ? { ...s, photo: url } : s));
-      const updatedStore = { ...store, students: updatedStudents };
-      saveStore(updatedStore);
-      onUpdateStore(updatedStore);
+      const updatedStore = updateStudentInStore(
+        id,
+        (s) => {
+          s.photo = url;
+        },
+        { immediate: true }
+      );
+      if (updatedStore) onUpdateStore(updatedStore);
     });
   };
 

@@ -1,9 +1,11 @@
 import React from 'react';
 import { Student, TeamStore } from '../types';
 import { LIFTS, formatBRL, formatDateBR, getPaymentStatus, getExerciseLoad, getMethodologyMeta, getRpeColorStyle, getExerciseRecordedRpeStats, getDivisionMeta, getEquipmentMeta, isCardioExercise, parseExercisePrescription, getExerciseSetsCount } from '../utils/calc';
-import { saveStore } from '../utils/storage';
+import { updateStudentInStore } from '../utils/storage';
+import { exportWorkoutPDF } from '../utils/pdf';
+import { appToast } from '../components/AppDialogHost';
 import { DiarioBordo } from '../components/DiarioBordo';
-import { Bell, CheckCircle, Calendar, Play, Smartphone, ChevronRight, Pin } from 'lucide-react';
+import { Bell, CheckCircle, Calendar, Play, Smartphone, ChevronRight, Pin, FileDown } from 'lucide-react';
 
 interface InicioViewProps {
   store: TeamStore;
@@ -40,15 +42,32 @@ export const InicioView: React.FC<InicioViewProps> = ({
   ).length;
 
   const handleMarkSeen = () => {
-    const updatedStudents = store.students.map((s) => {
-      if (s.id === student.id) {
-        return { ...s, seen: new Date().toISOString() };
-      }
-      return s;
+    const committed = updateStudentInStore(student.id, (s) => {
+      s.seen = new Date().toISOString();
     });
-    const updatedStore = { ...store, students: updatedStudents };
-    saveStore(updatedStore);
-    onUpdateStore(updatedStore);
+    onUpdateStore(committed);
+  };
+
+  const handleExportWorkoutPDF = (scope: 'week' | 'tab', tab?: string) => {
+    if (activeWeekIndex < 0) return;
+    try {
+      exportWorkoutPDF({
+        store,
+        student,
+        scope,
+        weekIndex: activeWeekIndex,
+        tabLabel: tab,
+      });
+      appToast(
+        scope === 'tab' && tab
+          ? `PDF do Treino ${tab} baixado com sucesso!`
+          : `PDF da Semana ${activeWeekIndex + 1} baixado com sucesso!`,
+        'success'
+      );
+    } catch (err) {
+      console.error('Erro ao gerar PDF do treino:', err);
+      appToast('Não foi possível gerar o PDF do treino.', 'error');
+    }
   };
 
   // Progress percentage calculation
@@ -170,7 +189,7 @@ export const InicioView: React.FC<InicioViewProps> = ({
       {activeWeek ? (
         <div className="space-y-4">
           <div className="card-viking p-5 space-y-3">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-3">
                 <h3 className="font-cinzel text-lg font-bold text-[#f2e8d2]">
                   Semana {activeWeekIndex + 1}
@@ -179,9 +198,20 @@ export const InicioView: React.FC<InicioViewProps> = ({
                   {activeWeek.ph}
                 </span>
               </div>
-              <span className="text-xs text-[#ab9a86] font-semibold">
-                {progressPercent}% concluído
-              </span>
+              <div className="flex items-center gap-2">
+                <span className="text-xs text-[#ab9a86] font-semibold">
+                  {progressPercent}% concluído
+                </span>
+                <button
+                  type="button"
+                  onClick={() => handleExportWorkoutPDF('week')}
+                  className="px-2.5 py-1.5 rounded-lg bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#d9ac3c] text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all"
+                  title="Baixar ficha completa da semana em PDF"
+                >
+                  <FileDown className="w-3.5 h-3.5" />
+                  <span>PDF Semana</span>
+                </button>
+              </div>
             </div>
 
             {/* Progress Bar */}
@@ -230,7 +260,7 @@ export const InicioView: React.FC<InicioViewProps> = ({
                         {dayEx.length} ex · {dayDoneSets}/{dayTotalSets} séries
                       </span>
                     </div>
-                    <div className="grid grid-cols-2 gap-1.5">
+                    <div className="grid grid-cols-[1fr_1fr_auto] gap-1.5">
                       <button
                         type="button"
                         onClick={() => onOpenWorkoutSheet(activeWeekIndex, L, true, 0)}
@@ -247,6 +277,14 @@ export const InicioView: React.FC<InicioViewProps> = ({
                         title="Abrir treino em lista completa"
                       >
                         <span>Abrir Lista</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleExportWorkoutPDF('tab', L)}
+                        className="py-2 px-2.5 rounded-lg bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#d9ac3c] font-bold text-xs flex items-center justify-center gap-1 transition-all cursor-pointer"
+                        title={`Baixar Treino ${L} em PDF`}
+                      >
+                        <FileDown className="w-3.5 h-3.5" />
                       </button>
                     </div>
                   </div>

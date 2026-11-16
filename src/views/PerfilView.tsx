@@ -9,7 +9,7 @@ import {
   REST_TIME_PRESETS,
   formatRestDuration,
 } from '../utils/calc';
-import { saveStore } from '../utils/storage';
+import { updateStudentInStore } from '../utils/storage';
 import { appConfirm, appToast } from '../components/AppDialogHost';
 import { DietMacroCalculator } from '../components/DietMacroCalculator';
 import {
@@ -93,20 +93,17 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
     const newlyUnlocked = achievementSummary.badges.filter((b) => b.unlocked && !existingIds.has(b.id));
     if (newlyUnlocked.length === 0) return;
 
-    const updatedStudents = store.students.map((s) => {
-      if (s.id !== student.id) return s;
+    const updatedStore = updateStudentInStore(student.id, (s) => {
       const merged = [...(s.badges || [])];
       newlyUnlocked.forEach((b) => {
         if (!merged.some((m) => m.id === b.id)) {
           merged.push({ id: b.id, unlockedAt: b.unlockedAt || iso(new Date()) });
         }
       });
-      return { ...s, badges: merged };
+      s.badges = merged;
     });
-    const updatedStore = { ...store, students: updatedStudents };
-    saveStore(updatedStore);
-    onUpdateStore(updatedStore);
-  }, [achievementSummary, student.id, student.badges, store, onUpdateStore]);
+    if (updatedStore) onUpdateStore(updatedStore);
+  }, [achievementSummary, student.id, student.badges, onUpdateStore]);
 
   const processImage = (file: File, callback: (url: string) => void) => {
     const reader = new FileReader();
@@ -129,35 +126,40 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
 
   const handleUpdatePhoto = (file: File) => {
     processImage(file, (url) => {
-      const updatedStudents = store.students.map((s) => (s.id === student.id ? { ...s, photo: url } : s));
-      const updatedStore = { ...store, students: updatedStudents };
-      saveStore(updatedStore);
-      onUpdateStore(updatedStore);
+      const updatedStore = updateStudentInStore(
+        student.id,
+        (s) => {
+          s.photo = url;
+        },
+        { immediate: true }
+      );
+      if (updatedStore) onUpdateStore(updatedStore);
     });
   };
 
   const handleSaveRmGoals = (e: React.FormEvent) => {
     e.preventDefault();
-    const updatedStudents = store.students.map((s) => {
-      if (s.id !== student.id) return s;
-      const newTargets: Record<string, number> = { ...(s.rmTargets || {}) };
-      const newGoals: NonNullable<Student['rmGoals']> = { ...(s.rmGoals || {}) };
-      LIFTS.forEach((L) => {
-        const val = Number(draftTargets[L]) || 0;
-        newTargets[L] = val;
-        newGoals[L] = {
-          target: val,
-          deadline: draftDeadlines[L] || undefined,
-          notes: draftNotes[L]?.trim() || undefined,
-          updatedAt: iso(new Date()),
-        };
-      });
-      return { ...s, rmTargets: newTargets, rmGoals: newGoals };
-    });
-
-    const updatedStore = { ...store, students: updatedStudents };
-    saveStore(updatedStore);
-    onUpdateStore(updatedStore);
+    const updatedStore = updateStudentInStore(
+      student.id,
+      (s) => {
+        const newTargets: Record<string, number> = { ...(s.rmTargets || {}) };
+        const newGoals: NonNullable<Student['rmGoals']> = { ...(s.rmGoals || {}) };
+        LIFTS.forEach((L) => {
+          const val = Number(draftTargets[L]) || 0;
+          newTargets[L] = val;
+          newGoals[L] = {
+            target: val,
+            deadline: draftDeadlines[L] || undefined,
+            notes: draftNotes[L]?.trim() || undefined,
+            updatedAt: iso(new Date()),
+          };
+        });
+        s.rmTargets = newTargets;
+        s.rmGoals = newGoals;
+      },
+      { immediate: true }
+    );
+    if (updatedStore) onUpdateStore(updatedStore);
     setEditingRmGoals(false);
   };
 
@@ -170,27 +172,24 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
     }
 
     const entryDate = profileBwDate || iso(new Date());
-    const updatedStudents = store.students.map((s) => {
-      if (s.id !== student.id) return s;
-      const nextBwLogs = [...(s.bwLogs || [])];
-      const existingIdx = nextBwLogs.findIndex((b) => b.d === entryDate);
-      if (existingIdx >= 0) {
-        nextBwLogs[existingIdx] = { d: entryDate, bw: parsedBw };
-      } else {
-        nextBwLogs.push({ d: entryDate, bw: parsedBw });
-      }
-      nextBwLogs.sort((a, b) => a.d.localeCompare(b.d));
-      const latestEntry = nextBwLogs[nextBwLogs.length - 1];
-      return {
-        ...s,
-        bw: latestEntry ? latestEntry.bw : parsedBw,
-        bwLogs: nextBwLogs,
-      };
-    });
-
-    const updatedStore = { ...store, students: updatedStudents };
-    saveStore(updatedStore);
-    onUpdateStore(updatedStore);
+    const updatedStore = updateStudentInStore(
+      student.id,
+      (s) => {
+        const nextBwLogs = [...(s.bwLogs || [])];
+        const existingIdx = nextBwLogs.findIndex((b) => b.d === entryDate);
+        if (existingIdx >= 0) {
+          nextBwLogs[existingIdx] = { d: entryDate, bw: parsedBw };
+        } else {
+          nextBwLogs.push({ d: entryDate, bw: parsedBw });
+        }
+        nextBwLogs.sort((a, b) => a.d.localeCompare(b.d));
+        const latestEntry = nextBwLogs[nextBwLogs.length - 1];
+        s.bw = latestEntry ? latestEntry.bw : parsedBw;
+        s.bwLogs = nextBwLogs;
+      },
+      { immediate: true }
+    );
+    if (updatedStore) onUpdateStore(updatedStore);
     appToast(`Peso corporal atualizado para ${parsedBw} kg!`, 'success');
   };
 
@@ -201,39 +200,35 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
     );
     if (!ok) return;
 
-    const updatedStudents = store.students.map((s) => {
-      if (s.id !== student.id) return s;
-      const nextBwLogs = (s.bwLogs || [])
-        .filter((b) => b.d !== entryDate)
-        .sort((a, b) => a.d.localeCompare(b.d));
-      const latestBw = nextBwLogs.length > 0 ? nextBwLogs[nextBwLogs.length - 1].bw : s.bw;
-      return {
-        ...s,
-        bw: latestBw,
-        bwLogs: nextBwLogs,
-      };
-    });
-
-    const updatedStore = { ...store, students: updatedStudents };
-    saveStore(updatedStore);
-    onUpdateStore(updatedStore);
+    const updatedStore = updateStudentInStore(
+      student.id,
+      (s) => {
+        const nextBwLogs = (s.bwLogs || [])
+          .filter((b) => b.d !== entryDate)
+          .sort((a, b) => a.d.localeCompare(b.d));
+        const latestBw = nextBwLogs.length > 0 ? nextBwLogs[nextBwLogs.length - 1].bw : s.bw;
+        s.bw = latestBw;
+        s.bwLogs = nextBwLogs;
+      },
+      { immediate: true }
+    );
+    if (updatedStore) onUpdateStore(updatedStore);
     appToast('Registro de peso removido.', 'info');
   };
 
   const handleSaveDefaultRest = (seconds: number) => {
-    const updatedStudents = store.students.map((s) => {
-      if (s.id !== student.id) return s;
-      const next = { ...s };
-      if (seconds > 0) {
-        next.defaultRestSec = seconds;
-      } else {
-        delete next.defaultRestSec;
-      }
-      return next;
-    });
-    const updatedStore = { ...store, students: updatedStudents };
-    saveStore(updatedStore);
-    onUpdateStore(updatedStore);
+    const updatedStore = updateStudentInStore(
+      student.id,
+      (s) => {
+        if (seconds > 0) {
+          s.defaultRestSec = seconds;
+        } else {
+          delete s.defaultRestSec;
+        }
+      },
+      { immediate: true }
+    );
+    if (updatedStore) onUpdateStore(updatedStore);
     appToast(
       seconds > 0
         ? `Descanso padrão atualizado para ${formatRestDuration(seconds)}.`

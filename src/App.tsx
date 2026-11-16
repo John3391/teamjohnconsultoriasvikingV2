@@ -9,6 +9,9 @@ import { genWeeks, iso } from './utils/calc';
 import {
   loadStore,
   saveStore,
+  getLatestStore,
+  updateStudentInStore,
+  deleteStudentFromStore,
   loadSession,
   saveSession,
   loadSidebarCollapsed,
@@ -140,10 +143,34 @@ export default function App() {
     return () => window.removeEventListener('popstate', handlePopState);
   }, [historyIndex, historyStack]);
 
+  const applyStoreCommit = (nextStore: TeamStore) => {
+    // Ensure React state always reflects the merged authoritative store (never reverts untouched students)
+    const latest = getLatestStore();
+    if (nextStore === latest) {
+      setStore(latest);
+    } else {
+      const committed = saveStore(nextStore);
+      setStore(committed);
+    }
+  };
+
   const getCurrentStudent = (): Student => {
     if (session && session.r === 'a') {
       const student = store.students.find((s) => s.id === session.id);
       if (student) return student;
+      // Never fall back to another student's data while signed in as an athlete
+      return {
+        id: session.id || 'aluno',
+        name: 'Atleta',
+        user: 'atleta',
+        ph: '',
+        photo: null,
+        mod: 'Powerlifting',
+        bw: 80,
+        rm: { Agachamento: 100, Supino: 70, Terra: 120 },
+        weeks: [],
+        logs: [],
+      };
     }
     if (selectedStudentId) {
       const student = store.students.find((s) => s.id === selectedStudentId);
@@ -260,22 +287,20 @@ export default function App() {
   };
 
   const handleUpdateExerciseLibraryItem = (updatedItem: ExerciseLibraryItem) => {
-    const exists = store.lib.some((e) => e.n === updatedItem.n);
-    let updatedLib: ExerciseLibraryItem[];
-    if (exists) {
-      updatedLib = store.lib.map((e) => (e.n === updatedItem.n ? updatedItem : e));
-    } else {
-      updatedLib = [...store.lib, updatedItem];
-    }
-    const updatedStore = { ...store, lib: updatedLib };
-    saveStore(updatedStore, { immediate: true });
-    setStore(updatedStore);
+    const latest = getLatestStore();
+    const exists = latest.lib.some((e) => e.n === updatedItem.n);
+    const updatedLib = exists
+      ? latest.lib.map((e) => (e.n === updatedItem.n ? updatedItem : e))
+      : [...latest.lib, updatedItem];
+    const committed = saveStore({ ...latest, lib: updatedLib }, { immediate: true });
+    setStore(committed);
   };
 
   const handleAcceptPendingStudent = (id: string) => {
-    const p = store.pending.find((x) => x.id === id);
+    const latest = getLatestStore();
+    const p = latest.pending.find((x) => x.id === id);
     if (!p) return;
-    const updatedPending = store.pending.filter((x) => x.id !== id);
+    const updatedPending = latest.pending.filter((x) => x.id !== id);
     const today = iso(new Date());
     const division = p.mod === 'Powerlifting' ? p.division || 'raw_joelheira' : undefined;
     const newStudent: Student = {
@@ -300,6 +325,7 @@ export default function App() {
       comps: [],
       goals: [],
       ps: today,
+      updatedAt: new Date().toISOString(),
       pay: {
         plan: 'Mensal',
         val: 200,
@@ -308,20 +334,22 @@ export default function App() {
         hist: [],
       },
     };
-    const updatedStore = {
-      ...store,
-      pending: updatedPending,
-      students: [...store.students, newStudent],
-    };
-    saveStore(updatedStore, { immediate: true });
-    setStore(updatedStore);
+    const committed = saveStore(
+      {
+        ...latest,
+        pending: updatedPending,
+        students: [...latest.students, newStudent],
+      },
+      { immediate: true }
+    );
+    setStore(committed);
   };
 
   const handleRejectPendingStudent = (id: string) => {
-    const updatedPending = store.pending.filter((x) => x.id !== id);
-    const updatedStore = { ...store, pending: updatedPending };
-    saveStore(updatedStore, { immediate: true });
-    setStore(updatedStore);
+    const latest = getLatestStore();
+    const updatedPending = latest.pending.filter((x) => x.id !== id);
+    const committed = saveStore({ ...latest, pending: updatedPending }, { immediate: true });
+    setStore(committed);
   };
 
   // Unread chat count for current viewer
@@ -509,12 +537,10 @@ export default function App() {
                   { title: 'Remover Aluno', confirmLabel: 'Remover', danger: true }
                 );
                 if (confirmed) {
-                  const updatedStudents = store.students.filter((s) => s.id !== id);
-                  const updatedStore = { ...store, students: updatedStudents };
-                  saveStore(updatedStore, { immediate: true });
-                  setStore(updatedStore);
+                  const committed = deleteStudentFromStore(id);
+                  setStore(committed);
                   if (selectedStudentId === id) {
-                    setSelectedStudentId(updatedStudents[0]?.id || null);
+                    setSelectedStudentId(committed.students[0]?.id || null);
                   }
                 }
               }}
@@ -531,22 +557,17 @@ export default function App() {
                     const ctx = canvas.getContext('2d');
                     ctx?.drawImage(img, 0, 0, canvas.width, canvas.height);
                     const compressed = canvas.toDataURL('image/jpeg', 0.85);
-                    const updatedStudents = store.students.map((s) =>
-                      s.id === id ? { ...s, photo: compressed } : s
-                    );
-                    const updatedStore = { ...store, students: updatedStudents };
-                    saveStore(updatedStore);
-                    setStore(updatedStore);
+                    const committed = updateStudentInStore(id, (st) => {
+                      st.photo = compressed;
+                    });
+                    setStore(committed);
                   };
                   img.src = reader.result as string;
                 };
                 reader.readAsDataURL(file);
               }}
               onNavigateToFinancial={() => navigateTo('fin')}
-              onUpdateStore={(updatedStore) => {
-                saveStore(updatedStore, { immediate: true });
-                setStore(updatedStore);
-              }}
+              onUpdateStore={applyStoreCommit}
             />
           )}
 
@@ -554,7 +575,7 @@ export default function App() {
             <AlunosView
               store={store}
               readOnly={readOnlyMode}
-              onUpdateStore={setStore}
+              onUpdateStore={applyStoreCommit}
               onSelectStudent={(id, view) => navigateTo(view, id)}
             />
           )}
@@ -564,7 +585,7 @@ export default function App() {
               store={store}
               student={currentStudent}
               readOnly={readOnlyMode}
-              onUpdateStore={setStore}
+              onUpdateStore={applyStoreCommit}
               onSelectStudentId={(id) => setSelectedStudentId(id)}
               onTriggerRestTimer={(seconds) => setRestTargetTime(Date.now() + seconds * 1000)}
               onOpenVideoPlayer={(name) => openMediaModal(name, 'video_player')}
@@ -584,7 +605,7 @@ export default function App() {
               store={store}
               student={currentStudent}
               readOnly={readOnlyMode}
-              onUpdateStore={setStore}
+              onUpdateStore={applyStoreCommit}
               onSelectStudentId={(id) => setSelectedStudentId(id)}
             />
           )}
@@ -593,7 +614,7 @@ export default function App() {
             <BibliotecaView
               store={store}
               readOnly={readOnlyMode}
-              onUpdateStore={setStore}
+              onUpdateStore={applyStoreCommit}
               onOpenVideoPlayer={(name) => openMediaModal(name, 'video_player')}
               onOpenVideoEdit={(name) => openMediaModal(name, 'video_edit')}
               onOpenImageZoom={(name) => openMediaModal(name, 'zoom')}
@@ -601,18 +622,18 @@ export default function App() {
           )}
 
           {currentView === 'fin' && (
-            <FinanceiroView store={store} onUpdateStore={setStore} />
+            <FinanceiroView store={store} onUpdateStore={applyStoreCommit} />
           )}
 
           {currentView === 'marca' && (
-            <MarcaView store={store} onUpdateStore={setStore} />
+            <MarcaView store={store} onUpdateStore={applyStoreCommit} />
           )}
 
           {currentView === 'inicio' && (
             <InicioView
               store={store}
               student={currentStudent}
-              onUpdateStore={setStore}
+              onUpdateStore={applyStoreCommit}
               onOpenWorkoutSheet={(weekIdx, tab, singleExercise, exIdx) => {
                 setWorkoutSheetConfig({
                   weekIndex: weekIdx,
@@ -632,7 +653,7 @@ export default function App() {
               store={store}
               student={currentStudent}
               readOnly={readOnlyMode}
-              onUpdateStore={setStore}
+              onUpdateStore={applyStoreCommit}
               onLogout={handleLogout}
             />
           )}
@@ -684,18 +705,11 @@ export default function App() {
         initialTab={calculatorTab}
         onClose={() => setShow1RMCalculator(false)}
         onApplyRM={(liftName, calculatedRm) => {
-          const updatedStudents = store.students.map((s) => {
-            if (s.id === currentStudent.id) {
-              const clone = JSON.parse(JSON.stringify(s));
-              clone.rm = clone.rm || {};
-              clone.rm[liftName] = calculatedRm;
-              return clone;
-            }
-            return s;
+          const committed = updateStudentInStore(currentStudent.id, (st) => {
+            st.rm = st.rm || {};
+            st.rm[liftName] = calculatedRm;
           });
-          const updatedStore = { ...store, students: updatedStudents };
-          saveStore(updatedStore);
-          setStore(updatedStore);
+          setStore(committed);
         }}
       />
 
@@ -704,7 +718,7 @@ export default function App() {
         isOpen={showMacroDietModal}
         store={store}
         student={currentStudent}
-        onUpdateStore={setStore}
+        onUpdateStore={applyStoreCommit}
         onClose={() => setShowMacroDietModal(false)}
       />
 
