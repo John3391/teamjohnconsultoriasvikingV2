@@ -55,7 +55,7 @@ const getAppMediaRelativePath = (url?: string | null): string | null => {
 
 const getPlayableVideoSrc = (url: string): string => {
   if (!url) return url;
-  if (url.includes('#')) return url;
+  if (url.includes('#') || url.includes('compat=1')) return url;
   return `${url}#t=0.001`;
 };
 
@@ -142,7 +142,6 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [failedVideoIds, setFailedVideoIds] = useState<Record<string, boolean>>({});
   const [videoAltSrcMap, setVideoAltSrcMap] = useState<Record<string, string>>({});
-  const [videoNoCorsIds, setVideoNoCorsIds] = useState<Record<string, boolean>>({});
   const [videoRetryKeys, setVideoRetryKeys] = useState<Record<string, number>>({});
   const [videoLoadedIds, setVideoLoadedIds] = useState<Record<string, boolean>>({});
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -717,7 +716,6 @@ export const ChatView: React.FC<ChatViewProps> = ({
                           const rawVideoSrc = videoAltSrcMap[msg.id] || msg.mediaUrl;
                           const playableVideoSrc = getPlayableVideoSrc(rawVideoSrc);
                           const appMediaPath = getAppMediaRelativePath(rawVideoSrc);
-                          const useCorsAttr = Boolean(appMediaPath) && !videoNoCorsIds[msg.id];
                           const isLoaded = Boolean(videoLoadedIds[msg.id]);
 
                           return (
@@ -733,7 +731,6 @@ export const ChatView: React.FC<ChatViewProps> = ({
                                       onClick={() => {
                                         setFailedVideoIds((prev) => ({ ...prev, [msg.id]: false }));
                                         setVideoLoadedIds((prev) => ({ ...prev, [msg.id]: false }));
-                                        setVideoNoCorsIds((prev) => ({ ...prev, [msg.id]: false }));
                                         setVideoAltSrcMap((prev) => {
                                           const next = { ...prev };
                                           delete next[msg.id];
@@ -768,12 +765,11 @@ export const ChatView: React.FC<ChatViewProps> = ({
                                     </div>
                                   )}
                                   <video
-                                    key={`${msg.id}:${videoRetryKeys[msg.id] || 0}:${rawVideoSrc}:${useCorsAttr ? 'cors' : 'plain'}`}
+                                    key={`${msg.id}:${videoRetryKeys[msg.id] || 0}:${rawVideoSrc}`}
                                     ref={(el) => {
                                       videoRefs.current[msg.id] = el;
                                     }}
                                     src={playableVideoSrc}
-                                    crossOrigin={useCorsAttr ? 'anonymous' : undefined}
                                     controls
                                     playsInline
                                     preload="metadata"
@@ -789,23 +785,33 @@ export const ChatView: React.FC<ChatViewProps> = ({
                                       setVideoLoadedIds((prev) => ({ ...prev, [msg.id]: true }));
                                       setFailedVideoIds((prev) => ({ ...prev, [msg.id]: false }));
                                     }}
+                                    onPlaying={() => {
+                                      setVideoLoadedIds((prev) => ({ ...prev, [msg.id]: true }));
+                                      setFailedVideoIds((prev) => ({ ...prev, [msg.id]: false }));
+                                    }}
                                     onError={() => {
-                                      const isCrossOrigin =
-                                        rawVideoSrc.startsWith('http') &&
-                                        typeof window !== 'undefined' &&
-                                        window.location?.origin &&
-                                        !rawVideoSrc.startsWith(window.location.origin);
-
-                                      if (useCorsAttr && isCrossOrigin) {
-                                        setVideoNoCorsIds((prev) => ({ ...prev, [msg.id]: true }));
-                                        return;
-                                      }
-
                                       if (appMediaPath && typeof window !== 'undefined' && window.location?.origin) {
-                                        const localOriginUrl = `${window.location.origin}${appMediaPath}`;
-                                        if (rawVideoSrc !== localOriginUrl && rawVideoSrc !== appMediaPath) {
-                                          setVideoNoCorsIds((prev) => ({ ...prev, [msg.id]: false }));
+                                        const cleanPath = appMediaPath.split('?')[0];
+                                        const localOriginUrl = `${window.location.origin}${cleanPath}`;
+                                        const localCompatUrl = `${localOriginUrl}?compat=1`;
+                                        const originalCleanUrl = msg.mediaUrl!.split('#')[0].split('?')[0];
+                                        const originalIsCrossOrigin =
+                                          originalCleanUrl.startsWith('http') &&
+                                          !originalCleanUrl.startsWith(window.location.origin);
+
+                                        if (originalIsCrossOrigin && rawVideoSrc === msg.mediaUrl) {
                                           setVideoAltSrcMap((prev) => ({ ...prev, [msg.id]: localOriginUrl }));
+                                          return;
+                                        }
+                                        if (rawVideoSrc !== localCompatUrl && rawVideoSrc !== `${originalCleanUrl}?compat=1`) {
+                                          setVideoAltSrcMap((prev) => ({ ...prev, [msg.id]: localCompatUrl }));
+                                          return;
+                                        }
+                                        if (originalIsCrossOrigin && rawVideoSrc === localCompatUrl) {
+                                          setVideoAltSrcMap((prev) => ({
+                                            ...prev,
+                                            [msg.id]: `${originalCleanUrl}?compat=1`,
+                                          }));
                                           return;
                                         }
                                       }

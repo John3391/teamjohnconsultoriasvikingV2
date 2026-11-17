@@ -59,7 +59,8 @@ export default defineConfig(() => {
           navigateFallbackDenylist: [/^\/api\//],
           runtimeCaching: [
             {
-              urlPattern: ({ url }) => url.pathname.startsWith('/api/'),
+              urlPattern: ({ url }) =>
+                url.pathname.startsWith('/api/') && !url.pathname.startsWith('/api/chat/media/'),
               handler: 'NetworkOnly',
             },
             {

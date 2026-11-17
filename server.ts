@@ -6,6 +6,10 @@ import fs from 'fs';
 import http from 'http';
 import path from 'path';
 import crypto from 'crypto';
+import { execFile } from 'child_process';
+import { promisify } from 'util';
+
+const execFileAsync = promisify(execFile);
 
 dotenv.config();
 
@@ -17,7 +21,162 @@ async function startServer() {
   const httpServer = http.createServer(app);
   const port = Number(process.env.PORT) || 3000;
 
-  app.use('/api/chat/media', (req, res, next) => {
+  const videoCompatInFlight = new Map<string, Promise<string>>();
+
+  const probeVideoStreams = async (filePath: string) => {
+    try {
+      const { stdout } = await execFileAsync(
+        'ffprobe',
+        ['-v', 'error', '-show_entries', 'stream=codec_type,codec_name,pix_fmt', '-of', 'json', filePath],
+        { timeout: 15000 }
+      );
+      const parsed = JSON.parse(stdout || '{}');
+      const streams = Array.isArray(parsed.streams) ? parsed.streams : [];
+      const videoStream = streams.find((s: any) => s.codec_type === 'video');
+      const audioStream = streams.find((s: any) => s.codec_type === 'audio');
+      return {
+        hasVideo: Boolean(videoStream),
+        videoCodec: String(videoStream?.codec_name || '').toLowerCase(),
+        pixFmt: String(videoStream?.pix_fmt || '').toLowerCase(),
+        hasAudio: Boolean(audioStream),
+        audioCodec: String(audioStream?.codec_name || '').toLowerCase(),
+      };
+    } catch {
+      return null;
+    }
+  };
+
+  const transcodeToCompatMp4 = async (
+    inputPath: string,
+    outputPath: string,
+    mode: 'copy' | 'transcode'
+  ): Promise<string> => {
+    const tmpOut = `${outputPath}.tmp_${crypto.randomBytes(4).toString('hex')}.mp4`;
+    const args =
+      mode === 'copy'
+        ? [
+            '-y',
+            '-i',
+            inputPath,
+            '-c:v',
+            'copy',
+            '-c:a',
+            'aac',
+            '-b:a',
+            '128k',
+            '-movflags',
+            '+faststart',
+            tmpOut,
+          ]
+        : [
+            '-y',
+            '-i',
+            inputPath,
+            '-c:v',
+            'libx264',
+            '-pix_fmt',
+            'yuv420p',
+            '-profile:v',
+            'main',
+            '-level',
+            '4.0',
+            '-preset',
+            'veryfast',
+            '-crf',
+            '23',
+            '-maxrate',
+            '4M',
+            '-bufsize',
+            '8M',
+            '-vf',
+            "scale='min(1280,iw)':-2",
+            '-c:a',
+            'aac',
+            '-b:a',
+            '128k',
+            '-movflags',
+            '+faststart',
+            tmpOut,
+          ];
+    try {
+      await execFileAsync('ffmpeg', args, { timeout: 180000 });
+      fs.renameSync(tmpOut, outputPath);
+      return outputPath;
+    } catch (err) {
+      try {
+        if (fs.existsSync(tmpOut)) fs.unlinkSync(tmpOut);
+      } catch {}
+      throw err;
+    }
+  };
+
+  const ensureNormalizedUploadedVideo = async (filePath: string): Promise<string> => {
+    const ext = path.extname(filePath).toLowerCase();
+    const probe = await probeVideoStreams(filePath);
+    if (!probe || !probe.hasVideo) return filePath;
+
+    const videoIsUniversal = probe.videoCodec === 'h264' && probe.pixFmt === 'yuv420p';
+    const audioIsUniversal =
+      !probe.hasAudio || probe.audioCodec === 'aac' || probe.audioCodec === 'mp3';
+
+    if (ext === '.mp4' && videoIsUniversal && audioIsUniversal) {
+      return filePath;
+    }
+
+    const baseName = path.basename(filePath, ext);
+    const compatOutPath = path.join(path.dirname(filePath), `${baseName}.mp4`);
+    try {
+      await transcodeToCompatMp4(
+        filePath,
+        compatOutPath,
+        videoIsUniversal ? 'copy' : 'transcode'
+      );
+      if (compatOutPath !== filePath && fs.existsSync(compatOutPath) && fs.statSync(compatOutPath).size > 0) {
+        try {
+          fs.unlinkSync(filePath);
+        } catch {}
+        return compatOutPath;
+      }
+    } catch (err) {
+      console.warn('Video normalization failed, keeping original file:', err);
+    }
+    return filePath;
+  };
+
+  const getOrCreateCompatMediaFile = async (sourceName: string): Promise<string | null> => {
+    const safeName = path.basename(sourceName);
+    const sourcePath = path.join(CHAT_UPLOADS_DIR, safeName);
+    if (!fs.existsSync(sourcePath)) return null;
+
+    const compatName = safeName.endsWith('.compat.mp4') ? safeName : `${safeName}.compat.mp4`;
+    const compatPath = path.join(CHAT_UPLOADS_DIR, compatName);
+    if (fs.existsSync(compatPath) && fs.statSync(compatPath).size > 0) {
+      return compatName;
+    }
+
+    const existingJob = videoCompatInFlight.get(compatName);
+    if (existingJob) return existingJob;
+
+    const job = (async () => {
+      try {
+        const probe = await probeVideoStreams(sourcePath);
+        const videoIsUniversal = probe?.videoCodec === 'h264' && probe?.pixFmt === 'yuv420p';
+        await transcodeToCompatMp4(
+          sourcePath,
+          compatPath,
+          videoIsUniversal ? 'copy' : 'transcode'
+        );
+        return compatName;
+      } finally {
+        videoCompatInFlight.delete(compatName);
+      }
+    })();
+
+    videoCompatInFlight.set(compatName, job);
+    return job;
+  };
+
+  app.use('/api/chat/media', async (req, res, next) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Range, Content-Type');
@@ -28,6 +187,19 @@ async function startServer() {
     res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
     if (req.method === 'OPTIONS') {
       return res.sendStatus(204);
+    }
+    if (req.query.compat === '1' && (req.method === 'GET' || req.method === 'HEAD')) {
+      try {
+        const requestedName = path.basename(decodeURIComponent(req.path || ''));
+        if (requestedName) {
+          const compatName = await getOrCreateCompatMediaFile(requestedName);
+          if (compatName) {
+            req.url = `/${encodeURIComponent(compatName)}`;
+          }
+        }
+      } catch (err) {
+        console.warn('Compat media conversion fallback failed:', err);
+      }
     }
     next();
   });
@@ -219,7 +391,7 @@ async function startServer() {
       type: '*/*',
       limit: '100mb',
     }),
-    (req, res) => {
+    async (req, res) => {
       try {
         const buffer = req.body as Buffer;
         if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
@@ -238,11 +410,18 @@ async function startServer() {
         const destPath = path.join(CHAT_UPLOADS_DIR, fileName);
         fs.writeFileSync(destPath, buffer);
 
+        let finalServedPath = destPath;
+        if (mediaType === 'video') {
+          finalServedPath = await ensureNormalizedUploadedVideo(destPath);
+        }
+        const servedName = path.basename(finalServedPath);
+        const servedSize = fs.statSync(finalServedPath).size;
+
         res.json({
-          url: `/api/chat/media/${fileName}`,
+          url: `/api/chat/media/${servedName}`,
           mediaType,
           name: path.basename(rawName).slice(0, 200),
-          size: buffer.length,
+          size: servedSize,
         });
       } catch (err: any) {
         console.error('Error in /api/chat/upload:', err);
@@ -353,7 +532,7 @@ async function startServer() {
     }
   );
 
-  app.post('/api/chat/upload/complete', (req, res) => {
+  app.post('/api/chat/upload/complete', async (req, res) => {
     try {
       const { uploadId } = req.body || {};
       if (typeof uploadId !== 'string' || !/^[a-f0-9]{24}$/.test(uploadId)) {
@@ -383,10 +562,15 @@ async function startServer() {
       try { fs.unlinkSync(session.metaPath); } catch {}
       activeUploads.delete(uploadId);
 
-      const finalSize = fs.statSync(finalPath).size;
+      let finalServedPath = finalPath;
+      if (mediaType === 'video') {
+        finalServedPath = await ensureNormalizedUploadedVideo(finalPath);
+      }
+      const servedName = path.basename(finalServedPath);
+      const finalSize = fs.statSync(finalServedPath).size;
 
       res.json({
-        url: `/api/chat/media/${finalName}`,
+        url: `/api/chat/media/${servedName}`,
         mediaType,
         name: path.basename(session.rawName).slice(0, 200),
         size: finalSize,
