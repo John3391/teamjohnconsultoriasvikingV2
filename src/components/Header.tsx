@@ -145,7 +145,7 @@ export const Header: React.FC<HeaderProps> = ({
 
       {/* Notification Bell Dropdown (For Coach) */}
       {!isStudent && (
-        <div className="relative shrink-0" ref={popoverRef}>
+        <div className="sm:relative shrink-0" ref={popoverRef}>
           <button
             type="button"
             onClick={() => {
@@ -170,7 +170,7 @@ export const Header: React.FC<HeaderProps> = ({
 
           {/* Dropdown Popover */}
           {showNotifications && (
-            <div className="absolute right-0 mt-2 w-[calc(100vw-1.5rem)] max-w-sm bg-[#150c0c] border border-[#d9ac3c] rounded-2xl shadow-2xl p-4 z-50 space-y-3 animate-fade-in">
+            <div className="absolute left-3 right-3 mx-auto top-full mt-2 max-w-sm sm:left-auto sm:right-0 sm:w-80 bg-[#150c0c] border border-[#d9ac3c] rounded-2xl shadow-2xl p-4 z-50 space-y-3 animate-fade-in">
               <div className="flex items-center justify-between pb-2 border-b border-[#3b1b18]">
                 <h3 className="font-cinzel text-sm font-bold text-[#d9ac3c] flex items-center gap-2">
                   <UserPlus className="w-4 h-4 text-[#d9ac3c]" />

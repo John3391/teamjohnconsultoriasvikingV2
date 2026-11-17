@@ -1246,6 +1246,60 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
     setShowNoteModal(false);
   };
 
+  const openExercisePicker = () => {
+    setPendingPickerEx(null);
+    setBatchSelectedEx([]);
+    setPickerGroupFilter('all');
+    setPickerShowAll(false);
+    setShowPicker(true);
+    setSearchQuery('');
+  };
+
+  const handleDeleteWorkoutTab = async (tabLetter: string) => {
+    if (activeWeekIndex === null) return;
+    const week = student.weeks[activeWeekIndex];
+    if (!week || week.tr.length <= 1) {
+      appToast('A semana precisa ter pelo menos 1 treino.', 'info');
+      return;
+    }
+    const tabExCount = week.ex.filter((ex) => ex.d === tabLetter).length;
+    if (tabExCount > 0) {
+      const confirmed = await appConfirm(
+        `Excluir o Treino ${tabLetter} e remover seus ${tabExCount} exercício(s)?`,
+        {
+          title: `Excluir Treino ${tabLetter}`,
+          confirmLabel: 'Excluir Treino',
+          danger: true,
+        }
+      );
+      if (!confirmed) return;
+    }
+    const nextRemainingTab = week.tr.find((t) => t !== tabLetter) || 'A';
+    updateStudent(
+      (st) => {
+        const w = st.weeks[activeWeekIndex];
+        if (!w) return;
+        w.tr = w.tr.filter((t) => t !== tabLetter);
+        w.ex = w.ex.filter((ex) => ex.d !== tabLetter);
+        if (w.completedTabs) {
+          w.completedTabs = w.completedTabs.filter((t) => t !== tabLetter);
+        }
+        if (w.notes && w.notes[tabLetter]) {
+          delete w.notes[tabLetter];
+        }
+      },
+      { immediate: true }
+    );
+    if (activeTab === tabLetter) {
+      setSlideDirection(null);
+      setSwipeOffsetX(0);
+      setIsSwiping(false);
+      setActiveTab(nextRemainingTab);
+      setCurrentExIndex(0);
+    }
+    appToast(`Treino ${tabLetter} excluído.`, 'info');
+  };
+
   // Exercise set interactions in bottom sheet (student execution only)
   const handleToggleSet = (weekIdx: number, exIdx: number, setKey: string, customRestSec?: number) => {
     if (!readOnly) return;
@@ -4611,64 +4665,106 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                 )
               ) : (
                 <>
-                  {/* Workout Tabs A B C D E & Completion Status */}
+                  {/* Workout Tabs A B C D E... & Completion Status */}
                   <div className="flex flex-wrap items-center justify-between gap-3 pb-2 border-b border-[#3b1b18]">
                     <div className="flex gap-2 overflow-x-auto no-scrollbar">
-                      {'ABCDE'.split('').map((L) => {
-                        const exists = activeWeek.tr.includes(L);
-                        const isActive = activeTab === L;
-                        const isTabDone = Boolean(activeWeek.completedTabs?.includes(L));
-                        if (exists) {
-                          return (
-                            <button
-                              key={L}
-                              onClick={() => {
-                                setSlideDirection(null);
-                                setSwipeOffsetX(0);
-                                setIsSwiping(false);
-                                setActiveTab(L);
-                                setCurrentExIndex(0);
-                              }}
-                              className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex-none flex items-center gap-1.5 ${
-                                isActive
-                                  ? 'bg-gradient-to-r from-[#c0261c] to-[#8f1a12] text-white border border-[#d9ac3c] shadow-md'
-                                  : isTabDone
-                                  ? 'bg-[#2a2008] border border-[#d9ac3c]/50 text-[#d9ac3c]'
-                                  : 'bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c]'
-                              }`}
-                            >
-                              <span>Treino {L}</span>
-                              {isTabDone && <span className="text-[10px]">✔</span>}
-                            </button>
-                          );
-                        }
-                        if (!readOnly) {
-                          return (
-                            <button
-                              key={L}
-                              onClick={() => {
-                                updateStudent(
-                                  (st) => {
-                                    const w = st.weeks[activeWeekIndex];
-                                    w.tr.push(L);
-                                    w.tr.sort();
-                                  },
-                                  { immediate: true }
-                                );
-                                setSlideDirection(null);
-                                setSwipeOffsetX(0);
-                                setIsSwiping(false);
-                                setActiveTab(L);
-                                setCurrentExIndex(0);
-                              }}
-                              className="px-3 py-2 rounded-xl text-xs font-semibold border border-dashed border-[#3b1b18] text-[#d9ac3c] hover:border-[#d9ac3c] flex-none"
-                            >
-                              + {L}
-                            </button>
-                          );
-                        }
-                        return null;
-                      })}
+                      {(() => {
+                        const workoutAlphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
+                        const maxExistingIdx = activeWeek.tr.reduce(
+                          (max, t) => Math.max(max, workoutAlphabet.indexOf(t)),
+                          -1
+                        );
+                        const addableUpTo = Math.min(
+                          workoutAlphabet.length - 1,
+                          Math.max(4, maxExistingIdx + 1)
+                        );
+                        const addableLetters = workoutAlphabet
+                          .slice(0, addableUpTo + 1)
+                          .filter((L) => !activeWeek.tr.includes(L));
+
+                        return (
+                          <>
+                            {activeWeek.tr.map((L) => {
+                              const isActive = activeTab === L;
+                              const isTabDone = Boolean(activeWeek.completedTabs?.includes(L));
+                              const canDeleteTab = !readOnly && activeWeek.tr.length > 1;
+                              return (
+                                <div key={L} className="flex items-center flex-none">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setSlideDirection(null);
+                                      setSwipeOffsetX(0);
+                                      setIsSwiping(false);
+                                      setActiveTab(L);
+                                      setCurrentExIndex(0);
+                                    }}
+                                    className={`px-3.5 py-2 text-xs font-bold transition-all flex-none flex items-center gap-1.5 cursor-pointer ${
+                                      canDeleteTab ? 'rounded-l-xl' : 'rounded-xl'
+                                    } ${
+                                      isActive
+                                        ? 'bg-gradient-to-r from-[#c0261c] to-[#8f1a12] text-white border border-[#d9ac3c] shadow-md'
+                                        : isTabDone
+                                        ? 'bg-[#2a2008] border border-[#d9ac3c]/50 text-[#d9ac3c]'
+                                        : 'bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c]'
+                                    }`}
+                                  >
+                                    <span>Treino {L}</span>
+                                    {isTabDone && <span className="text-[10px]">✔</span>}
+                                  </button>
+                                  {canDeleteTab && (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleDeleteWorkoutTab(L);
+                                      }}
+                                      className={`px-2 py-2 rounded-r-xl border border-l-0 text-xs flex items-center justify-center transition-colors cursor-pointer ${
+                                        isActive
+                                          ? 'bg-[#8f1a12] border-[#d9ac3c] text-white/90 hover:bg-[#c0261c] hover:text-white'
+                                          : 'bg-[#1a0e0d] border-[#3b1b18] text-[#ab9a86] hover:text-[#f87171] hover:border-[#c0261c]'
+                                      }`}
+                                      title={`Excluir Treino ${L}`}
+                                      aria-label={`Excluir Treino ${L}`}
+                                    >
+                                      <X className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
+                                </div>
+                              );
+                            })}
+                            {!readOnly &&
+                              addableLetters.map((L) => (
+                                <button
+                                  key={`add-${L}`}
+                                  type="button"
+                                  onClick={() => {
+                                    updateStudent(
+                                      (st) => {
+                                        const w = st.weeks[activeWeekIndex];
+                                        if (!w.tr.includes(L)) {
+                                          w.tr.push(L);
+                                          w.tr.sort();
+                                        }
+                                      },
+                                      { immediate: true }
+                                    );
+                                    setSlideDirection(null);
+                                    setSwipeOffsetX(0);
+                                    setIsSwiping(false);
+                                    setActiveTab(L);
+                                    setCurrentExIndex(0);
+                                    appToast(`Treino ${L} adicionado!`, 'success');
+                                  }}
+                                  className="px-3 py-2 rounded-xl text-xs font-semibold border border-dashed border-[#d9ac3c]/60 text-[#d9ac3c] hover:border-[#d9ac3c] hover:bg-[#d9ac3c]/10 flex-none cursor-pointer transition-colors"
+                                  title={`Adicionar Treino ${L}`}
+                                >
+                                  + {L}
+                                </button>
+                              ))}
+                          </>
+                        );
+                      })()}
                     </div>
 
                     {/* Finish Current Workout Tab (Student only) vs Prescription Status (Coach) */}
@@ -5219,11 +5315,20 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                       updateStudent((st) => {
                                         st.weeks[activeWeekIndex].ex.splice(j, 1);
                                       });
+                                      if (
+                                        workoutExercises.length > 1 &&
+                                        idxInWorkout >= workoutExercises.length - 1
+                                      ) {
+                                        setCurrentExIndex(Math.max(0, idxInWorkout - 1));
+                                      }
+                                      appToast(`${x.n} excluído do Treino ${activeTab}.`, 'info');
                                     }}
-                                    className="min-w-[36px] min-h-[36px] sm:min-w-0 sm:min-h-0 flex items-center justify-center p-1.5 rounded-lg text-[#c0261c] hover:bg-[#c0261c]/20 cursor-pointer"
-                                    title="Remover exercício"
+                                    className="min-h-[36px] sm:min-h-0 px-2.5 py-1.5 rounded-lg bg-[#211312] border border-[#c0261c]/45 text-[#f87171] hover:bg-[#c0261c] hover:text-white text-xs font-semibold flex items-center gap-1 cursor-pointer transition-colors"
+                                    title="Excluir exercício"
+                                    aria-label={`Excluir exercício ${x.n}`}
                                   >
-                                    <Trash2 className="w-4 h-4" />
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                    <span>Excluir</span>
                                   </button>
                                 </div>
                               )}
@@ -7020,6 +7125,18 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                               </div>
                             )}
 
+                            {!readOnly && (
+                              <button
+                                type="button"
+                                onClick={openExercisePicker}
+                                className="px-3 py-1.5 rounded-lg bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] hover:brightness-110 text-xs font-bold flex items-center gap-1 cursor-pointer shadow-sm whitespace-nowrap"
+                                title={`Adicionar exercício ao Treino ${activeTab}`}
+                              >
+                                <Plus className="w-3.5 h-3.5" />
+                                <span>+ Ex. ({activeTab})</span>
+                              </button>
+                            )}
+
                             {!readOnly && workoutExercises.length > 0 && (
                               <button
                                 type="button"
@@ -7449,8 +7566,18 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                               </div>
                             );
                           })() : (
-                            <div className="card-viking p-8 text-center text-[#ab9a86] text-xs">
-                              Nenhum exercício cadastrado no Treino {activeTab}.
+                            <div className="card-viking p-8 text-center text-[#ab9a86] text-xs space-y-3">
+                              <p>Nenhum exercício cadastrado no Treino {activeTab}.</p>
+                              {!readOnly && (
+                                <button
+                                  type="button"
+                                  onClick={openExercisePicker}
+                                  className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-xs inline-flex items-center gap-1.5 hover:brightness-110 shadow-md cursor-pointer"
+                                >
+                                  <Plus className="w-3.5 h-3.5" />
+                                  <span>+ Adicionar Exercício no Treino {activeTab}</span>
+                                </button>
+                              )}
                             </div>
                           )
                         ) : (
@@ -7460,8 +7587,18 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                               renderExerciseCard(item, idx, false)
                             )}
                             {workoutExercises.length === 0 && (
-                              <div className="card-viking p-8 text-center text-[#ab9a86] text-xs">
-                                Nenhum exercício cadastrado no Treino {activeTab}.
+                              <div className="card-viking p-8 text-center text-[#ab9a86] text-xs space-y-3">
+                                <p>Nenhum exercício cadastrado no Treino {activeTab}.</p>
+                                {!readOnly && (
+                                  <button
+                                    type="button"
+                                    onClick={openExercisePicker}
+                                    className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-xs inline-flex items-center gap-1.5 hover:brightness-110 shadow-md cursor-pointer"
+                                  >
+                                    <Plus className="w-3.5 h-3.5" />
+                                    <span>+ Adicionar Exercício no Treino {activeTab}</span>
+                                  </button>
+                                )}
                               </div>
                             )}
                           </div>
