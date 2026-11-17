@@ -2731,6 +2731,29 @@ export const subscribeToChatMessages = (onUpdate: (messages: ChatMessage[]) => v
   );
 };
 
+export const refreshChatMessagesFromServer = async (
+  onUpdate: (messages: ChatMessage[]) => void
+): Promise<{ ok: boolean; count: number }> => {
+  try {
+    const q = query(collection(db, 'chat_messages'), orderBy('createdAt', 'asc'));
+    const snapshot = await getDocsFromServer(q);
+    const msgs: ChatMessage[] = [];
+    snapshot.forEach((d) => {
+      msgs.push(d.data() as ChatMessage);
+    });
+    saveCachedChatMessages(msgs);
+    onUpdate(msgs);
+    return { ok: true, count: msgs.length };
+  } catch (error) {
+    if (isQuotaExceededError(error)) {
+      tripQuotaCircuitBreaker();
+    } else if (!isConnectionError(error)) {
+      logFirestoreError(error, OperationType.LIST, 'chat_messages');
+    }
+    return { ok: false, count: 0 };
+  }
+};
+
 const sanitizeChatMessagePayload = (
   msg: ChatMessage,
   overrides?: { readByCoach?: boolean; readByStudent?: boolean }
@@ -2869,6 +2892,26 @@ export const uploadChatMedia = async (
     }
   };
 
+  const normalizeMediaResult = (data: {
+    url: string;
+    mediaType: 'video' | 'image' | 'audio';
+    name: string;
+    size: number;
+  }) => {
+    let resolvedUrl = String(data?.url || '');
+    if (
+      resolvedUrl.startsWith('/') &&
+      typeof window !== 'undefined' &&
+      window.location?.origin
+    ) {
+      const candidate = `${window.location.origin}${resolvedUrl}`;
+      if (candidate.length <= 950) {
+        resolvedUrl = candidate;
+      }
+    }
+    return { ...data, url: resolvedUrl };
+  };
+
   // Small files (<= 1 MB): single fast request using materialized ArrayBuffer
   if (file.size <= CHUNK_SIZE) {
     options?.onProgress?.(30);
@@ -2889,7 +2932,7 @@ export const uploadChatMedia = async (
       return parseJsonResponse(res, 'Falha ao enviar arquivo');
     });
     options?.onProgress?.(100);
-    return data;
+    return normalizeMediaResult(data);
   }
 
   // Larger files (> 1 MB, up to 500 MB): 1 MB chunked upload with ArrayBuffer + offset + retry
@@ -2945,7 +2988,7 @@ export const uploadChatMedia = async (
     return parseJsonResponse(completeRes, 'Falha ao finalizar o envio do vídeo');
   });
   options?.onProgress?.(100);
-  return result;
+  return normalizeMediaResult(result);
 };
 
 export const loadSession = (): UserSession | null => {

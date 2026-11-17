@@ -19,6 +19,7 @@ import {
   subscribeToFirebaseStore,
   loadCachedChatMessages,
   subscribeToChatMessages,
+  refreshChatMessagesFromServer,
   refreshStoreFromServer,
 } from './utils/storage';
 
@@ -107,6 +108,9 @@ export default function App() {
       void refreshStoreFromServer((remoteStore) => {
         setStore(remoteStore);
       });
+      void refreshChatMessagesFromServer((msgs) => {
+        setChatMessages(msgs);
+      });
     };
 
     document.addEventListener('visibilitychange', triggerResumeSync);
@@ -124,6 +128,9 @@ export default function App() {
   // Subscribe to real-time Chat messages
   useEffect(() => {
     const unsubscribeChat = subscribeToChatMessages((msgs) => {
+      setChatMessages(msgs);
+    });
+    void refreshChatMessagesFromServer((msgs) => {
       setChatMessages(msgs);
     });
     return () => unsubscribeChat();
@@ -235,6 +242,11 @@ export default function App() {
     }
 
     setCurrentView(view);
+    if (view === 'chat') {
+      void refreshChatMessagesFromServer((msgs) => {
+        setChatMessages(msgs);
+      });
+    }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -273,9 +285,14 @@ export default function App() {
     if (isSyncing) return;
     setIsSyncing(true);
     try {
-      const result = await refreshStoreFromServer((remoteStore) => {
-        setStore(remoteStore);
-      });
+      const [result] = await Promise.all([
+        refreshStoreFromServer((remoteStore) => {
+          setStore(remoteStore);
+        }),
+        refreshChatMessagesFromServer((msgs) => {
+          setChatMessages(msgs);
+        }),
+      ]);
       if (result.ok) {
         appToast(
           result.updated

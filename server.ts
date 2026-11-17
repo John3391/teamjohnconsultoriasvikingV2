@@ -17,6 +17,21 @@ async function startServer() {
   const httpServer = http.createServer(app);
   const port = Number(process.env.PORT) || 3000;
 
+  app.use('/api/chat/media', (req, res, next) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Range, Content-Type');
+    res.setHeader(
+      'Access-Control-Expose-Headers',
+      'Content-Range, Content-Length, Accept-Ranges'
+    );
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    if (req.method === 'OPTIONS') {
+      return res.sendStatus(204);
+    }
+    next();
+  });
+
   app.use(
     '/api/chat/media',
     express.static(CHAT_UPLOADS_DIR, {
@@ -59,11 +74,20 @@ async function startServer() {
           res.setHeader('Content-Type', customMime[ext]);
         }
         res.setHeader('Accept-Ranges', 'bytes');
+        res.setHeader('Access-Control-Allow-Origin', '*');
+        res.setHeader(
+          'Access-Control-Expose-Headers',
+          'Content-Range, Content-Length, Accept-Ranges'
+        );
         res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
         res.setHeader('Cache-Control', 'public, max-age=604800');
       },
     })
   );
+
+  app.use('/api/chat/media', (_req, res) => {
+    res.status(404).json({ error: 'Arquivo de mídia não encontrado no servidor.' });
+  });
 
   const MAX_CHAT_MEDIA_BYTES = 500 * 1024 * 1024; // 500 MB
   const VIDEO_EXTS = new Set([
@@ -338,6 +362,13 @@ async function startServer() {
       const session = loadUploadSession(uploadId);
       if (!session || !fs.existsSync(session.tempPath)) {
         return res.status(404).json({ error: 'Sessão de upload não encontrada.' });
+      }
+
+      const tempStat = fs.statSync(session.tempPath);
+      if (tempStat.size <= 0 || (session.totalSize > 0 && tempStat.size < session.totalSize)) {
+        return res.status(400).json({
+          error: `Envio do vídeo incompleto (${tempStat.size} de ${session.totalSize} bytes). Tente enviar novamente.`,
+        });
       }
 
       const { mediaType, ext } = resolveChatMediaInfo(

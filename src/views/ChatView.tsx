@@ -38,6 +38,27 @@ interface ChatViewProps {
   onClearInitialExerciseRef?: () => void;
 }
 
+const VIDEO_URL_EXT_REGEX =
+  /\.(mp4|mov|webm|m4v|mkv|avi|3gp|3g2|mts|m2ts|ts|flv|wmv|mpeg|mpg|ogv)(\?|#|$)/i;
+
+const getAppMediaRelativePath = (url?: string | null): string | null => {
+  if (!url) return null;
+  if (url.startsWith('/api/chat/media/')) return url.split('#')[0];
+  try {
+    const parsed = new URL(url);
+    if (parsed.pathname.startsWith('/api/chat/media/')) {
+      return `${parsed.pathname}${parsed.search}`;
+    }
+  } catch {}
+  return null;
+};
+
+const getPlayableVideoSrc = (url: string): string => {
+  if (!url) return url;
+  if (url.includes('#')) return url;
+  return `${url}#t=0.001`;
+};
+
 const getEmbedVideoInfo = (url?: string | null) => {
   if (!url) return null;
   const ytMatch = url.match(/(?:youtu\.be\/|youtube\.com\/(?:watch\?v=|shorts\/|embed\/))([\w-]{11})/);
@@ -48,7 +69,7 @@ const getEmbedVideoInfo = (url?: string | null) => {
   if (vimeoMatch) {
     return { type: 'iframe' as const, src: `https://player.vimeo.com/video/${vimeoMatch[1]}` };
   }
-  if (/\.(mp4|webm|mov|m4v)(\?|$)/i.test(url)) {
+  if (VIDEO_URL_EXT_REGEX.test(url)) {
     return { type: 'video' as const, src: url };
   }
   return null;
@@ -120,6 +141,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [failedVideoIds, setFailedVideoIds] = useState<Record<string, boolean>>({});
+  const [videoAltSrcMap, setVideoAltSrcMap] = useState<Record<string, string>>({});
+  const [videoNoCorsIds, setVideoNoCorsIds] = useState<Record<string, boolean>>({});
+  const [videoRetryKeys, setVideoRetryKeys] = useState<Record<string, number>>({});
+  const [videoLoadedIds, setVideoLoadedIds] = useState<Record<string, boolean>>({});
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   // Lightbox for zoomed image
@@ -687,57 +712,125 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
                       {/* Video Attachment */}
                       {(msg.mediaType === 'video' ||
-                        (msg.mediaUrl &&
-                          /\.(mp4|mov|webm|m4v|mkv|avi|3gp)(\?|$)/i.test(msg.mediaUrl))) &&
-                        msg.mediaUrl && (
-                          <div className="rounded-2xl overflow-hidden bg-[#120a09] border border-[#d9ac3c]/40 shadow-lg space-y-1">
-                            {failedVideoIds[msg.id] ? (
-                              <div className="p-4 text-center space-y-2 bg-[#150c0c]">
-                                <p className="text-xs text-[#ab9a86]">
-                                  Este formato de vídeo não pode ser reproduzido diretamente neste navegador.
-                                </p>
+                        (msg.mediaUrl && VIDEO_URL_EXT_REGEX.test(msg.mediaUrl))) &&
+                        msg.mediaUrl && (() => {
+                          const rawVideoSrc = videoAltSrcMap[msg.id] || msg.mediaUrl;
+                          const playableVideoSrc = getPlayableVideoSrc(rawVideoSrc);
+                          const appMediaPath = getAppMediaRelativePath(rawVideoSrc);
+                          const useCorsAttr = Boolean(appMediaPath) && !videoNoCorsIds[msg.id];
+                          const isLoaded = Boolean(videoLoadedIds[msg.id]);
+
+                          return (
+                            <div className="rounded-2xl overflow-hidden bg-[#120a09] border border-[#d9ac3c]/40 shadow-lg space-y-1">
+                              {failedVideoIds[msg.id] ? (
+                                <div className="p-4 text-center space-y-2.5 bg-[#150c0c]">
+                                  <p className="text-xs text-[#ab9a86]">
+                                    Não foi possível carregar ou reproduzir este vídeo diretamente neste navegador.
+                                  </p>
+                                  <div className="flex flex-wrap items-center justify-center gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setFailedVideoIds((prev) => ({ ...prev, [msg.id]: false }));
+                                        setVideoLoadedIds((prev) => ({ ...prev, [msg.id]: false }));
+                                        setVideoNoCorsIds((prev) => ({ ...prev, [msg.id]: false }));
+                                        setVideoAltSrcMap((prev) => {
+                                          const next = { ...prev };
+                                          delete next[msg.id];
+                                          return next;
+                                        });
+                                        setVideoRetryKeys((prev) => ({
+                                          ...prev,
+                                          [msg.id]: (prev[msg.id] || 0) + 1,
+                                        }));
+                                      }}
+                                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#211312] border border-[#d9ac3c]/60 text-[#d9ac3c] text-xs font-bold cursor-pointer hover:bg-[#2c1917]"
+                                    >
+                                      Tentar novamente
+                                    </button>
+                                    <a
+                                      href={rawVideoSrc}
+                                      download={msg.mediaName || 'video.mp4'}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#d9ac3c] text-black text-xs font-bold"
+                                    >
+                                      Abrir / Baixar Vídeo
+                                    </a>
+                                  </div>
+                                </div>
+                              ) : (
+                                <div className="relative bg-black">
+                                  {!isLoaded && (
+                                    <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-[11px] text-[#ab9a86]/80">
+                                      <Loader2 className="w-4 h-4 animate-spin mr-1.5 text-[#d9ac3c]" />
+                                      <span>Carregando vídeo...</span>
+                                    </div>
+                                  )}
+                                  <video
+                                    key={`${msg.id}:${videoRetryKeys[msg.id] || 0}:${rawVideoSrc}:${useCorsAttr ? 'cors' : 'plain'}`}
+                                    ref={(el) => {
+                                      videoRefs.current[msg.id] = el;
+                                    }}
+                                    src={playableVideoSrc}
+                                    crossOrigin={useCorsAttr ? 'anonymous' : undefined}
+                                    controls
+                                    playsInline
+                                    preload="metadata"
+                                    onLoadedMetadata={() => {
+                                      setVideoLoadedIds((prev) => ({ ...prev, [msg.id]: true }));
+                                      setFailedVideoIds((prev) => ({ ...prev, [msg.id]: false }));
+                                    }}
+                                    onLoadedData={() => {
+                                      setVideoLoadedIds((prev) => ({ ...prev, [msg.id]: true }));
+                                      setFailedVideoIds((prev) => ({ ...prev, [msg.id]: false }));
+                                    }}
+                                    onCanPlay={() => {
+                                      setVideoLoadedIds((prev) => ({ ...prev, [msg.id]: true }));
+                                      setFailedVideoIds((prev) => ({ ...prev, [msg.id]: false }));
+                                    }}
+                                    onError={() => {
+                                      const isCrossOrigin =
+                                        rawVideoSrc.startsWith('http') &&
+                                        typeof window !== 'undefined' &&
+                                        window.location?.origin &&
+                                        !rawVideoSrc.startsWith(window.location.origin);
+
+                                      if (useCorsAttr && isCrossOrigin) {
+                                        setVideoNoCorsIds((prev) => ({ ...prev, [msg.id]: true }));
+                                        return;
+                                      }
+
+                                      if (appMediaPath && typeof window !== 'undefined' && window.location?.origin) {
+                                        const localOriginUrl = `${window.location.origin}${appMediaPath}`;
+                                        if (rawVideoSrc !== localOriginUrl && rawVideoSrc !== appMediaPath) {
+                                          setVideoNoCorsIds((prev) => ({ ...prev, [msg.id]: false }));
+                                          setVideoAltSrcMap((prev) => ({ ...prev, [msg.id]: localOriginUrl }));
+                                          return;
+                                        }
+                                      }
+
+                                      setFailedVideoIds((prev) => ({ ...prev, [msg.id]: true }));
+                                    }}
+                                    className="block w-full min-h-[180px] max-h-80 object-contain mx-auto"
+                                  />
+                                </div>
+                              )}
+                              <div className="px-3 py-2 bg-[#180e0d] flex items-center justify-between gap-2 text-[11px] text-[#ab9a86] border-t border-[#3b1b18]">
+                                <span className="truncate flex items-center gap-1.5 font-medium text-[#f2e8d2]">
+                                  <span>🎥</span>
+                                  <span className="truncate">{msg.mediaName || 'Vídeo de Execução'}</span>
+                                </span>
                                 <a
-                                  href={msg.mediaUrl}
+                                  href={rawVideoSrc}
                                   download={msg.mediaName || 'video.mp4'}
                                   target="_blank"
                                   rel="noopener noreferrer"
-                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#d9ac3c] text-black text-xs font-bold"
+                                  className="px-2.5 py-1 rounded-lg bg-[#211312] border border-[#d9ac3c]/50 text-[#d9ac3c] hover:bg-[#d9ac3c] hover:text-black transition-colors flex-none font-bold text-[10px]"
                                 >
-                                  Abrir / Baixar Vídeo
+                                  Baixar Vídeo
                                 </a>
                               </div>
-                            ) : (
-                              <div className="relative bg-black">
-                                <video
-                                  ref={(el) => {
-                                    videoRefs.current[msg.id] = el;
-                                  }}
-                                  src={msg.mediaUrl}
-                                  controls
-                                  playsInline
-                                  preload="metadata"
-                                  onError={() =>
-                                    setFailedVideoIds((prev) => ({ ...prev, [msg.id]: true }))
-                                  }
-                                  className="w-full max-h-80 object-contain mx-auto"
-                                />
-                              </div>
-                            )}
-                            <div className="px-3 py-2 bg-[#180e0d] flex items-center justify-between gap-2 text-[11px] text-[#ab9a86] border-t border-[#3b1b18]">
-                              <span className="truncate flex items-center gap-1.5 font-medium text-[#f2e8d2]">
-                                <span>🎥</span>
-                                <span className="truncate">{msg.mediaName || 'Vídeo de Execução'}</span>
-                              </span>
-                              <a
-                                href={msg.mediaUrl}
-                                download={msg.mediaName || 'video.mp4'}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="px-2.5 py-1 rounded-lg bg-[#211312] border border-[#d9ac3c]/50 text-[#d9ac3c] hover:bg-[#d9ac3c] hover:text-black transition-colors flex-none font-bold text-[10px]"
-                              >
-                                Baixar Vídeo
-                              </a>
-                            </div>
                             <div className="px-2 pb-2 bg-[#180e0d]">
                               <VideoTechniqueFeedbackPanel
                                 lib={store.lib}
@@ -754,7 +847,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
                               />
                             </div>
                           </div>
-                        )}
+                          );
+                        })()}
 
                       {/* Image Attachment */}
                       {msg.mediaType === 'image' && msg.mediaUrl && (
