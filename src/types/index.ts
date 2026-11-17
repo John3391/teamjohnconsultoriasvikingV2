@@ -223,6 +223,12 @@ export interface Student {
   tags?: string[]; // Organization & filter tags (e.g. 'Hipertrofia', 'Força', 'Iniciante')
   bw: number; // Bodyweight kg
   bwLogs?: BodyWeightLog[]; // History of bodyweight over time
+  bwTarget?: number; // Target bodyweight in kg
+  bwGoalType?: 'cutting' | 'bulking' | 'manutencao'; // Body weight goal strategy
+  waterTargetMl?: number; // Daily water intake target in ml (e.g. 3000)
+  waterLogs?: Record<string, number>; // YYYY-MM-DD -> ml consumed today
+  blocked?: boolean; // Whether student access is blocked due to overdue payment
+  overdueMessage?: string; // Custom warning message displayed on student profile for overdue payment
   rm: Record<string, number>; // 1RM map: { Agachamento: 140, Supino: 90, Terra: 160 }
   rmTargets?: Record<string, number>; // Target 1RM map: { Agachamento: 155, Supino: 100, Terra: 175 }
   rmGoals?: Record<string, { target: number; deadline?: string; notes?: string; updatedAt?: string }>; // Extended RM target metadata

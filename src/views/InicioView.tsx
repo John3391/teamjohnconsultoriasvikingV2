@@ -92,6 +92,18 @@ export const InicioView: React.FC<InicioViewProps> = ({
 
   return (
     <div className="space-y-6 animate-fade-in">
+      {/* Overdue Payment Alert Banner */}
+      {student.overdueMessage && (
+        <div className="card-viking p-4 border-[#c0261c] bg-gradient-to-r from-[#3b1313] to-[#1c0a0a] space-y-1.5 shadow-lg animate-fade-in">
+          <div className="flex items-center gap-2 font-cinzel text-sm font-bold text-[#f87171]">
+            <span>⚠️ Aviso Importante do Treinador · Pendência Financeira</span>
+          </div>
+          <p className="text-xs text-[#f2e8d2] leading-relaxed">
+            {student.overdueMessage}
+          </p>
+        </div>
+      )}
+
       {/* Hero Welcome Card */}
       <div className="card-viking p-6 flex items-center gap-5">
         <div className="w-20 h-20 md:w-24 md:h-24 rounded-full border-2 border-[#d9ac3c] bg-[#211312] overflow-hidden flex items-center justify-center font-cinzel text-3xl font-bold text-[#d9ac3c] flex-none shadow-md">

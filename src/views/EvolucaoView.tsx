@@ -10,9 +10,13 @@ import {
 import { appConfirm, appPrompt, appToast } from '../components/AppDialogHost';
 import { DiarioBordo, isDiarioLogEntry } from '../components/DiarioBordo';
 import { RmHistoryChart } from '../components/RmHistoryChart';
+import { WeightRpeScatterChart } from '../components/WeightRpeScatterChart';
 import { BodyWeightChart } from '../components/BodyWeightChart';
 import { RmGoalsSection } from '../components/RmGoalsSection';
+import { BodyWeightGoalsSection } from '../components/BodyWeightGoalsSection';
+import { WaterIntakeSection } from '../components/WaterIntakeSection';
 import { CardioRankingSection } from '../components/CardioRankingSection';
+import { TeamRmRankingSection } from '../components/TeamRmRankingSection';
 import { BadgesSection } from '../components/BadgesSection';
 import {
   Plus,
@@ -129,6 +133,18 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
     () => calculateStudentVolumeSummary(student, store.lib),
     [student, store.lib]
   );
+
+  const last12WeeksVolume = useMemo(() => {
+    const weeks = weeklyVolumeSummary.weeks || [];
+    return weeks.slice(-12).map((w) => ({
+      weekLabel: w.weekLabel || `Sem ${w.weekIndex + 1}`,
+      phase: w.phase || 'Base',
+      executedKg: w.executedVolumeKg || 0,
+      prescribedKg: w.prescribedVolumeKg || 0,
+      executedTons: w.executedTons || 0,
+      prescribedTons: w.prescribedTons || 0,
+    }));
+  }, [weeklyVolumeSummary.weeks]);
 
   // Aggregation of unified performance sessions into period buckets
   const aggData = useMemo(() => {
@@ -500,7 +516,8 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
         <button
           onClick={handleExportPDF}
           disabled={isGeneratingPDF}
-          className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-xs hover:brightness-110 flex items-center gap-2 shadow-md disabled:opacity-50 transition-all flex-none"
+          className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-xs hover:brightness-110 flex items-center gap-2 shadow-md disabled:opacity-50 transition-all flex-none cursor-pointer"
+          title="Gerar relatório PDF contendo ganhos de carga, gráfico de volume de treino e lista de medalhas"
         >
           {isGeneratingPDF ? (
             <>
@@ -510,7 +527,7 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
           ) : (
             <>
               <FileDown className="w-4 h-4" />
-              <span>Exportar PDF</span>
+              <span>Exportar Relatório PDF</span>
             </>
           )}
         </button>
@@ -608,14 +625,34 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
           onUpdateStore={onUpdateStore}
         />
 
+        {/* Body Weight Goals Section (Target Setting + Visual Progress Line) */}
+        <BodyWeightGoalsSection
+          student={student}
+          readOnly={readOnly}
+          onUpdateStore={onUpdateStore}
+        />
+
+        {/* Water Intake Section (Daily Water Goal + Interactive Hydration Counter) */}
+        <WaterIntakeSection
+          student={student}
+          readOnly={readOnly}
+          onUpdateStore={onUpdateStore}
+        />
+
         {/* Salão de Conquistas & Medalhas */}
         <BadgesSection student={student} lib={store.lib} />
 
         {/* Team Cardio Ranking Section */}
         <CardioRankingSection students={store.students} lib={store.lib} />
 
+        {/* Team 1RM Ranking Section */}
+        <TeamRmRankingSection students={store.students} lib={store.lib} />
+
         {/* Interactive Recharts RM History Line Chart (All Lifts Chronological) */}
         <RmHistoryChart student={student} lib={store.lib} onLogFirstLoad={handleJumpToLoadLogger} />
+
+        {/* Recharts Scatter Chart - Load vs RPE Correlation */}
+        <WeightRpeScatterChart student={student} lib={store.lib} />
 
         {/* Recharts Line Chart Card - Strength Evolution (Absolute 1RM + Target Line) */}
         <div className="card-viking p-5 space-y-4">
@@ -1206,6 +1243,80 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
         {/* Recharts Bodyweight (bwLogs) Line Chart Component */}
         <BodyWeightChart student={student} onLogFirstBw={handleJumpToBwLogger} />
 
+        {/* Recharts Line Chart - Volume Trend over Last 12 Weeks (Séries x Reps x Carga) */}
+        <div className="card-viking p-5 space-y-3">
+          <div>
+            <h3 className="font-cinzel text-base md:text-lg font-bold text-[#d9ac3c] flex items-center gap-2">
+              <TrendingUp className="w-5 h-5 text-[#d9ac3c]" />
+              <span>Tendência do Volume Total de Treino (Últimas 12 Semanas)</span>
+            </h3>
+            <span className="text-xs text-[#ab9a86]">
+              Evolução semanal do volume acumulado (séries × repetições × carga em kg)
+            </span>
+          </div>
+
+          <div className="pt-2">
+            {last12WeeksVolume.length > 0 ? (
+              <ResponsiveContainer width="100%" height={260}>
+                <LineChart
+                  data={last12WeeksVolume}
+                  margin={{ top: 10, right: 16, left: -4, bottom: 5 }}
+                >
+                  <CartesianGrid strokeDasharray="3 3" stroke="#3b1b18" />
+                  <XAxis dataKey="weekLabel" stroke="#ab9a86" fontSize={11} tickLine={false} />
+                  <YAxis
+                    stroke="#ab9a86"
+                    fontSize={11}
+                    tickLine={false}
+                    width={56}
+                    tickFormatter={(v) => (v >= 1000 ? `${(v / 1000).toFixed(1)}t` : `${v}kg`)}
+                  />
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: '#150c0c',
+                      borderColor: '#d9ac3c',
+                      borderRadius: '12px',
+                      color: '#f2e8d2',
+                      fontSize: '12px',
+                    }}
+                    formatter={(value: any, name: any) => [
+                      typeof value === 'number'
+                        ? `${value.toLocaleString('pt-BR')} kg (${(value / 1000).toFixed(2)} t)`
+                        : `${value} kg`,
+                      name,
+                    ]}
+                  />
+                  <Legend wrapperStyle={{ paddingTop: '8px', fontSize: '12px', fontWeight: 'bold' }} />
+                  <Line
+                    type="monotone"
+                    dataKey="executedKg"
+                    name="Volume Realizado (kg)"
+                    stroke="#34d399"
+                    strokeWidth={2.5}
+                    dot={{ r: 4, fill: '#34d399' }}
+                    activeDot={{ r: 6, stroke: '#f2e8d2', strokeWidth: 2 }}
+                    isAnimationActive={false}
+                  />
+                  <Line
+                    type="monotone"
+                    dataKey="prescribedKg"
+                    name="Volume Prescrito (kg)"
+                    stroke="#d9ac3c"
+                    strokeWidth={2}
+                    strokeDasharray="4 4"
+                    dot={{ r: 3, fill: '#d9ac3c' }}
+                    isAnimationActive={false}
+                  />
+                </LineChart>
+              </ResponsiveContainer>
+            ) : (
+              <div className="p-8 text-center text-[#ab9a86] bg-[#211312] rounded-xl border border-[#3b1b18]">
+                Nenhum dado de volume semanal disponível para este aluno.
+              </div>
+            )}
+          </div>
+        </div>
+
         {/* Weekly Prescribed vs Executed Tonnage Chart */}
         <div className="card-viking p-5 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1558,6 +1669,28 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
         onUpdateStore={onUpdateStore}
         canEdit={readOnly}
       />
+
+      {/* Bottom Comprehensive PDF Export Banner (Load Gains, Volume Chart & Medals) */}
+      <div className="pt-6 pb-4 flex justify-center">
+        <button
+          type="button"
+          onClick={handleExportPDF}
+          disabled={isGeneratingPDF}
+          className="px-6 py-3.5 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-xs md:text-sm hover:brightness-110 flex items-center gap-2.5 shadow-2xl disabled:opacity-50 transition-all cursor-pointer"
+        >
+          {isGeneratingPDF ? (
+            <>
+              <Loader2 className="w-5 h-5 animate-spin" />
+              <span>Gerando Relatório PDF Completo...</span>
+            </>
+          ) : (
+            <>
+              <FileDown className="w-5 h-5" />
+              <span>Exportar Relatório PDF (Ganhos de Carga, Volume de Treino e Medalhas)</span>
+            </>
+          )}
+        </button>
+      </div>
     </div>
   );
 };

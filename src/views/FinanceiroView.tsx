@@ -3,7 +3,7 @@ import { Student, PaymentPlan, PaymentMethod, TeamStore, StudentPayment } from '
 import { formatBRL, formatDateBR, getPaymentStatus, addMonthsToISO, PLAN_MONTHS, iso, uid } from '../utils/calc';
 import { saveStore } from '../utils/storage';
 import { DollarSign, Check, Edit, History, X, Trash2 } from 'lucide-react';
-import { appConfirm } from '../components/AppDialogHost';
+import { appConfirm, appPrompt, appToast } from '../components/AppDialogHost';
 import { RevenueChart } from '../components/RevenueChart';
 
 interface FinanceiroViewProps {
@@ -78,6 +78,47 @@ export const FinanceiroView: React.FC<FinanceiroViewProps> = ({ store, onUpdateS
     const updatedStore = { ...store, students: updatedStudents };
     saveStore(updatedStore);
     onUpdateStore(updatedStore);
+  };
+
+  const handleToggleBlockStudent = (student: Student) => {
+    const nextBlocked = !student.blocked;
+    const updatedStudents = store.students.map((s) =>
+      s.id === student.id ? { ...s, blocked: nextBlocked } : s
+    );
+    const updatedStore = { ...store, students: updatedStudents };
+    saveStore(updatedStore);
+    onUpdateStore(updatedStore);
+    appToast(
+      nextBlocked ? `Aluno ${student.name} bloqueado por inadimplência.` : `Aluno ${student.name} desbloqueado.`
+    );
+  };
+
+  const handleSendOverdueAlert = async (student: Student) => {
+    const defaultMsg =
+      student.overdueMessage ||
+      'Sua mensalidade está vencida ou pendente. Por favor, regularize o pagamento para evitar o bloqueio do acesso aos treinos.';
+    const res = await appPrompt({
+      title: 'Aviso de Pendência Financeira',
+      subtitle: `Aluno: ${student.name}`,
+      confirmLabel: 'Enviar Aviso',
+      fields: [
+        {
+          key: 'msg',
+          label: 'Mensagem de Alerta para o Perfil',
+          defaultValue: defaultMsg,
+          type: 'text',
+        },
+      ],
+    });
+    if (!res || !res.msg) return;
+
+    const updatedStudents = store.students.map((s) =>
+      s.id === student.id ? { ...s, overdueMessage: res.msg.trim() || undefined } : s
+    );
+    const updatedStore = { ...store, students: updatedStudents };
+    saveStore(updatedStore);
+    onUpdateStore(updatedStore);
+    appToast('Mensagem de alerta enviada e fixada no perfil do aluno!');
   };
 
   const openPayModal = (student: Student) => {
@@ -234,25 +275,55 @@ export const FinanceiroView: React.FC<FinanceiroViewProps> = ({ store, onUpdateS
               </div>
 
               {/* Action Buttons */}
-              <div className="flex flex-wrap gap-2 pt-3 border-t border-[#3b1b18]">
-                <button
-                  onClick={() => openPayModal(s)}
-                  className="px-3.5 py-1.5 rounded-lg bg-[#d9ac3c] text-black font-bold text-xs flex items-center gap-1.5 hover:brightness-110"
-                >
-                  <Check className="w-4 h-4" /> Registrar Pagamento
-                </button>
-                <button
-                  onClick={() => openPlanModal(s)}
-                  className="px-3.5 py-1.5 rounded-lg border border-[#3b1b18] text-[#f2e8d2] font-semibold text-xs flex items-center gap-1.5 hover:border-[#d9ac3c]"
-                >
-                  <Edit className="w-4 h-4 text-[#d9ac3c]" /> Plano
-                </button>
-                <button
-                  onClick={() => openHistModal(s)}
-                  className="px-3.5 py-1.5 rounded-lg border border-[#3b1b18] text-[#f2e8d2] font-semibold text-xs flex items-center gap-1.5 hover:border-[#d9ac3c]"
-                >
-                  <History className="w-4 h-4 text-[#d9ac3c]" /> Histórico
-                </button>
+              <div className="flex flex-wrap gap-2 pt-3 border-t border-[#3b1b18] items-center justify-between">
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => openPayModal(s)}
+                    className="px-3.5 py-1.5 rounded-lg bg-[#d9ac3c] text-black font-bold text-xs flex items-center gap-1.5 hover:brightness-110 cursor-pointer"
+                  >
+                    <Check className="w-4 h-4" /> Registrar Pagamento
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openPlanModal(s)}
+                    className="px-3.5 py-1.5 rounded-lg border border-[#3b1b18] text-[#f2e8d2] font-semibold text-xs flex items-center gap-1.5 hover:border-[#d9ac3c] cursor-pointer"
+                  >
+                    <Edit className="w-4 h-4 text-[#d9ac3c]" /> Plano
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openHistModal(s)}
+                    className="px-3.5 py-1.5 rounded-lg border border-[#3b1b18] text-[#f2e8d2] font-semibold text-xs flex items-center gap-1.5 hover:border-[#d9ac3c] cursor-pointer"
+                  >
+                    <History className="w-4 h-4 text-[#d9ac3c]" /> Histórico
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleSendOverdueAlert(s)}
+                    className="px-3 py-1.5 rounded-lg border border-[#3b1b18] text-[#e8c056] font-semibold text-xs flex items-center gap-1.5 hover:border-[#e8c056] cursor-pointer"
+                    title="Enviar aviso de cobrança com mensagem no perfil do aluno"
+                  >
+                    📢 Enviar Aviso
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleToggleBlockStudent(s)}
+                    className={`px-3 py-1.5 rounded-lg border text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${
+                      s.blocked
+                        ? 'bg-[#c0261c] text-white border-[#c0261c] hover:bg-[#a01f17]'
+                        : 'border-[#3b1b18] text-[#f87171] hover:border-[#c0261c]'
+                    }`}
+                    title={
+                      s.blocked ? 'Desbloquear acesso do aluno' : 'Bloquear acesso do aluno por vencimento'
+                    }
+                  >
+                    {s.blocked ? '🔓 Desbloquear' : '🔒 Bloquear'}
+                  </button>
+                </div>
               </div>
             </div>
           );

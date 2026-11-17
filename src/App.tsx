@@ -622,6 +622,35 @@ export default function App() {
             />
           )}
 
+          {/* Blocked Student Overlay */}
+          {session && session.r === 'a' && currentStudent.blocked && (
+            <div className="fixed inset-0 z-50 bg-black/95 backdrop-blur-md flex items-center justify-center p-4">
+              <div className="card-viking p-6 sm:p-8 max-w-md w-full text-center space-y-4 border-[#c0261c] bg-[#1a0808] shadow-2xl animate-fade-in">
+                <div className="w-16 h-16 rounded-full bg-[#c0261c]/20 border border-[#c0261c] flex items-center justify-center mx-auto text-2xl font-bold">
+                  🔒
+                </div>
+                <h2 className="font-cinzel text-xl font-bold text-[#f2e8d2]">
+                  Acesso Temporariamente Bloqueado
+                </h2>
+                <p className="text-xs text-[#ab9a86] leading-relaxed">
+                  Seu acesso aos treinos foi temporariamente suspenso devido a uma pendência financeira em aberto. Entre em contato com seu treinador para regularizar o pagamento e desbloquear seu perfil.
+                </p>
+                {currentStudent.overdueMessage && (
+                  <div className="p-3 rounded-xl bg-[#211312] border border-[#c0261c]/50 text-xs text-[#f87171] italic">
+                    "{currentStudent.overdueMessage}"
+                  </div>
+                )}
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  className="w-full py-3 rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] font-bold text-xs hover:border-[#d9ac3c] cursor-pointer"
+                >
+                  Sair / Trocar Conta
+                </button>
+              </div>
+            </div>
+          )}
+
           {currentView === 'evol' && (
             <EvolucaoView
               store={store}
