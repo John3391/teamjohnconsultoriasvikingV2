@@ -3,9 +3,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { TeamStore, UserSession, Student, ExerciseLibraryItem, ChatMessage } from './types';
-import { genWeeks, iso } from './utils/calc';
+import { genWeeks, iso, getStudentNotificationPreferences } from './utils/calc';
 import {
   loadStore,
   saveStore,
@@ -381,6 +381,65 @@ export default function App() {
         (m) => m.studentId === currentStudent.id && m.senderRole === 'c' && !m.readByStudent
       ).length
     : chatMessages.filter((m) => m.senderRole === 'a' && !m.readByCoach).length;
+
+  // Browser Push notifications honoring student preferences (workout, chat, financial)
+  const notifiedKeysRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (session?.r !== 'a' || typeof window === 'undefined' || typeof Notification === 'undefined') {
+      return;
+    }
+    if (Notification.permission !== 'granted') return;
+
+    const prefs = getStudentNotificationPreferences(currentStudent);
+
+    if (prefs.workout.push) {
+      const unseenPubs = (currentStudent.weeks || []).filter(
+        (w) => w.pub && w.pub > (currentStudent.seen || '')
+      );
+      if (unseenPubs.length > 0) {
+        const latestPub = unseenPubs[unseenPubs.length - 1].pub || '';
+        const key = `workout:${currentStudent.id}:${latestPub}`;
+        if (!notifiedKeysRef.current.has(key)) {
+          notifiedKeysRef.current.add(key);
+          try {
+            new Notification('Novo Treino Publicado!', {
+              body: `Seu treinador publicou ${unseenPubs.length} nova(s) semana(s) no seu mapa.`,
+            });
+          } catch (e) {}
+        }
+      }
+    }
+
+    if (prefs.chat.push) {
+      const unreadCoachMsgs = chatMessages.filter(
+        (m) => m.studentId === currentStudent.id && m.senderRole === 'c' && !m.readByStudent
+      );
+      if (unreadCoachMsgs.length > 0) {
+        const newest = unreadCoachMsgs[unreadCoachMsgs.length - 1];
+        const key = `chat:${newest.id}`;
+        if (!notifiedKeysRef.current.has(key)) {
+          notifiedKeysRef.current.add(key);
+          try {
+            new Notification(`Mensagem de ${newest.senderName}`, {
+              body: newest.text || 'Você recebeu uma nova mensagem no chat.',
+            });
+          } catch (e) {}
+        }
+      }
+    }
+
+    if (prefs.financial.push && currentStudent.overdueMessage) {
+      const key = `fin:${currentStudent.id}:${currentStudent.overdueMessage}`;
+      if (!notifiedKeysRef.current.has(key)) {
+        notifiedKeysRef.current.add(key);
+        try {
+          new Notification('Aviso Financeiro', {
+            body: currentStudent.overdueMessage,
+          });
+        } catch (e) {}
+      }
+    }
+  }, [session?.r, currentStudent, chatMessages]);
 
   // Page titles map
   const TITLES: Record<ViewType, string> = {

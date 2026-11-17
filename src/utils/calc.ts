@@ -12,6 +12,7 @@ import {
   ExerciseEquipmentTag,
   ExerciseLibraryItem,
   MuscleGroup,
+  StudentNotificationPreferences,
 } from '../types';
 
 export const LIFTS = ['Agachamento', 'Supino', 'Terra'] as const;
@@ -2638,7 +2639,30 @@ export const matchLibraryExercise = (
   return sorted.find((ex) => fullLower.includes(ex.n.toLowerCase()));
 };
 
+export const DEFAULT_STUDENT_NOTIFICATION_PREFS: StudentNotificationPreferences = {
+  workout: { push: true, email: true },
+  chat: { push: true, email: true },
+  financial: { push: true, email: true },
+};
 
-
-
-
+export const getStudentNotificationPreferences = (
+  student: Student
+): StudentNotificationPreferences => {
+  const saved = student.notificationPreferences;
+  return {
+    emailAddress: saved?.emailAddress ?? student.email ?? '',
+    workout: {
+      push: saved?.workout?.push ?? DEFAULT_STUDENT_NOTIFICATION_PREFS.workout.push,
+      email: saved?.workout?.email ?? DEFAULT_STUDENT_NOTIFICATION_PREFS.workout.email,
+    },
+    chat: {
+      push: saved?.chat?.push ?? DEFAULT_STUDENT_NOTIFICATION_PREFS.chat.push,
+      email: saved?.chat?.email ?? DEFAULT_STUDENT_NOTIFICATION_PREFS.chat.email,
+    },
+    financial: {
+      push: saved?.financial?.push ?? DEFAULT_STUDENT_NOTIFICATION_PREFS.financial.push,
+      email: saved?.financial?.email ?? DEFAULT_STUDENT_NOTIFICATION_PREFS.financial.email,
+    },
+    updatedAt: saved?.updatedAt,
+  };
+};

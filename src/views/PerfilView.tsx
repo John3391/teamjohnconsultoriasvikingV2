@@ -13,6 +13,7 @@ import { updateStudentInStore } from '../utils/storage';
 import { appConfirm, appToast } from '../components/AppDialogHost';
 import { DietMacroCalculator } from '../components/DietMacroCalculator';
 import { PWAInstallButton } from '../components/PWAInstallButton';
+import { NotificationPreferencesPanel } from '../components/NotificationPreferencesPanel';
 import {
   Camera,
   LogOut,
@@ -490,6 +491,12 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
               </div>
             </div>
           </div>
+
+          {/* Preferências de Notificações (Treino, Chat e Financeiro · Push & E-mail) */}
+          <NotificationPreferencesPanel
+            student={student}
+            onUpdateStore={onUpdateStore}
+          />
 
           {/* 1RM Lift Cards */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">

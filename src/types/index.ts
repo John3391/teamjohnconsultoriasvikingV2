@@ -213,6 +213,19 @@ export interface DailyHabitEntry {
   updatedAt?: string;
 }
 
+export interface NotificationChannelPrefs {
+  push: boolean;
+  email: boolean;
+}
+
+export interface StudentNotificationPreferences {
+  emailAddress?: string;
+  workout: NotificationChannelPrefs;
+  chat: NotificationChannelPrefs;
+  financial: NotificationChannelPrefs;
+  updatedAt?: string;
+}
+
 export interface Student {
   id: string;
   name: string;
@@ -230,6 +243,8 @@ export interface Student {
   waterLogs?: Record<string, number>; // YYYY-MM-DD -> ml consumed today
   blocked?: boolean; // Whether student access is blocked due to overdue payment
   overdueMessage?: string; // Custom warning message displayed on student profile for overdue payment
+  email?: string; // Student email for notifications
+  notificationPreferences?: StudentNotificationPreferences; // Push and email preferences per category
   rm: Record<string, number>; // 1RM map: { Agachamento: 140, Supino: 90, Terra: 160 }
   rmTargets?: Record<string, number>; // Target 1RM map: { Agachamento: 155, Supino: 100, Terra: 175 }
   rmGoals?: Record<string, { target: number; deadline?: string; notes?: string; updatedAt?: string }>; // Extended RM target metadata

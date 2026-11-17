@@ -108,6 +108,13 @@
         },
         "ps": {
           "type": "string"
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "notificationPreferences": {
+          "type": "object"
         }
       },
       "required": ["id", "name", "user", "mod", "rm"]
