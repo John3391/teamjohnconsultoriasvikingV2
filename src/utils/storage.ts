@@ -1,8 +1,10 @@
 import { TeamStore, Student, ExerciseLibraryItem, UserSession, WorkoutTemplate, MuscleGroup, ChatMessage, HabitPillar, DailyHabitEntry } from '../types';
 import { e1, iso, uid, hashPassword, genWeeks, COACH_HASH, isPowerliftingExercise, getExerciseStandardDescription, getExerciseSetsCount } from './calc';
 import {
+  Bytes,
   doc,
   setDoc,
+  getDoc,
   getDocFromServer,
   getDocsFromServer,
   deleteDoc,
@@ -2845,6 +2847,339 @@ export const deleteChatMessage = async (messageId: string): Promise<void> => {
   }
 };
 
+const FIRESTORE_MEDIA_PREFIX = 'firestore-media://';
+const FIRESTORE_MEDIA_MAX_BYTES = 95 * 1024 * 1024; // 95 MB
+const FIRESTORE_MEDIA_CHUNK_BYTES = 600 * 1024; // 600 KB binary (< 1 MB Firestore doc limit)
+
+const resolvedFirestoreMediaCache = new Map<
+  string,
+  { url: string; mimeType: string; name: string }
+>();
+const resolvedFirestoreMediaInFlight = new Map<
+  string,
+  Promise<{ url: string; mimeType: string; name: string }>
+>();
+let serverUploadEndpointUnavailable = false;
+
+const inferChatMediaDescriptor = (
+  file: Blob,
+  fileName: string,
+  mediaHint?: 'video' | 'image' | 'audio'
+): { mediaType: 'video' | 'image' | 'audio'; mimeType: string } => {
+  const mime = (file.type || '').toLowerCase().trim();
+  const ext = (fileName.split('.').pop() || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+
+  if (
+    mediaHint === 'image' ||
+    mime.startsWith('image/') ||
+    ['jpg', 'jpeg', 'png', 'webp', 'gif', 'heic', 'heif'].includes(ext)
+  ) {
+    const imageMime =
+      mime && mime !== 'application/octet-stream'
+        ? mime
+        : ext === 'png'
+        ? 'image/png'
+        : ext === 'webp'
+        ? 'image/webp'
+        : ext === 'gif'
+        ? 'image/gif'
+        : 'image/jpeg';
+    return { mediaType: 'image', mimeType: imageMime };
+  }
+
+  if (
+    mediaHint === 'audio' ||
+    mime.startsWith('audio/') ||
+    ['mp3', 'm4a', 'ogg', 'oga', 'opus', 'wav', 'aac', 'flac'].includes(ext)
+  ) {
+    const audioMime =
+      mime && mime !== 'application/octet-stream'
+        ? mime
+        : ext === 'mp3'
+        ? 'audio/mpeg'
+        : ext === 'ogg' || ext === 'oga'
+        ? 'audio/ogg'
+        : ext === 'wav'
+        ? 'audio/wav'
+        : ext === 'webm'
+        ? 'audio/webm'
+        : 'audio/mp4';
+    return { mediaType: 'audio', mimeType: audioMime };
+  }
+
+  const videoMime =
+    mime && mime !== 'application/octet-stream' && mime.startsWith('video/')
+      ? mime
+      : ext === 'webm'
+      ? 'video/webm'
+      : ext === 'mov'
+      ? 'video/quicktime'
+      : ext === '3gp'
+      ? 'video/3gpp'
+      : 'video/mp4';
+  return { mediaType: 'video', mimeType: videoMime };
+};
+
+const openMediaCacheDb = (): Promise<IDBDatabase | null> =>
+  new Promise((resolve) => {
+    try {
+      if (typeof indexedDB === 'undefined') {
+        resolve(null);
+        return;
+      }
+      const req = indexedDB.open('teamjohn_chat_media_v1', 1);
+      req.onupgradeneeded = () => {
+        const database = req.result;
+        if (!database.objectStoreNames.contains('media')) {
+          database.createObjectStore('media');
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+
+const readMediaBlobFromCache = async (
+  mediaId: string
+): Promise<{ blob: Blob; mimeType: string; name: string } | null> => {
+  const database = await openMediaCacheDb();
+  if (!database) return null;
+  return new Promise((resolve) => {
+    try {
+      const tx = database.transaction('media', 'readonly');
+      const req = tx.objectStore('media').get(mediaId);
+      req.onsuccess = () => resolve((req.result as any) || null);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+};
+
+const writeMediaBlobToCache = async (
+  mediaId: string,
+  entry: { blob: Blob; mimeType: string; name: string }
+): Promise<void> => {
+  const database = await openMediaCacheDb();
+  if (!database) return;
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = database.transaction('media', 'readwrite');
+      tx.objectStore('media').put(entry, mediaId);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+};
+
+export const isFirestoreMediaUrl = (url?: string | null): boolean =>
+  Boolean(url && url.startsWith(FIRESTORE_MEDIA_PREFIX));
+
+export const resolveFirestoreChatMedia = async (
+  mediaUrl: string
+): Promise<{ url: string; mimeType: string; name: string }> => {
+  if (!mediaUrl.startsWith(FIRESTORE_MEDIA_PREFIX)) {
+    return { url: mediaUrl, mimeType: '', name: '' };
+  }
+
+  const mediaId = mediaUrl.slice(FIRESTORE_MEDIA_PREFIX.length).split(/[?#]/)[0];
+  const cached = resolvedFirestoreMediaCache.get(mediaId);
+  if (cached) return cached;
+
+  const existingPromise = resolvedFirestoreMediaInFlight.get(mediaId);
+  if (existingPromise) return existingPromise;
+
+  const job = (async () => {
+    try {
+      const idbEntry = await readMediaBlobFromCache(mediaId);
+      if (idbEntry?.blob && idbEntry.blob.size > 0) {
+        const objUrl = URL.createObjectURL(idbEntry.blob);
+        const result = {
+          url: objUrl,
+          mimeType: idbEntry.mimeType || idbEntry.blob.type || 'video/mp4',
+          name: idbEntry.name || 'midia',
+        };
+        resolvedFirestoreMediaCache.set(mediaId, result);
+        return result;
+      }
+
+      let manifestSnap = await getDoc(doc(db, 'chat_media', mediaId));
+      if (!manifestSnap.exists()) {
+        manifestSnap = await getDocFromServer(doc(db, 'chat_media', mediaId));
+      }
+      if (!manifestSnap.exists()) {
+        throw new Error('Mídia não encontrada na nuvem.');
+      }
+
+      const manifest = manifestSnap.data() as {
+        id: string;
+        mediaType: 'video' | 'image' | 'audio';
+        mimeType: string;
+        name: string;
+        size: number;
+        totalChunks: number;
+      };
+
+      const totalChunks = Math.max(1, Number(manifest.totalChunks) || 1);
+      const chunkBuffers: Uint8Array[] = new Array(totalChunks);
+
+      const CONCURRENCY = 6;
+      for (let start = 0; start < totalChunks; start += CONCURRENCY) {
+        const end = Math.min(totalChunks, start + CONCURRENCY);
+        const batchIndices: number[] = [];
+        for (let i = start; i < end; i++) batchIndices.push(i);
+
+        await Promise.all(
+          batchIndices.map(async (idx) => {
+            const chunkRef = doc(db, 'chat_media_chunks', `${mediaId}_${idx}`);
+            let chunkSnap = await getDoc(chunkRef);
+            if (!chunkSnap.exists()) {
+              chunkSnap = await getDocFromServer(chunkRef);
+            }
+            if (!chunkSnap.exists()) {
+              throw new Error(`Parte ${idx + 1} da mídia ausente.`);
+            }
+            const chunkData = chunkSnap.data() as { data?: Bytes | Uint8Array };
+            const rawBytes = chunkData?.data;
+            if (rawBytes && typeof (rawBytes as Bytes).toUint8Array === 'function') {
+              chunkBuffers[idx] = (rawBytes as Bytes).toUint8Array();
+            } else if (rawBytes instanceof Uint8Array) {
+              chunkBuffers[idx] = rawBytes;
+            } else {
+              throw new Error(`Parte ${idx + 1} da mídia corrompida.`);
+            }
+          })
+        );
+      }
+
+      const mimeType = manifest.mimeType || 'video/mp4';
+      const blobParts: BlobPart[] = chunkBuffers.map((u8) => {
+        const copy = new Uint8Array(u8.byteLength);
+        copy.set(u8);
+        return copy.buffer;
+      });
+      const blob = new Blob(blobParts, { type: mimeType });
+      await writeMediaBlobToCache(mediaId, {
+        blob,
+        mimeType,
+        name: manifest.name || 'midia',
+      });
+
+      const objUrl = URL.createObjectURL(blob);
+      const result = {
+        url: objUrl,
+        mimeType,
+        name: manifest.name || 'midia',
+      };
+      resolvedFirestoreMediaCache.set(mediaId, result);
+      return result;
+    } finally {
+      resolvedFirestoreMediaInFlight.delete(mediaId);
+    }
+  })();
+
+  resolvedFirestoreMediaInFlight.set(mediaId, job);
+  return job;
+};
+
+const uploadChatMediaToFirestore = async (
+  file: Blob,
+  fileName: string,
+  options?: {
+    mediaHint?: 'video' | 'image' | 'audio';
+    onProgress?: (percent: number) => void;
+  }
+): Promise<{ url: string; mediaType: 'video' | 'image' | 'audio'; name: string; size: number }> => {
+  if (isRemoteSyncQuotaBlocked()) {
+    throw new Error('Limite diário de gravações na nuvem atingido. Tente novamente após a renovação da cota.');
+  }
+  if (file.size > FIRESTORE_MEDIA_MAX_BYTES) {
+    throw new Error(
+      'O arquivo excede o limite de 95 MB para envio direto na nuvem. Reduza a resolução (ex: 1080p) ou envie o link do vídeo.'
+    );
+  }
+
+  const safeName = (fileName || 'midia').slice(0, 240);
+  const { mediaType, mimeType } = inferChatMediaDescriptor(file, safeName, options?.mediaHint);
+  const mediaId = 'med_' + uid();
+  const totalChunks = Math.ceil(file.size / FIRESTORE_MEDIA_CHUNK_BYTES);
+  let completedChunks = 0;
+
+  const uploadSingleChunk = async (index: number) => {
+    const start = index * FIRESTORE_MEDIA_CHUNK_BYTES;
+    const end = Math.min(file.size, start + FIRESTORE_MEDIA_CHUNK_BYTES);
+    const ab = await file.slice(start, end).arrayBuffer();
+    const bytes = Bytes.fromUint8Array(new Uint8Array(ab));
+
+    let attempt = 0;
+    while (true) {
+      try {
+        await setDoc(doc(db, 'chat_media_chunks', `${mediaId}_${index}`), {
+          mediaId,
+          index,
+          data: bytes,
+        });
+        break;
+      } catch (err) {
+        attempt += 1;
+        if (isQuotaExceededError(err)) {
+          tripQuotaCircuitBreaker();
+          throw new Error('Limite diário de gravações na nuvem atingido. Tente novamente mais tarde.');
+        }
+        if (attempt >= 3) throw err;
+        await new Promise((r) => setTimeout(r, 700 * attempt));
+      }
+    }
+
+    completedChunks += 1;
+    options?.onProgress?.(Math.min(95, Math.round((completedChunks / totalChunks) * 95)));
+  };
+
+  const CONCURRENCY = 3;
+  for (let start = 0; start < totalChunks; start += CONCURRENCY) {
+    const batch: Promise<void>[] = [];
+    for (let i = start; i < Math.min(totalChunks, start + CONCURRENCY); i++) {
+      batch.push(uploadSingleChunk(i));
+    }
+    await Promise.all(batch);
+  }
+
+  await setDoc(doc(db, 'chat_media', mediaId), {
+    id: mediaId,
+    mediaType,
+    mimeType,
+    name: safeName,
+    size: file.size,
+    totalChunks,
+    createdAt: new Date().toISOString(),
+  });
+
+  // Pre-seed local cache so sender sees it immediately with zero extra reads
+  const objUrl = URL.createObjectURL(file);
+  resolvedFirestoreMediaCache.set(mediaId, {
+    url: objUrl,
+    mimeType,
+    name: safeName,
+  });
+  void writeMediaBlobToCache(mediaId, {
+    blob: file,
+    mimeType,
+    name: safeName,
+  });
+
+  options?.onProgress?.(100);
+  return {
+    url: `${FIRESTORE_MEDIA_PREFIX}${mediaId}`,
+    mediaType,
+    name: safeName,
+    size: file.size,
+  };
+};
+
 export const uploadChatMedia = async (
   file: Blob,
   fileName: string,
@@ -2862,15 +3197,31 @@ export const uploadChatMedia = async (
   const mediaHint = options?.mediaHint;
   const CHUNK_SIZE = 1024 * 1024; // 1 MB per request (safe on mobile 4G, iOS/Android & all proxies)
 
+  if (serverUploadEndpointUnavailable) {
+    return uploadChatMediaToFirestore(file, safeName, options);
+  }
+
+  const isStaticHostMissingBackendErr = (err: any) => {
+    const st = err?.status;
+    return st === 404 || st === 405 || st === 501 || Boolean(err?.nonJson);
+  };
+
   const parseJsonResponse = async (res: Response, fallbackMsg: string) => {
     const rawText = await res.text();
-    let data: any = {};
+    let data: any = null;
     try {
       data = JSON.parse(rawText);
     } catch {}
     if (!res.ok) {
-      const err: any = new Error(data.error || `${fallbackMsg} (HTTP ${res.status}).`);
+      const err: any = new Error(data?.error || `${fallbackMsg} (HTTP ${res.status}).`);
       err.status = res.status;
+      if (!data) err.nonJson = true;
+      throw err;
+    }
+    if (!data || typeof data !== 'object') {
+      const err: any = new Error(`${fallbackMsg} (resposta inválida do servidor).`);
+      err.status = res.status;
+      err.nonJson = true;
       throw err;
     }
     return data;
@@ -2901,7 +3252,11 @@ export const uploadChatMedia = async (
       } catch (err: any) {
         attempt += 1;
         const status = err?.status;
-        if (attempt >= maxAttempts || (status && status >= 400 && status < 500 && status !== 429 && status !== 408)) {
+        if (
+          isStaticHostMissingBackendErr(err) ||
+          attempt >= maxAttempts ||
+          (status && status >= 400 && status < 500 && status !== 429 && status !== 408)
+        ) {
           throw err;
         }
         await new Promise((r) => setTimeout(r, 700 * attempt));
@@ -2929,96 +3284,138 @@ export const uploadChatMedia = async (
     return { ...data, url: resolvedUrl };
   };
 
-  // Small files (<= 1 MB): single fast request using materialized ArrayBuffer
-  if (file.size <= CHUNK_SIZE) {
-    options?.onProgress?.(30);
-    const params = new URLSearchParams({ name: safeName });
-    if (mediaHint) params.set('kind', mediaHint);
+  try {
+    // Small files (<= 1 MB): single fast request using materialized ArrayBuffer
+    if (file.size <= CHUNK_SIZE) {
+      options?.onProgress?.(30);
+      const params = new URLSearchParams({ name: safeName });
+      if (mediaHint) params.set('kind', mediaHint);
 
-    const buffer = await file.arrayBuffer();
-    const data = await withRetry(async () => {
-      const res = await fetchWithTimeout(
-        `/api/chat/upload?${params.toString()}`,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': contentType,
-            'X-File-Name': encodeURIComponent(safeName),
-            ...(mediaHint ? { 'X-Media-Kind': mediaHint } : {}),
+      const buffer = await file.arrayBuffer();
+      const data = await withRetry(async () => {
+        const res = await fetchWithTimeout(
+          `/api/chat/upload?${params.toString()}`,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': contentType,
+              'X-File-Name': encodeURIComponent(safeName),
+              ...(mediaHint ? { 'X-Media-Kind': mediaHint } : {}),
+            },
+            body: buffer,
           },
-          body: buffer,
-        },
-        60_000
-      );
-      return parseJsonResponse(res, 'Falha ao enviar arquivo');
-    });
-    options?.onProgress?.(100);
-    return normalizeMediaResult(data);
-  }
+          60_000
+        );
+        return parseJsonResponse(res, 'Falha ao enviar arquivo');
+      });
 
-  // Larger files (> 1 MB, up to 500 MB): 1 MB chunked upload with ArrayBuffer + offset + retry
-  const { uploadId } = await withRetry(async () => {
-    const initRes = await fetchWithTimeout(
-      '/api/chat/upload/init',
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          fileName: safeName,
-          contentType,
-          totalSize: file.size,
-          mediaHint: mediaHint || 'video',
-        }),
-      },
-      30_000
-    );
-    return parseJsonResponse(initRes, 'Falha ao iniciar envio do vídeo');
-  });
+      const normalized = normalizeMediaResult(data);
+      // On AI Studio dev origin (auth cookie gated), mirror smaller files to Firestore so Vercel athletes can also view them
+      if (
+        typeof window !== 'undefined' &&
+        window.location.hostname.startsWith('ais-dev-') &&
+        file.size <= FIRESTORE_MEDIA_MAX_BYTES
+      ) {
+        try {
+          const fetched = await fetch(normalized.url);
+          const blob = fetched.ok ? await fetched.blob() : file;
+          return await uploadChatMediaToFirestore(blob, safeName, {
+            mediaHint: normalized.mediaType,
+            onProgress: options?.onProgress,
+          });
+        } catch {}
+      }
+      options?.onProgress?.(100);
+      return normalized;
+    }
 
-  if (!uploadId) {
-    throw new Error('Não foi possível inicializar a sessão de upload.');
-  }
-
-  const totalChunks = Math.ceil(file.size / CHUNK_SIZE);
-  let uploadedBytes = 0;
-
-  for (let index = 0; index < totalChunks; index++) {
-    const start = index * CHUNK_SIZE;
-    const end = Math.min(file.size, start + CHUNK_SIZE);
-    const chunkBlob = file.slice(start, end);
-    const chunkBuffer = await chunkBlob.arrayBuffer();
-
-    await withRetry(async () => {
-      const chunkRes = await fetchWithTimeout(
-        `/api/chat/upload/chunk?uploadId=${encodeURIComponent(uploadId)}&offset=${start}&index=${index}`,
+    // Larger files (> 1 MB, up to 500 MB): 1 MB chunked upload with ArrayBuffer + offset + retry
+    const { uploadId } = await withRetry(async () => {
+      const initRes = await fetchWithTimeout(
+        '/api/chat/upload/init',
         {
           method: 'POST',
-          headers: { 'Content-Type': 'application/octet-stream' },
-          body: chunkBuffer,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            fileName: safeName,
+            contentType,
+            totalSize: file.size,
+            mediaHint: mediaHint || 'video',
+          }),
         },
-        60_000
+        30_000
       );
-      return parseJsonResponse(chunkRes, 'Falha ao enviar parte do vídeo');
+      return parseJsonResponse(initRes, 'Falha ao iniciar envio do vídeo');
     });
 
-    uploadedBytes = end;
-    options?.onProgress?.(Math.min(98, Math.round((uploadedBytes / file.size) * 100)));
-  }
+    if (!uploadId) {
+      throw new Error('Não foi possível inicializar a sessão de upload.');
+    }
 
-  const result = await withRetry(async () => {
-    const completeRes = await fetchWithTimeout(
-      '/api/chat/upload/complete',
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ uploadId }),
-      },
-      180_000
-    );
-    return parseJsonResponse(completeRes, 'Falha ao finalizar o envio do vídeo');
-  }, 2);
-  options?.onProgress?.(100);
-  return normalizeMediaResult(result);
+    const totalChunks = Math.ceil(file.size / CHUNK_SIZE);
+    let uploadedBytes = 0;
+
+    for (let index = 0; index < totalChunks; index++) {
+      const start = index * CHUNK_SIZE;
+      const end = Math.min(file.size, start + CHUNK_SIZE);
+      const chunkBlob = file.slice(start, end);
+      const chunkBuffer = await chunkBlob.arrayBuffer();
+
+      await withRetry(async () => {
+        const chunkRes = await fetchWithTimeout(
+          `/api/chat/upload/chunk?uploadId=${encodeURIComponent(uploadId)}&offset=${start}&index=${index}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/octet-stream' },
+            body: chunkBuffer,
+          },
+          60_000
+        );
+        return parseJsonResponse(chunkRes, 'Falha ao enviar parte do vídeo');
+      });
+
+      uploadedBytes = end;
+      options?.onProgress?.(Math.min(98, Math.round((uploadedBytes / file.size) * 100)));
+    }
+
+    const result = await withRetry(async () => {
+      const completeRes = await fetchWithTimeout(
+        '/api/chat/upload/complete',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ uploadId }),
+        },
+        180_000
+      );
+      return parseJsonResponse(completeRes, 'Falha ao finalizar o envio do vídeo');
+    }, 2);
+
+    const normalized = normalizeMediaResult(result);
+    if (
+      typeof window !== 'undefined' &&
+      window.location.hostname.startsWith('ais-dev-') &&
+      (normalized.size || file.size) <= FIRESTORE_MEDIA_MAX_BYTES
+    ) {
+      try {
+        const fetched = await fetch(normalized.url);
+        const blob = fetched.ok ? await fetched.blob() : file;
+        return await uploadChatMediaToFirestore(blob, safeName, {
+          mediaHint: normalized.mediaType,
+          onProgress: options?.onProgress,
+        });
+      } catch {}
+    }
+
+    options?.onProgress?.(100);
+    return normalized;
+  } catch (err: any) {
+    if (isStaticHostMissingBackendErr(err)) {
+      serverUploadEndpointUnavailable = true;
+      return uploadChatMediaToFirestore(file, safeName, options);
+    }
+    throw err;
+  }
 };
 
 export const loadSession = (): UserSession | null => {

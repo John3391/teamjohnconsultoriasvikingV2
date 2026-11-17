@@ -328,6 +328,58 @@
         }
       },
       "required": ["id", "studentId", "senderRole", "senderName", "text", "createdAt"]
+    },
+    "ChatMediaManifest": {
+      "title": "ChatMediaManifest",
+      "description": "Metadata manifest for cloud-stored chat media when static hosting has no upload server",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "mediaType": {
+          "type": "string",
+          "enum": ["video", "image", "audio"]
+        },
+        "mimeType": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "size": {
+          "type": "number"
+        },
+        "totalChunks": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "maxLength": 64
+        }
+      },
+      "required": ["id", "mediaType", "mimeType", "name", "size", "totalChunks", "createdAt"]
+    },
+    "ChatMediaChunk": {
+      "title": "ChatMediaChunk",
+      "description": "Binary chunk document belonging to a ChatMediaManifest",
+      "type": "object",
+      "properties": {
+        "mediaId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "index": {
+          "type": "number"
+        },
+        "data": {
+          "type": "string"
+        }
+      },
+      "required": ["mediaId", "index", "data"]
     }
   },
   "firestore": {
@@ -354,6 +406,14 @@
     "/chat_messages/{messageId}": {
       "schema": "ChatMessage",
       "description": "Coach-student direct chat messages and video/media feedback"
+    },
+    "/chat_media/{mediaId}": {
+      "schema": "ChatMediaManifest",
+      "description": "Metadata manifest for chunked chat media files"
+    },
+    "/chat_media_chunks/{chunkId}": {
+      "schema": "ChatMediaChunk",
+      "description": "Binary chunk documents for chat media files"
     }
   }
 }

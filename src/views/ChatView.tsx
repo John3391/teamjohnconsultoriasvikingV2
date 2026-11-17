@@ -7,6 +7,8 @@ import {
   markChatMessagesRead,
   deleteChatMessage,
   uploadChatMedia,
+  isFirestoreMediaUrl,
+  resolveFirestoreChatMedia,
 } from '../utils/storage';
 import {
   Send,
@@ -77,8 +79,7 @@ const getVideoMimeType = (url?: string | null, mediaName?: string | null): strin
 };
 
 const getPlayableVideoSrc = (url: string): string => {
-  if (!url) return url;
-  if (url.includes('#') || url.includes('compat=1')) return url;
+  if (!url || url.startsWith('blob:') || url.includes('#') || url.includes('compat=1')) return url;
   return `${url}#t=0.001`;
 };
 
@@ -171,6 +172,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const [videoLoadedIds, setVideoLoadedIds] = useState<Record<string, boolean>>({});
   const [failedImageIds, setFailedImageIds] = useState<Record<string, boolean>>({});
   const [imageAltSrcMap, setImageAltSrcMap] = useState<Record<string, string>>({});
+  const [resolvedCloudMedia, setResolvedCloudMedia] = useState<
+    Record<string, { url: string; mimeType: string; name: string }>
+  >({});
+  const [failedCloudMediaIds, setFailedCloudMediaIds] = useState<Record<string, boolean>>({});
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   // Lightbox for zoomed image
@@ -181,6 +186,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const videoRefs = useRef<Record<string, HTMLVideoElement | null>>({});
   const handledVideoErrKeyRef = useRef<Record<string, string>>({});
+  const inFlightCloudIdsRef = useRef<Set<string>>(new Set());
+  const isMountedRef = useRef(true);
 
   // Apply initial exercise tag if navigated from workout view
   useEffect(() => {
@@ -223,12 +230,47 @@ export const ChatView: React.FC<ChatViewProps> = ({
     };
   }, []);
 
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
   // Thread messages for the active student
   const threadMessages = useMemo(() => {
     return messages
       .filter((m) => m.studentId === student.id)
       .sort((a, b) => (a.createdAt > b.createdAt ? 1 : -1));
   }, [messages, student.id]);
+
+  // Resolve firestore-media:// attachments into local blob URLs
+  useEffect(() => {
+    const pending = threadMessages.filter(
+      (msg) =>
+        isFirestoreMediaUrl(msg.mediaUrl) &&
+        !resolvedCloudMedia[msg.id] &&
+        !failedCloudMediaIds[msg.id] &&
+        !inFlightCloudIdsRef.current.has(msg.id)
+    );
+    if (pending.length === 0) return;
+
+    pending.forEach((msg) => {
+      inFlightCloudIdsRef.current.add(msg.id);
+      resolveFirestoreChatMedia(msg.mediaUrl!)
+        .then((resolved) => {
+          if (!isMountedRef.current) return;
+          setResolvedCloudMedia((prev) => ({ ...prev, [msg.id]: resolved }));
+        })
+        .catch(() => {
+          if (!isMountedRef.current) return;
+          setFailedCloudMediaIds((prev) => ({ ...prev, [msg.id]: true }));
+        })
+        .finally(() => {
+          inFlightCloudIdsRef.current.delete(msg.id);
+        });
+    });
+  }, [threadMessages, resolvedCloudMedia, failedCloudMediaIds]);
 
   // Auto-mark messages as read when viewing thread
   useEffect(() => {
@@ -832,13 +874,21 @@ export const ChatView: React.FC<ChatViewProps> = ({
                       {(msg.mediaType === 'video' ||
                         (msg.mediaUrl && VIDEO_URL_EXT_REGEX.test(msg.mediaUrl))) &&
                         msg.mediaUrl && (() => {
-                          const rawVideoSrc = videoAltSrcMap[msg.id] || msg.mediaUrl;
-                          const playableVideoSrc = getPlayableVideoSrc(rawVideoSrc);
-                          const videoMimeType = getVideoMimeType(rawVideoSrc, msg.mediaName);
+                          const isCloudMedia = isFirestoreMediaUrl(msg.mediaUrl);
+                          const resolvedCloud = isCloudMedia ? resolvedCloudMedia[msg.id] : undefined;
+                          const cloudFailed = isCloudMedia && Boolean(failedCloudMediaIds[msg.id]);
+                          const rawVideoSrc = isCloudMedia
+                            ? resolvedCloud?.url || ''
+                            : videoAltSrcMap[msg.id] || msg.mediaUrl;
+                          const playableVideoSrc = rawVideoSrc ? getPlayableVideoSrc(rawVideoSrc) : '';
+                          const videoMimeType =
+                            resolvedCloud?.mimeType ||
+                            getVideoMimeType(rawVideoSrc || msg.mediaName, msg.mediaName);
                           const appMediaPath = getAppMediaRelativePath(rawVideoSrc);
                           const isLoaded = Boolean(videoLoadedIds[msg.id]);
 
                           const handleVideoPlaybackError = () => {
+                            if (!rawVideoSrc) return;
                             const errKey = `${videoRetryKeys[msg.id] || 0}:${rawVideoSrc}`;
                             if (handledVideoErrKeyRef.current[msg.id] === errKey) return;
                             handledVideoErrKeyRef.current[msg.id] = errKey;
@@ -874,7 +924,27 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
                           return (
                             <div className="rounded-2xl overflow-hidden bg-[#120a09] border border-[#d9ac3c]/40 shadow-lg space-y-1">
-                              {failedVideoIds[msg.id] ? (
+                              {isCloudMedia && cloudFailed ? (
+                                <div className="p-4 text-center space-y-2.5 bg-[#150c0c]">
+                                  <p className="text-xs text-[#ab9a86]">
+                                    Não foi possível carregar este vídeo da nuvem.
+                                  </p>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setFailedCloudMediaIds((prev) => ({ ...prev, [msg.id]: false }));
+                                    }}
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#211312] border border-[#d9ac3c]/60 text-[#d9ac3c] text-xs font-bold cursor-pointer hover:bg-[#2c1917]"
+                                  >
+                                    Tentar novamente
+                                  </button>
+                                </div>
+                              ) : isCloudMedia && !rawVideoSrc ? (
+                                <div className="relative bg-black min-h-[180px] flex items-center justify-center text-[11px] text-[#ab9a86]/80">
+                                  <Loader2 className="w-4 h-4 animate-spin mr-1.5 text-[#d9ac3c]" />
+                                  <span>Carregando vídeo da nuvem...</span>
+                                </div>
+                              ) : failedVideoIds[msg.id] ? (
                                 <div className="p-4 text-center space-y-2.5 bg-[#150c0c]">
                                   <p className="text-xs text-[#ab9a86]">
                                     Não foi possível carregar ou reproduzir este vídeo diretamente neste navegador.
@@ -959,15 +1029,17 @@ export const ChatView: React.FC<ChatViewProps> = ({
                                   <span>🎥</span>
                                   <span className="truncate">{msg.mediaName || 'Vídeo de Execução'}</span>
                                 </span>
-                                <a
-                                  href={rawVideoSrc}
-                                  download={msg.mediaName || 'video.mp4'}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="px-2.5 py-1 rounded-lg bg-[#211312] border border-[#d9ac3c]/50 text-[#d9ac3c] hover:bg-[#d9ac3c] hover:text-black transition-colors flex-none font-bold text-[10px]"
-                                >
-                                  Baixar Vídeo
-                                </a>
+                                {rawVideoSrc && (
+                                  <a
+                                    href={rawVideoSrc}
+                                    download={msg.mediaName || 'video.mp4'}
+                                    target={rawVideoSrc.startsWith('blob:') ? undefined : '_blank'}
+                                    rel="noopener noreferrer"
+                                    className="px-2.5 py-1 rounded-lg bg-[#211312] border border-[#d9ac3c]/50 text-[#d9ac3c] hover:bg-[#d9ac3c] hover:text-black transition-colors flex-none font-bold text-[10px]"
+                                  >
+                                    Baixar Vídeo
+                                  </a>
+                                )}
                               </div>
                             <div className="px-2 pb-2 bg-[#180e0d]">
                               <VideoTechniqueFeedbackPanel
@@ -990,8 +1062,41 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
                       {/* Image Attachment */}
                       {msg.mediaType === 'image' && msg.mediaUrl && (() => {
-                        const rawImgSrc = imageAltSrcMap[msg.id] || msg.mediaUrl;
+                        const isCloudMedia = isFirestoreMediaUrl(msg.mediaUrl);
+                        const resolvedCloud = isCloudMedia ? resolvedCloudMedia[msg.id] : undefined;
+                        const cloudFailed = isCloudMedia && Boolean(failedCloudMediaIds[msg.id]);
+                        const rawImgSrc = isCloudMedia
+                          ? resolvedCloud?.url || ''
+                          : imageAltSrcMap[msg.id] || msg.mediaUrl;
                         const appImgPath = getAppMediaRelativePath(rawImgSrc);
+
+                        if (isCloudMedia && cloudFailed) {
+                          return (
+                            <div className="p-3 rounded-xl bg-[#150c0c] border border-[#3b1b18] text-center space-y-2">
+                              <p className="text-xs text-[#ab9a86]">
+                                Não foi possível carregar esta imagem da nuvem.
+                              </p>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setFailedCloudMediaIds((prev) => ({ ...prev, [msg.id]: false }));
+                                }}
+                                className="px-2.5 py-1 rounded-lg bg-[#211312] border border-[#d9ac3c]/50 text-[#d9ac3c] text-[11px] font-bold cursor-pointer"
+                              >
+                                Tentar novamente
+                              </button>
+                            </div>
+                          );
+                        }
+
+                        if (isCloudMedia && !rawImgSrc) {
+                          return (
+                            <div className="w-48 h-36 rounded-xl bg-[#150c0c] border border-[#3b1b18] flex items-center justify-center gap-2 text-xs text-[#ab9a86]">
+                              <Loader2 className="w-4 h-4 animate-spin text-[#d9ac3c]" />
+                              <span>Carregando imagem...</span>
+                            </div>
+                          );
+                        }
 
                         if (failedImageIds[msg.id]) {
                           return (
@@ -1016,7 +1121,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
                                 </button>
                                 <a
                                   href={rawImgSrc}
-                                  target="_blank"
+                                  download={msg.mediaName || 'imagem.jpg'}
+                                  target={rawImgSrc.startsWith('blob:') ? undefined : '_blank'}
                                   rel="noopener noreferrer"
                                   className="px-2.5 py-1 rounded-lg bg-[#d9ac3c] text-black text-[11px] font-bold"
                                 >
@@ -1053,25 +1159,56 @@ export const ChatView: React.FC<ChatViewProps> = ({
                       })()}
 
                       {/* Audio Attachment */}
-                      {msg.mediaType === 'audio' && msg.mediaUrl && (
-                        <div className="p-2 rounded-xl bg-[#120a09] border border-[#3b1b18] space-y-1">
-                          <audio
-                            src={msg.mediaUrl}
-                            controls
-                            preload="metadata"
-                            className="w-full max-w-[260px] h-9"
-                          />
-                          <a
-                            href={msg.mediaUrl}
-                            download={msg.mediaName || 'audio.m4a'}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-block text-[10px] text-[#ab9a86] hover:text-[#d9ac3c] underline"
-                          >
-                            Abrir / baixar áudio
-                          </a>
-                        </div>
-                      )}
+                      {msg.mediaType === 'audio' && msg.mediaUrl && (() => {
+                        const isCloudMedia = isFirestoreMediaUrl(msg.mediaUrl);
+                        const resolvedCloud = isCloudMedia ? resolvedCloudMedia[msg.id] : undefined;
+                        const cloudFailed = isCloudMedia && Boolean(failedCloudMediaIds[msg.id]);
+                        const rawAudioSrc = isCloudMedia ? resolvedCloud?.url || '' : msg.mediaUrl;
+
+                        if (isCloudMedia && cloudFailed) {
+                          return (
+                            <div className="p-2.5 rounded-xl bg-[#120a09] border border-[#3b1b18] flex items-center justify-between gap-2 text-xs text-[#ab9a86]">
+                              <span>Erro ao carregar áudio.</span>
+                              <button
+                                type="button"
+                                onClick={() => setFailedCloudMediaIds((prev) => ({ ...prev, [msg.id]: false }))}
+                                className="px-2 py-1 rounded-lg bg-[#211312] border border-[#d9ac3c]/50 text-[#d9ac3c] text-[11px] font-bold cursor-pointer"
+                              >
+                                Tentar novamente
+                              </button>
+                            </div>
+                          );
+                        }
+
+                        if (isCloudMedia && !rawAudioSrc) {
+                          return (
+                            <div className="p-2.5 rounded-xl bg-[#120a09] border border-[#3b1b18] flex items-center gap-2 text-xs text-[#ab9a86]">
+                              <Loader2 className="w-3.5 h-3.5 animate-spin text-[#d9ac3c]" />
+                              <span>Carregando áudio da nuvem...</span>
+                            </div>
+                          );
+                        }
+
+                        return (
+                          <div className="p-2 rounded-xl bg-[#120a09] border border-[#3b1b18] space-y-1">
+                            <audio
+                              src={rawAudioSrc}
+                              controls
+                              preload="metadata"
+                              className="w-full max-w-[260px] h-9"
+                            />
+                            <a
+                              href={rawAudioSrc}
+                              download={msg.mediaName || 'audio.m4a'}
+                              target={rawAudioSrc.startsWith('blob:') ? undefined : '_blank'}
+                              rel="noopener noreferrer"
+                              className="inline-block text-[10px] text-[#ab9a86] hover:text-[#d9ac3c] underline"
+                            >
+                              Abrir / baixar áudio
+                            </a>
+                          </div>
+                        );
+                      })()}
 
                       {/* External Video Link */}
                       {msg.mediaType === 'link' && msg.mediaUrl && (

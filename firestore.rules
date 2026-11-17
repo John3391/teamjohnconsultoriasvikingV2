@@ -63,5 +63,41 @@ service cloud.firestore {
       allow update: if isValidId(messageId) && isValidChatMessage(request.resource.data);
       allow delete: if isValidId(messageId);
     }
+
+    function isValidChatMedia(data) {
+      return data.keys().hasAll(['id', 'mediaType', 'mimeType', 'name', 'size', 'totalChunks', 'createdAt']) &&
+        data.keys().hasOnly([
+          'id', 'mediaType', 'mimeType', 'name', 'size', 'totalChunks', 'createdAt'
+        ]) &&
+        data.id is string && data.id.size() > 0 && data.id.size() <= 128 &&
+        data.mediaType in ['video', 'image', 'audio'] &&
+        data.mimeType is string && data.mimeType.size() > 0 && data.mimeType.size() <= 100 &&
+        data.name is string && data.name.size() > 0 && data.name.size() <= 240 &&
+        data.size is number && data.size > 0 && data.size <= 104857600 &&
+        data.totalChunks is int && data.totalChunks > 0 && data.totalChunks <= 200 &&
+        data.createdAt is string && data.createdAt.size() > 0 && data.createdAt.size() <= 64;
+    }
+
+    function isValidChatMediaChunk(data) {
+      return data.keys().hasAll(['mediaId', 'index', 'data']) &&
+        data.keys().hasOnly(['mediaId', 'index', 'data']) &&
+        data.mediaId is string && data.mediaId.size() > 0 && data.mediaId.size() <= 128 &&
+        data.index is int && data.index >= 0 && data.index < 200 &&
+        data.data is bytes && data.data.size() > 0 && data.data.size() <= 800000;
+    }
+
+    match /chat_media/{mediaId} {
+      allow read: if true;
+      allow create: if isValidId(mediaId) && isValidChatMedia(request.resource.data);
+      allow update: if false;
+      allow delete: if isValidId(mediaId);
+    }
+
+    match /chat_media_chunks/{chunkId} {
+      allow read: if true;
+      allow create: if isValidId(chunkId) && isValidChatMediaChunk(request.resource.data);
+      allow update: if false;
+      allow delete: if isValidId(chunkId);
+    }
   }
 }
