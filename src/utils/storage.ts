@@ -2876,7 +2876,24 @@ export const uploadChatMedia = async (
     return data;
   };
 
-  const withRetry = async <T,>(fn: () => Promise<T>, maxAttempts = 3): Promise<T> => {
+  const fetchWithTimeout = async (url: string, init: RequestInit, timeoutMs: number) => {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      return await fetch(url, { ...init, signal: controller.signal });
+    } catch (err: any) {
+      if (err?.name === 'AbortError') {
+        const timeoutErr: any = new Error('Tempo limite excedido ao enviar mídia. Verifique sua conexão e tente novamente.');
+        timeoutErr.status = 408;
+        throw timeoutErr;
+      }
+      throw err;
+    } finally {
+      window.clearTimeout(timer);
+    }
+  };
+
+  const withRetry = async <T,>(fn: () => Promise<T>, maxAttempts = 4): Promise<T> => {
     let attempt = 0;
     while (true) {
       try {
@@ -2920,15 +2937,19 @@ export const uploadChatMedia = async (
 
     const buffer = await file.arrayBuffer();
     const data = await withRetry(async () => {
-      const res = await fetch(`/api/chat/upload?${params.toString()}`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': contentType,
-          'X-File-Name': encodeURIComponent(safeName),
-          ...(mediaHint ? { 'X-Media-Kind': mediaHint } : {}),
+      const res = await fetchWithTimeout(
+        `/api/chat/upload?${params.toString()}`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': contentType,
+            'X-File-Name': encodeURIComponent(safeName),
+            ...(mediaHint ? { 'X-Media-Kind': mediaHint } : {}),
+          },
+          body: buffer,
         },
-        body: buffer,
-      });
+        60_000
+      );
       return parseJsonResponse(res, 'Falha ao enviar arquivo');
     });
     options?.onProgress?.(100);
@@ -2937,16 +2958,20 @@ export const uploadChatMedia = async (
 
   // Larger files (> 1 MB, up to 500 MB): 1 MB chunked upload with ArrayBuffer + offset + retry
   const { uploadId } = await withRetry(async () => {
-    const initRes = await fetch('/api/chat/upload/init', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        fileName: safeName,
-        contentType,
-        totalSize: file.size,
-        mediaHint: mediaHint || 'video',
-      }),
-    });
+    const initRes = await fetchWithTimeout(
+      '/api/chat/upload/init',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fileName: safeName,
+          contentType,
+          totalSize: file.size,
+          mediaHint: mediaHint || 'video',
+        }),
+      },
+      30_000
+    );
     return parseJsonResponse(initRes, 'Falha ao iniciar envio do vídeo');
   });
 
@@ -2964,13 +2989,14 @@ export const uploadChatMedia = async (
     const chunkBuffer = await chunkBlob.arrayBuffer();
 
     await withRetry(async () => {
-      const chunkRes = await fetch(
+      const chunkRes = await fetchWithTimeout(
         `/api/chat/upload/chunk?uploadId=${encodeURIComponent(uploadId)}&offset=${start}&index=${index}`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/octet-stream' },
           body: chunkBuffer,
-        }
+        },
+        60_000
       );
       return parseJsonResponse(chunkRes, 'Falha ao enviar parte do vídeo');
     });
@@ -2980,13 +3006,17 @@ export const uploadChatMedia = async (
   }
 
   const result = await withRetry(async () => {
-    const completeRes = await fetch('/api/chat/upload/complete', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ uploadId }),
-    });
+    const completeRes = await fetchWithTimeout(
+      '/api/chat/upload/complete',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ uploadId }),
+      },
+      180_000
+    );
     return parseJsonResponse(completeRes, 'Falha ao finalizar o envio do vídeo');
-  });
+  }, 2);
   options?.onProgress?.(100);
   return normalizeMediaResult(result);
 };

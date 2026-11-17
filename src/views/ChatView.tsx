@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
+import heic2any from 'heic2any';
 import { ChatMessage, ChatMediaType, Student, TeamStore } from '../types';
 import { getDivisionMeta, uid } from '../utils/calc';
 import {
@@ -51,6 +52,28 @@ const getAppMediaRelativePath = (url?: string | null): string | null => {
     }
   } catch {}
   return null;
+};
+
+const ALLOWED_IMAGE_EXTS = new Set(['jpg', 'jpeg', 'png', 'webp', 'heic', 'heif', 'gif']);
+const ALLOWED_VIDEO_EXTS = new Set(['mp4', 'mov', 'webm', 'm4v', '3gp', 'mkv', 'avi']);
+
+const getFileExtension = (name?: string | null): string => {
+  if (!name) return '';
+  const clean = name.split('?')[0].split('#')[0];
+  const idx = clean.lastIndexOf('.');
+  return idx >= 0 ? clean.slice(idx + 1).toLowerCase() : '';
+};
+
+const getVideoMimeType = (url?: string | null, mediaName?: string | null): string | undefined => {
+  if (!url) return undefined;
+  if (url.includes('compat=1')) return 'video/mp4';
+  const ext = getFileExtension(url) || getFileExtension(mediaName);
+  if (ext === 'mp4' || ext === 'm4v') return 'video/mp4';
+  if (ext === 'webm') return 'video/webm';
+  if (ext === 'mov') return 'video/quicktime';
+  if (ext === 'ogv') return 'video/ogg';
+  if (ext === '3gp') return 'video/3gpp';
+  return undefined;
 };
 
 const getPlayableVideoSrc = (url: string): string => {
@@ -138,12 +161,16 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
   // Upload & sending state
   const [sending, setSending] = useState(false);
+  const [convertingMedia, setConvertingMedia] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
+  const [uploadFailed, setUploadFailed] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [failedVideoIds, setFailedVideoIds] = useState<Record<string, boolean>>({});
   const [videoAltSrcMap, setVideoAltSrcMap] = useState<Record<string, string>>({});
   const [videoRetryKeys, setVideoRetryKeys] = useState<Record<string, number>>({});
   const [videoLoadedIds, setVideoLoadedIds] = useState<Record<string, boolean>>({});
+  const [failedImageIds, setFailedImageIds] = useState<Record<string, boolean>>({});
+  const [imageAltSrcMap, setImageAltSrcMap] = useState<Record<string, string>>({});
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   // Lightbox for zoomed image
@@ -153,6 +180,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const imageInputRef = useRef<HTMLInputElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const videoRefs = useRef<Record<string, HTMLVideoElement | null>>({});
+  const handledVideoErrKeyRef = useRef<Record<string, string>>({});
 
   // Apply initial exercise tag if navigated from workout view
   useEffect(() => {
@@ -260,29 +288,117 @@ export const ChatView: React.FC<ChatViewProps> = ({
     return tags;
   }, [student.weeks]);
 
-  const handlePickFile = (file: File | undefined, type: 'video' | 'image') => {
+  const handlePickFile = async (file: File | undefined, type: 'video' | 'image') => {
     if (!file) return;
     setErrorMsg(null);
+    setUploadFailed(false);
+
     if (file.size === 0) {
       setErrorMsg('O arquivo selecionado está vazio (0 bytes). Escolha outro arquivo.');
       return;
     }
-    const maxBytes = type === 'video' ? 500 * 1024 * 1024 : 25 * 1024 * 1024;
-    if (file.size > maxBytes) {
-      setErrorMsg(
-        type === 'video'
-          ? 'O vídeo excede o limite de 500 MB. Escolha um arquivo menor ou cole o link do YouTube/Drive.'
-          : 'A imagem excede o limite de 25 MB.'
-      );
+
+    const ext = getFileExtension(file.name);
+    const mime = (file.type || '').toLowerCase().trim();
+    const hasReliableMime = Boolean(mime && mime !== 'application/octet-stream');
+
+    if (type === 'image') {
+      const validByMime =
+        hasReliableMime &&
+        (mime.startsWith('image/jpeg') ||
+          mime.startsWith('image/jpg') ||
+          mime.startsWith('image/png') ||
+          mime.startsWith('image/webp') ||
+          mime.startsWith('image/heic') ||
+          mime.startsWith('image/heif') ||
+          mime.startsWith('image/gif'));
+      const validByExt = ALLOWED_IMAGE_EXTS.has(ext);
+      if (!(validByMime || (!hasReliableMime && validByExt) || validByExt)) {
+        setErrorMsg('Formato de imagem inválido. Envie JPG, PNG, WEBP, HEIC ou HEIF.');
+        return;
+      }
+      if (file.size > 25 * 1024 * 1024) {
+        setErrorMsg('A imagem excede o limite de 25 MB.');
+        return;
+      }
+
+      const isHeic =
+        ext === 'heic' ||
+        ext === 'heif' ||
+        mime.includes('heic') ||
+        mime.includes('heif');
+
+      let finalBlob: Blob = file;
+      let finalName = file.name || 'foto.jpg';
+
+      if (isHeic) {
+        setConvertingMedia(true);
+        try {
+          const headerBuf = new Uint8Array(await file.slice(0, 12).arrayBuffer());
+          const alreadyJpeg = headerBuf[0] === 0xff && headerBuf[1] === 0xd8 && headerBuf[2] === 0xff;
+          const alreadyPng = headerBuf[0] === 0x89 && headerBuf[1] === 0x50 && headerBuf[2] === 0x4e;
+          if (alreadyJpeg) {
+            finalBlob = new Blob([file], { type: 'image/jpeg' });
+            finalName = finalName.replace(/\.(heic|heif)$/i, '') + '.jpg';
+          } else if (alreadyPng) {
+            finalBlob = new Blob([file], { type: 'image/png' });
+            finalName = finalName.replace(/\.(heic|heif)$/i, '') + '.png';
+          } else {
+            const converted = await heic2any({
+              blob: file,
+              toType: 'image/jpeg',
+              quality: 0.88,
+            });
+            const jpegBlob = Array.isArray(converted) ? converted[0] : converted;
+            if (!jpegBlob || jpegBlob.size === 0) {
+              throw new Error('Conversão HEIC retornou vazio.');
+            }
+            finalBlob = jpegBlob;
+            finalName = finalName.replace(/\.(heic|heif)$/i, '') + '.jpg';
+          }
+        } catch {
+          setConvertingMedia(false);
+          setErrorMsg(
+            'Não foi possível converter esta foto HEIC do iPhone. Envie em JPG/PNG ou ajuste a câmera para "Mais Compatível".'
+          );
+          return;
+        } finally {
+          setConvertingMedia(false);
+        }
+      }
+
+      if (stagedFile?.previewUrl) URL.revokeObjectURL(stagedFile.previewUrl);
+      setShowLinkInput(false);
+      setLinkUrl('');
+      setStagedFile({
+        blob: finalBlob,
+        name: finalName,
+        mediaType: 'image',
+        previewUrl: URL.createObjectURL(finalBlob),
+      });
       return;
     }
+
+    // Video validation (identifies by extension when Android omits file.type)
+    const validVideoByMime = hasReliableMime && mime.startsWith('video/');
+    const validVideoByExt = ALLOWED_VIDEO_EXTS.has(ext);
+    if (!(validVideoByMime || validVideoByExt)) {
+      setErrorMsg('Formato de vídeo inválido. Envie MP4, MOV, WEBM ou M4V.');
+      return;
+    }
+    const maxVideoBytes = 500 * 1024 * 1024;
+    if (file.size > maxVideoBytes) {
+      setErrorMsg('O vídeo excede o limite de 500 MB. Escolha um arquivo menor ou cole o link do YouTube/Drive.');
+      return;
+    }
+
     if (stagedFile?.previewUrl) URL.revokeObjectURL(stagedFile.previewUrl);
     setShowLinkInput(false);
     setLinkUrl('');
     setStagedFile({
       blob: file,
-      name: file.name || (type === 'video' ? 'video.mp4' : 'foto.jpg'),
-      mediaType: type,
+      name: file.name || 'video.mp4',
+      mediaType: 'video',
       previewUrl: URL.createObjectURL(file),
     });
   };
@@ -378,6 +494,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
     setSending(true);
     setUploadProgress(stagedFile ? 0 : null);
+    setUploadFailed(false);
     setErrorMsg(null);
 
     try {
@@ -424,6 +541,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
       setShowLinkInput(false);
       setExerciseRef('');
       setShowExercisePicker(false);
+      setUploadFailed(false);
       if (stagedFile?.previewUrl) {
         URL.revokeObjectURL(stagedFile.previewUrl);
       }
@@ -434,6 +552,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
         const parsed = JSON.parse(friendly);
         if (parsed?.error) friendly = `Erro ao salvar no banco: ${parsed.error}`;
       } catch {}
+      setUploadFailed(Boolean(stagedFile));
       setErrorMsg(friendly);
     } finally {
       setSending(false);
@@ -715,8 +834,43 @@ export const ChatView: React.FC<ChatViewProps> = ({
                         msg.mediaUrl && (() => {
                           const rawVideoSrc = videoAltSrcMap[msg.id] || msg.mediaUrl;
                           const playableVideoSrc = getPlayableVideoSrc(rawVideoSrc);
+                          const videoMimeType = getVideoMimeType(rawVideoSrc, msg.mediaName);
                           const appMediaPath = getAppMediaRelativePath(rawVideoSrc);
                           const isLoaded = Boolean(videoLoadedIds[msg.id]);
+
+                          const handleVideoPlaybackError = () => {
+                            const errKey = `${videoRetryKeys[msg.id] || 0}:${rawVideoSrc}`;
+                            if (handledVideoErrKeyRef.current[msg.id] === errKey) return;
+                            handledVideoErrKeyRef.current[msg.id] = errKey;
+
+                            if (appMediaPath && typeof window !== 'undefined' && window.location?.origin) {
+                              const cleanPath = appMediaPath.split('?')[0];
+                              const localOriginUrl = `${window.location.origin}${cleanPath}`;
+                              const localCompatUrl = `${localOriginUrl}?compat=1`;
+                              const originalCleanUrl = msg.mediaUrl!.split('#')[0].split('?')[0];
+                              const originalIsCrossOrigin =
+                                originalCleanUrl.startsWith('http') &&
+                                !originalCleanUrl.startsWith(window.location.origin);
+
+                              if (originalIsCrossOrigin && rawVideoSrc === msg.mediaUrl) {
+                                setVideoAltSrcMap((prev) => ({ ...prev, [msg.id]: localOriginUrl }));
+                                return;
+                              }
+                              if (rawVideoSrc !== localCompatUrl && rawVideoSrc !== `${originalCleanUrl}?compat=1`) {
+                                setVideoAltSrcMap((prev) => ({ ...prev, [msg.id]: localCompatUrl }));
+                                return;
+                              }
+                              if (originalIsCrossOrigin && rawVideoSrc === localCompatUrl) {
+                                setVideoAltSrcMap((prev) => ({
+                                  ...prev,
+                                  [msg.id]: `${originalCleanUrl}?compat=1`,
+                                }));
+                                return;
+                              }
+                            }
+
+                            setFailedVideoIds((prev) => ({ ...prev, [msg.id]: true }));
+                          };
 
                           return (
                             <div className="rounded-2xl overflow-hidden bg-[#120a09] border border-[#d9ac3c]/40 shadow-lg space-y-1">
@@ -729,6 +883,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                                     <button
                                       type="button"
                                       onClick={() => {
+                                        delete handledVideoErrKeyRef.current[msg.id];
                                         setFailedVideoIds((prev) => ({ ...prev, [msg.id]: false }));
                                         setVideoLoadedIds((prev) => ({ ...prev, [msg.id]: false }));
                                         setVideoAltSrcMap((prev) => {
@@ -769,7 +924,6 @@ export const ChatView: React.FC<ChatViewProps> = ({
                                     ref={(el) => {
                                       videoRefs.current[msg.id] = el;
                                     }}
-                                    src={playableVideoSrc}
                                     controls
                                     playsInline
                                     preload="metadata"
@@ -789,37 +943,15 @@ export const ChatView: React.FC<ChatViewProps> = ({
                                       setVideoLoadedIds((prev) => ({ ...prev, [msg.id]: true }));
                                       setFailedVideoIds((prev) => ({ ...prev, [msg.id]: false }));
                                     }}
-                                    onError={() => {
-                                      if (appMediaPath && typeof window !== 'undefined' && window.location?.origin) {
-                                        const cleanPath = appMediaPath.split('?')[0];
-                                        const localOriginUrl = `${window.location.origin}${cleanPath}`;
-                                        const localCompatUrl = `${localOriginUrl}?compat=1`;
-                                        const originalCleanUrl = msg.mediaUrl!.split('#')[0].split('?')[0];
-                                        const originalIsCrossOrigin =
-                                          originalCleanUrl.startsWith('http') &&
-                                          !originalCleanUrl.startsWith(window.location.origin);
-
-                                        if (originalIsCrossOrigin && rawVideoSrc === msg.mediaUrl) {
-                                          setVideoAltSrcMap((prev) => ({ ...prev, [msg.id]: localOriginUrl }));
-                                          return;
-                                        }
-                                        if (rawVideoSrc !== localCompatUrl && rawVideoSrc !== `${originalCleanUrl}?compat=1`) {
-                                          setVideoAltSrcMap((prev) => ({ ...prev, [msg.id]: localCompatUrl }));
-                                          return;
-                                        }
-                                        if (originalIsCrossOrigin && rawVideoSrc === localCompatUrl) {
-                                          setVideoAltSrcMap((prev) => ({
-                                            ...prev,
-                                            [msg.id]: `${originalCleanUrl}?compat=1`,
-                                          }));
-                                          return;
-                                        }
-                                      }
-
-                                      setFailedVideoIds((prev) => ({ ...prev, [msg.id]: true }));
-                                    }}
+                                    onError={handleVideoPlaybackError}
                                     className="block w-full min-h-[180px] max-h-80 object-contain mx-auto"
-                                  />
+                                  >
+                                    <source
+                                      src={playableVideoSrc}
+                                      type={videoMimeType}
+                                      onError={handleVideoPlaybackError}
+                                    />
+                                  </video>
                                 </div>
                               )}
                               <div className="px-3 py-2 bg-[#180e0d] flex items-center justify-between gap-2 text-[11px] text-[#ab9a86] border-t border-[#3b1b18]">
@@ -857,19 +989,68 @@ export const ChatView: React.FC<ChatViewProps> = ({
                         })()}
 
                       {/* Image Attachment */}
-                      {msg.mediaType === 'image' && msg.mediaUrl && (
-                        <button
-                          type="button"
-                          onClick={() => setZoomImageUrl(msg.mediaUrl || null)}
-                          className="block rounded-xl overflow-hidden border border-[#3b1b18] hover:border-[#d9ac3c] cursor-pointer"
-                        >
-                          <img
-                            src={msg.mediaUrl}
-                            alt={msg.mediaName || 'Imagem enviada'}
-                            className="max-h-72 w-auto object-contain bg-black"
-                          />
-                        </button>
-                      )}
+                      {msg.mediaType === 'image' && msg.mediaUrl && (() => {
+                        const rawImgSrc = imageAltSrcMap[msg.id] || msg.mediaUrl;
+                        const appImgPath = getAppMediaRelativePath(rawImgSrc);
+
+                        if (failedImageIds[msg.id]) {
+                          return (
+                            <div className="p-3 rounded-xl bg-[#150c0c] border border-[#3b1b18] text-center space-y-2">
+                              <p className="text-xs text-[#ab9a86]">
+                                Não foi possível exibir esta imagem neste navegador.
+                              </p>
+                              <div className="flex items-center justify-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setFailedImageIds((prev) => ({ ...prev, [msg.id]: false }));
+                                    setImageAltSrcMap((prev) => {
+                                      const next = { ...prev };
+                                      delete next[msg.id];
+                                      return next;
+                                    });
+                                  }}
+                                  className="px-2.5 py-1 rounded-lg bg-[#211312] border border-[#d9ac3c]/50 text-[#d9ac3c] text-[11px] font-bold cursor-pointer"
+                                >
+                                  Tentar novamente
+                                </button>
+                                <a
+                                  href={rawImgSrc}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="px-2.5 py-1 rounded-lg bg-[#d9ac3c] text-black text-[11px] font-bold"
+                                >
+                                  Abrir imagem
+                                </a>
+                              </div>
+                            </div>
+                          );
+                        }
+
+                        return (
+                          <button
+                            type="button"
+                            onClick={() => setZoomImageUrl(rawImgSrc)}
+                            className="block rounded-xl overflow-hidden border border-[#3b1b18] hover:border-[#d9ac3c] cursor-pointer"
+                          >
+                            <img
+                              src={rawImgSrc}
+                              alt={msg.mediaName || 'Imagem enviada'}
+                              onError={() => {
+                                if (appImgPath && typeof window !== 'undefined' && window.location?.origin) {
+                                  const localImg = `${window.location.origin}${appImgPath.split('?')[0]}`;
+                                  if (rawImgSrc !== localImg) {
+                                    setImageAltSrcMap((prev) => ({ ...prev, [msg.id]: localImg }));
+                                    return;
+                                  }
+                                }
+                                setFailedImageIds((prev) => ({ ...prev, [msg.id]: true }));
+                              }}
+                              className="max-h-72 w-auto object-contain bg-black"
+                            />
+                          </button>
+                        );
+                      })()}
 
                       {/* Audio Attachment */}
                       {msg.mediaType === 'audio' && msg.mediaUrl && (
@@ -970,14 +1151,35 @@ export const ChatView: React.FC<ChatViewProps> = ({
         <div className="border-t border-[#3b1b18] bg-[#150c0c] p-3 space-y-2.5 flex-none">
           {errorMsg && (
             <div className="px-3 py-2 rounded-xl bg-[#c0261c]/20 border border-[#c0261c] text-xs text-[#f2e8d2] flex items-center justify-between gap-2">
-              <span>{errorMsg}</span>
-              <button
-                type="button"
-                onClick={() => setErrorMsg(null)}
-                className="text-[#f2e8d2] hover:text-white cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
+              <span className="flex-1">{errorMsg}</span>
+              <div className="flex items-center gap-2 flex-none">
+                {uploadFailed && stagedFile && !sending && (
+                  <button
+                    type="button"
+                    onClick={() => void handleSendMessage()}
+                    className="px-2.5 py-1 rounded-lg bg-[#d9ac3c] text-black font-bold text-[11px] hover:brightness-110 cursor-pointer"
+                  >
+                    Tentar novamente
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setErrorMsg(null);
+                    setUploadFailed(false);
+                  }}
+                  className="text-[#f2e8d2] hover:text-white cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {convertingMedia && (
+            <div className="px-3 py-2 rounded-xl bg-[#211312] border border-[#d9ac3c]/50 text-xs text-[#d9ac3c] flex items-center gap-2">
+              <Loader2 className="w-4 h-4 animate-spin flex-none" />
+              <span>Convertendo foto HEIC do iPhone para JPEG...</span>
             </div>
           )}
 
@@ -1110,7 +1312,13 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 </strong>
                 <span className="text-[10px] text-[#d9ac3c]">
                   {uploadProgress !== null
-                    ? `Enviando vídeo... ${uploadProgress}%`
+                    ? `Enviando ${
+                        stagedFile.mediaType === 'video'
+                          ? 'vídeo'
+                          : stagedFile.mediaType === 'image'
+                          ? 'foto'
+                          : 'áudio'
+                      }... ${uploadProgress}%`
                     : `${(stagedFile.blob.size / (1024 * 1024)).toFixed(1)} MB · Clique em Enviar`}
                 </span>
                 {uploadProgress !== null && (
@@ -1128,6 +1336,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 onClick={() => {
                   URL.revokeObjectURL(stagedFile.previewUrl);
                   setStagedFile(null);
+                  setUploadFailed(false);
                 }}
                 className="p-1.5 rounded-lg text-[#c0261c] hover:bg-[#c0261c]/20 cursor-pointer disabled:opacity-40"
                 title="Remover anexo"
@@ -1142,19 +1351,19 @@ export const ChatView: React.FC<ChatViewProps> = ({
             <div className="flex items-center gap-1 flex-none">
               <label
                 className={`p-2.5 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#d9ac3c] cursor-pointer transition-colors flex items-center justify-center ${
-                  sending ? 'opacity-50 pointer-events-none' : ''
+                  sending || convertingMedia ? 'opacity-50 pointer-events-none' : ''
                 }`}
-                title="Enviar vídeo da galeria ou câmera (todos os formatos, até 500 MB)"
+                title="Enviar vídeo da galeria ou câmera (MP4, MOV, WEBM, M4V, até 500 MB)"
               >
                 <Video className="w-4 h-4" />
                 <input
                   ref={videoInputRef}
                   type="file"
-                  accept="video/*,.mp4,.mov,.m4v,.webm,.mkv,.avi,.3gp,.3g2,.mts,.m2ts,.ts,.flv,.wmv,.mpeg,.mpg,.ogv"
+                  accept="video/*,.mp4,.mov,.m4v,.webm,.3gp,.mkv,.avi"
                   className="sr-only"
-                  disabled={sending}
+                  disabled={sending || convertingMedia}
                   onChange={(e) => {
-                    handlePickFile(e.target.files?.[0], 'video');
+                    void handlePickFile(e.target.files?.[0], 'video');
                     e.target.value = '';
                   }}
                 />
@@ -1162,19 +1371,19 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
               <label
                 className={`p-2.5 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#f2e8d2] cursor-pointer transition-colors flex items-center justify-center ${
-                  sending ? 'opacity-50 pointer-events-none' : ''
+                  sending || convertingMedia ? 'opacity-50 pointer-events-none' : ''
                 }`}
-                title="Enviar foto"
+                title="Enviar foto (JPG, PNG, WEBP, HEIC, HEIF)"
               >
                 <ImageIcon className="w-4 h-4" />
                 <input
                   ref={imageInputRef}
                   type="file"
-                  accept="image/*,.jpg,.jpeg,.png,.webp,.gif,.heic,.heif,.avif,.bmp"
+                  accept="image/*,.jpg,.jpeg,.png,.webp,.heic,.heif,.gif"
                   className="sr-only"
-                  disabled={sending}
+                  disabled={sending || convertingMedia}
                   onChange={(e) => {
-                    handlePickFile(e.target.files?.[0], 'image');
+                    void handlePickFile(e.target.files?.[0], 'image');
                     e.target.value = '';
                   }}
                 />
@@ -1248,7 +1457,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
             <button
               type="submit"
-              disabled={sending || (!text.trim() && !stagedFile && !linkUrl.trim())}
+              disabled={sending || convertingMedia || (!text.trim() && !stagedFile && !linkUrl.trim())}
               className="px-4 py-2.5 min-h-[42px] rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-sm disabled:opacity-45 hover:brightness-110 transition-all flex items-center gap-1.5 flex-none cursor-pointer"
             >
               {sending ? (

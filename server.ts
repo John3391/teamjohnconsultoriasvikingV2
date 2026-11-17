@@ -46,6 +46,136 @@ async function startServer() {
     }
   };
 
+  const detectRealMediaSignature = (
+    filePath: string
+  ): { mediaType: 'video' | 'image' | 'audio'; ext: string } | null => {
+    let fd: number | null = null;
+    try {
+      const stat = fs.statSync(filePath);
+      if (stat.size < 4) return null;
+      const len = Math.min(128, stat.size);
+      const buf = Buffer.alloc(len);
+      fd = fs.openSync(filePath, 'r');
+      fs.readSync(fd, buf, 0, len, 0);
+
+      // Images
+      if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+        return { mediaType: 'image', ext: '.jpg' };
+      }
+      if (
+        len >= 8 &&
+        buf[0] === 0x89 &&
+        buf[1] === 0x50 &&
+        buf[2] === 0x4e &&
+        buf[3] === 0x47 &&
+        buf[4] === 0x0d &&
+        buf[5] === 0x0a &&
+        buf[6] === 0x1a &&
+        buf[7] === 0x0a
+      ) {
+        return { mediaType: 'image', ext: '.png' };
+      }
+      if (len >= 12 && buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP') {
+        return { mediaType: 'image', ext: '.webp' };
+      }
+      if (len >= 6 && (buf.toString('ascii', 0, 6) === 'GIF87a' || buf.toString('ascii', 0, 6) === 'GIF89a')) {
+        return { mediaType: 'image', ext: '.gif' };
+      }
+
+      // ISO Base Media File Format (MP4 / MOV / M4V / 3GP / M4A / HEIC / HEIF)
+      if (len >= 12 && buf.toString('ascii', 4, 8) === 'ftyp') {
+        const major = buf.toString('ascii', 8, 12).toLowerCase();
+        const brands = buf.toString('ascii', 8, Math.min(len, 64)).toLowerCase();
+        if (/^(heic|heix|hevc|hevx|mif1|msf1)/.test(major) || /(heic|heix|hevc|hevx|mif1|msf1)/.test(brands)) {
+          return { mediaType: 'image', ext: major.startsWith('m') ? '.heif' : '.heic' };
+        }
+        if (major === 'm4a ' || major === 'm4b ') {
+          return { mediaType: 'audio', ext: '.m4a' };
+        }
+        if (major === 'qt  ') {
+          return { mediaType: 'video', ext: '.mov' };
+        }
+        if (major.startsWith('3gp') || major.startsWith('3g2')) {
+          return { mediaType: 'video', ext: '.3gp' };
+        }
+        return { mediaType: 'video', ext: '.mp4' };
+      }
+
+      // WebM / Matroska (EBML)
+      if (buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3) {
+        const headerStr = buf.toString('ascii', 0, len).toLowerCase();
+        if (headerStr.includes('webm')) return { mediaType: 'video', ext: '.webm' };
+        return { mediaType: 'video', ext: '.mkv' };
+      }
+
+      // AVI / WAV
+      if (len >= 12 && buf.toString('ascii', 0, 4) === 'RIFF') {
+        const riffType = buf.toString('ascii', 8, 12);
+        if (riffType === 'AVI ') return { mediaType: 'video', ext: '.avi' };
+        if (riffType === 'WAVE') return { mediaType: 'audio', ext: '.wav' };
+      }
+
+      // OGG
+      if (len >= 4 && buf.toString('ascii', 0, 4) === 'OggS') {
+        return { mediaType: 'audio', ext: '.ogg' };
+      }
+
+      // FLAC
+      if (len >= 4 && buf.toString('ascii', 0, 4) === 'fLaC') {
+        return { mediaType: 'audio', ext: '.flac' };
+      }
+
+      // MP3 (ID3 or MPEG frame sync)
+      if (
+        (buf[0] === 0x49 && buf[1] === 0x44 && buf[2] === 0x33) ||
+        (buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0)
+      ) {
+        return { mediaType: 'audio', ext: '.mp3' };
+      }
+
+      return null;
+    } catch {
+      return null;
+    } finally {
+      if (fd !== null) {
+        try { fs.closeSync(fd); } catch {}
+      }
+    }
+  };
+
+  const isMp4MoovBeforeMdat = (filePath: string): boolean => {
+    let fd: number | null = null;
+    try {
+      const size = fs.statSync(filePath).size;
+      fd = fs.openSync(filePath, 'r');
+      const header = Buffer.alloc(16);
+      let offset = 0;
+      for (let i = 0; i < 64 && offset + 8 <= size; i++) {
+        const bytesRead = fs.readSync(fd, header, 0, 16, offset);
+        if (bytesRead < 8) break;
+        const boxSize32 = header.readUInt32BE(0);
+        const boxType = header.toString('ascii', 4, 8);
+        if (boxType === 'moov') return true;
+        if (boxType === 'mdat') return false;
+        let step = boxSize32;
+        if (boxSize32 === 1 && bytesRead >= 16) {
+          step = Number(header.readBigUInt64BE(8));
+        } else if (boxSize32 === 0) {
+          break;
+        }
+        if (!Number.isFinite(step) || step < 8) break;
+        offset += step;
+      }
+      return true;
+    } catch {
+      return true;
+    } finally {
+      if (fd !== null) {
+        try { fs.closeSync(fd); } catch {}
+      }
+    }
+  };
+
   const transcodeToCompatMp4 = async (
     inputPath: string,
     outputPath: string,
@@ -118,8 +248,9 @@ async function startServer() {
     const videoIsUniversal = probe.videoCodec === 'h264' && probe.pixFmt === 'yuv420p';
     const audioIsUniversal =
       !probe.hasAudio || probe.audioCodec === 'aac' || probe.audioCodec === 'mp3';
+    const fastStartOk = ext === '.mp4' ? isMp4MoovBeforeMdat(filePath) : false;
 
-    if (ext === '.mp4' && videoIsUniversal && audioIsUniversal) {
+    if (ext === '.mp4' && videoIsUniversal && audioIsUniversal && fastStartOk) {
       return filePath;
     }
 
@@ -245,6 +376,7 @@ async function startServer() {
         if (customMime[ext]) {
           res.setHeader('Content-Type', customMime[ext]);
         }
+        res.setHeader('Content-Disposition', 'inline');
         res.setHeader('Accept-Ranges', 'bytes');
         res.setHeader('Access-Control-Allow-Origin', '*');
         res.setHeader(
@@ -406,12 +538,33 @@ async function startServer() {
         const mediaHint = String(req.query.kind || req.headers['x-media-kind'] || '');
 
         const { mediaType, ext } = resolveChatMediaInfo(contentType, rawName, mediaHint);
+        let finalMediaType = mediaType;
         const fileName = `${Date.now()}_${crypto.randomBytes(6).toString('hex')}${ext}`;
-        const destPath = path.join(CHAT_UPLOADS_DIR, fileName);
+        let destPath = path.join(CHAT_UPLOADS_DIR, fileName);
         fs.writeFileSync(destPath, buffer);
 
+        const sig = detectRealMediaSignature(destPath);
+        const probe = !sig ? await probeVideoStreams(destPath) : null;
+        if (!sig && !probe?.hasVideo && !probe?.hasAudio) {
+          try { fs.unlinkSync(destPath); } catch {}
+          return res.status(400).json({
+            error: 'Arquivo inválido ou formato não suportado. Envie fotos, vídeos ou áudios reais.',
+          });
+        }
+        if (sig) {
+          finalMediaType = sig.mediaType;
+          if (sig.ext !== ext) {
+            const correctedPath = path.join(
+              CHAT_UPLOADS_DIR,
+              `${path.basename(fileName, ext)}${sig.ext}`
+            );
+            fs.renameSync(destPath, correctedPath);
+            destPath = correctedPath;
+          }
+        }
+
         let finalServedPath = destPath;
-        if (mediaType === 'video') {
+        if (finalMediaType === 'video') {
           finalServedPath = await ensureNormalizedUploadedVideo(destPath);
         }
         const servedName = path.basename(finalServedPath);
@@ -419,7 +572,7 @@ async function startServer() {
 
         res.json({
           url: `/api/chat/media/${servedName}`,
-          mediaType,
+          mediaType: finalMediaType,
           name: path.basename(rawName).slice(0, 200),
           size: servedSize,
         });
@@ -555,15 +708,36 @@ async function startServer() {
         session.rawName,
         session.mediaHint
       );
+      let finalMediaType = mediaType;
       const finalName = `${Date.now()}_${crypto.randomBytes(6).toString('hex')}${ext}`;
-      const finalPath = path.join(CHAT_UPLOADS_DIR, finalName);
+      let finalPath = path.join(CHAT_UPLOADS_DIR, finalName);
 
       fs.renameSync(session.tempPath, finalPath);
       try { fs.unlinkSync(session.metaPath); } catch {}
       activeUploads.delete(uploadId);
 
+      const sig = detectRealMediaSignature(finalPath);
+      const probe = !sig ? await probeVideoStreams(finalPath) : null;
+      if (!sig && !probe?.hasVideo && !probe?.hasAudio) {
+        try { fs.unlinkSync(finalPath); } catch {}
+        return res.status(400).json({
+          error: 'Arquivo inválido ou corrompido. Envie apenas fotos, vídeos ou áudios válidos.',
+        });
+      }
+      if (sig) {
+        finalMediaType = sig.mediaType;
+        if (sig.ext !== ext) {
+          const correctedPath = path.join(
+            CHAT_UPLOADS_DIR,
+            `${path.basename(finalName, ext)}${sig.ext}`
+          );
+          fs.renameSync(finalPath, correctedPath);
+          finalPath = correctedPath;
+        }
+      }
+
       let finalServedPath = finalPath;
-      if (mediaType === 'video') {
+      if (finalMediaType === 'video') {
         finalServedPath = await ensureNormalizedUploadedVideo(finalPath);
       }
       const servedName = path.basename(finalServedPath);
@@ -571,7 +745,7 @@ async function startServer() {
 
       res.json({
         url: `/api/chat/media/${servedName}`,
-        mediaType,
+        mediaType: finalMediaType,
         name: path.basename(session.rawName).slice(0, 200),
         size: finalSize,
       });
@@ -899,6 +1073,9 @@ ${
       res.sendFile('dist/index.html', { root: '.' });
     });
   }
+
+  httpServer.requestTimeout = 10 * 60 * 1000;
+  httpServer.headersTimeout = 120 * 1000;
 
   httpServer.listen(port, () => {
     console.log(`Server running on http://0.0.0.0:${port}`);
