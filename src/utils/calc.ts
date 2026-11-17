@@ -470,6 +470,15 @@ export interface EquipmentOptionMeta {
 
 export const EXERCISE_EQUIPMENT_OPTIONS: EquipmentOptionMeta[] = [
   {
+    id: 'sem_acessorios',
+    label: 'Sem Acessórios (Sem Cinto / Joelheira)',
+    shortLabel: 'Sem Acessórios',
+    badge: '🚫 Sem Acessórios',
+    color: '#34d399',
+    badgeBg: 'bg-[#34d399]/15',
+    badgeBorder: 'border-[#34d399]/45',
+  },
+  {
     id: 'raw_joelheira',
     label: 'Raw (Joelheira / Sem Faixa)',
     shortLabel: 'Joelheira',
@@ -1065,7 +1074,11 @@ export const getResolvedExerciseRM = (st: Student, x: ExerciseSetItem): Resolved
       }
     }
 
-    if (x.equip === 'raw_joelheira' && st.rm[inferredBaseLift] && st.rm[inferredBaseLift] > 0) {
+    if (
+      (x.equip === 'raw_joelheira' || x.equip === 'sem_acessorios') &&
+      st.rm[inferredBaseLift] &&
+      st.rm[inferredBaseLift] > 0
+    ) {
       const baseFactor = variation ? variation.defaultFactor : 1.0;
       const factor = x.rmFactor ?? (baseFactor > 1.06 ? 1.0 : baseFactor);
       return {

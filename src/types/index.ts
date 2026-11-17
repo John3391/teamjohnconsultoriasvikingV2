@@ -1,6 +1,7 @@
 export type Modality = 'Powerlifting' | 'Hipertrofia' | 'Funcional' | 'Emagrecimento' | 'Crossfit';
 export type PowerliftingDivision = 'raw_joelheira' | 'raw_faixa' | 'equipado';
 export type ExerciseEquipmentTag =
+  | 'sem_acessorios'
   | 'raw_joelheira'
   | 'raw_faixa'
   | 'faixa_treino'

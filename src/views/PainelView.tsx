@@ -31,6 +31,7 @@ import { MonthlyPerformanceReportModal } from '../components/MonthlyPerformanceR
 import { TrainingCalendar } from '../components/TrainingCalendar';
 import { GoalsSection } from '../components/GoalsSection';
 import { ResumoPerformance } from '../components/ResumoPerformance';
+import { MonthlyFinancialSummary } from '../components/MonthlyFinancialSummary';
 
 interface PainelViewProps {
   store: TeamStore;
@@ -761,6 +762,12 @@ export const PainelView: React.FC<PainelViewProps> = ({
           )}
         </div>
       )}
+
+      {/* 3.5 Resumo Financeiro Mensal - Projetado vs Recebido */}
+      <MonthlyFinancialSummary
+        store={store}
+        onNavigateToFinancial={onNavigateToFinancial}
+      />
 
       {/* 4. Clan Overview Quick Stats */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">

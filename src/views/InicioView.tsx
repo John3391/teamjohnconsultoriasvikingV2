@@ -1,11 +1,11 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Student, TeamStore } from '../types';
 import { LIFTS, formatBRL, formatDateBR, getPaymentStatus, getExerciseLoad, getMethodologyMeta, getRpeColorStyle, getExerciseRecordedRpeStats, getDivisionMeta, getEquipmentMeta, isCardioExercise, parseExercisePrescription, getExerciseSetsCount } from '../utils/calc';
 import { updateStudentInStore } from '../utils/storage';
 import { exportWorkoutPDF } from '../utils/pdf';
 import { appToast } from '../components/AppDialogHost';
 import { DiarioBordo } from '../components/DiarioBordo';
-import { Bell, CheckCircle, Calendar, Play, Smartphone, ChevronRight, Pin, FileDown } from 'lucide-react';
+import { Bell, CheckCircle, Calendar, Play, Smartphone, ChevronRight, Pin, FileDown, Eye, EyeOff } from 'lucide-react';
 
 interface InicioViewProps {
   store: TeamStore;
@@ -26,6 +26,22 @@ export const InicioView: React.FC<InicioViewProps> = ({
 }) => {
   const { weeks, rm } = student;
   const totalRm = LIFTS.reduce((acc, L) => acc + (rm[L] || 0), 0);
+  const [showObsDetails, setShowObsDetails] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('tj_show_obs_details_v1') !== '0';
+    } catch (e) {
+      return true;
+    }
+  });
+  const toggleShowObsDetails = () => {
+    setShowObsDetails((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('tj_show_obs_details_v1', next ? '1' : '0');
+      } catch (e) {}
+      return next;
+    });
+  };
 
   // Calculate published & active week
   const publishedWeeks = weeks.filter((w) => !!w.pub);
@@ -318,6 +334,29 @@ export const InicioView: React.FC<InicioViewProps> = ({
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
+                    onClick={toggleShowObsDetails}
+                    className={`px-2 py-1 rounded-lg border text-[11px] font-semibold flex items-center gap-1 cursor-pointer transition-colors ${
+                      showObsDetails
+                        ? 'bg-[#211312] border-[#d9ac3c]/50 text-[#d9ac3c] hover:bg-[#d9ac3c]/15'
+                        : 'bg-[#150c0c] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2]'
+                    }`}
+                    title={
+                      showObsDetails
+                        ? 'Ocultar observações e detalhes dos exercícios'
+                        : 'Mostrar observações e detalhes dos exercícios'
+                    }
+                  >
+                    {showObsDetails ? (
+                      <Eye className="w-3 h-3" />
+                    ) : (
+                      <EyeOff className="w-3 h-3" />
+                    )}
+                    <span className="hidden sm:inline">
+                      {showObsDetails ? 'Obs.' : 'Ocultas'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => onOpenWorkoutSheet(activeWeekIndex, L, true, 0)}
                     className="px-2.5 py-1 rounded-lg bg-[#211312] border border-[#d9ac3c]/60 text-[#d9ac3c] text-[11px] font-bold flex items-center gap-1 hover:bg-[#d9ac3c] hover:text-black transition-colors cursor-pointer"
                   >
@@ -452,7 +491,7 @@ export const InicioView: React.FC<InicioViewProps> = ({
                               </span>
                             )}
                           </span>
-                          {methodMeta && (x.methodDetail || methodMeta.defaultDetail) && (
+                          {showObsDetails && methodMeta && (x.methodDetail || methodMeta.defaultDetail) && (
                             <span
                               className="mt-1 inline-block text-[11px] leading-snug"
                               style={{ color: methodMeta.color }}
@@ -460,7 +499,7 @@ export const InicioView: React.FC<InicioViewProps> = ({
                               {methodMeta.shortLabel}: {x.methodDetail || methodMeta.defaultDetail}
                             </span>
                           )}
-                          {student.techniqueNotes?.[x.n]?.trim() && (
+                          {showObsDetails && student.techniqueNotes?.[x.n]?.trim() && (
                             <span className="mt-1 inline-flex items-center gap-1 text-[11px] text-[#e8c056] bg-[#18100c] border border-[#d9ac3c]/35 rounded-md px-2 py-0.5">
                               <Pin className="w-3 h-3 flex-none text-[#d9ac3c]" />
                               <span className="line-clamp-1">{student.techniqueNotes[x.n]}</span>
