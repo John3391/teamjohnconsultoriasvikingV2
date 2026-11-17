@@ -6,6 +6,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { TeamStore, UserSession, Student, ExerciseLibraryItem, ChatMessage } from './types';
 import { genWeeks, iso, getStudentNotificationPreferences } from './utils/calc';
+import { compressImageToDataUrl } from './utils/imageUpload';
 import {
   loadStore,
   saveStore,
@@ -136,18 +137,43 @@ export default function App() {
     return () => unsubscribeChat();
   }, []);
 
-  // Sync initial views upon login/session changes
+  // Sync initial views upon login/session changes & honor PWA ?view= shortcut param
   useEffect(() => {
     if (session) {
+      let requestedView: ViewType | null = null;
+      if (typeof window !== 'undefined' && window.location.search) {
+        const rawView = new URLSearchParams(window.location.search).get('view') as ViewType | null;
+        if (rawView) {
+          requestedView = rawView;
+          try {
+            const cleanUrl = `${window.location.pathname}${window.location.hash || ''}`;
+            window.history.replaceState({}, '', cleanUrl);
+          } catch {}
+        }
+      }
+
       if (session.r === 'a') {
         setReadOnlyMode(true);
-        const initView = 'inicio';
+        const athleteAllowed = new Set<ViewType>(['inicio', 'per', 'evol', 'chat', 'perfil']);
+        const initView: ViewType =
+          requestedView && athleteAllowed.has(requestedView) ? requestedView : 'inicio';
         setCurrentView(initView);
         setHistoryStack([{ v: initView, s: session.id || null }]);
         setHistoryIndex(0);
       } else {
         setReadOnlyMode(false);
-        const initView = 'painel';
+        const coachAllowed = new Set<ViewType>([
+          'painel',
+          'alunos',
+          'per',
+          'evol',
+          'lib',
+          'chat',
+          'fin',
+          'marca',
+        ]);
+        const initView: ViewType =
+          requestedView && coachAllowed.has(requestedView) ? requestedView : 'painel';
         setCurrentView(initView);
         setHistoryStack([{ v: initView, s: null }]);
         setHistoryIndex(0);
@@ -640,26 +666,20 @@ export default function App() {
                 }
               }}
               onUpdatePhoto={(id, file) => {
-                const reader = new FileReader();
-                reader.onload = () => {
-                  const img = new Image();
-                  img.onload = () => {
-                    const max = 320;
-                    const scale = Math.min(1, max / Math.max(img.width, img.height));
-                    const canvas = document.createElement('canvas');
-                    canvas.width = Math.round(img.width * scale);
-                    canvas.height = Math.round(img.height * scale);
-                    const ctx = canvas.getContext('2d');
-                    ctx?.drawImage(img, 0, 0, canvas.width, canvas.height);
-                    const compressed = canvas.toDataURL('image/jpeg', 0.85);
+                void compressImageToDataUrl(file, {
+                  maxDimension: 320,
+                  quality: 0.85,
+                  preferredFormat: 'auto',
+                })
+                  .then((compressed) => {
                     const committed = updateStudentInStore(id, (st) => {
                       st.photo = compressed;
                     });
                     setStore(committed);
-                  };
-                  img.src = reader.result as string;
-                };
-                reader.readAsDataURL(file);
+                  })
+                  .catch((err: any) => {
+                    appToast(err?.message || 'Não foi possível processar esta imagem.', 'error');
+                  });
               }}
               onNavigateToFinancial={() => navigateTo('fin')}
               onUpdateStore={applyStoreCommit}

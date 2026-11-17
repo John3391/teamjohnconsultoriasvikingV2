@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import heic2any from 'heic2any';
 import { ChatMessage, ChatMediaType, Student, TeamStore } from '../types';
 import { getDivisionMeta, uid } from '../utils/calc';
+import { IMAGE_ACCEPT_ATTR, prepareChatImageForUpload } from '../utils/imageUpload';
 import {
   sendChatMessage,
   markChatMessagesRead,
@@ -56,7 +56,6 @@ const getAppMediaRelativePath = (url?: string | null): string | null => {
   return null;
 };
 
-const ALLOWED_IMAGE_EXTS = new Set(['jpg', 'jpeg', 'png', 'webp', 'heic', 'heif', 'gif']);
 const ALLOWED_VIDEO_EXTS = new Set(['mp4', 'mov', 'webm', 'm4v', '3gp', 'mkv', 'avi']);
 
 const getFileExtension = (name?: string | null): string => {
@@ -345,79 +344,25 @@ export const ChatView: React.FC<ChatViewProps> = ({
     const hasReliableMime = Boolean(mime && mime !== 'application/octet-stream');
 
     if (type === 'image') {
-      const validByMime =
-        hasReliableMime &&
-        (mime.startsWith('image/jpeg') ||
-          mime.startsWith('image/jpg') ||
-          mime.startsWith('image/png') ||
-          mime.startsWith('image/webp') ||
-          mime.startsWith('image/heic') ||
-          mime.startsWith('image/heif') ||
-          mime.startsWith('image/gif'));
-      const validByExt = ALLOWED_IMAGE_EXTS.has(ext);
-      if (!(validByMime || (!hasReliableMime && validByExt) || validByExt)) {
-        setErrorMsg('Formato de imagem inválido. Envie JPG, PNG, WEBP, HEIC ou HEIF.');
-        return;
+      try {
+        const prepared = await prepareChatImageForUpload(file, {
+          onHeicStart: () => setConvertingMedia(true),
+          onHeicEnd: () => setConvertingMedia(false),
+        });
+
+        if (stagedFile?.previewUrl) URL.revokeObjectURL(stagedFile.previewUrl);
+        setShowLinkInput(false);
+        setLinkUrl('');
+        setStagedFile({
+          blob: prepared.blob,
+          name: prepared.name,
+          mediaType: 'image',
+          previewUrl: URL.createObjectURL(prepared.blob),
+        });
+      } catch (err: any) {
+        setConvertingMedia(false);
+        setErrorMsg(err?.message || 'Formato de imagem inválido. Envie JPG, PNG, WEBP, GIF, HEIC ou HEIF.');
       }
-      if (file.size > 25 * 1024 * 1024) {
-        setErrorMsg('A imagem excede o limite de 25 MB.');
-        return;
-      }
-
-      const isHeic =
-        ext === 'heic' ||
-        ext === 'heif' ||
-        mime.includes('heic') ||
-        mime.includes('heif');
-
-      let finalBlob: Blob = file;
-      let finalName = file.name || 'foto.jpg';
-
-      if (isHeic) {
-        setConvertingMedia(true);
-        try {
-          const headerBuf = new Uint8Array(await file.slice(0, 12).arrayBuffer());
-          const alreadyJpeg = headerBuf[0] === 0xff && headerBuf[1] === 0xd8 && headerBuf[2] === 0xff;
-          const alreadyPng = headerBuf[0] === 0x89 && headerBuf[1] === 0x50 && headerBuf[2] === 0x4e;
-          if (alreadyJpeg) {
-            finalBlob = new Blob([file], { type: 'image/jpeg' });
-            finalName = finalName.replace(/\.(heic|heif)$/i, '') + '.jpg';
-          } else if (alreadyPng) {
-            finalBlob = new Blob([file], { type: 'image/png' });
-            finalName = finalName.replace(/\.(heic|heif)$/i, '') + '.png';
-          } else {
-            const converted = await heic2any({
-              blob: file,
-              toType: 'image/jpeg',
-              quality: 0.88,
-            });
-            const jpegBlob = Array.isArray(converted) ? converted[0] : converted;
-            if (!jpegBlob || jpegBlob.size === 0) {
-              throw new Error('Conversão HEIC retornou vazio.');
-            }
-            finalBlob = jpegBlob;
-            finalName = finalName.replace(/\.(heic|heif)$/i, '') + '.jpg';
-          }
-        } catch {
-          setConvertingMedia(false);
-          setErrorMsg(
-            'Não foi possível converter esta foto HEIC do iPhone. Envie em JPG/PNG ou ajuste a câmera para "Mais Compatível".'
-          );
-          return;
-        } finally {
-          setConvertingMedia(false);
-        }
-      }
-
-      if (stagedFile?.previewUrl) URL.revokeObjectURL(stagedFile.previewUrl);
-      setShowLinkInput(false);
-      setLinkUrl('');
-      setStagedFile({
-        blob: finalBlob,
-        name: finalName,
-        mediaType: 'image',
-        previewUrl: URL.createObjectURL(finalBlob),
-      });
       return;
     }
 
@@ -1516,7 +1461,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 <input
                   ref={imageInputRef}
                   type="file"
-                  accept="image/*,.jpg,.jpeg,.png,.webp,.heic,.heif,.gif"
+                  accept={IMAGE_ACCEPT_ATTR}
                   className="sr-only"
                   disabled={sending || convertingMedia}
                   onChange={(e) => {

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { TeamStore } from '../types';
 import { saveStore, createSeedData, exportBackupJSON, importBackupJSON } from '../utils/storage';
+import { IMAGE_ACCEPT_ATTR, compressImageToDataUrl } from '../utils/imageUpload';
 import { Upload, Trash2, RefreshCw, Download, FileJson } from 'lucide-react';
 import { appConfirm, appToast } from '../components/AppDialogHost';
 
@@ -12,23 +13,17 @@ interface MarcaViewProps {
 export const MarcaView: React.FC<MarcaViewProps> = ({ store, onUpdateStore }) => {
   const [backupMessage, setBackupMessage] = useState<string | null>(null);
 
-  const processImage = (file: File, callback: (url: string) => void) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const img = new Image();
-      img.onload = () => {
-        const max = 300;
-        const scale = Math.min(1, max / Math.max(img.width, img.height));
-        const canvas = document.createElement('canvas');
-        canvas.width = img.width * scale;
-        canvas.height = img.height * scale;
-        const ctx = canvas.getContext('2d');
-        ctx?.drawImage(img, 0, 0, canvas.width, canvas.height);
-        callback(canvas.toDataURL('image/png', 0.9));
-      };
-      img.src = reader.result as string;
-    };
-    reader.readAsDataURL(file);
+  const processImage = async (file: File, callback: (url: string) => void) => {
+    try {
+      const compressed = await compressImageToDataUrl(file, {
+        maxDimension: 300,
+        quality: 0.9,
+        preferredFormat: 'auto',
+      });
+      callback(compressed);
+    } catch (err: any) {
+      appToast(err?.message || 'Não foi possível processar esta imagem.', 'error');
+    }
   };
 
   const handleLogoUpload = (file: File) => {
@@ -128,10 +123,11 @@ export const MarcaView: React.FC<MarcaViewProps> = ({ store, onUpdateStore }) =>
               <span>Inserir Logotipo</span>
               <input
                 type="file"
-                accept="image/*"
+                accept={IMAGE_ACCEPT_ATTR}
                 className="sr-only"
                 onChange={(e) => {
                   if (e.target.files?.[0]) handleLogoUpload(e.target.files[0]);
+                  e.target.value = '';
                 }}
               />
             </label>

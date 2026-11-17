@@ -9,6 +9,7 @@ import {
   TrainingMethodology,
 } from '../types';
 import { getLatestStore, saveStore } from '../utils/storage';
+import { IMAGE_ACCEPT_ATTR, compressImageToDataUrl } from '../utils/imageUpload';
 import {
   METHODOLOGIES,
   REST_TIME_PRESETS,
@@ -128,23 +129,17 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
   const [newExRpgInjuryTarget, setNewExRpgInjuryTarget] = useState<string>('');
   const [newExRpgProtocolNote, setNewExRpgProtocolNote] = useState<string>('');
 
-  const processImage = (file: File, callback: (url: string) => void) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const img = new Image();
-      img.onload = () => {
-        const max = 600;
-        const scale = Math.min(1, max / Math.max(img.width, img.height));
-        const canvas = document.createElement('canvas');
-        canvas.width = img.width * scale;
-        canvas.height = img.height * scale;
-        const ctx = canvas.getContext('2d');
-        ctx?.drawImage(img, 0, 0, canvas.width, canvas.height);
-        callback(canvas.toDataURL('image/jpeg', 0.85));
-      };
-      img.src = reader.result as string;
-    };
-    reader.readAsDataURL(file);
+  const processImage = async (file: File, callback: (url: string) => void) => {
+    try {
+      const compressed = await compressImageToDataUrl(file, {
+        maxDimension: 600,
+        quality: 0.85,
+        preferredFormat: 'auto',
+      });
+      callback(compressed);
+    } catch (err: any) {
+      appToast(err?.message || 'Não foi possível processar esta imagem.', 'error');
+    }
   };
 
   const openUnifiedEditor = (ex: ExerciseLibraryItem) => {
@@ -641,12 +636,13 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
                             <span>{newExPhoto ? 'Trocar Foto' : 'Carregar Foto'}</span>
                             <input
                               type="file"
-                              accept="image/*"
+                              accept={IMAGE_ACCEPT_ATTR}
                               className="sr-only"
                               onChange={(ev) => {
                                 if (ev.target.files?.[0]) {
-                                  processImage(ev.target.files[0], (url) => setNewExPhoto(url));
+                                  void processImage(ev.target.files[0], (url) => setNewExPhoto(url));
                                 }
+                                ev.target.value = '';
                               }}
                             />
                           </label>
@@ -1346,10 +1342,11 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
                           <Camera className="w-3.5 h-3.5" />
                           <input
                             type="file"
-                            accept="image/*"
+                            accept={IMAGE_ACCEPT_ATTR}
                             className="sr-only"
                             onChange={(ev) => {
                               if (ev.target.files?.[0]) handleSetImage(e.n, ev.target.files[0]);
+                              ev.target.value = '';
                             }}
                           />
                         </label>
@@ -1765,12 +1762,13 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
                             <span>{draftPhoto ? 'Trocar' : 'Enviar Foto'}</span>
                             <input
                               type="file"
-                              accept="image/*"
+                              accept={IMAGE_ACCEPT_ATTR}
                               className="sr-only"
                               onChange={(ev) => {
                                 if (ev.target.files?.[0]) {
-                                  processImage(ev.target.files[0], (url) => setDraftPhoto(url));
+                                  void processImage(ev.target.files[0], (url) => setDraftPhoto(url));
                                 }
+                                ev.target.value = '';
                               }}
                             />
                           </label>

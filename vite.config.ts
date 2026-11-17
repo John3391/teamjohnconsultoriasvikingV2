@@ -51,6 +51,87 @@ export default defineConfig(() => {
               purpose: 'maskable',
             },
           ],
+          screenshots: [
+            {
+              src: '/screenshot-mobile-1.png',
+              sizes: '720x1280',
+              type: 'image/png',
+              form_factor: 'narrow',
+              label: 'Planilha semanal de treinos, cargas em %1RM e registro de RPE',
+            },
+            {
+              src: '/screenshot-mobile-2.png',
+              sizes: '720x1280',
+              type: 'image/png',
+              form_factor: 'narrow',
+              label: 'Chat direto com envio de vídeos de execução e feedback técnico',
+            },
+            {
+              src: '/screenshot-desktop.png',
+              sizes: '1280x720',
+              type: 'image/png',
+              form_factor: 'wide',
+              label: 'Painel completo de periodização, evolução e gestão financeira',
+            },
+          ],
+          shortcuts: [
+            {
+              name: 'Meus Treinos',
+              short_name: 'Treinos',
+              description: 'Abrir planilha semanal e registro de cargas',
+              url: '/?view=per',
+              icons: [
+                {
+                  src: '/pwa-192x192.png',
+                  sizes: '192x192',
+                  type: 'image/png',
+                  purpose: 'any',
+                },
+              ],
+            },
+            {
+              name: 'Chat com Treinador',
+              short_name: 'Chat',
+              description: 'Enviar vídeos de execução e mensagens',
+              url: '/?view=chat',
+              icons: [
+                {
+                  src: '/pwa-192x192.png',
+                  sizes: '192x192',
+                  type: 'image/png',
+                  purpose: 'any',
+                },
+              ],
+            },
+            {
+              name: 'Evolução & Recordes',
+              short_name: 'Evolução',
+              description: 'Acompanhar cargas, 1RM e gráficos de progresso',
+              url: '/?view=evol',
+              icons: [
+                {
+                  src: '/pwa-192x192.png',
+                  sizes: '192x192',
+                  type: 'image/png',
+                  purpose: 'any',
+                },
+              ],
+            },
+            {
+              name: 'Perfil & Metas',
+              short_name: 'Perfil',
+              description: 'Gerenciar metas, notificações e preferências',
+              url: '/?view=perfil',
+              icons: [
+                {
+                  src: '/pwa-192x192.png',
+                  sizes: '192x192',
+                  type: 'image/png',
+                  purpose: 'any',
+                },
+              ],
+            },
+          ],
         },
         workbox: {
           maximumFileSizeToCacheInBytes: 10 * 1024 * 1024,

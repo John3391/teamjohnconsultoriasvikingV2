@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Student, TeamStore } from '../types';
 import { LIFTS, getPaymentStatus, formatDateBR, formatBRL, getExerciseSetsCount } from '../utils/calc';
 import { exportBackupJSON, updateStudentInStore, updateStudentsBatchInStore } from '../utils/storage';
+import { IMAGE_ACCEPT_ATTR } from '../utils/imageUpload';
 import { exportFinancialReportPDF } from '../utils/pdf';
 import { appToast } from '../components/AppDialogHost';
 import {
@@ -1031,10 +1032,11 @@ export const PainelView: React.FC<PainelViewProps> = ({
                     <Camera className="w-4 h-4 text-[#d9ac3c]" />
                     <input
                       type="file"
-                      accept="image/*"
+                      accept={IMAGE_ACCEPT_ATTR}
                       className="sr-only"
                       onChange={(e) => {
                         if (e.target.files?.[0]) onUpdatePhoto(s.id, e.target.files[0]);
+                        e.target.value = '';
                       }}
                     />
                   </label>

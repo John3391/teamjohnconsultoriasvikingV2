@@ -10,6 +10,7 @@ import {
   formatRestDuration,
 } from '../utils/calc';
 import { updateStudentInStore } from '../utils/storage';
+import { IMAGE_ACCEPT_ATTR, compressImageToDataUrl } from '../utils/imageUpload';
 import { appConfirm, appToast } from '../components/AppDialogHost';
 import { DietMacroCalculator } from '../components/DietMacroCalculator';
 import { PWAInstallButton } from '../components/PWAInstallButton';
@@ -107,23 +108,17 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
     if (updatedStore) onUpdateStore(updatedStore);
   }, [achievementSummary, student.id, student.badges, onUpdateStore]);
 
-  const processImage = (file: File, callback: (url: string) => void) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const img = new Image();
-      img.onload = () => {
-        const max = 320;
-        const scale = Math.min(1, max / Math.max(img.width, img.height));
-        const canvas = document.createElement('canvas');
-        canvas.width = img.width * scale;
-        canvas.height = img.height * scale;
-        const ctx = canvas.getContext('2d');
-        ctx?.drawImage(img, 0, 0, canvas.width, canvas.height);
-        callback(canvas.toDataURL('image/jpeg', 0.85));
-      };
-      img.src = reader.result as string;
-    };
-    reader.readAsDataURL(file);
+  const processImage = async (file: File, callback: (url: string) => void) => {
+    try {
+      const compressed = await compressImageToDataUrl(file, {
+        maxDimension: 320,
+        quality: 0.85,
+        preferredFormat: 'auto',
+      });
+      callback(compressed);
+    } catch (err: any) {
+      appToast(err?.message || 'Não foi possível processar esta imagem.', 'error');
+    }
   };
 
   const handleUpdatePhoto = (file: File) => {
@@ -269,10 +264,11 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
           <span>Trocar Minha Foto</span>
           <input
             type="file"
-            accept="image/*"
+            accept={IMAGE_ACCEPT_ATTR}
             className="sr-only"
             onChange={(e) => {
-              if (e.target.files?.[0]) handleUpdatePhoto(e.target.files[0]);
+              if (e.target.files?.[0]) void handleUpdatePhoto(e.target.files[0]);
+              e.target.value = '';
             }}
           />
         </label>

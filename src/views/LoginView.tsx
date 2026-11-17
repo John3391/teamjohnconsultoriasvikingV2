@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { TeamStore, UserSession, Modality, PowerliftingDivision, PendingStudent } from '../types';
 import { hashPassword, COACH_HASH, uid, POWERLIFTING_DIVISIONS } from '../utils/calc';
 import { saveStore } from '../utils/storage';
+import { IMAGE_ACCEPT_ATTR, compressImageToDataUrl } from '../utils/imageUpload';
 import { PWAInstallButton } from '../components/PWAInstallButton';
 
 
@@ -115,23 +116,17 @@ export const LoginView: React.FC<LoginViewProps> = ({
     setRegPhoto(null);
   };
 
-  const processImageUpload = (file: File) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const img = new Image();
-      img.onload = () => {
-        const max = 320;
-        const scale = Math.min(1, max / Math.max(img.width, img.height));
-        const canvas = document.createElement('canvas');
-        canvas.width = img.width * scale;
-        canvas.height = img.height * scale;
-        const ctx = canvas.getContext('2d');
-        ctx?.drawImage(img, 0, 0, canvas.width, canvas.height);
-        setRegPhoto(canvas.toDataURL('image/jpeg', 0.82));
-      };
-      img.src = reader.result as string;
-    };
-    reader.readAsDataURL(file);
+  const processImageUpload = async (file: File) => {
+    try {
+      const compressed = await compressImageToDataUrl(file, {
+        maxDimension: 320,
+        quality: 0.82,
+        preferredFormat: 'auto',
+      });
+      setRegPhoto(compressed);
+    } catch (err: any) {
+      setMessage(err?.message || 'Formato de imagem inválido. Envie JPG, PNG, WEBP, GIF, HEIC ou HEIF.');
+    }
   };
 
   return (
@@ -394,9 +389,10 @@ export const LoginView: React.FC<LoginViewProps> = ({
               <label className="block text-xs text-[#ab9a86] mb-1 font-medium">Foto de Perfil</label>
               <input
                 type="file"
-                accept="image/*"
+                accept={IMAGE_ACCEPT_ATTR}
                 onChange={(e) => {
-                  if (e.target.files?.[0]) processImageUpload(e.target.files[0]);
+                  if (e.target.files?.[0]) void processImageUpload(e.target.files[0]);
+                  e.target.value = '';
                 }}
                 className="w-full text-xs text-[#ab9a86] file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-[#3b1b18] file:text-[#f2e8d2] hover:file:bg-[#d9ac3c] hover:file:text-black cursor-pointer"
               />

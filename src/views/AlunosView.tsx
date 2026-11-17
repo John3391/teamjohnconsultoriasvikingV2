@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Student, Modality, TeamStore, PowerliftingDivision } from '../types';
 import { LIFTS, hashPassword, uid, genWeeks, instantiateTemplateWeeks, POWERLIFTING_DIVISIONS, getDivisionMeta } from '../utils/calc';
 import { deleteStudentFromStore, getLatestStore, saveStore, updateStudentInStore } from '../utils/storage';
+import { IMAGE_ACCEPT_ATTR, compressImageToDataUrl } from '../utils/imageUpload';
 import { Plus, Camera, Edit, Trash2, Calendar, TrendingUp, X, Target, Layers, AlertTriangle, Clock, Tag, Search } from 'lucide-react';
 import { ApplyTemplateModal } from '../components/ApplyTemplateModal';
 import { appConfirm, appToast } from '../components/AppDialogHost';
@@ -85,23 +86,17 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
     return [...list, tag];
   };
 
-  const processImage = (file: File, callback: (url: string) => void) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const img = new Image();
-      img.onload = () => {
-        const max = 320;
-        const scale = Math.min(1, max / Math.max(img.width, img.height));
-        const canvas = document.createElement('canvas');
-        canvas.width = img.width * scale;
-        canvas.height = img.height * scale;
-        const ctx = canvas.getContext('2d');
-        ctx?.drawImage(img, 0, 0, canvas.width, canvas.height);
-        callback(canvas.toDataURL('image/jpeg', 0.82));
-      };
-      img.src = reader.result as string;
-    };
-    reader.readAsDataURL(file);
+  const processImage = async (file: File, callback: (url: string) => void) => {
+    try {
+      const compressed = await compressImageToDataUrl(file, {
+        maxDimension: 320,
+        quality: 0.82,
+        preferredFormat: 'auto',
+      });
+      callback(compressed);
+    } catch (err: any) {
+      appToast(err?.message || 'Não foi possível processar esta imagem.', 'error');
+    }
   };
 
   const handleCreateStudent = (e: React.FormEvent) => {
@@ -536,10 +531,11 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
                       <Camera className="w-4 h-4 text-[#d9ac3c]" />
                       <input
                         type="file"
-                        accept="image/*"
+                        accept={IMAGE_ACCEPT_ATTR}
                         className="sr-only"
                         onChange={(e) => {
                           if (e.target.files?.[0]) handleUpdatePhoto(s.id, e.target.files[0]);
+                          e.target.value = '';
                         }}
                       />
                     </label>
@@ -759,9 +755,10 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
                 <label className="block text-xs text-[#ab9a86] mb-1 font-medium">Foto</label>
                 <input
                   type="file"
-                  accept="image/*"
+                  accept={IMAGE_ACCEPT_ATTR}
                   onChange={(e) => {
-                    if (e.target.files?.[0]) processImage(e.target.files[0], setNewPhoto);
+                    if (e.target.files?.[0]) void processImage(e.target.files[0], setNewPhoto);
+                    e.target.value = '';
                   }}
                   className="w-full text-xs text-[#ab9a86] file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-[#3b1b18] file:text-[#f2e8d2]"
                 />
