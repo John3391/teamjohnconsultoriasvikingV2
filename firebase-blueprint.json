@@ -118,6 +118,10 @@
         },
         "workoutNotifications": {
           "type": "array"
+        },
+        "accessToken": {
+          "type": "string",
+          "maxLength": 64
         }
       },
       "required": ["id", "name", "user", "mod", "rm"]

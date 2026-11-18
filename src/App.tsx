@@ -21,6 +21,9 @@ import {
   deleteStudentFromStore,
   loadSession,
   saveSession,
+  saveLastLoginTab,
+  saveStudentAccountLogin,
+  generateStudentAccessToken,
   loadSidebarCollapsed,
   saveSidebarCollapsed,
   subscribeToFirebaseStore,
@@ -97,13 +100,33 @@ export default function App() {
   const [chatExerciseRef, setChatExerciseRef] = useState<string | null>(null);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
 
+  const [pendingDirectAccess, setPendingDirectAccess] = useState<{
+    studentId: string;
+    token: string;
+  } | null>(() => {
+    if (typeof window === 'undefined' || !window.location.search) return null;
+    const raw = new URLSearchParams(window.location.search).get('acesso');
+    if (!raw) return null;
+    const dotIdx = raw.indexOf('.');
+    if (dotIdx <= 0) return null;
+    const studentId = raw.slice(0, dotIdx).trim();
+    const token = raw.slice(dotIdx + 1).trim();
+    if (!studentId || !token) return null;
+    return { studentId, token };
+  });
+  const [loginMessage, setLoginMessage] = useState<string | null>(null);
+  const [hasSyncedServer, setHasSyncedServer] = useState<boolean>(false);
+
   // Subscribe to real-time Firebase Firestore database updates & sync on mobile browser resume/reconnect
   useEffect(() => {
     const unsubscribe = subscribeToFirebaseStore((remoteStore) => {
       setStore(remoteStore);
+      setHasSyncedServer(true);
     });
     void refreshStoreFromServer((remoteStore) => {
       setStore(remoteStore);
+    }).finally(() => {
+      setHasSyncedServer(true);
     });
 
     let lastResumeSyncAt = Date.now();
@@ -131,6 +154,63 @@ export default function App() {
       window.removeEventListener('online', triggerResumeSync);
     };
   }, []);
+
+  // Safety timeout if a direct access link is opened completely offline before server sync responds
+  useEffect(() => {
+    if (!pendingDirectAccess || hasSyncedServer) return;
+    const timer = window.setTimeout(() => setHasSyncedServer(true), 5000);
+    return () => window.clearTimeout(timer);
+  }, [pendingDirectAccess, hasSyncedServer]);
+
+  // Resolve coach-shared direct access link (?acesso=studentId.token)
+  useEffect(() => {
+    if (!pendingDirectAccess) return;
+    const matched = store.students.find(
+      (s) =>
+        s.id === pendingDirectAccess.studentId &&
+        Boolean(s.accessToken) &&
+        s.accessToken === pendingDirectAccess.token
+    );
+    if (matched) {
+      const newSess: UserSession = { r: 'a', id: matched.id };
+      setSession(newSess);
+      saveSession(newSess, true);
+      saveLastLoginTab('a');
+      saveStudentAccountLogin(matched);
+      setPendingDirectAccess(null);
+      setLoginMessage(null);
+      try {
+        const url = new URL(window.location.href);
+        url.searchParams.delete('acesso');
+        window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+      } catch {}
+      appToast(`Login salvo! Bem-vindo(a), ${matched.name}.`, 'success');
+      return;
+    }
+
+    if (hasSyncedServer) {
+      setPendingDirectAccess(null);
+      setLoginMessage('Link de acesso direto inválido ou expirado. Entre com seu usuário e senha.');
+      try {
+        const url = new URL(window.location.href);
+        url.searchParams.delete('acesso');
+        window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+      } catch {}
+    }
+  }, [pendingDirectAccess, store.students, hasSyncedServer]);
+
+  // Clear stale saved student session only after server data confirms student no longer exists
+  useEffect(() => {
+    if (!hasSyncedServer || pendingDirectAccess) return;
+    if (session?.r === 'a' && store.students.length > 0) {
+      const exists = store.students.some((s) => s.id === session.id);
+      if (!exists) {
+        saveSession(null);
+        setSession(null);
+        setLoginMessage('Perfil não encontrado. Faça login novamente.');
+      }
+    }
+  }, [hasSyncedServer, pendingDirectAccess, session?.r, session?.id, store.students]);
 
   // Subscribe to real-time Chat messages
   useEffect(() => {
@@ -293,9 +373,20 @@ export default function App() {
     }
   };
 
-  const handleLoginSuccess = (newSession: UserSession) => {
+  const handleLoginSuccess = (newSession: UserSession, persist = true) => {
     setSession(newSession);
-    saveSession(newSession);
+    saveSession(newSession, persist);
+    saveLastLoginTab(newSession.r);
+    setLoginMessage(null);
+    if (newSession.r === 'a' && persist && newSession.id) {
+      const latest = getLatestStore();
+      const student =
+        latest.students.find((s) => s.id === newSession.id) ||
+        store.students.find((s) => s.id === newSession.id);
+      if (student) {
+        saveStudentAccountLogin(student);
+      }
+    }
   };
 
   const handleLogout = () => {
@@ -410,6 +501,7 @@ export default function App() {
       comps: [],
       goals: [],
       ps: today,
+      accessToken: generateStudentAccessToken(),
       updatedAt: new Date().toISOString(),
       pay: {
         plan: 'Mensal',
@@ -529,6 +621,19 @@ export default function App() {
   };
 
   if (!session) {
+    if (pendingDirectAccess) {
+      return (
+        <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#080505] text-[#f2e8d2] p-6 text-center space-y-3">
+          <div className="w-12 h-12 rounded-full border-2 border-[#d9ac3c] border-t-transparent animate-spin" />
+          <p className="font-cinzel text-base font-bold text-[#d9ac3c]">
+            Validando acesso direto...
+          </p>
+          <p className="text-xs text-[#ab9a86]">
+            Salvando login no seu dispositivo
+          </p>
+        </div>
+      );
+    }
     return (
       <>
         <LoginView
@@ -537,6 +642,7 @@ export default function App() {
           onLoginSuccess={handleLoginSuccess}
           teamLogoUrl={store.logo}
           teamName={store.name}
+          initialMessage={loginMessage}
         />
         <OfflineIndicator />
         <AppDialogHost />

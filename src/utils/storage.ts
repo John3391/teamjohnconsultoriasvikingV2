@@ -1,4 +1,4 @@
-import { TeamStore, Student, ExerciseLibraryItem, UserSession, WorkoutTemplate, MuscleGroup, ChatMessage, HabitPillar, DailyHabitEntry } from '../types';
+import { TeamStore, Student, ExerciseLibraryItem, UserSession, SavedStudentAccount, WorkoutTemplate, MuscleGroup, ChatMessage, HabitPillar, DailyHabitEntry } from '../types';
 import { e1, iso, uid, hashPassword, genWeeks, COACH_HASH, isPowerliftingExercise, getExerciseStandardDescription, getExerciseSetsCount } from './calc';
 import {
   Bytes,
@@ -20,6 +20,8 @@ import { appToast } from '../components/AppDialogHost';
 const STORAGE_KEY = 'teamjohn_v1';
 const CHAT_STORAGE_KEY = 'teamjohn_chat_v1';
 const SESSION_KEY = 'teamjohn_v1_s';
+const SAVED_STUDENTS_KEY = 'teamjohn_v1_saved_students';
+const LOGIN_TAB_KEY = 'teamjohn_v1_login_tab';
 const COLLAPSED_KEY = 'teamjohn_v1_c';
 
 export const DEFAULT_HABIT_PILLARS: HabitPillar[] = [
@@ -3634,20 +3636,116 @@ export const upsertAccessorySessionLog = (
 
 export const loadSession = (): UserSession | null => {
   try {
-    const raw = sessionStorage.getItem(SESSION_KEY);
-    if (raw) return JSON.parse(raw);
+    const rawLocal = localStorage.getItem(SESSION_KEY);
+    if (rawLocal) return JSON.parse(rawLocal);
+    const rawSession = sessionStorage.getItem(SESSION_KEY);
+    if (rawSession) return JSON.parse(rawSession);
   } catch (e) {}
   return null;
 };
 
-export const saveSession = (sess: UserSession | null) => {
+export const saveSession = (sess: UserSession | null, persist = true) => {
   try {
     if (sess) {
-      sessionStorage.setItem(SESSION_KEY, JSON.stringify(sess));
+      const serialized = JSON.stringify(sess);
+      sessionStorage.setItem(SESSION_KEY, serialized);
+      if (persist) {
+        localStorage.setItem(SESSION_KEY, serialized);
+      } else {
+        localStorage.removeItem(SESSION_KEY);
+      }
     } else {
+      localStorage.removeItem(SESSION_KEY);
       sessionStorage.removeItem(SESSION_KEY);
     }
   } catch (e) {}
+};
+
+export const loadLastLoginTab = (): 'c' | 'a' => {
+  try {
+    const raw = localStorage.getItem(LOGIN_TAB_KEY);
+    if (raw === 'c' || raw === 'a') return raw;
+  } catch {}
+  return 'a';
+};
+
+export const saveLastLoginTab = (tab: 'c' | 'a') => {
+  try {
+    localStorage.setItem(LOGIN_TAB_KEY, tab);
+  } catch {}
+};
+
+export const loadSavedStudentAccounts = (): SavedStudentAccount[] => {
+  try {
+    const raw = localStorage.getItem(SAVED_STUDENTS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((x): x is SavedStudentAccount => Boolean(x && typeof x.id === 'string' && typeof x.user === 'string'))
+      : [];
+  } catch {
+    return [];
+  }
+};
+
+export const saveStudentAccountLogin = (student: Student): SavedStudentAccount[] => {
+  const entry: SavedStudentAccount = {
+    id: student.id,
+    name: student.name,
+    user: student.user,
+    ph: student.ph,
+    photo: student.photo || null,
+    mod: student.mod,
+    savedAt: new Date().toISOString(),
+  };
+  const existing = loadSavedStudentAccounts().filter((a) => a.id !== student.id);
+  const next = [entry, ...existing].slice(0, 5);
+  try {
+    localStorage.setItem(SAVED_STUDENTS_KEY, JSON.stringify(next));
+  } catch {
+    // Retry without photo thumbnails if localStorage quota is tight
+    const slim = next.map((a) => ({ ...a, photo: null }));
+    try {
+      localStorage.setItem(SAVED_STUDENTS_KEY, JSON.stringify(slim));
+    } catch {}
+  }
+  return next;
+};
+
+export const removeSavedStudentAccount = (studentId: string): SavedStudentAccount[] => {
+  const next = loadSavedStudentAccounts().filter((a) => a.id !== studentId);
+  try {
+    if (next.length === 0) {
+      localStorage.removeItem(SAVED_STUDENTS_KEY);
+    } else {
+      localStorage.setItem(SAVED_STUDENTS_KEY, JSON.stringify(next));
+    }
+  } catch {}
+  return next;
+};
+
+export const generateStudentAccessToken = (): string => {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
+  let token = '';
+  try {
+    if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+      const bytes = new Uint8Array(20);
+      crypto.getRandomValues(bytes);
+      for (let i = 0; i < bytes.length; i++) {
+        token += alphabet[bytes[i] % alphabet.length];
+      }
+      return token;
+    }
+  } catch {}
+  return `${uid()}${Math.random().toString(36).slice(2, 10)}`.slice(0, 20);
+};
+
+export const buildStudentDirectAccessUrl = (studentId: string, token: string): string => {
+  if (typeof window === 'undefined') return `?acesso=${encodeURIComponent(studentId)}.${encodeURIComponent(token)}`;
+  const url = new URL(window.location.href);
+  url.searchParams.delete('view');
+  url.searchParams.set('acesso', `${studentId}.${token}`);
+  return url.toString();
 };
 
 export const loadSidebarCollapsed = (): boolean => {

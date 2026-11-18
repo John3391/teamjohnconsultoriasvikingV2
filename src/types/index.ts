@@ -295,6 +295,7 @@ export interface Student {
   lastWorkoutDate?: string; // YYYY-MM-DD date of last recorded workout set
   lastWorkoutTime?: string; // ISO string with precise time (e.g. 2026-11-12T03:30:00Z) of last recorded activity
   workoutNotifications?: WorkoutCompletionNotification[]; // Coach notifications when athlete completes a workout
+  accessToken?: string; // Coach-generated direct access token for 1-tap student login links
   updatedAt?: string; // ISO timestamp of last update to this student document
 }
 
@@ -367,6 +368,16 @@ export interface TeamStore {
 export interface UserSession {
   r: 'c' | 'a'; // 'c' = coach/treinador, 'a' = aluno
   id?: string; // student ID if r === 'a'
+}
+
+export interface SavedStudentAccount {
+  id: string;
+  name: string;
+  user: string;
+  ph: string; // Password hash snapshot so quick-login invalidates if coach changes password
+  photo: string | null;
+  mod: string;
+  savedAt: string;
 }
 
 export type ChatMediaType = 'video' | 'image' | 'audio' | 'link';

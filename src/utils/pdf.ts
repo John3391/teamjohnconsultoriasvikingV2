@@ -10,6 +10,9 @@ import {
   getDivisionMeta,
   getEquipmentMeta,
   getExerciseLoad,
+  getExerciseRecordedRpeStats,
+  getExerciseSetsCount,
+  getMethodologyMeta,
   getPaymentStatus,
   getResolvedExerciseRM,
   isCardioExercise,
@@ -124,6 +127,7 @@ export interface ExportWorkoutPDFOptions {
   weekIndex?: number;
   tabLabel?: string;
   onlyPublished?: boolean;
+  includeResults?: boolean;
 }
 
 export const exportWorkoutPDF = async ({
@@ -133,6 +137,7 @@ export const exportWorkoutPDF = async ({
   weekIndex = 0,
   tabLabel,
   onlyPublished = false,
+  includeResults = true,
 }: ExportWorkoutPDFOptions): Promise<PDFExportResult> => {
   const doc = new jsPDF({
     orientation: 'portrait',
@@ -371,8 +376,49 @@ export const exportWorkoutPDF = async ({
         const resolved = getResolvedExerciseRM(student, ex);
         const targetLoad = getExerciseLoad(student, ex);
 
+        const baseSets = parsedPresc.setsCount;
+        const effectiveSets =
+          !parsedPresc.isDuration && ex.actualSets && ex.actualSets > 0 ? ex.actualSets : baseSets;
+        const dnMap = ex.dn || {};
+        const doneSetsCount = Array.from({ length: effectiveSets }).filter(
+          (_, sIdx) => dnMap[`s${sIdx}`]
+        ).length;
+        const rpeStats = getExerciseRecordedRpeStats(ex);
+
         // Detail sublines
         const subLines: string[] = [];
+
+        if (includeResults) {
+          const resParts: string[] = [];
+          if (doneSetsCount > 0 || ex.actualSets || ex.actualReps) {
+            const actualSummary =
+              !parsedPresc.isDuration && (ex.actualSets || ex.actualReps)
+                ? ` (${ex.actualSets || baseSets}x${ex.actualReps || parsedPresc.repsOrMinutes})`
+                : '';
+            resParts.push(`Series: ${doneSetsCount}/${effectiveSets}${actualSummary}`);
+          }
+          if (rpeStats.avgRpe !== null) {
+            resParts.push(
+              rpeStats.maxRpe && rpeStats.maxRpe !== rpeStats.avgRpe
+                ? `RPE real: ${rpeStats.avgRpe} (pico ${rpeStats.maxRpe})`
+                : `RPE real: ${rpeStats.avgRpe}`
+            );
+          }
+          if (resParts.length > 0) {
+            subLines.push(`Resultado: ${resParts.join(' · ')}`);
+          }
+          if (ex.studentNotes?.trim()) {
+            subLines.push(`Obs. do Aluno: ${ex.studentNotes.trim()}`);
+          }
+          if (ex.fb?.t?.trim()) {
+            subLines.push(`Feedback do Aluno: ${ex.fb.t.trim()}`);
+          }
+          if (ex.fl) {
+            subLines.push(
+              `Falha registrada: ${ex.fl.n}/${ex.fl.t} reps com ${ex.fl.k} kg (1RM est. ${ex.fl.e} kg)`
+            );
+          }
+        }
 
         if (ex.equip) {
           const eqMeta = getEquipmentMeta(ex.equip);
@@ -421,7 +467,9 @@ export const exportWorkoutPDF = async ({
           subLines.push(`Nota tecnica fixa: ${techNote}`);
         }
 
-        const nameWrapped = doc.splitTextToSize(cleanPdfText(ex.n), 93);
+        const isDoneEx = includeResults && effectiveSets > 0 && doneSetsCount >= effectiveSets;
+        const nameLabel = isDoneEx ? `[OK] ${ex.n}` : ex.n;
+        const nameWrapped = doc.splitTextToSize(cleanPdfText(nameLabel), 93);
         const detailWrapped: string[] = [];
         subLines.forEach((line) => {
           const wrapped = doc.splitTextToSize(cleanPdfText(line), 93);
@@ -443,8 +491,19 @@ export const exportWorkoutPDF = async ({
 
         const loadSubLines = loadSub ? doc.splitTextToSize(cleanPdfText(loadSub), 26) : [];
         const restText = formatRestShort(ex.restSec ?? student.defaultRestSec);
-        const rpeText = isCardio || isMob || isRpg ? (ex.r ? `${ex.r}` : '-') : `${ex.r || week.r || 8}`;
-        const srText = cleanPdfText(ex.sr || parsedPresc.displaySummary || '-');
+        const rpeText =
+          includeResults && rpeStats.avgRpe !== null
+            ? `${rpeStats.avgRpe}`
+            : isCardio || isMob || isRpg
+            ? ex.r
+              ? `${ex.r}`
+              : '-'
+            : `${ex.r || week.r || 8}`;
+        const srText = cleanPdfText(
+          includeResults && !parsedPresc.isDuration && (ex.actualSets || ex.actualReps)
+            ? `${ex.actualSets || baseSets}x${ex.actualReps || parsedPresc.repsOrMinutes}`
+            : ex.sr || parsedPresc.displaySummary || '-'
+        );
         const srLines = doc.splitTextToSize(srText, 25);
 
         const lineH = 3.9;
@@ -477,7 +536,8 @@ export const exportWorkoutPDF = async ({
         // Exercise Name
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(9);
-        doc.setTextColor(...C_TEXT);
+        if (isDoneEx) doc.setTextColor(22, 130, 82);
+        else doc.setTextColor(...C_TEXT);
         doc.text(nameWrapped, marginX + 9, y + 5.2);
 
         // Details
@@ -966,4 +1026,677 @@ export const exportHtmlElementToPDF = async ({
   }
 
   return deliverPDF(pdf, filename);
+};
+
+// High-Contrast Shareable Workout Summary Image (PNG / JPEG) Renderer & Exporter
+export interface ExportWorkoutImageOptions {
+  store: TeamStore;
+  student: Student;
+  scope: 'tab' | 'week';
+  weekIndex?: number;
+  tabLabel?: string;
+  includeResults?: boolean;
+  format?: 'png' | 'jpeg';
+  action?: 'share' | 'download';
+}
+
+const wrapCanvasText = (
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number
+): string[] => {
+  const words = (text || '').split(/\s+/).filter(Boolean);
+  if (words.length === 0) return [];
+  const lines: string[] = [];
+  let current = words[0];
+  for (let i = 1; i < words.length; i++) {
+    const candidate = `${current} ${words[i]}`;
+    if (ctx.measureText(candidate).width <= maxWidth) {
+      current = candidate;
+    } else {
+      lines.push(current);
+      current = words[i];
+    }
+  }
+  lines.push(current);
+  return lines;
+};
+
+const drawRoundedRectPath = (
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number
+) => {
+  const radius = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.lineTo(x + w - radius, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+  ctx.lineTo(x + w, y + h - radius);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+  ctx.lineTo(x + radius, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+  ctx.lineTo(x, y + radius);
+  ctx.quadraticCurveTo(x, y, x + radius, y);
+  ctx.closePath();
+};
+
+const loadSafeLogoImage = (src?: string | null): Promise<HTMLImageElement | null> =>
+  new Promise((resolve) => {
+    if (!src || (!src.startsWith('data:') && !src.startsWith('blob:') && !src.startsWith('/'))) {
+      resolve(null);
+      return;
+    }
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    const timer = window.setTimeout(() => resolve(null), 1500);
+    img.onload = () => {
+      window.clearTimeout(timer);
+      resolve(img.naturalWidth > 0 ? img : null);
+    };
+    img.onerror = () => {
+      window.clearTimeout(timer);
+      resolve(null);
+    };
+    img.src = src;
+  });
+
+export const generateWorkoutSummaryCanvas = async ({
+  store,
+  student,
+  scope,
+  weekIndex = 0,
+  tabLabel,
+  includeResults = true,
+}: ExportWorkoutImageOptions): Promise<{ canvas: HTMLCanvasElement; filename: string }> => {
+  const safeWeekIdx = Math.min(
+    Math.max(0, weekIndex),
+    Math.max(0, (student.weeks || []).length - 1)
+  );
+  const week = student.weeks?.[safeWeekIdx];
+  if (!week) {
+    throw new Error('Nenhuma semana de treino disponível para gerar a imagem.');
+  }
+
+  const allTabs = week.tr && week.tr.length > 0 ? week.tr : ['A', 'B', 'C'];
+  const tabsToRender =
+    scope === 'tab' && tabLabel
+      ? [tabLabel]
+      : allTabs;
+
+  // Aggregate session & results metrics
+  let totalSets = 0;
+  let doneSets = 0;
+  let totalExercises = 0;
+  let doneExercises = 0;
+  let totalTonnageKg = 0;
+  const rpeAccumulator: number[] = [];
+
+  interface PreparedExerciseRow {
+    index: number;
+    name: string;
+    prescriptionLine: string;
+    resultLine: string | null;
+    noteLine: string | null;
+    methodBadge: string | null;
+    isDone: boolean;
+  }
+
+  interface PreparedTabGroup {
+    tab: string;
+    isTabCompleted: boolean;
+    coachNote: string | null;
+    rows: PreparedExerciseRow[];
+  }
+
+  const preparedGroups: PreparedTabGroup[] = tabsToRender.map((tab) => {
+    const tabExercises = (week.ex || []).filter((ex) => ex.d === tab);
+    const rows: PreparedExerciseRow[] = tabExercises.map((ex, idx) => {
+      const isCardio = isCardioExercise(ex.n, store.lib);
+      const isMob = isMobilityExercise(ex.n, store.lib);
+      const isRpg = isRpgExercise(ex.n, store.lib);
+      const parsed = parseExercisePrescription(ex.sr, isCardio, ex.mobilityMode === 'isometria');
+      const baseSets = getExerciseSetsCount(ex, store.lib);
+      const effectiveSets =
+        !parsed.isDuration && ex.actualSets && ex.actualSets > 0 ? ex.actualSets : baseSets;
+      const effectiveReps =
+        !parsed.isDuration && ex.actualReps && ex.actualReps > 0
+          ? ex.actualReps
+          : parsed.repsOrMinutes;
+      const dnMap = ex.dn || {};
+      const doneCount = Array.from({ length: effectiveSets }).filter(
+        (_, sIdx) => dnMap[`s${sIdx}`]
+      ).length;
+      const isDone = effectiveSets > 0 && doneCount >= effectiveSets;
+
+      totalExercises += 1;
+      if (isDone) doneExercises += 1;
+      totalSets += effectiveSets;
+      doneSets += Math.min(effectiveSets, doneCount);
+
+      const loadKg = getExerciseLoad(student, ex);
+      const setsForVolume = includeResults && doneCount > 0 ? doneCount : effectiveSets;
+      if (!parsed.isDuration && loadKg > 0 && setsForVolume > 0 && effectiveReps > 0) {
+        totalTonnageKg += Math.round(setsForVolume * effectiveReps * loadKg);
+      }
+
+      const rpeStats = getExerciseRecordedRpeStats(ex);
+      if (includeResults && rpeStats.avgRpe !== null) {
+        rpeAccumulator.push(rpeStats.avgRpe);
+      } else if (ex.r > 0) {
+        rpeAccumulator.push(ex.r);
+      }
+
+      const resolved = getResolvedExerciseRM(student, ex);
+      const methodMeta = getMethodologyMeta(ex.method);
+      const rxSummary = parsed.isDuration
+        ? parsed.displaySummary
+        : `${effectiveSets}×${effectiveReps}`;
+      const loadStr =
+        loadKg > 0
+          ? `${loadKg} kg${ex.p > 0 && resolved.rm > 0 ? ` (${ex.p}%)` : ''}`
+          : isCardio
+          ? 'Cardio'
+          : isMob
+          ? 'Mobilidade'
+          : isRpg
+          ? 'Postural'
+          : 'Carga livre';
+      const targetRpe = ex.r || week.r || 8;
+      const prescriptionLine = `${rxSummary}  ·  ${loadStr}  ·  RPE Alvo ${targetRpe}`;
+
+      let resultLine: string | null = null;
+      if (includeResults) {
+        const parts: string[] = [];
+        if (effectiveSets > 0 && (doneCount > 0 || ex.actualSets || ex.actualReps)) {
+          parts.push(`${doneCount}/${effectiveSets} séries`);
+        }
+        if (rpeStats.avgRpe !== null) {
+          parts.push(
+            rpeStats.maxRpe && rpeStats.maxRpe !== rpeStats.avgRpe
+              ? `RPE ${rpeStats.avgRpe} (pico ${rpeStats.maxRpe})`
+              : `RPE ${rpeStats.avgRpe}`
+          );
+        }
+        if (ex.fl) {
+          parts.push(`Falha ${ex.fl.n}/${ex.fl.t} reps · 1RM est. ${ex.fl.e} kg`);
+        }
+        if (parts.length > 0) {
+          resultLine = `Realizado: ${parts.join('  ·  ')}`;
+        }
+      }
+
+      const noteLine =
+        includeResults && ex.studentNotes?.trim()
+          ? `Obs.: ${ex.studentNotes.trim()}`
+          : includeResults && ex.fb?.t?.trim()
+          ? `Feedback: ${ex.fb.t.trim()}`
+          : !includeResults && ex.progression?.trim()
+          ? `Progressão: ${ex.progression.trim()}`
+          : null;
+
+      return {
+        index: idx + 1,
+        name: ex.n,
+        prescriptionLine,
+        resultLine,
+        noteLine,
+        methodBadge: methodMeta ? methodMeta.shortLabel : null,
+        isDone,
+      };
+    });
+
+    return {
+      tab,
+      isTabCompleted: Boolean(week.completedTabs?.includes(tab)),
+      coachNote: week.notes?.[tab]?.trim() || null,
+      rows,
+    };
+  });
+
+  const completionPct =
+    totalSets > 0 ? Math.min(100, Math.round((doneSets / totalSets) * 100)) : 0;
+  const avgRpeDisplay =
+    rpeAccumulator.length > 0
+      ? (rpeAccumulator.reduce((a, b) => a + b, 0) / rpeAccumulator.length).toFixed(1)
+      : String(week.r || 8);
+
+  // Measure layout height first using a scratch 2D context
+  const W = 1080;
+  const PAD_X = 56;
+  const INNER_W = W - PAD_X * 2;
+  const measureCanvas = document.createElement('canvas');
+  const mCtx = measureCanvas.getContext('2d')!;
+
+  const groupLayouts = preparedGroups.map((grp) => {
+    let coachNoteLines: string[] = [];
+    if (grp.coachNote) {
+      mCtx.font = 'italic 23px Inter, system-ui, sans-serif';
+      coachNoteLines = wrapCanvasText(mCtx, `Nota: "${grp.coachNote}"`, INNER_W - 56).slice(0, 3);
+    }
+
+    const rowLayouts = grp.rows.map((row) => {
+      mCtx.font = '700 28px Inter, system-ui, sans-serif';
+      const nameMaxW = INNER_W - (row.isDone ? 250 : 140);
+      const nameLines = wrapCanvasText(mCtx, row.name, nameMaxW).slice(0, 2);
+      mCtx.font = '500 23px Inter, system-ui, sans-serif';
+      const noteLines = row.noteLine
+        ? wrapCanvasText(mCtx, row.noteLine, INNER_W - 110).slice(0, 2)
+        : [];
+      const rowH =
+        44 +
+        nameLines.length * 34 +
+        32 +
+        (row.resultLine ? 32 : 0) +
+        (noteLines.length > 0 ? noteLines.length * 28 + 6 : 0);
+      return { row, nameLines, noteLines, rowH };
+    });
+
+    const headerH = 68;
+    const noteH = coachNoteLines.length > 0 ? coachNoteLines.length * 30 + 34 : 0;
+    const bodyH =
+      rowLayouts.length > 0
+        ? rowLayouts.reduce((acc, item) => acc + item.rowH + 14, 0)
+        : 92;
+    return { grp, coachNoteLines, rowLayouts, headerH, noteH, bodyH };
+  });
+
+  const TOP_H = 385;
+  const FOOTER_H = 128;
+  const groupsTotalH = groupLayouts.reduce(
+    (acc, g) => acc + g.headerH + g.noteH + g.bodyH + 22,
+    0
+  );
+  const H = Math.min(8000, Math.max(760, TOP_H + groupsTotalH + FOOTER_H));
+
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d')!;
+
+  // Background gradient
+  const bgGrad = ctx.createLinearGradient(0, 0, W, H);
+  bgGrad.addColorStop(0, '#120909');
+  bgGrad.addColorStop(0.45, '#090505');
+  bgGrad.addColorStop(1, '#150c08');
+  ctx.fillStyle = bgGrad;
+  ctx.fillRect(0, 0, W, H);
+
+  // Subtle top gold glow
+  const glow = ctx.createRadialGradient(W * 0.5, 0, 20, W * 0.5, 0, 620);
+  glow.addColorStop(0, 'rgba(217, 172, 60, 0.18)');
+  glow.addColorStop(1, 'rgba(217, 172, 60, 0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, W, 520);
+
+  // Outer card frame
+  drawRoundedRectPath(ctx, 24, 24, W - 48, H - 48, 30);
+  ctx.strokeStyle = 'rgba(217, 172, 60, 0.35)';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  let y = 58;
+
+  // Brand + Mode Badge Row
+  const logoImg = await loadSafeLogoImage(store.logo);
+  let brandOffsetX = PAD_X;
+  if (logoImg) {
+    ctx.save();
+    drawRoundedRectPath(ctx, PAD_X, y, 64, 64, 14);
+    ctx.clip();
+    ctx.drawImage(logoImg, PAD_X, y, 64, 64);
+    ctx.restore();
+    drawRoundedRectPath(ctx, PAD_X, y, 64, 64, 14);
+    ctx.strokeStyle = '#d9ac3c';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    brandOffsetX += 82;
+  }
+
+  ctx.font = '700 26px Cinzel, Georgia, serif';
+  ctx.fillStyle = '#d9ac3c';
+  ctx.fillText((store.name || 'TEAM JOHN CONSULTORIAS').toUpperCase(), brandOffsetX, y + 28);
+
+  ctx.font = '500 21px Inter, system-ui, sans-serif';
+  ctx.fillStyle = '#c2b29d';
+  const scopeSubtitle =
+    scope === 'tab' && tabLabel
+      ? `Semana ${safeWeekIdx + 1} · ${week.ph} · Treino ${tabLabel}`
+      : `Semana ${safeWeekIdx + 1} · ${week.ph} · Resumo Semanal`;
+  ctx.fillText(scopeSubtitle, brandOffsetX, y + 56);
+
+  // Right status pill
+  const hasRealized = includeResults && doneSets > 0;
+  const pillText = hasRealized ? 'RESULTADOS DO TREINO' : 'FICHA DE TREINO';
+  ctx.font = '700 18px Inter, system-ui, sans-serif';
+  const pillW = ctx.measureText(pillText).width + 36;
+  drawRoundedRectPath(ctx, W - PAD_X - pillW, y + 8, pillW, 42, 21);
+  ctx.fillStyle = hasRealized ? 'rgba(52, 211, 153, 0.16)' : 'rgba(217, 172, 60, 0.18)';
+  ctx.fill();
+  ctx.strokeStyle = hasRealized ? '#34d399' : '#d9ac3c';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  ctx.fillStyle = hasRealized ? '#34d399' : '#e8c056';
+  ctx.fillText(pillText, W - PAD_X - pillW + 18, y + 35);
+
+  y += 90;
+
+  // Athlete Title
+  ctx.font = '700 40px Inter, system-ui, sans-serif';
+  ctx.fillStyle = '#f2e8d2';
+  ctx.fillText(student.name, PAD_X, y + 32);
+
+  ctx.font = '500 22px Inter, system-ui, sans-serif';
+  ctx.fillStyle = '#ab9a86';
+  const modDetail =
+    student.mod === 'Powerlifting'
+      ? `${student.mod} (${getDivisionMeta(student.division).shortLabel})`
+      : student.mod;
+  ctx.fillText(
+    `${modDetail}  ·  Base ${week.p || 0}% 1RM  ·  ${formatDateBR(iso(new Date()))}`,
+    PAD_X,
+    y + 66
+  );
+
+  y += 96;
+
+  // 4 KPI Metric Tiles
+  const kpiGap = 16;
+  const kpiW = (INNER_W - kpiGap * 3) / 4;
+  const kpiH = 114;
+  const kpis = [
+    {
+      label: 'CONCLUSÃO',
+      value: `${completionPct}%`,
+      sub: `${doneSets}/${totalSets} séries`,
+      accent: completionPct === 100 ? '#34d399' : '#d9ac3c',
+    },
+    {
+      label: 'EXERCÍCIOS',
+      value: `${doneExercises}/${totalExercises}`,
+      sub: doneExercises === totalExercises && totalExercises > 0 ? 'Treino completo' : 'prescritos',
+      accent: '#f2e8d2',
+    },
+    {
+      label: 'VOLUME CARGA',
+      value: totalTonnageKg > 0 ? `${totalTonnageKg.toLocaleString('pt-BR')} kg` : '-',
+      sub: hasRealized ? 'tonelagem feita' : 'tonelagem alvo',
+      accent: '#e8c056',
+    },
+    {
+      label: hasRealized ? 'RPE MÉDIO' : 'RPE ALVO',
+      value: avgRpeDisplay,
+      sub: 'intensidade',
+      accent: '#6fa8bf',
+    },
+  ];
+
+  kpis.forEach((k, idx) => {
+    const kx = PAD_X + idx * (kpiW + kpiGap);
+    drawRoundedRectPath(ctx, kx, y, kpiW, kpiH, 16);
+    ctx.fillStyle = '#1b100f';
+    ctx.fill();
+    ctx.strokeStyle = '#3b1b18';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    ctx.font = '700 16px Inter, system-ui, sans-serif';
+    ctx.fillStyle = '#ab9a86';
+    ctx.fillText(k.label, kx + 18, y + 30);
+
+    ctx.font = '700 32px Inter, system-ui, sans-serif';
+    ctx.fillStyle = k.accent;
+    ctx.fillText(k.value, kx + 18, y + 70);
+
+    ctx.font = '500 17px Inter, system-ui, sans-serif';
+    ctx.fillStyle = '#c2b29d';
+    ctx.fillText(k.sub, kx + 18, y + 96);
+  });
+
+  y += kpiH + 28;
+
+  // Render Each Workout Day Group
+  groupLayouts.forEach(({ grp, coachNoteLines, rowLayouts }) => {
+    if (y + 120 > H - FOOTER_H) return;
+
+    // Group Header Bar
+    drawRoundedRectPath(ctx, PAD_X, y, INNER_W, 52, 12);
+    ctx.fillStyle = '#241413';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(217, 172, 60, 0.5)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    ctx.font = '700 24px Cinzel, Georgia, serif';
+    ctx.fillStyle = '#d9ac3c';
+    ctx.fillText(`TREINO ${grp.tab}`, PAD_X + 20, y + 34);
+
+    const statusRight = grp.isTabCompleted
+      ? `✔ Concluído · ${grp.rows.length} exerc.`
+      : `${grp.rows.length} exercício(s)`;
+    ctx.font = '600 20px Inter, system-ui, sans-serif';
+    ctx.fillStyle = grp.isTabCompleted ? '#34d399' : '#c2b29d';
+    const srW = ctx.measureText(statusRight).width;
+    ctx.fillText(statusRight, W - PAD_X - 20 - srW, y + 33);
+
+    y += 66;
+
+    if (coachNoteLines.length > 0) {
+      const noteBoxH = coachNoteLines.length * 30 + 24;
+      drawRoundedRectPath(ctx, PAD_X, y, INNER_W, noteBoxH, 12);
+      ctx.fillStyle = '#23180c';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(217, 172, 60, 0.4)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.font = 'italic 21px Inter, system-ui, sans-serif';
+      ctx.fillStyle = '#efe6d2';
+      coachNoteLines.forEach((line, lIdx) => {
+        ctx.fillText(line, PAD_X + 20, y + 30 + lIdx * 30);
+      });
+      y += noteBoxH + 14;
+    }
+
+    if (rowLayouts.length === 0) {
+      drawRoundedRectPath(ctx, PAD_X, y, INNER_W, 74, 14);
+      ctx.fillStyle = '#150c0c';
+      ctx.fill();
+      ctx.strokeStyle = '#3b1b18';
+      ctx.stroke();
+      ctx.font = '500 22px Inter, system-ui, sans-serif';
+      ctx.fillStyle = '#ab9a86';
+      ctx.fillText('Nenhum exercício cadastrado neste dia.', PAD_X + 22, y + 45);
+      y += 92;
+      return;
+    }
+
+    rowLayouts.forEach(({ row, nameLines, noteLines, rowH }) => {
+      if (y + rowH > H - FOOTER_H + 10) return;
+
+      drawRoundedRectPath(ctx, PAD_X, y, INNER_W, rowH, 16);
+      ctx.fillStyle = row.isDone ? '#141c16' : '#150c0c';
+      ctx.fill();
+      ctx.strokeStyle = row.isDone ? 'rgba(52, 211, 153, 0.45)' : '#3b1b18';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      // Left index badge
+      drawRoundedRectPath(ctx, PAD_X + 18, y + 20, 44, 44, 10);
+      ctx.fillStyle = row.isDone ? 'rgba(52, 211, 153, 0.18)' : 'rgba(217, 172, 60, 0.16)';
+      ctx.fill();
+      ctx.font = '700 22px Inter, system-ui, sans-serif';
+      ctx.fillStyle = row.isDone ? '#34d399' : '#d9ac3c';
+      const idxText = String(row.index).padStart(2, '0');
+      ctx.fillText(idxText, PAD_X + 26, y + 49);
+
+      // Right done or method pill
+      if (row.isDone) {
+        const okLabel = '✔ FEITO';
+        ctx.font = '700 18px Inter, system-ui, sans-serif';
+        const okW = ctx.measureText(okLabel).width + 24;
+        drawRoundedRectPath(ctx, W - PAD_X - 18 - okW, y + 20, okW, 34, 17);
+        ctx.fillStyle = 'rgba(52, 211, 153, 0.18)';
+        ctx.fill();
+        ctx.fillStyle = '#34d399';
+        ctx.fillText(okLabel, W - PAD_X - 18 - okW + 12, y + 43);
+      } else if (row.methodBadge) {
+        ctx.font = '700 17px Inter, system-ui, sans-serif';
+        const mW = ctx.measureText(row.methodBadge).width + 22;
+        drawRoundedRectPath(ctx, W - PAD_X - 18 - mW, y + 20, mW, 32, 10);
+        ctx.fillStyle = 'rgba(217, 172, 60, 0.15)';
+        ctx.fill();
+        ctx.fillStyle = '#d9ac3c';
+        ctx.fillText(row.methodBadge, W - PAD_X - 18 - mW + 11, y + 42);
+      }
+
+      const textX = PAD_X + 80;
+      let rowY = y + 46;
+
+      // Exercise Name
+      ctx.font = '700 28px Inter, system-ui, sans-serif';
+      ctx.fillStyle = '#f2e8d2';
+      nameLines.forEach((line) => {
+        ctx.fillText(line, textX, rowY);
+        rowY += 34;
+      });
+
+      // Prescription line
+      ctx.font = '600 23px Inter, system-ui, sans-serif';
+      ctx.fillStyle = '#d9ac3c';
+      ctx.fillText(row.prescriptionLine, textX, rowY + 2);
+      rowY += 32;
+
+      // Realized result line
+      if (row.resultLine) {
+        ctx.font = '600 21px Inter, system-ui, sans-serif';
+        ctx.fillStyle = '#34d399';
+        ctx.fillText(row.resultLine, textX, rowY + 2);
+        rowY += 32;
+      }
+
+      // Notes
+      if (noteLines.length > 0) {
+        ctx.font = '500 21px Inter, system-ui, sans-serif';
+        ctx.fillStyle = '#c2b29d';
+        noteLines.forEach((line) => {
+          ctx.fillText(line, textX, rowY + 2);
+          rowY += 28;
+        });
+      }
+
+      y += rowH + 14;
+    });
+
+    y += 14;
+  });
+
+  // Footer
+  const footerY = H - FOOTER_H + 18;
+  ctx.strokeStyle = '#3b1b18';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(PAD_X, footerY);
+  ctx.lineTo(W - PAD_X, footerY);
+  ctx.stroke();
+
+  const rmSummary = LIFTS.map((l) => `${l}: ${student.rm?.[l] || 0} kg`).join('  ·  ');
+  ctx.font = '600 20px Inter, system-ui, sans-serif';
+  ctx.fillStyle = '#c2b29d';
+  ctx.fillText(`1RM Referência: ${rmSummary}`, PAD_X, footerY + 38);
+
+  ctx.font = '600 18px Inter, system-ui, sans-serif';
+  ctx.fillStyle = '#d9ac3c';
+  ctx.fillText(
+    `${store.name || 'Team John Consultorias'}  ·  Compartilhado em ${formatDateBR(iso(new Date()))}`,
+    PAD_X,
+    footerY + 72
+  );
+
+  const dateStr = iso(new Date());
+  const scopeSlug =
+    scope === 'tab' && tabLabel
+      ? `sem${safeWeekIdx + 1}_treino_${slugifyFilename(tabLabel)}`
+      : `semana_${safeWeekIdx + 1}`;
+  const filename = `resumo_${slugifyFilename(student.name)}_${scopeSlug}_${dateStr}.png`;
+
+  return { canvas, filename };
+};
+
+export const renderWorkoutSummaryDataUrl = async (
+  options: ExportWorkoutImageOptions
+): Promise<{ dataUrl: string; filename: string; width: number; height: number }> => {
+  const { canvas, filename } = await generateWorkoutSummaryCanvas(options);
+  return {
+    dataUrl: canvas.toDataURL('image/png'),
+    filename,
+    width: canvas.width,
+    height: canvas.height,
+  };
+};
+
+export const exportWorkoutImage = async (
+  options: ExportWorkoutImageOptions
+): Promise<PDFExportResult> => {
+  const format = options.format || 'png';
+  const action = options.action || 'share';
+  const { canvas, filename: basePngName } = await generateWorkoutSummaryCanvas(options);
+  const mime = format === 'jpeg' ? 'image/jpeg' : 'image/png';
+  const filename =
+    format === 'jpeg' ? basePngName.replace(/\.png$/i, '.jpg') : basePngName;
+
+  const blob = await new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob(
+      (b) => (b ? resolve(b) : reject(new Error('Não foi possível gerar a imagem.'))),
+      mime,
+      0.95
+    );
+  });
+
+  if (
+    action === 'share' &&
+    typeof navigator !== 'undefined' &&
+    typeof navigator.share === 'function'
+  ) {
+    try {
+      const file = new File([blob], filename, { type: mime });
+      const shareData: ShareData = {
+        files: [file],
+        title: filename.replace(/\.(png|jpe?g)$/i, ''),
+      };
+      let canShareFiles = true;
+      if (typeof navigator.canShare === 'function') {
+        try {
+          canShareFiles = navigator.canShare(shareData);
+        } catch {
+          canShareFiles = false;
+        }
+      }
+      if (canShareFiles) {
+        await navigator.share(shareData);
+        return { filename, method: 'shared' };
+      }
+    } catch (err) {
+      if ((err as { name?: string })?.name === 'AbortError') {
+        return { filename, method: 'cancelled' };
+      }
+    }
+  }
+
+  const blobUrl = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = blobUrl;
+  link.download = filename;
+  link.rel = 'noopener';
+  link.style.display = 'none';
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  window.setTimeout(() => {
+    URL.revokeObjectURL(blobUrl);
+  }, 120_000);
+
+  return { filename, method: 'saved' };
 };

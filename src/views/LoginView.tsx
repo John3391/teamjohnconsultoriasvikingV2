@@ -1,17 +1,31 @@
-import React, { useState } from 'react';
-import { TeamStore, UserSession, Modality, PowerliftingDivision, PendingStudent } from '../types';
+import React, { useEffect, useState } from 'react';
+import {
+  TeamStore,
+  UserSession,
+  Modality,
+  PowerliftingDivision,
+  PendingStudent,
+  SavedStudentAccount,
+} from '../types';
 import { hashPassword, COACH_HASH, uid, POWERLIFTING_DIVISIONS } from '../utils/calc';
-import { saveStore } from '../utils/storage';
+import {
+  saveStore,
+  loadLastLoginTab,
+  saveLastLoginTab,
+  loadSavedStudentAccounts,
+  removeSavedStudentAccount,
+} from '../utils/storage';
 import { IMAGE_ACCEPT_ATTR, compressImageToDataUrl } from '../utils/imageUpload';
 import { PWAInstallButton } from '../components/PWAInstallButton';
-
+import { ArrowRight, Check, KeyRound, X } from 'lucide-react';
 
 interface LoginViewProps {
   store: TeamStore;
   onUpdateStore: (newStore: TeamStore) => void;
-  onLoginSuccess: (sess: UserSession) => void;
+  onLoginSuccess: (sess: UserSession, persist?: boolean) => void;
   teamLogoUrl: string | null;
   teamName: string;
+  initialMessage?: string | null;
 }
 
 export const LoginView: React.FC<LoginViewProps> = ({
@@ -20,10 +34,15 @@ export const LoginView: React.FC<LoginViewProps> = ({
   onLoginSuccess,
   teamLogoUrl,
   teamName,
+  initialMessage,
 }) => {
-  const [tab, setTab] = useState<'c' | 'a' | 'n'>('c'); // 'c'=Coach, 'a'=Student, 'n'=Register
+  const [tab, setTab] = useState<'c' | 'a' | 'n'>(loadLastLoginTab); // 'c'=Coach, 'a'=Student, 'n'=Register
   const [user, setUser] = useState('');
   const [password, setPassword] = useState('');
+  const [rememberMe, setRememberMe] = useState<boolean>(true);
+  const [savedAccounts, setSavedAccounts] = useState<SavedStudentAccount[]>(
+    loadSavedStudentAccounts
+  );
   const [regName, setRegName] = useState('');
   const [regMod, setRegMod] = useState<Modality>('Powerlifting');
   const [regDivision, setRegDivision] = useState<PowerliftingDivision>('raw_joelheira');
@@ -33,8 +52,18 @@ export const LoginView: React.FC<LoginViewProps> = ({
     Terra: 120,
   });
   const [regPhoto, setRegPhoto] = useState<string | null>(null);
-  const [message, setMessage] = useState('');
+  const [message, setMessage] = useState(initialMessage || '');
 
+  useEffect(() => {
+    if (initialMessage) {
+      setMessage(initialMessage);
+    }
+  }, [initialMessage]);
+
+  // Keep only saved accounts whose student record still exists in store (once loaded)
+  const validSavedAccounts = savedAccounts.filter((saved) =>
+    store.students.some((s) => s.id === saved.id)
+  );
 
   const handleLogin = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -42,7 +71,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
     if (tab === 'c') {
       if (hashPassword(password) === COACH_HASH) {
-        onLoginSuccess({ r: 'c' });
+        saveLastLoginTab('c');
+        onLoginSuccess({ r: 'c' }, rememberMe);
       } else {
         setMessage('Senha incorreta.');
       }
@@ -52,7 +82,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
       const student = store.students.find((s) => s.user === u && s.ph === ph);
 
       if (student) {
-        onLoginSuccess({ r: 'a', id: student.id });
+        saveLastLoginTab('a');
+        onLoginSuccess({ r: 'a', id: student.id }, rememberMe);
       } else {
         const isPending = store.pending.some((p) => p.user === u && p.ph === ph);
         setMessage(
@@ -62,6 +93,33 @@ export const LoginView: React.FC<LoginViewProps> = ({
         );
       }
     }
+  };
+
+  const handleQuickSavedLogin = (saved: SavedStudentAccount) => {
+    setMessage('');
+    const liveStudent = store.students.find((s) => s.id === saved.id);
+    if (!liveStudent) {
+      const next = removeSavedStudentAccount(saved.id);
+      setSavedAccounts(next);
+      setMessage('Conta não encontrada na base atual.');
+      return;
+    }
+
+    if (liveStudent.ph !== saved.ph) {
+      setUser(liveStudent.user);
+      setPassword('');
+      setMessage('Sua senha foi atualizada pelo treinador. Digite a nova senha para salvar novamente.');
+      return;
+    }
+
+    saveLastLoginTab('a');
+    onLoginSuccess({ r: 'a', id: liveStudent.id }, true);
+  };
+
+  const handleForgetSavedAccount = (e: React.MouseEvent, studentId: string) => {
+    e.stopPropagation();
+    const next = removeSavedStudentAccount(studentId);
+    setSavedAccounts(next);
   };
 
   const handleRegister = (e: React.FormEvent) => {
@@ -125,7 +183,9 @@ export const LoginView: React.FC<LoginViewProps> = ({
       });
       setRegPhoto(compressed);
     } catch (err: any) {
-      setMessage(err?.message || 'Formato de imagem inválido. Envie JPG, PNG, WEBP, GIF, HEIC ou HEIF.');
+      setMessage(
+        err?.message || 'Formato de imagem inválido. Envie JPG, PNG, WEBP, GIF, HEIC ou HEIF.'
+      );
     }
   };
 
@@ -167,26 +227,11 @@ export const LoginView: React.FC<LoginViewProps> = ({
           <button
             type="button"
             onClick={() => {
-              setTab('c');
-              setMessage('');
-              setPassword('');
-            }}
-            className={`flex-1 min-h-[42px] py-2 text-xs font-semibold rounded-lg transition-all cursor-pointer ${
-              tab === 'c'
-                ? 'bg-gradient-to-r from-[#c0261c] to-[#8f1a12] text-white shadow-md border border-[#d9ac3c]'
-                : 'text-[#ab9a86] hover:text-[#f2e8d2]'
-            }`}
-          >
-            Treinador
-          </button>
-          <button
-            type="button"
-            onClick={() => {
               setTab('a');
               setMessage('');
               setPassword('');
             }}
-            className={`flex-1 min-h-[42px] py-2 text-xs font-semibold rounded-lg transition-all cursor-pointer ${
+            className={`flex-1 min-h-[44px] py-2 text-xs font-semibold rounded-lg transition-all cursor-pointer ${
               tab === 'a'
                 ? 'bg-gradient-to-r from-[#c0261c] to-[#8f1a12] text-white shadow-md border border-[#d9ac3c]'
                 : 'text-[#ab9a86] hover:text-[#f2e8d2]'
@@ -197,11 +242,26 @@ export const LoginView: React.FC<LoginViewProps> = ({
           <button
             type="button"
             onClick={() => {
+              setTab('c');
+              setMessage('');
+              setPassword('');
+            }}
+            className={`flex-1 min-h-[44px] py-2 text-xs font-semibold rounded-lg transition-all cursor-pointer ${
+              tab === 'c'
+                ? 'bg-gradient-to-r from-[#c0261c] to-[#8f1a12] text-white shadow-md border border-[#d9ac3c]'
+                : 'text-[#ab9a86] hover:text-[#f2e8d2]'
+            }`}
+          >
+            Treinador
+          </button>
+          <button
+            type="button"
+            onClick={() => {
               setTab('n');
               setMessage('');
               setPassword('');
             }}
-            className={`flex-1 min-h-[42px] py-2 text-xs font-semibold rounded-lg transition-all cursor-pointer ${
+            className={`flex-1 min-h-[44px] py-2 text-xs font-semibold rounded-lg transition-all cursor-pointer ${
               tab === 'n'
                 ? 'bg-gradient-to-r from-[#c0261c] to-[#8f1a12] text-white shadow-md border border-[#d9ac3c]'
                 : 'text-[#ab9a86] hover:text-[#f2e8d2]'
@@ -215,28 +275,58 @@ export const LoginView: React.FC<LoginViewProps> = ({
         {tab === 'c' && (
           <form onSubmit={handleLogin} className="space-y-4">
             <div>
-              <label className="block text-xs text-[#ab9a86] mb-1 font-medium">Usuário</label>
+              <label htmlFor="coach-user-input" className="block text-xs text-[#ab9a86] mb-1 font-medium">
+                Usuário
+              </label>
               <input
+                id="coach-user-input"
+                name="username"
                 type="text"
                 value="treinador"
                 readOnly
+                autoComplete="username"
                 className="w-full bg-[#211312] border border-[#3b1b18] rounded-xl px-4 py-2.5 text-base sm:text-sm text-[#f2e8d2] opacity-80 cursor-not-allowed"
               />
             </div>
             <div>
-              <label className="block text-xs text-[#ab9a86] mb-1 font-medium">Senha</label>
+              <label htmlFor="coach-pass-input" className="block text-xs text-[#ab9a86] mb-1 font-medium">
+                Senha
+              </label>
               <input
+                id="coach-pass-input"
+                name="password"
                 type="password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="Digite sua senha de treinador"
+                autoComplete="current-password"
                 className="w-full bg-[#211312] border border-[#3b1b18] rounded-xl px-4 py-2.5 text-base sm:text-sm text-[#f2e8d2] focus:outline-none focus:border-[#d9ac3c]"
                 autoFocus
               />
             </div>
+            <label className="flex items-center gap-2.5 min-h-[44px] px-3 py-2 rounded-xl bg-[#180e0d] border border-[#3b1b18] cursor-pointer select-none">
+              <span
+                className={`w-5 h-5 rounded-md border flex items-center justify-center transition-colors shrink-0 ${
+                  rememberMe
+                    ? 'bg-[#d9ac3c] border-[#d9ac3c] text-black'
+                    : 'bg-[#211312] border-[#5c3631] text-transparent'
+                }`}
+              >
+                <Check className="w-3.5 h-3.5 stroke-[3]" />
+              </span>
+              <input
+                type="checkbox"
+                checked={rememberMe}
+                onChange={(e) => setRememberMe(e.target.checked)}
+                className="sr-only"
+              />
+              <span className="text-xs text-[#f2e8d2] font-medium">
+                Manter conectado neste dispositivo
+              </span>
+            </label>
             <button
               type="submit"
-              className="w-full min-h-[46px] py-3 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-sm hover:brightness-110 transition-all shadow-md mt-2 cursor-pointer"
+              className="w-full min-h-[48px] py-3 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-sm hover:brightness-110 transition-all shadow-md mt-2 cursor-pointer"
             >
               Entrar como Treinador
             </button>
@@ -244,35 +334,150 @@ export const LoginView: React.FC<LoginViewProps> = ({
         )}
 
         {tab === 'a' && (
-          <form onSubmit={handleLogin} className="space-y-4">
-            <div>
-              <label className="block text-xs text-[#ab9a86] mb-1 font-medium">Usuário</label>
-              <input
-                type="text"
-                value={user}
-                onChange={(e) => setUser(e.target.value)}
-                placeholder="Ex: ragnar"
-                className="w-full bg-[#211312] border border-[#3b1b18] rounded-xl px-4 py-2.5 text-base sm:text-sm text-[#f2e8d2] focus:outline-none focus:border-[#d9ac3c]"
-                autoFocus
-              />
-            </div>
-            <div>
-              <label className="block text-xs text-[#ab9a86] mb-1 font-medium">Senha</label>
-              <input
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Sua senha"
-                className="w-full bg-[#211312] border border-[#3b1b18] rounded-xl px-4 py-2.5 text-base sm:text-sm text-[#f2e8d2] focus:outline-none focus:border-[#d9ac3c]"
-              />
-            </div>
-            <button
-              type="submit"
-              className="w-full min-h-[46px] py-3 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-sm hover:brightness-110 transition-all shadow-md mt-2 cursor-pointer"
-            >
-              Entrar como Aluno
-            </button>
-          </form>
+          <div className="space-y-4">
+            {/* Saved Student Quick-Access Accounts */}
+            {validSavedAccounts.length > 0 && (
+              <div className="space-y-2 pb-3 border-b border-[#3b1b18]">
+                <span className="text-[11px] uppercase tracking-wider font-bold text-[#d9ac3c] flex items-center gap-1.5">
+                  <KeyRound className="w-3.5 h-3.5" />
+                  <span>Acessos Salvos · Entrar Direto</span>
+                </span>
+                <div className="space-y-2">
+                  {validSavedAccounts.map((saved) => {
+                    const live = store.students.find((s) => s.id === saved.id);
+                    const displayName = live?.name || saved.name;
+                    const displayPhoto = live?.photo ?? saved.photo;
+                    const displayUser = live?.user || saved.user;
+                    const passwordChanged = Boolean(live && live.ph !== saved.ph);
+
+                    return (
+                      <div
+                        key={saved.id}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => handleQuickSavedLogin(saved)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            handleQuickSavedLogin(saved);
+                          }
+                        }}
+                        className="w-full min-h-[56px] p-2.5 rounded-xl bg-[#211312] border border-[#d9ac3c]/50 hover:border-[#d9ac3c] hover:bg-[#2a1715] flex items-center justify-between gap-2.5 cursor-pointer transition-all shadow-sm"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                          <div className="w-10 h-10 rounded-full border border-[#d9ac3c] bg-[#150c0c] overflow-hidden flex items-center justify-center font-cinzel text-sm font-bold text-[#d9ac3c] shrink-0">
+                            {displayPhoto ? (
+                              <img
+                                src={displayPhoto}
+                                alt={displayName}
+                                className="w-full h-full object-cover"
+                              />
+                            ) : (
+                              displayName[0] || '?'
+                            )}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <strong className="text-sm font-bold text-[#f2e8d2] block truncate">
+                              {displayName}
+                            </strong>
+                            <span className="text-[11px] text-[#ab9a86] block truncate">
+                              @{displayUser} ·{' '}
+                              {passwordChanged ? (
+                                <span className="text-[#d9ac3c]">Digite a nova senha</span>
+                              ) : (
+                                <span className="text-emerald-400 font-semibold">Login salvo</span>
+                              )}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1 shrink-0">
+                          <span className="px-2.5 py-1.5 rounded-lg bg-[#d9ac3c] text-black font-bold text-xs flex items-center gap-1">
+                            <span>{passwordChanged ? 'Usar' : 'Entrar'}</span>
+                            <ArrowRight className="w-3.5 h-3.5" />
+                          </span>
+                          <button
+                            type="button"
+                            onClick={(e) => handleForgetSavedAccount(e, saved.id)}
+                            className="min-w-[34px] min-h-[34px] flex items-center justify-center rounded-lg text-[#ab9a86] hover:text-[#f87171] hover:bg-[#150c0c] cursor-pointer"
+                            title="Remover acesso salvo deste dispositivo"
+                            aria-label={`Remover login salvo de ${displayName}`}
+                          >
+                            <X className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            <form onSubmit={handleLogin} className="space-y-4">
+              <div>
+                <label htmlFor="student-user-input" className="block text-xs text-[#ab9a86] mb-1 font-medium">
+                  Usuário
+                </label>
+                <input
+                  id="student-user-input"
+                  name="username"
+                  type="text"
+                  value={user}
+                  onChange={(e) => setUser(e.target.value)}
+                  placeholder="Ex: ragnar"
+                  autoComplete="username"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  className="w-full bg-[#211312] border border-[#3b1b18] rounded-xl px-4 py-2.5 text-base sm:text-sm text-[#f2e8d2] focus:outline-none focus:border-[#d9ac3c]"
+                  autoFocus={validSavedAccounts.length === 0}
+                />
+              </div>
+              <div>
+                <label htmlFor="student-pass-input" className="block text-xs text-[#ab9a86] mb-1 font-medium">
+                  Senha
+                </label>
+                <input
+                  id="student-pass-input"
+                  name="password"
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Sua senha"
+                  autoComplete="current-password"
+                  className="w-full bg-[#211312] border border-[#3b1b18] rounded-xl px-4 py-2.5 text-base sm:text-sm text-[#f2e8d2] focus:outline-none focus:border-[#d9ac3c]"
+                />
+              </div>
+
+              <label className="flex items-center gap-2.5 min-h-[44px] px-3 py-2 rounded-xl bg-[#180e0d] border border-[#3b1b18] cursor-pointer select-none">
+                <span
+                  className={`w-5 h-5 rounded-md border flex items-center justify-center transition-colors shrink-0 ${
+                    rememberMe
+                      ? 'bg-[#d9ac3c] border-[#d9ac3c] text-black'
+                      : 'bg-[#211312] border-[#5c3631] text-transparent'
+                  }`}
+                >
+                  <Check className="w-3.5 h-3.5 stroke-[3]" />
+                </span>
+                <input
+                  type="checkbox"
+                  checked={rememberMe}
+                  onChange={(e) => setRememberMe(e.target.checked)}
+                  className="sr-only"
+                />
+                <span className="text-xs text-[#f2e8d2] font-medium">
+                  Deixar login salvo neste dispositivo (acessar direto)
+                </span>
+              </label>
+
+              <button
+                type="submit"
+                className="w-full min-h-[48px] py-3 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-sm hover:brightness-110 transition-all shadow-md mt-2 cursor-pointer"
+              >
+                Entrar como Aluno
+              </button>
+            </form>
+          </div>
         )}
 
         {tab === 'n' && (
@@ -284,6 +489,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 value={regName}
                 onChange={(e) => setRegName(e.target.value)}
                 placeholder="Seu nome"
+                autoComplete="name"
                 className="w-full bg-[#211312] border border-[#3b1b18] rounded-xl px-4 py-2 text-base sm:text-sm text-[#f2e8d2] focus:outline-none focus:border-[#d9ac3c]"
                 required
               />
@@ -364,9 +570,14 @@ export const LoginView: React.FC<LoginViewProps> = ({
               <label className="block text-xs text-[#ab9a86] mb-1 font-medium">Usuário para Login</label>
               <input
                 type="text"
+                name="username"
                 value={user}
                 onChange={(e) => setUser(e.target.value)}
                 placeholder="Ex: ragnar.viking"
+                autoComplete="username"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
                 className="w-full bg-[#211312] border border-[#3b1b18] rounded-xl px-4 py-2 text-base sm:text-sm text-[#f2e8d2] focus:outline-none focus:border-[#d9ac3c]"
                 required
               />
@@ -378,8 +589,10 @@ export const LoginView: React.FC<LoginViewProps> = ({
               </label>
               <input
                 type="password"
+                name="new-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
+                autoComplete="new-password"
                 className="w-full bg-[#211312] border border-[#3b1b18] rounded-xl px-4 py-2 text-base sm:text-sm text-[#f2e8d2] focus:outline-none focus:border-[#d9ac3c]"
                 required
               />
@@ -400,7 +613,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
             <button
               type="submit"
-              className="w-full min-h-[46px] py-3 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-sm hover:brightness-110 transition-all shadow-md mt-2 cursor-pointer"
+              className="w-full min-h-[48px] py-3 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-sm hover:brightness-110 transition-all shadow-md mt-2 cursor-pointer"
             >
               Solicitar Cadastro
             </button>

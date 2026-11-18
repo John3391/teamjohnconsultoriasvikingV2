@@ -1,9 +1,16 @@
 import React, { useMemo, useState } from 'react';
 import { Student, Modality, TeamStore, PowerliftingDivision } from '../types';
 import { LIFTS, hashPassword, uid, genWeeks, instantiateTemplateWeeks, POWERLIFTING_DIVISIONS, getDivisionMeta } from '../utils/calc';
-import { deleteStudentFromStore, getLatestStore, saveStore, updateStudentInStore } from '../utils/storage';
+import {
+  deleteStudentFromStore,
+  getLatestStore,
+  saveStore,
+  updateStudentInStore,
+  generateStudentAccessToken,
+  buildStudentDirectAccessUrl,
+} from '../utils/storage';
 import { IMAGE_ACCEPT_ATTR, compressImageToDataUrl } from '../utils/imageUpload';
-import { Plus, Camera, Edit, Trash2, Calendar, TrendingUp, X, Target, Layers, AlertTriangle, Clock, Tag, Search } from 'lucide-react';
+import { Plus, Camera, Edit, Trash2, Calendar, TrendingUp, X, Target, Layers, AlertTriangle, Clock, Tag, Search, Link2, RefreshCw } from 'lucide-react';
 import { ApplyTemplateModal } from '../components/ApplyTemplateModal';
 import { appConfirm, appToast } from '../components/AppDialogHost';
 
@@ -149,6 +156,7 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
       weeks: starterWeeks,
       logs: [],
       ps: new Date().toISOString().slice(0, 10),
+      accessToken: generateStudentAccessToken(),
       comps: [],
       updatedAt: new Date().toISOString(),
       pay: {
@@ -258,6 +266,61 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
       onUpdateStore(updatedStore);
       appToast('Aluno removido.', 'info');
     }
+  };
+
+  const handleCopyDirectAccessLink = async (student: Student, regenerate = false) => {
+    let token = student.accessToken;
+    let updatedStudent = student;
+
+    if (!token || regenerate) {
+      const nextToken = generateStudentAccessToken();
+      const updatedStore = updateStudentInStore(
+        student.id,
+        (s) => {
+          s.accessToken = nextToken;
+        },
+        { immediate: true }
+      );
+      if (updatedStore) {
+        onUpdateStore(updatedStore);
+        const found = updatedStore.students.find((s) => s.id === student.id);
+        if (found) {
+          updatedStudent = found;
+          if (editingStudent && editingStudent.id === found.id) {
+            setEditingStudent(found);
+          }
+        }
+      }
+      token = nextToken;
+    }
+
+    const directUrl = buildStudentDirectAccessUrl(updatedStudent.id, token);
+
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(directUrl);
+        appToast(
+          regenerate
+            ? `Novo link direto de ${updatedStudent.name} gerado e copiado!`
+            : `Link direto de ${updatedStudent.name} copiado! Ao abrir, o login fica salvo no celular.`,
+          'success'
+        );
+        return;
+      }
+    } catch {}
+
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({
+          title: `Acesso direto · ${updatedStudent.name}`,
+          text: `Entre direto no seu treino:`,
+          url: directUrl,
+        });
+        return;
+      } catch {}
+    }
+
+    appToast(`Link direto: ${directUrl}`, 'info');
   };
 
   const handleUpdatePhoto = (id: string, file: File) => {
@@ -546,6 +609,16 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
                       title="Aplicar estrutura (template)"
                     >
                       <Layers className="w-4 h-4 text-[#d9ac3c]" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyDirectAccessLink(s, false)}
+                      className="px-2.5 py-1.5 rounded-lg border border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c] hover:text-[#d9ac3c] text-xs font-semibold flex items-center gap-1 cursor-pointer"
+                      title="Copiar link de acesso direto (salva o login do aluno)"
+                    >
+                      <Link2 className="w-3.5 h-3.5 text-[#d9ac3c]" />
+                      <span>Link Direto</span>
                     </button>
 
                     <button
@@ -1057,6 +1130,38 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
                   onChange={(e) => setEditPassword(e.target.value)}
                   className="w-full bg-[#211312] border border-[#3b1b18] rounded-xl px-4 py-2.5 text-sm text-[#f2e8d2]"
                 />
+              </div>
+
+              <div className="p-3 rounded-xl bg-[#211312] border border-[#d9ac3c]/40 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-[#d9ac3c] flex items-center gap-1.5">
+                    <Link2 className="w-3.5 h-3.5" />
+                    <span>Acesso Direto sem Redigitar Senha</span>
+                  </span>
+                  <span className="text-[11px] text-[#ab9a86]">@{editingStudent.user}</span>
+                </div>
+                <p className="text-[11px] text-[#ab9a86]">
+                  Ao abrir o link no celular, o login do aluno fica salvo automaticamente neste dispositivo.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyDirectAccessLink(editingStudent, false)}
+                    className="flex-1 min-h-[40px] px-3 py-1.5 rounded-xl bg-[#150c0c] border border-[#d9ac3c]/60 text-[#d9ac3c] hover:bg-[#d9ac3c] hover:text-black text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                  >
+                    <Link2 className="w-3.5 h-3.5" />
+                    <span>Copiar Link Direto</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyDirectAccessLink(editingStudent, true)}
+                    className="min-h-[40px] px-3 py-1.5 rounded-xl bg-[#150c0c] border border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2] hover:border-[#d9ac3c] text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                    title="Gerar novo link (invalida o link anterior)"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>Renovar</span>
+                  </button>
+                </div>
               </div>
 
               <div className="flex gap-2 pt-2">

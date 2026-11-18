@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import confetti from 'canvas-confetti';
 import {
   Student,
   WeekPeriod,
@@ -76,6 +77,10 @@ import { DiarioBordo } from '../components/DiarioBordo';
 import { ApplyTemplateModal } from '../components/ApplyTemplateModal';
 import { ExerciseVideoPlayer } from '../components/ExerciseVideoPlayer';
 import {
+  WorkoutExportModal,
+  WorkoutExportModalConfig,
+} from '../components/WorkoutExportModal';
+import {
   Plus,
   Trash2,
   Check,
@@ -113,6 +118,7 @@ import {
   Eye,
   EyeOff,
   Video,
+  Image as ImageIcon,
 } from 'lucide-react';
 
 interface PctInputProps {
@@ -425,6 +431,58 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
   const [shareMode, setShareMode] = useState<'append' | 'replace'>('append');
   const [sharePublish, setSharePublish] = useState<boolean>(true);
   const [shareStudentSearch, setShareStudentSearch] = useState<string>('');
+  const [exportModalConfig, setExportModalConfig] =
+    useState<WorkoutExportModalConfig | null>(null);
+
+  const lastConfettiRef = useRef<{ key: string; at: number } | null>(null);
+  const triggerWorkoutConfetti = (sessionKey: string, force = false) => {
+    const now = Date.now();
+    if (
+      !force &&
+      lastConfettiRef.current &&
+      lastConfettiRef.current.key === sessionKey &&
+      now - lastConfettiRef.current.at < 8000
+    ) {
+      return;
+    }
+    lastConfettiRef.current = { key: sessionKey, at: now };
+
+    if (typeof window === 'undefined') return;
+    const colors = ['#d9ac3c', '#e8c056', '#f2e8d2', '#c0261c', '#34d399'];
+    try {
+      void confetti({
+        particleCount: 75,
+        spread: 72,
+        startVelocity: 38,
+        origin: { y: 0.66 },
+        colors,
+        zIndex: 120,
+        disableForReducedMotion: true,
+      });
+      window.setTimeout(() => {
+        try {
+          void confetti({
+            particleCount: 36,
+            angle: 60,
+            spread: 55,
+            origin: { x: 0.16, y: 0.68 },
+            colors,
+            zIndex: 120,
+            disableForReducedMotion: true,
+          });
+          void confetti({
+            particleCount: 36,
+            angle: 120,
+            spread: 55,
+            origin: { x: 0.84, y: 0.68 },
+            colors,
+            zIndex: 120,
+            disableForReducedMotion: true,
+          });
+        } catch {}
+      }, 180);
+    } catch {}
+  };
 
   // Reset transient editing/drawer/modal state when switching between students so workouts never mix in UI
   const prevStudentIdRef = useRef<string>(student.id);
@@ -453,6 +511,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
       setCalendarModalDate(null);
       setShareWeekIndex(null);
       setShareTargetStudentIds([]);
+      setExportModalConfig(null);
     }
   }, [student.id, initialWorkoutConfig, student.weeks]);
 
@@ -738,6 +797,18 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
     lockedAxis: 'x' | 'y' | null;
   } | null>(null);
 
+  const [daySwipeOffsetX, setDaySwipeOffsetX] = useState<number>(0);
+  const [isDaySwiping, setIsDaySwiping] = useState<boolean>(false);
+  const [daySlideDirection, setDaySlideDirection] = useState<'next' | 'prev' | null>(null);
+  const dayTouchStartRef = useRef<{
+    x: number;
+    y: number;
+    time: number;
+    lockedAxis: 'x' | 'y' | null;
+  } | null>(null);
+  const dayMouseDragCleanupRef = useRef<(() => void) | null>(null);
+  const justSwipedDayRef = useRef<boolean>(false);
+
   // Coach workout day tab press-and-drag sideways reordering state
   const tabItemRefs = useRef<(HTMLDivElement | null)[]>([]);
   const justDraggedTabRef = useRef<boolean>(false);
@@ -755,12 +826,87 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
     return () => {
       tabDragCleanupRef.current?.();
       tabDragCleanupRef.current = null;
+      dayMouseDragCleanupRef.current?.();
+      dayMouseDragCleanupRef.current = null;
     };
   }, []);
 
   useEffect(() => {
     setOpenInlineVideoCards({});
   }, [activeWeekIndex, activeTab]);
+
+  useEffect(() => {
+    setDaySlideDirection(null);
+    setDaySwipeOffsetX(0);
+    setIsDaySwiping(false);
+  }, [activeWeekIndex]);
+
+  const switchWorkoutTabByDelta = (delta: -1 | 1) => {
+    if (activeWeekIndex === null) return false;
+    const week = student.weeks[activeWeekIndex];
+    if (!week || week.tr.length <= 1) return false;
+    const curIdx = week.tr.indexOf(activeTab);
+    if (curIdx === -1) return false;
+    const targetIdx = curIdx + delta;
+    if (targetIdx < 0 || targetIdx >= week.tr.length) return false;
+
+    const targetLetter = week.tr[targetIdx];
+    setSlideDirection(null);
+    setSwipeOffsetX(0);
+    setIsSwiping(false);
+    setDaySlideDirection(delta > 0 ? 'next' : 'prev');
+    setDaySwipeOffsetX(0);
+    setIsDaySwiping(false);
+    setActiveTab(targetLetter);
+    setCurrentExIndex(0);
+
+    requestAnimationFrame(() => {
+      tabItemRefs.current[targetIdx]?.scrollIntoView({
+        behavior: 'smooth',
+        inline: 'center',
+        block: 'nearest',
+      });
+      if (sheetBodyRef.current && sheetBodyRef.current.scrollTop > 160) {
+        sheetBodyRef.current.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    });
+    return true;
+  };
+
+  const isInsideHorizontalScrollable = (
+    el: HTMLElement | null,
+    stopAt: HTMLElement | null
+  ): boolean => {
+    let cur = el;
+    while (cur && cur !== stopAt) {
+      if (cur.scrollWidth > cur.clientWidth + 4) {
+        const style = window.getComputedStyle(cur);
+        if (style.overflowX === 'auto' || style.overflowX === 'scroll') {
+          return true;
+        }
+      }
+      cur = cur.parentElement;
+    }
+    return false;
+  };
+
+  const canStartDaySwipe = (
+    target: HTMLElement | null,
+    container: HTMLElement | null,
+    isMouse: boolean
+  ): boolean => {
+    if (showPicker || dragTabState !== null || activeWeekIndex === null) return false;
+    const week = student.weeks[activeWeekIndex];
+    if (!week || week.tr.length <= 1) return false;
+    if (target) {
+      const skipSelector = isMouse
+        ? 'input, textarea, select, button, a, label, video, iframe, [contenteditable="true"], [data-no-swipe="true"], [data-no-day-swipe="true"]'
+        : 'input, textarea, select, video, iframe, [contenteditable="true"], [data-no-swipe="true"], [data-no-day-swipe="true"]';
+      if (target.closest(skipSelector)) return false;
+      if (isInsideHorizontalScrollable(target, container)) return false;
+    }
+    return true;
+  };
 
   const goToExercise = (targetIdx: number) => {
     setSlideDirection((prev) => {
@@ -1246,8 +1392,10 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
     if (wasTabDone) {
       appToast(`Treino ${tabLabel} reaberto.`, 'info');
     } else if (completedWholeWeek) {
+      triggerWorkoutConfetti(`${student.id}:${weekIndex}:${tabLabel}`);
       appToast(`Treino ${tabLabel} e Semana ${weekIndex + 1} concluídos! Treinador notificado.`, 'success');
     } else {
+      triggerWorkoutConfetti(`${student.id}:${weekIndex}:${tabLabel}`);
       appToast(`Treino ${tabLabel} concluído! Treinador notificado.`, 'success');
     }
   };
@@ -1597,8 +1745,38 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
   // Exercise set interactions in bottom sheet (student execution only)
   const handleToggleSet = (weekIdx: number, exIdx: number, setKey: string, customRestSec?: number) => {
     if (!readOnly) return;
+
+    const getEffectiveSets = (item: ExerciseSetItem) => {
+      const base = getExerciseSetsCount(item, store.lib);
+      const parsed = parseExercisePrescription(
+        item.sr,
+        isCardioExercise(item.n, store.lib),
+        (item.mobilityMode || getLibItem(item.n)?.mobilityMode) === 'isometria'
+      );
+      return !parsed.isDuration && item.actualSets && item.actualSets > 0 ? item.actualSets : base;
+    };
+
+    const isSessionAllExercisesDone = (exercises: ExerciseSetItem[], tabLabel: string) => {
+      const tabExs = exercises.filter((item) => item.d === tabLabel);
+      if (tabExs.length === 0) return false;
+      return tabExs.every((item) => {
+        const total = getEffectiveSets(item);
+        const dn = item.dn || {};
+        const done = Object.keys(dn).filter((k) => k.startsWith('s') && dn[k]).length;
+        return total > 0 && done >= total;
+      });
+    };
+
+    let completedTabNow: string | null = null;
+
     updateStudent((st) => {
-      const x = st.weeks[weekIdx].ex[exIdx];
+      const week = st.weeks[weekIdx];
+      const x = week?.ex[exIdx];
+      if (!week || !x) return;
+
+      const tabLabel = x.d;
+      const wasAllDoneBefore = isSessionAllExercisesDone(week.ex, tabLabel);
+
       x.dn = x.dn || {};
       x.dn[setKey] = !x.dn[setKey];
       if (x.dn[setKey]) {
@@ -1617,8 +1795,18 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
           customRestSec ||
           getRecommendedRestSeconds(x, getLibItem(x.n), st.defaultRestSec, typeChar);
         onTriggerRestTimer(timerSeconds);
+
+        const isAllDoneAfter = isSessionAllExercisesDone(week.ex, tabLabel);
+        if (!wasAllDoneBefore && isAllDoneAfter) {
+          completedTabNow = tabLabel;
+        }
       }
     });
+
+    if (completedTabNow) {
+      triggerWorkoutConfetti(`${student.id}:${weekIdx}:${completedTabNow}`, true);
+      appToast(`Parabéns! Todos os exercícios do Treino ${completedTabNow} concluídos!`, 'success');
+    }
   };
 
   const handleAdjustExerciseRest = (weekIdx: number, exIdx: number, nextSeconds: number) => {
@@ -3335,15 +3523,33 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
             {(displayedWeekEntries.length > 0 || !readOnly) && (
               <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
                 {displayedWeekEntries.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => handleExportWorkoutPDF('cycle')}
-                    className="min-h-[42px] sm:min-h-0 px-3 py-2 sm:py-1.5 rounded-xl bg-[#211312] border border-[#d9ac3c]/60 text-[#d9ac3c] hover:bg-[#d9ac3c] hover:text-black font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
-                    title="Exportar toda a periodização publicada em PDF"
-                  >
-                    <FileDown className="w-3.5 h-3.5" />
-                    <span>PDF Ciclo</span>
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExportModalConfig({
+                          scope: 'week',
+                          weekIndex:
+                            displayedWeekEntries[displayedWeekEntries.length - 1]
+                              ?.originalIndex ?? 0,
+                        })
+                      }
+                      className="min-h-[42px] sm:min-h-0 px-3 py-2 sm:py-1.5 rounded-xl bg-[#211312] border border-[#d9ac3c]/60 text-[#d9ac3c] hover:bg-[#d9ac3c] hover:text-black font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
+                      title="Exportar resumo em imagem ou PDF para compartilhar"
+                    >
+                      <ImageIcon className="w-3.5 h-3.5" />
+                      <span>Imagem / PDF</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleExportWorkoutPDF('cycle')}
+                      className="min-h-[42px] sm:min-h-0 px-3 py-2 sm:py-1.5 rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c] hover:text-[#d9ac3c] font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
+                      title="Baixar toda a periodização publicada em PDF"
+                    >
+                      <FileDown className="w-3.5 h-3.5 text-[#d9ac3c]" />
+                      <span>PDF Ciclo</span>
+                    </button>
+                  </>
                 )}
                 {!readOnly && student.weeks.some((w) => !w.pub) && (
                   <button
@@ -3509,12 +3715,17 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                       <div className="flex items-center gap-1.5 flex-wrap" onClick={(e) => e.stopPropagation()}>
                         <button
                           type="button"
-                          onClick={() => handleExportWorkoutPDF('week', originalIndex)}
+                          onClick={() =>
+                            setExportModalConfig({
+                              scope: 'week',
+                              weekIndex: originalIndex,
+                            })
+                          }
                           className="min-h-[38px] sm:min-h-0 px-2.5 py-1.5 sm:py-1 rounded-lg bg-[#211312] border border-[#3b1b18] text-[#d9ac3c] hover:border-[#d9ac3c] text-[11px] font-bold flex items-center gap-1 cursor-pointer"
-                          title="Baixar ficha desta semana em PDF"
+                          title="Exportar semana em Imagem ou PDF"
                         >
-                          <FileDown className="w-3.5 h-3.5" />
-                          <span>PDF</span>
+                          <Share2 className="w-3.5 h-3.5" />
+                          <span>PDF / Img</span>
                         </button>
                         {!readOnly && (
                           <>
@@ -3825,22 +4036,34 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                 <div className="flex items-center gap-1.5 flex-none">
                   <button
                     type="button"
-                    onClick={() => handleExportWorkoutPDF('tab', activeWeekIndex, activeTab)}
-                    className="min-h-[38px] px-2.5 py-1.5 rounded-xl bg-[#150c0c] border border-[#d9ac3c]/50 text-[#d9ac3c] hover:bg-[#d9ac3c] hover:text-black text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap"
-                    title={`Exportar Treino ${activeTab} em PDF`}
+                    onClick={() =>
+                      setExportModalConfig({
+                        scope: 'tab',
+                        weekIndex: activeWeekIndex,
+                        tab: activeTab,
+                      })
+                    }
+                    className="min-h-[38px] px-2.5 py-1.5 rounded-xl bg-[#150c0c] border border-[#d9ac3c]/60 text-[#d9ac3c] hover:bg-[#d9ac3c] hover:text-black text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap"
+                    title={`Exportar Treino ${activeTab} em Imagem ou PDF`}
                   >
-                    <FileDown className="w-3.5 h-3.5" />
-                    <span className="hidden xs:inline">PDF {activeTab}</span>
-                    <span className="xs:hidden">PDF</span>
+                    <Share2 className="w-3.5 h-3.5" />
+                    <span className="hidden xs:inline">Exportar {activeTab}</span>
+                    <span className="xs:hidden">Exportar</span>
                   </button>
                   <button
                     type="button"
-                    onClick={() => handleExportWorkoutPDF('week', activeWeekIndex)}
+                    onClick={() =>
+                      setExportModalConfig({
+                        scope: 'week',
+                        weekIndex: activeWeekIndex,
+                        tab: activeTab,
+                      })
+                    }
                     className="hidden sm:flex min-h-[38px] px-2.5 py-1.5 rounded-xl bg-[#150c0c] border border-[#3b1b18] text-[#ab9a86] hover:text-[#d9ac3c] hover:border-[#d9ac3c] text-[11px] font-semibold items-center gap-1 cursor-pointer transition-colors whitespace-nowrap"
-                    title="Exportar toda a semana em PDF"
+                    title="Exportar toda a semana em Imagem ou PDF"
                   >
                     <FileDown className="w-3.5 h-3.5" />
-                    <span>PDF Sem.</span>
+                    <span>Sem.</span>
                   </button>
                   {!readOnly && (
                     <button
@@ -5006,7 +5229,10 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                 <>
                   {/* Workout Tabs A B C D E... & Completion Status */}
                   <div className="flex flex-wrap items-center justify-between gap-3 pb-2 border-b border-[#3b1b18]">
-                    <div className="flex gap-2 overflow-x-auto no-scrollbar py-1">
+                    <div
+                      data-no-day-swipe="true"
+                      className="flex gap-2 overflow-x-auto no-scrollbar py-1"
+                    >
                       {(() => {
                         const workoutAlphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
                         const maxExistingIdx = activeWeek.tr.reduce(
@@ -5086,9 +5312,19 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                     }
                                     onClick={() => {
                                       if (justDraggedTabRef.current) return;
+                                      const prevTabIdx = activeWeek.tr.indexOf(activeTab);
                                       setSlideDirection(null);
                                       setSwipeOffsetX(0);
                                       setIsSwiping(false);
+                                      setDaySlideDirection(
+                                        prevTabIdx !== -1 && tabIdx !== prevTabIdx
+                                          ? tabIdx > prevTabIdx
+                                            ? 'next'
+                                            : 'prev'
+                                          : null
+                                      );
+                                      setDaySwipeOffsetX(0);
+                                      setIsDaySwiping(false);
                                       setActiveTab(L);
                                       setCurrentExIndex(0);
                                     }}
@@ -5157,6 +5393,9 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                     setSlideDirection(null);
                                     setSwipeOffsetX(0);
                                     setIsSwiping(false);
+                                    setDaySlideDirection('next');
+                                    setDaySwipeOffsetX(0);
+                                    setIsDaySwiping(false);
                                     setActiveTab(L);
                                     setCurrentExIndex(0);
                                     appToast(`Treino ${L} adicionado!`, 'success');
@@ -5204,6 +5443,251 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                     )}
                   </div>
 
+                  {/* Swipe-Enabled Weekly Day Sheet Container */}
+                  {(() => {
+                    const activeTabIdx = activeWeek.tr.indexOf(activeTab);
+                    const prevDayLetter = activeTabIdx > 0 ? activeWeek.tr[activeTabIdx - 1] : null;
+                    const nextDayLetter =
+                      activeTabIdx !== -1 && activeTabIdx < activeWeek.tr.length - 1
+                        ? activeWeek.tr[activeTabIdx + 1]
+                        : null;
+
+                    return (
+                      <div
+                        className="relative overflow-x-clip touch-pan-y space-y-3.5 sm:space-y-4"
+                        onClickCapture={(e) => {
+                          if (justSwipedDayRef.current) {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            justSwipedDayRef.current = false;
+                          }
+                        }}
+                        onTouchStart={(e) => {
+                          if (e.touches.length !== 1) return;
+                          if (!canStartDaySwipe(e.target as HTMLElement | null, e.currentTarget, false)) {
+                            dayTouchStartRef.current = null;
+                            return;
+                          }
+                          dayTouchStartRef.current = {
+                            x: e.touches[0].clientX,
+                            y: e.touches[0].clientY,
+                            time: Date.now(),
+                            lockedAxis: null,
+                          };
+                        }}
+                        onTouchMove={(e) => {
+                          if (!dayTouchStartRef.current || e.touches.length !== 1) return;
+                          const dx = e.touches[0].clientX - dayTouchStartRef.current.x;
+                          const dy = e.touches[0].clientY - dayTouchStartRef.current.y;
+
+                          if (!dayTouchStartRef.current.lockedAxis) {
+                            if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+                            dayTouchStartRef.current.lockedAxis =
+                              Math.abs(dx) > Math.abs(dy) * 1.25 ? 'x' : 'y';
+                          }
+
+                          if (dayTouchStartRef.current.lockedAxis !== 'x') return;
+
+                          const atStartEdge = !prevDayLetter && dx > 0;
+                          const atEndEdge = !nextDayLetter && dx < 0;
+                          const damped =
+                            atStartEdge || atEndEdge
+                              ? Math.max(-36, Math.min(36, dx * 0.25))
+                              : Math.max(-160, Math.min(160, dx * 0.85));
+
+                          setIsDaySwiping(true);
+                          setDaySwipeOffsetX(damped);
+                        }}
+                        onTouchEnd={(e) => {
+                          if (!dayTouchStartRef.current || e.changedTouches.length === 0) {
+                            setIsDaySwiping(false);
+                            setDaySwipeOffsetX(0);
+                            return;
+                          }
+                          const dx = e.changedTouches[0].clientX - dayTouchStartRef.current.x;
+                          const dy = e.changedTouches[0].clientY - dayTouchStartRef.current.y;
+                          const elapsed = Math.max(1, Date.now() - dayTouchStartRef.current.time);
+                          const velocity = Math.abs(dx) / elapsed;
+                          const axis = dayTouchStartRef.current.lockedAxis;
+                          dayTouchStartRef.current = null;
+
+                          const isHorizontalSwipe =
+                            axis === 'x' ||
+                            (Math.abs(dx) > 56 && Math.abs(dx) > Math.abs(dy) * 1.4);
+                          const triggered =
+                            isHorizontalSwipe &&
+                            (Math.abs(dx) > 54 || (Math.abs(dx) > 28 && velocity > 0.35));
+
+                          if (triggered) {
+                            if (dx < 0 && nextDayLetter && switchWorkoutTabByDelta(1)) {
+                              justSwipedDayRef.current = true;
+                              window.setTimeout(() => {
+                                justSwipedDayRef.current = false;
+                              }, 250);
+                              return;
+                            }
+                            if (dx > 0 && prevDayLetter && switchWorkoutTabByDelta(-1)) {
+                              justSwipedDayRef.current = true;
+                              window.setTimeout(() => {
+                                justSwipedDayRef.current = false;
+                              }, 250);
+                              return;
+                            }
+                          }
+
+                          setIsDaySwiping(false);
+                          setDaySwipeOffsetX(0);
+                        }}
+                        onTouchCancel={() => {
+                          dayTouchStartRef.current = null;
+                          setIsDaySwiping(false);
+                          setDaySwipeOffsetX(0);
+                        }}
+                        onPointerDown={(e) => {
+                          if (e.pointerType !== 'mouse' || e.button !== 0) return;
+                          if (!canStartDaySwipe(e.target as HTMLElement | null, e.currentTarget, true)) {
+                            return;
+                          }
+                          dayMouseDragCleanupRef.current?.();
+                          const startX = e.clientX;
+                          const startY = e.clientY;
+                          const startTime = Date.now();
+                          let lockedAxis: 'x' | 'y' | null = null;
+                          const pointerId = e.pointerId;
+
+                          const cleanupMouse = () => {
+                            window.removeEventListener('pointermove', onMouseMove);
+                            window.removeEventListener('pointerup', onMouseEnd);
+                            window.removeEventListener('pointercancel', onMouseEnd);
+                            dayMouseDragCleanupRef.current = null;
+                          };
+
+                          const onMouseMove = (ev: PointerEvent) => {
+                            if (ev.pointerId !== pointerId) return;
+                            const dx = ev.clientX - startX;
+                            const dy = ev.clientY - startY;
+
+                            if (!lockedAxis) {
+                              if (Math.abs(dx) < 12 && Math.abs(dy) < 12) return;
+                              lockedAxis = Math.abs(dx) > Math.abs(dy) * 1.35 ? 'x' : 'y';
+                              if (lockedAxis === 'y') {
+                                cleanupMouse();
+                                return;
+                              }
+                              try {
+                                window.getSelection()?.removeAllRanges?.();
+                              } catch {}
+                            }
+
+                            const atStartEdge = !prevDayLetter && dx > 0;
+                            const atEndEdge = !nextDayLetter && dx < 0;
+                            const damped =
+                              atStartEdge || atEndEdge
+                                ? Math.max(-36, Math.min(36, dx * 0.25))
+                                : Math.max(-160, Math.min(160, dx * 0.85));
+
+                            setIsDaySwiping(true);
+                            setDaySwipeOffsetX(damped);
+                          };
+
+                          const onMouseEnd = (ev: PointerEvent) => {
+                            if (ev.pointerId !== pointerId) return;
+                            cleanupMouse();
+                            const dx = ev.clientX - startX;
+                            const elapsed = Math.max(1, Date.now() - startTime);
+                            const velocity = Math.abs(dx) / elapsed;
+                            const triggered =
+                              lockedAxis === 'x' &&
+                              (Math.abs(dx) > 54 || (Math.abs(dx) > 28 && velocity > 0.35));
+
+                            if (triggered) {
+                              if (dx < 0 && nextDayLetter && switchWorkoutTabByDelta(1)) {
+                                justSwipedDayRef.current = true;
+                                window.setTimeout(() => {
+                                  justSwipedDayRef.current = false;
+                                }, 250);
+                                return;
+                              }
+                              if (dx > 0 && prevDayLetter && switchWorkoutTabByDelta(-1)) {
+                                justSwipedDayRef.current = true;
+                                window.setTimeout(() => {
+                                  justSwipedDayRef.current = false;
+                                }, 250);
+                                return;
+                              }
+                            }
+
+                            setIsDaySwiping(false);
+                            setDaySwipeOffsetX(0);
+                          };
+
+                          dayMouseDragCleanupRef.current = cleanupMouse;
+                          window.addEventListener('pointermove', onMouseMove);
+                          window.addEventListener('pointerup', onMouseEnd);
+                          window.addEventListener('pointercancel', onMouseEnd);
+                        }}
+                      >
+                        {/* Live Day-Switch Peek Indicator Pills while dragging */}
+                        {daySwipeOffsetX > 18 && prevDayLetter && (
+                          <div className="pointer-events-none fixed sm:absolute left-3 top-1/2 -translate-y-1/2 z-30 px-3.5 py-2.5 rounded-xl bg-[#211312]/95 border border-[#d9ac3c] text-xs font-bold text-[#d9ac3c] shadow-xl flex items-center gap-1.5">
+                            <ChevronLeft className="w-4 h-4" />
+                            <span>Treino {prevDayLetter}</span>
+                          </div>
+                        )}
+                        {daySwipeOffsetX < -18 && nextDayLetter && (
+                          <div className="pointer-events-none fixed sm:absolute right-3 top-1/2 -translate-y-1/2 z-30 px-3.5 py-2.5 rounded-xl bg-[#211312]/95 border border-[#d9ac3c] text-xs font-bold text-[#d9ac3c] shadow-xl flex items-center gap-1.5">
+                            <span>Treino {nextDayLetter}</span>
+                            <ChevronRight className="w-4 h-4" />
+                          </div>
+                        )}
+
+                        {activeWeek.tr.length > 1 && (
+                          <div className="flex items-center justify-between gap-2 px-1 text-[11px] text-[#ab9a86]">
+                            <button
+                              type="button"
+                              disabled={!prevDayLetter}
+                              onClick={() => switchWorkoutTabByDelta(-1)}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#18100d] border border-[#3b1b18] text-[#f2e8d2] disabled:opacity-30 disabled:cursor-not-allowed hover:border-[#d9ac3c] cursor-pointer transition-colors"
+                              title={prevDayLetter ? `Ir para Treino ${prevDayLetter}` : undefined}
+                            >
+                              <ChevronLeft className="w-3.5 h-3.5 text-[#d9ac3c]" />
+                              <span>{prevDayLetter ? `Treino ${prevDayLetter}` : 'Início'}</span>
+                            </button>
+                            <span className="text-center text-[#c2b29d] font-medium truncate">
+                              ← Deslize para trocar de dia ({activeTabIdx + 1}/{activeWeek.tr.length}) →
+                            </span>
+                            <button
+                              type="button"
+                              disabled={!nextDayLetter}
+                              onClick={() => switchWorkoutTabByDelta(1)}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#18100d] border border-[#3b1b18] text-[#f2e8d2] disabled:opacity-30 disabled:cursor-not-allowed hover:border-[#d9ac3c] cursor-pointer transition-colors"
+                              title={nextDayLetter ? `Ir para Treino ${nextDayLetter}` : undefined}
+                            >
+                              <span>{nextDayLetter ? `Treino ${nextDayLetter}` : 'Fim'}</span>
+                              <ChevronRight className="w-3.5 h-3.5 text-[#d9ac3c]" />
+                            </button>
+                          </div>
+                        )}
+
+                        <div
+                          key={`${activeWeekIndex}-${activeTab}`}
+                          style={{
+                            transform: daySwipeOffsetX ? `translateX(${daySwipeOffsetX}px)` : undefined,
+                            opacity: isDaySwiping
+                              ? Math.max(0.76, 1 - Math.abs(daySwipeOffsetX) / 460)
+                              : 1,
+                            transition: isDaySwiping
+                              ? 'none'
+                              : 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms ease',
+                          }}
+                          className={`space-y-3.5 sm:space-y-4 ${
+                            !isDaySwiping && daySlideDirection === 'next'
+                              ? 'animate-slide-next'
+                              : !isDaySwiping && daySlideDirection === 'prev'
+                              ? 'animate-slide-prev'
+                              : ''
+                          }`}
+                        >
                   {/* Attached Per-Session Quick Note */}
                   {activeWeek.notes?.[activeTab] && showObsDetails ? (
                     <div className="p-3.5 rounded-xl bg-gradient-to-r from-[#211312] to-[#2a1a08] border border-[#d9ac3c] text-xs space-y-1 shadow-md animate-fade-in">
@@ -8014,6 +8498,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
 
                                 {/* Interactive Horizontal Touch-Drag Stage */}
                                 <div
+                                  data-no-day-swipe={workoutExercises.length > 1 ? 'true' : undefined}
                                   className="relative overflow-hidden touch-pan-y rounded-xl"
                                   onTouchStart={(e) => {
                                     if (e.touches.length !== 1) return;
@@ -8045,9 +8530,15 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
 
                                     if (touchStartRef.current.lockedAxis !== 'x') return;
 
-                                    const atStartEdge = safeExIndex === 0 && dx > 0;
+                                    const tabIdxForEx = activeWeek.tr.indexOf(activeTab);
+                                    const hasPrevDay = tabIdxForEx > 0;
+                                    const hasNextDay =
+                                      tabIdxForEx !== -1 && tabIdxForEx < activeWeek.tr.length - 1;
+                                    const atStartEdge = safeExIndex === 0 && dx > 0 && !hasPrevDay;
                                     const atEndEdge =
-                                      safeExIndex === workoutExercises.length - 1 && dx < 0;
+                                      safeExIndex === workoutExercises.length - 1 &&
+                                      dx < 0 &&
+                                      !hasNextDay;
                                     const damped =
                                       atStartEdge || atEndEdge
                                         ? Math.max(-42, Math.min(42, dx * 0.28))
@@ -8085,6 +8576,20 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                         goToExercise(safeExIndex - 1);
                                         return;
                                       }
+                                      if (
+                                        dx < 0 &&
+                                        safeExIndex === workoutExercises.length - 1 &&
+                                        switchWorkoutTabByDelta(1)
+                                      ) {
+                                        return;
+                                      }
+                                      if (
+                                        dx > 0 &&
+                                        safeExIndex === 0 &&
+                                        switchWorkoutTabByDelta(-1)
+                                      ) {
+                                        return;
+                                      }
                                     }
 
                                     setIsSwiping(false);
@@ -8096,21 +8601,32 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                     setSwipeOffsetX(0);
                                   }}
                                 >
-                                  {/* Live Peek Pill for Previous Exercise while dragging right */}
-                                  {swipeOffsetX > 18 && prevExercise && (
+                                  {/* Live Peek Pill for Previous Exercise or Previous Day while dragging right */}
+                                  {swipeOffsetX > 18 && (prevExercise || activeWeek.tr.indexOf(activeTab) > 0) && (
                                     <div className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 z-20 px-3 py-2 rounded-xl bg-[#211312]/95 border border-[#d9ac3c] text-xs font-bold text-[#d9ac3c] shadow-lg flex items-center gap-1.5">
                                       <ChevronLeft className="w-4 h-4" />
-                                      <span className="max-w-[140px] truncate">{prevExercise.n}</span>
+                                      <span className="max-w-[140px] truncate">
+                                        {prevExercise
+                                          ? prevExercise.n
+                                          : `Treino ${activeWeek.tr[activeWeek.tr.indexOf(activeTab) - 1]}`}
+                                      </span>
                                     </div>
                                   )}
 
-                                  {/* Live Peek Pill for Next Exercise while dragging left */}
-                                  {swipeOffsetX < -18 && nextExercise && (
-                                    <div className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 z-20 px-3 py-2 rounded-xl bg-[#211312]/95 border border-[#d9ac3c] text-xs font-bold text-[#d9ac3c] shadow-lg flex items-center gap-1.5">
-                                      <span className="max-w-[140px] truncate">{nextExercise.n}</span>
-                                      <ChevronRight className="w-4 h-4" />
-                                    </div>
-                                  )}
+                                  {/* Live Peek Pill for Next Exercise or Next Day while dragging left */}
+                                  {swipeOffsetX < -18 &&
+                                    (nextExercise ||
+                                      (activeWeek.tr.indexOf(activeTab) !== -1 &&
+                                        activeWeek.tr.indexOf(activeTab) < activeWeek.tr.length - 1)) && (
+                                      <div className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 z-20 px-3 py-2 rounded-xl bg-[#211312]/95 border border-[#d9ac3c] text-xs font-bold text-[#d9ac3c] shadow-lg flex items-center gap-1.5">
+                                        <span className="max-w-[140px] truncate">
+                                          {nextExercise
+                                            ? nextExercise.n
+                                            : `Treino ${activeWeek.tr[activeWeek.tr.indexOf(activeTab) + 1]}`}
+                                        </span>
+                                        <ChevronRight className="w-4 h-4" />
+                                      </div>
+                                    )}
 
                                   {/* Animated Active Card Container */}
                                   <div
@@ -8288,6 +8804,26 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
 
                   {/* Footer Action Buttons */}
                   <div className="pt-4 space-y-3 border-t border-[#3b1b18]">
+                    {tabExercises.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExportModalConfig({
+                            scope: 'tab',
+                            weekIndex: activeWeekIndex,
+                            tab: activeTab,
+                          })
+                        }
+                        className="w-full min-h-[48px] px-4 py-2.5 rounded-xl bg-[#211312] border border-[#d9ac3c]/60 text-[#d9ac3c] hover:bg-[#d9ac3c] hover:text-black text-sm font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                      >
+                        <ImageIcon className="w-4 h-4 shrink-0" />
+                        <span>
+                          {readOnly
+                            ? `Compartilhar Resultados do Treino ${activeTab} (Imagem / PDF)`
+                            : `Enviar Resumo do Treino ${activeTab} (Imagem / PDF)`}
+                        </span>
+                      </button>
+                    )}
                     {readOnly ? (
                       <button
                         type="button"
@@ -8377,6 +8913,10 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                       </div>
                     )}
                   </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </>
               )}
             </div>
@@ -8881,6 +9421,15 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
           </div>
         </div>
       )}
+
+      <WorkoutExportModal
+        isOpen={exportModalConfig !== null}
+        store={store}
+        student={student}
+        readOnly={readOnly}
+        initialConfig={exportModalConfig}
+        onClose={() => setExportModalConfig(null)}
+      />
     </div>
   );
 };

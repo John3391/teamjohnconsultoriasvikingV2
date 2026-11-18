@@ -14,8 +14,10 @@
   "dependencies": {
     "@google/genai": "^3.3.0",
     "@tailwindcss/vite": "^4.3.3",
+    "@types/canvas-confetti": "^1.9.0",
     "@types/d3": "^7.4.3",
     "@vitejs/plugin-react": "^6.1.1",
+    "canvas-confetti": "^1.9.4",
     "d3": "^7.9.2",
     "dotenv": "^17.2.3",
     "express": "^4.21.2",

@@ -29,6 +29,7 @@ import {
   Target,
   ArrowLeftRight,
   GitCompare,
+  Medal,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -62,6 +63,7 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
   const [periodFilter, setPeriodFilter] = useState<'w' | 'm' | 'y'>('m');
   const [gainMode, setGainMode] = useState<'kg' | 'pct'>('kg');
   const [focusedLift, setFocusedLift] = useState<'all' | 'Agachamento' | 'Supino' | 'Terra'>('all');
+  const [prFilterMode, setPrFilterMode] = useState<'all' | 'prs'>('all');
   const [isGeneratingPDF, setIsGeneratingPDF] = useState(false);
   const reportRef = useRef<HTMLDivElement>(null);
   const loadWeightInputRef = useRef<HTMLInputElement>(null);
@@ -127,6 +129,181 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
     });
     return map;
   }, [unifiedSessions]);
+
+  // Personal Record (PR) analysis per exercise & per historical entry
+  const prModel = useMemo(() => {
+    interface ExercisePrStatus {
+      liftName: string;
+      latestWeight: number;
+      latestReps: number;
+      latestE1rm: number;
+      latestDate: string;
+      previousWeight: number | null;
+      previousReps: number | null;
+      previousE1rm: number | null;
+      previousDate: string | null;
+      priorMaxWeight: number | null;
+      deltaWeightKg: number | null;
+      deltaWeightPct: number | null;
+      isAllTimePR: boolean;
+      hasSurpassedPrevious: boolean;
+      sessionsCount: number;
+    }
+
+    interface EntryPrFlag {
+      isAllTimePR: boolean;
+      hasSurpassedPrevious: boolean;
+      deltaKg: number;
+    }
+
+    const groupedByExercise: Record<string, typeof unifiedSessions> = {};
+    unifiedSessions.forEach((sess) => {
+      if (!sess.liftName || sess.weight <= 0) return;
+      if (!groupedByExercise[sess.liftName]) groupedByExercise[sess.liftName] = [];
+      groupedByExercise[sess.liftName].push(sess);
+    });
+
+    const byExercise: Record<string, ExercisePrStatus> = {};
+
+    Object.entries(groupedByExercise).forEach(([liftName, rawList]) => {
+      // Collapse duplicate entries on the exact same date (e.g. manual log + workout sync) keeping best weight
+      const byDateMap = new Map<string, (typeof unifiedSessions)[number]>();
+      rawList.forEach((entry) => {
+        const existing = byDateMap.get(entry.dateISO);
+        if (
+          !existing ||
+          entry.weight > existing.weight ||
+          (entry.weight === existing.weight && entry.e1rm > existing.e1rm)
+        ) {
+          byDateMap.set(entry.dateISO, entry);
+        }
+      });
+
+      const timeline =
+        byDateMap.size >= 2
+          ? Array.from(byDateMap.values()).sort((a, b) =>
+              a.dateISO < b.dateISO ? -1 : a.dateISO > b.dateISO ? 1 : 0
+            )
+          : rawList;
+
+      if (timeline.length === 0) return;
+
+      const latest = timeline[timeline.length - 1];
+      const priorEntries = timeline.slice(0, -1);
+      const previous = priorEntries.length > 0 ? priorEntries[priorEntries.length - 1] : null;
+      const priorMaxWeight =
+        priorEntries.length > 0 ? Math.max(...priorEntries.map((p) => p.weight)) : null;
+
+      const deltaWeightKg =
+        previous !== null ? Math.round((latest.weight - previous.weight) * 10) / 10 : null;
+      const deltaWeightPct =
+        previous !== null && previous.weight > 0
+          ? Math.round(((latest.weight - previous.weight) / previous.weight) * 1000) / 10
+          : null;
+
+      const hasSurpassedPrevious = previous !== null && latest.weight > previous.weight;
+      const isAllTimePR = priorMaxWeight !== null && latest.weight > priorMaxWeight;
+
+      byExercise[liftName] = {
+        liftName,
+        latestWeight: latest.weight,
+        latestReps: latest.reps,
+        latestE1rm: Math.round(latest.e1rm),
+        latestDate: latest.dateISO,
+        previousWeight: previous ? previous.weight : null,
+        previousReps: previous ? previous.reps : null,
+        previousE1rm: previous ? Math.round(previous.e1rm) : null,
+        previousDate: previous ? previous.dateISO : null,
+        priorMaxWeight,
+        deltaWeightKg,
+        deltaWeightPct,
+        isAllTimePR,
+        hasSurpassedPrevious,
+        sessionsCount: timeline.length,
+      };
+    });
+
+    const orderedList = Object.values(byExercise).sort((a, b) => {
+      if (a.isAllTimePR !== b.isAllTimePR) return a.isAllTimePR ? -1 : 1;
+      if (a.hasSurpassedPrevious !== b.hasSurpassedPrevious) {
+        return a.hasSurpassedPrevious ? -1 : 1;
+      }
+      const deltaA = a.deltaWeightKg ?? -9999;
+      const deltaB = b.deltaWeightKg ?? -9999;
+      if (deltaA !== deltaB) return deltaB - deltaA;
+      const idxA = LIFTS.indexOf(a.liftName as (typeof LIFTS)[number]);
+      const idxB = LIFTS.indexOf(b.liftName as (typeof LIFTS)[number]);
+      if (idxA !== -1 && idxB !== -1) return idxA - idxB;
+      if (idxA !== -1) return -1;
+      if (idxB !== -1) return 1;
+      return a.liftName.localeCompare(b.liftName);
+    });
+
+    // Per-session PR status for "Histórico de Cargas Recentes"
+    const sessionPrLookup = new WeakMap<(typeof unifiedSessions)[number], EntryPrFlag>();
+    const runningSessionTrack: Record<string, { lastWeight: number; maxWeight: number; lastDate: string }> = {};
+    unifiedSessions.forEach((sess) => {
+      if (!sess.liftName || sess.weight <= 0) return;
+      const prev = runningSessionTrack[sess.liftName];
+      if (!prev) {
+        runningSessionTrack[sess.liftName] = {
+          lastWeight: sess.weight,
+          maxWeight: sess.weight,
+          lastDate: sess.dateISO,
+        };
+        return;
+      }
+      // Avoid flagging same-day sync duplicate with identical weight
+      const isSameDayIdentical = prev.lastDate === sess.dateISO && prev.lastWeight === sess.weight;
+      if (!isSameDayIdentical && sess.weight > prev.lastWeight) {
+        sessionPrLookup.set(sess, {
+          hasSurpassedPrevious: true,
+          isAllTimePR: sess.weight > prev.maxWeight,
+          deltaKg: Math.round((sess.weight - prev.lastWeight) * 10) / 10,
+        });
+      }
+      runningSessionTrack[sess.liftName] = {
+        lastWeight: sess.weight,
+        maxWeight: Math.max(prev.maxWeight, sess.weight),
+        lastDate: sess.dateISO,
+      };
+    });
+
+    // Per-manual-log PR status for "Todos os Registros de Carga"
+    const manualLogPrLookup = new WeakMap<(typeof student.logs)[number], EntryPrFlag>();
+    const validManualLogs = (student.logs || [])
+      .filter((log) => !isDiarioLogEntry(log) && log.k > 0)
+      .slice()
+      .sort((a, b) => (a.d < b.d ? -1 : a.d > b.d ? 1 : 0));
+    const runningManualTrack: Record<string, { lastWeight: number; maxWeight: number }> = {};
+    validManualLogs.forEach((log) => {
+      const prev = runningManualTrack[log.l];
+      if (!prev) {
+        runningManualTrack[log.l] = { lastWeight: log.k, maxWeight: log.k };
+        return;
+      }
+      if (log.k > prev.lastWeight) {
+        manualLogPrLookup.set(log, {
+          hasSurpassedPrevious: true,
+          isAllTimePR: log.k > prev.maxWeight,
+          deltaKg: Math.round((log.k - prev.lastWeight) * 10) / 10,
+        });
+      }
+      runningManualTrack[log.l] = {
+        lastWeight: log.k,
+        maxWeight: Math.max(prev.maxWeight, log.k),
+      };
+    });
+
+    return {
+      byExercise,
+      orderedList,
+      prCount: orderedList.filter((item) => item.hasSurpassedPrevious).length,
+      allTimePrCount: orderedList.filter((item) => item.isAllTimePR).length,
+      sessionPrLookup,
+      manualLogPrLookup,
+    };
+  }, [unifiedSessions, student.logs]);
 
   // Weekly prescribed vs executed tonnage summary
   const weeklyVolumeSummary = useMemo(
@@ -582,23 +759,46 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
             const diff = valid.length > 1 ? current - valid[0] : 0;
             const target = student.rmTargets?.[s.name] ?? student.rmGoals?.[s.name]?.target ?? 0;
             const pctTarget = target > 0 ? Math.min(100, Math.round((current / target) * 100)) : 0;
+            const prInfo = prModel.byExercise[s.name];
+            const hasPR = Boolean(prInfo?.hasSurpassedPrevious);
 
             return (
-              <div key={s.name} className="card-viking p-4 space-y-1.5">
-                <div className="flex items-center justify-between">
+              <div
+                key={s.name}
+                className={`card-viking p-4 space-y-1.5 transition-all ${
+                  hasPR
+                    ? 'border-[#d9ac3c]/80 bg-gradient-to-br from-[#231710] via-[#180f0e] to-[#120b0b] shadow-[0_0_24px_rgba(217,172,60,0.14)]'
+                    : ''
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2 flex-wrap">
                   <span className="text-xs text-[#ab9a86] uppercase tracking-wider">
                     {s.name} e1RM
                   </span>
-                  {target > 0 && (
-                    <span className="text-[11px] font-mono tabular-nums text-[#d9ac3c] inline-flex items-center gap-1">
-                      <Target className="w-3 h-3" /> Meta: {target} kg
-                    </span>
-                  )}
+                  <div className="flex items-center gap-1.5">
+                    {hasPR && prInfo && (
+                      <span
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-gradient-to-r from-[#e8c056]/25 to-[#b88a22]/25 border border-[#d9ac3c] text-[#f5d478] text-[10px] font-bold uppercase tracking-wider shadow-sm"
+                        title={`Carga atual (${prInfo.latestWeight} kg) superou o registro anterior (${prInfo.previousWeight} kg)`}
+                      >
+                        <Medal className="w-3 h-3 text-[#e8c056] shrink-0" />
+                        <span>
+                          {prInfo.isAllTimePR ? 'Personal Record' : 'Superou Anterior'}
+                          {prInfo.deltaWeightKg !== null ? ` +${prInfo.deltaWeightKg}kg` : ''}
+                        </span>
+                      </span>
+                    )}
+                    {target > 0 && (
+                      <span className="text-[11px] font-mono tabular-nums text-[#d9ac3c] inline-flex items-center gap-1">
+                        <Target className="w-3 h-3" /> Meta: {target} kg
+                      </span>
+                    )}
+                  </div>
                 </div>
                 <b className="font-cinzel text-2xl font-bold text-[#d9ac3c] block tabular-nums">
                   {current ? `${current} kg` : '—'}
                 </b>
-                <div className="flex items-center justify-between text-xs">
+                <div className="flex items-center justify-between text-xs gap-2">
                   <span
                     className={`font-semibold tabular-nums ${
                       diff >= 0 ? 'text-emerald-400' : 'text-[#c0261c]'
@@ -615,6 +815,167 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
               </div>
             );
           })}
+        </div>
+
+        {/* Personal Record (PR) Badges Showcase per Exercise */}
+        <div className="card-viking p-4 sm:p-5 space-y-4 border-[#d9ac3c]/60">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="font-cinzel text-base sm:text-lg font-bold text-[#d9ac3c] flex items-center gap-2">
+                  <Medal className="w-5 h-5 text-[#e8c056] shrink-0" />
+                  <span>Badges de Personal Record (PR)</span>
+                </h3>
+                {prModel.prCount > 0 && (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#d9ac3c]/20 border border-[#d9ac3c]/70 text-[#f5d478] text-xs font-bold tabular-nums">
+                    <Medal className="w-3.5 h-3.5 text-[#e8c056]" />
+                    {prModel.prCount} {prModel.prCount === 1 ? 'exercício em PR' : 'exercícios em PR'}
+                  </span>
+                )}
+              </div>
+              <p className="text-xs sm:text-sm text-[#ab9a86]">
+                Exercícios onde a carga atual superou o registro anterior recebem automaticamente a medalha de Personal Record.
+              </p>
+            </div>
+
+            {prModel.orderedList.length > 0 && (
+              <div className="flex items-center gap-1 p-1 rounded-xl bg-[#150c0c] border border-[#3b1b18] self-start sm:self-auto">
+                <button
+                  type="button"
+                  onClick={() => setPrFilterMode('all')}
+                  className={`min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                    prFilterMode === 'all'
+                      ? 'bg-[#d9ac3c] text-black'
+                      : 'text-[#ab9a86] hover:text-[#f2e8d2]'
+                  }`}
+                >
+                  Todos ({prModel.orderedList.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPrFilterMode('prs')}
+                  className={`min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5 ${
+                    prFilterMode === 'prs'
+                      ? 'bg-[#d9ac3c] text-black'
+                      : 'text-[#ab9a86] hover:text-[#f2e8d2]'
+                  }`}
+                >
+                  <Medal className="w-3.5 h-3.5" />
+                  <span>Somente PRs ({prModel.prCount})</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {(() => {
+            const visibleExercises =
+              prFilterMode === 'prs'
+                ? prModel.orderedList.filter((item) => item.hasSurpassedPrevious)
+                : prModel.orderedList;
+
+            if (prModel.orderedList.length === 0) {
+              return (
+                <div className="p-6 text-center text-sm text-[#ab9a86] bg-[#150c0c] rounded-xl border border-[#3b1b18]">
+                  Registre cargas em dois ou mais treinos para desbloquear automaticamente seus Badges de Personal Record.
+                </div>
+              );
+            }
+
+            if (visibleExercises.length === 0) {
+              return (
+                <div className="p-6 text-center text-sm text-[#ab9a86] bg-[#150c0c] rounded-xl border border-[#3b1b18]">
+                  Nenhum exercício superou o registro anterior ainda. Continue progredindo suas cargas para conquistar a medalha de PR!
+                </div>
+              );
+            }
+
+            return (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {visibleExercises.map((item) => {
+                  const hasPR = item.hasSurpassedPrevious;
+                  return (
+                    <div
+                      key={item.liftName}
+                      className={`p-3.5 rounded-xl border transition-all flex flex-col justify-between gap-2.5 min-w-0 ${
+                        hasPR
+                          ? 'bg-gradient-to-br from-[#261a10] via-[#1a100e] to-[#140b0b] border-[#d9ac3c] shadow-[0_0_18px_rgba(217,172,60,0.14)]'
+                          : 'bg-[#150c0c] border-[#3b1b18]'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2 min-w-0">
+                        <div className="min-w-0 flex-1">
+                          <h4 className="font-bold text-sm sm:text-base text-[#f2e8d2] truncate">
+                            {item.liftName}
+                          </h4>
+                          <span className="text-[11px] text-[#ab9a86] block tabular-nums">
+                            Atualizado em {formatDateBR(item.latestDate)}
+                          </span>
+                        </div>
+
+                        {hasPR ? (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] text-[11px] font-extrabold uppercase tracking-wide shadow shrink-0">
+                            <Medal className="w-3.5 h-3.5 shrink-0" />
+                            <span>{item.isAllTimePR ? 'Personal Record' : 'Novo Avanço'}</span>
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#211312] border border-[#3b1b18] text-[#ab9a86] text-[10px] font-semibold shrink-0">
+                            {item.sessionsCount > 1 ? 'Estável' : '1º Registro'}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex items-baseline justify-between gap-2 pt-1 border-t border-[#3b1b18]/60">
+                        <div className="tabular-nums">
+                          <span className="text-[11px] text-[#ab9a86] block">Carga Atual</span>
+                          <strong
+                            className={`font-cinzel text-lg sm:text-xl font-bold ${
+                              hasPR ? 'text-[#e8c056]' : 'text-[#f2e8d2]'
+                            }`}
+                          >
+                            {item.latestWeight} kg
+                          </strong>
+                          <span className="text-xs text-[#ab9a86] ml-1.5">
+                            × {item.latestReps} {item.latestReps === 1 ? 'rep' : 'reps'}
+                          </span>
+                        </div>
+
+                        {item.previousWeight !== null ? (
+                          <div className="text-right tabular-nums shrink-0">
+                            <span className="text-[11px] text-[#ab9a86] block">
+                              Anterior: {item.previousWeight} kg
+                            </span>
+                            {item.deltaWeightKg !== null && (
+                              <span
+                                className={`text-xs font-bold inline-flex items-center gap-1 ${
+                                  item.deltaWeightKg > 0
+                                    ? 'text-emerald-400'
+                                    : item.deltaWeightKg < 0
+                                    ? 'text-[#f87171]'
+                                    : 'text-[#ab9a86]'
+                                }`}
+                              >
+                                {item.deltaWeightKg > 0 ? `+${item.deltaWeightKg}` : item.deltaWeightKg} kg
+                                {item.deltaWeightPct !== null && (
+                                  <span className="text-[11px] opacity-90">
+                                    ({item.deltaWeightPct > 0 ? '+' : ''}
+                                    {item.deltaWeightPct}%)
+                                  </span>
+                                )}
+                              </span>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-[11px] text-[#ab9a86] tabular-nums">
+                            e1RM: {item.latestE1rm} kg
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          })()}
         </div>
 
         {/* RM Goals Section (Target Setting + Progress % Bar Chart) */}
@@ -1075,9 +1436,17 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="p-3.5 rounded-xl bg-[#160d0d] border border-[#d9ac3c]/50 flex items-center justify-between gap-3">
               <div className="min-w-0">
-                <span className="text-[10px] uppercase tracking-wider font-bold text-[#d9ac3c] block truncate">
-                  {compareExA}
-                </span>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="text-[10px] uppercase tracking-wider font-bold text-[#d9ac3c] truncate">
+                    {compareExA}
+                  </span>
+                  {prModel.byExercise[compareExA]?.hasSurpassedPrevious && (
+                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-[#d9ac3c]/20 border border-[#d9ac3c] text-[#f5d478] text-[9px] font-bold uppercase">
+                      <Medal className="w-2.5 h-2.5 text-[#e8c056]" />
+                      PR
+                    </span>
+                  )}
+                </div>
                 <strong className="font-cinzel text-xl font-bold text-[#f2e8d2] tabular-nums">
                   {comparisonModel.latestA !== null ? `${comparisonModel.latestA} kg` : '—'}
                 </strong>
@@ -1107,9 +1476,17 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
 
             <div className="p-3.5 rounded-xl bg-[#160d0d] border border-[#6fa8bf]/50 flex items-center justify-between gap-3">
               <div className="min-w-0">
-                <span className="text-[10px] uppercase tracking-wider font-bold text-[#6fa8bf] block truncate">
-                  {compareExB}
-                </span>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="text-[10px] uppercase tracking-wider font-bold text-[#6fa8bf] truncate">
+                    {compareExB}
+                  </span>
+                  {prModel.byExercise[compareExB]?.hasSurpassedPrevious && (
+                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-[#d9ac3c]/20 border border-[#d9ac3c] text-[#f5d478] text-[9px] font-bold uppercase">
+                      <Medal className="w-2.5 h-2.5 text-[#e8c056]" />
+                      PR
+                    </span>
+                  )}
+                </div>
                 <strong className="font-cinzel text-xl font-bold text-[#f2e8d2] tabular-nums">
                   {comparisonModel.latestB !== null ? `${comparisonModel.latestB} kg` : '—'}
                 </strong>
@@ -1455,28 +1832,55 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
                   {unifiedSessions
                     .slice(-10)
                     .reverse()
-                    .map((sess, idx) => (
-                      <tr key={idx} className="border-b border-[#3b1b18]/50">
-                        <td className="py-2 px-2 text-[#f2e8d2] tabular-nums">{formatDateBR(sess.dateISO)}</td>
-                        <td className="py-2 px-2 font-semibold text-[#f2e8d2]">{sess.liftName}</td>
-                        <td className="py-2 px-2">
-                          <span
-                            className={`px-2 py-0.5 rounded text-[10px] font-semibold border ${
-                              sess.source === 'workout'
-                                ? 'bg-[#10b981]/15 text-[#10b981] border-[#10b981]/40'
-                                : 'bg-[#d9ac3c]/15 text-[#d9ac3c] border-[#d9ac3c]/40'
-                            }`}
-                          >
-                            {sess.source === 'workout' ? 'Treino' : 'Manual'}
-                          </span>
-                        </td>
-                        <td className="py-2 px-2 text-[#d9ac3c] font-bold tabular-nums">
-                          {sess.weight} kg × {sess.reps}
-                          {sess.sets > 1 ? ` (${sess.sets}s)` : ''}
-                        </td>
-                        <td className="py-2 px-2 text-[#ab9a86] tabular-nums">{Math.round(sess.e1rm)} kg</td>
-                      </tr>
-                    ))}
+                    .map((sess, idx) => {
+                      const prFlag = prModel.sessionPrLookup.get(sess);
+                      return (
+                        <tr
+                          key={idx}
+                          className={`border-b border-[#3b1b18]/50 ${
+                            prFlag?.hasSurpassedPrevious ? 'bg-[#d9ac3c]/[0.06]' : ''
+                          }`}
+                        >
+                          <td className="py-2 px-2 text-[#f2e8d2] tabular-nums">
+                            {formatDateBR(sess.dateISO)}
+                          </td>
+                          <td className="py-2 px-2 font-semibold text-[#f2e8d2]">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span>{sess.liftName}</span>
+                              {prFlag?.hasSurpassedPrevious && (
+                                <span
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-gradient-to-r from-[#e8c056]/25 to-[#b88a22]/25 border border-[#d9ac3c] text-[#f5d478] text-[10px] font-bold uppercase whitespace-nowrap"
+                                  title={`Superou registro anterior em +${prFlag.deltaKg} kg`}
+                                >
+                                  <Medal className="w-3 h-3 text-[#e8c056]" />
+                                  <span>
+                                    {prFlag.isAllTimePR ? 'PR' : 'Avanço'} +{prFlag.deltaKg}kg
+                                  </span>
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="py-2 px-2">
+                            <span
+                              className={`px-2 py-0.5 rounded text-[10px] font-semibold border ${
+                                sess.source === 'workout'
+                                  ? 'bg-[#10b981]/15 text-[#10b981] border-[#10b981]/40'
+                                  : 'bg-[#d9ac3c]/15 text-[#d9ac3c] border-[#d9ac3c]/40'
+                              }`}
+                            >
+                              {sess.source === 'workout' ? 'Treino' : 'Manual'}
+                            </span>
+                          </td>
+                          <td className="py-2 px-2 text-[#d9ac3c] font-bold tabular-nums">
+                            {sess.weight} kg × {sess.reps}
+                            {sess.sets > 1 ? ` (${sess.sets}s)` : ''}
+                          </td>
+                          <td className="py-2 px-2 text-[#ab9a86] tabular-nums">
+                            {Math.round(sess.e1rm)} kg
+                          </td>
+                        </tr>
+                      );
+                    })}
                 </tbody>
               </table>
             ) : (
@@ -1632,14 +2036,37 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
                 .map((log, idx) => {
                   const actualIdx = student.logs.indexOf(log);
                   const est1RM = Math.round(e1(log.k, log.r));
+                  const prFlag = prModel.manualLogPrLookup.get(log);
                   return (
-                    <tr key={idx} className="border-b border-[#3b1b18]/50 hover:bg-[#211312]">
-                      <td className="py-2 px-2 text-[#f2e8d2]">{formatDateBR(log.d)}</td>
-                      <td className="py-2 px-2 font-semibold text-[#f2e8d2]">{log.l}</td>
-                      <td className="py-2 px-2 text-[#d9ac3c] font-bold">
+                    <tr
+                      key={idx}
+                      className={`border-b border-[#3b1b18]/50 hover:bg-[#211312] ${
+                        prFlag?.hasSurpassedPrevious ? 'bg-[#d9ac3c]/[0.06]' : ''
+                      }`}
+                    >
+                      <td className="py-2 px-2 text-[#f2e8d2] tabular-nums">
+                        {formatDateBR(log.d)}
+                      </td>
+                      <td className="py-2 px-2 font-semibold text-[#f2e8d2]">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span>{log.l}</span>
+                          {prFlag?.hasSurpassedPrevious && (
+                            <span
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-gradient-to-r from-[#e8c056]/25 to-[#b88a22]/25 border border-[#d9ac3c] text-[#f5d478] text-[10px] font-bold uppercase whitespace-nowrap"
+                              title={`Superou registro anterior em +${prFlag.deltaKg} kg`}
+                            >
+                              <Medal className="w-3 h-3 text-[#e8c056]" />
+                              <span>
+                                {prFlag.isAllTimePR ? 'PR' : 'Avanço'} +{prFlag.deltaKg}kg
+                              </span>
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                      <td className="py-2 px-2 text-[#d9ac3c] font-bold tabular-nums">
                         {log.k} kg × {log.r}
                       </td>
-                      <td className="py-2 px-2 text-[#ab9a86]">{est1RM} kg</td>
+                      <td className="py-2 px-2 text-[#ab9a86] tabular-nums">{est1RM} kg</td>
                       <td className="py-2 px-2 text-right">
                         <div className="flex justify-end gap-1">
                           <button
