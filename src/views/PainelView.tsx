@@ -406,11 +406,15 @@ export const PainelView: React.FC<PainelViewProps> = ({
             </button>
 
             <button
-              onClick={() => exportBackupJSON(store)}
+              onClick={() => {
+                exportBackupJSON(store);
+                appToast('Backup estruturado .json exportado com sucesso!', 'success');
+              }}
               className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#f2e8d2] font-bold text-xs flex items-center gap-2 transition-all cursor-pointer whitespace-nowrap"
+              title="Baixar cópia de segurança completa do estado de todos os alunos e treinos em formato JSON estruturado"
             >
               <Download className="w-4 h-4 text-[#d9ac3c]" />
-              <span>Backup (JSON)</span>
+              <span>Backup JSON</span>
             </button>
           </div>
         </div>

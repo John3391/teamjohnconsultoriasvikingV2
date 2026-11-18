@@ -8201,9 +8201,10 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                   ? 'bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] shadow-md'
                                   : 'text-[#ab9a86] hover:text-[#f2e8d2]'
                               }`}
+                              title="Oculta todo o treino exceto o exercício atual, com botões de navegação simplificados"
                             >
                               <Smartphone className="w-3.5 h-3.5 flex-none" />
-                              <span className="truncate">1 por vez</span>
+                              <span className="truncate">Modo Foco</span>
                             </button>
                             <button
                               type="button"
