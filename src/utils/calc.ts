@@ -2639,6 +2639,79 @@ export const matchLibraryExercise = (
   return sorted.find((ex) => fullLower.includes(ex.n.toLowerCase()));
 };
 
+const stripExerciseAccents = (s: string) =>
+  s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+
+const EXERCISE_VIDEO_ALIASES: Record<string, string[]> = {
+  terra: ['levantamento terra', 'deadlift convencional'],
+  supino: ['supino reto barra', 'supino reto halteres'],
+  agachamento: ['agachamento', 'squat low bar', 'squat high bar'],
+  'triceps corda': ['triceps corda polia'],
+  'remada curvada': ['remada curvada barra'],
+  'rosca direta': ['rosca direta barra'],
+};
+
+export const findExerciseLibraryItem = (
+  exerciseName: string | null | undefined,
+  lib: ExerciseLibraryItem[]
+): ExerciseLibraryItem | undefined => {
+  const clean = (exerciseName || '').trim();
+  if (!clean || !lib.length) return undefined;
+
+  const exact = lib.find((ex) => ex.n === clean);
+  if (exact) return exact;
+
+  const lower = clean.toLowerCase();
+  const ci = lib.find((ex) => ex.n.trim().toLowerCase() === lower);
+  if (ci) return ci;
+
+  const noAccent = stripExerciseAccents(clean);
+  const aliases = EXERCISE_VIDEO_ALIASES[noAccent];
+  if (aliases) {
+    for (const alias of aliases) {
+      const aliasItem = lib.find((ex) => stripExerciseAccents(ex.n) === alias);
+      if (aliasItem) return aliasItem;
+    }
+  }
+
+  return matchLibraryExercise(clean, lib);
+};
+
+export const findExerciseVideoItem = (
+  exerciseName: string | null | undefined,
+  lib: ExerciseLibraryItem[]
+): ExerciseLibraryItem | undefined => {
+  const clean = (exerciseName || '').trim();
+  if (!clean || !lib.length) return undefined;
+
+  const hasVideo = (ex?: ExerciseLibraryItem | null): ex is ExerciseLibraryItem =>
+    Boolean(ex && (ex.v || ex.vf));
+
+  const exact = lib.find((ex) => ex.n === clean);
+  if (hasVideo(exact)) return exact;
+
+  const lower = clean.toLowerCase();
+  const ci = lib.find((ex) => ex.n.trim().toLowerCase() === lower);
+  if (hasVideo(ci)) return ci;
+
+  const libWithVideos = lib.filter(hasVideo);
+  if (libWithVideos.length === 0) return exact || ci;
+
+  const noAccent = stripExerciseAccents(clean);
+  const aliases = EXERCISE_VIDEO_ALIASES[noAccent];
+  if (aliases) {
+    for (const alias of aliases) {
+      const aliasItem = libWithVideos.find((ex) => stripExerciseAccents(ex.n) === alias);
+      if (aliasItem) return aliasItem;
+    }
+  }
+
+  const matched = matchLibraryExercise(clean, libWithVideos);
+  if (matched) return matched;
+
+  return exact || ci;
+};
+
 export const DEFAULT_STUDENT_NOTIFICATION_PREFS: StudentNotificationPreferences = {
   workout: { push: true, email: true },
   chat: { push: true, email: true },

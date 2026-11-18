@@ -1,8 +1,9 @@
 import React, { useState, useRef } from 'react';
 import { X, Upload, ExternalLink, Trash2, Loader2 } from 'lucide-react';
 import { ExerciseLibraryItem, Student } from '../types';
-import { removeVideoBlob, getVideoBlob, uploadChatMedia } from '../utils/storage';
+import { removeVideoBlob, uploadChatMedia, isFirestoreMediaUrl } from '../utils/storage';
 import { VideoTechniqueFeedbackPanel } from './VideoTechniqueFeedbackPanel';
+import { ExerciseVideoPlayer } from './ExerciseVideoPlayer';
 
 interface MediaModalProps {
   type: 'zoom' | 'video_player' | 'video_edit' | null;
@@ -20,7 +21,6 @@ export const MediaModal: React.FC<MediaModalProps> = ({
   onUpdateExercise,
 }) => {
   const [videoUrlInput, setVideoUrlInput] = useState(exercise?.v || '');
-  const [localVideoSrc, setLocalVideoSrc] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
@@ -30,27 +30,18 @@ export const MediaModal: React.FC<MediaModalProps> = ({
     setVideoUrlInput(exercise?.v || '');
     setUploadError(null);
     setUploadProgress(null);
-    let createdObjUrl: string | null = null;
-    if (type === 'video_player' && exercise?.vf) {
-      getVideoBlob(exercise.vf).then((blob) => {
-        if (blob) {
-          createdObjUrl = URL.createObjectURL(blob);
-          setLocalVideoSrc(createdObjUrl);
-        }
-      });
-    } else {
-      setLocalVideoSrc(null);
-    }
-    return () => {
-      if (createdObjUrl) URL.revokeObjectURL(createdObjUrl);
-    };
   }, [type, exercise]);
 
   if (!type || !exercise) return null;
 
   const handleSaveVideoEdit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const updated = { ...exercise, v: videoUrlInput.trim() };
+    const cleanedUrl = videoUrlInput.trim();
+    const updated = {
+      ...exercise,
+      v: cleanedUrl || null,
+      vf: null,
+    };
     onUpdateExercise(updated);
     onClose();
   };
@@ -62,6 +53,12 @@ export const MediaModal: React.FC<MediaModalProps> = ({
       setUploadError('O arquivo selecionado está vazio.');
       return;
     }
+    const ext = (file.name.split('.').pop() || '').toLowerCase();
+    const allowedVideoExts = ['mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', '3gp', 'ogv'];
+    if (file.type && !file.type.startsWith('video/') && !allowedVideoExts.includes(ext)) {
+      setUploadError('Formato inválido. Envie um arquivo de vídeo MP4, MOV ou WebM.');
+      return;
+    }
     if (file.size > 500 * 1024 * 1024) {
       setUploadError('Vídeo acima de 500 MB. Escolha um arquivo menor.');
       return;
@@ -71,6 +68,7 @@ export const MediaModal: React.FC<MediaModalProps> = ({
     try {
       const uploaded = await uploadChatMedia(file, file.name, {
         mediaHint: 'video',
+        preferFirestore: file.size <= 95 * 1024 * 1024,
         onProgress: (pct) => setUploadProgress(pct),
       });
       const updated = { ...exercise, v: uploaded.url, vf: null };
@@ -93,26 +91,10 @@ export const MediaModal: React.FC<MediaModalProps> = ({
     onClose();
   };
 
-  // Helper to extract embed src for YouTube / Vimeo / Direct / Uploaded videos
-  const getEmbedInfo = (url?: string | null) => {
-    if (!url) return null;
-    const ytMatch = url.match(/(?:youtu\.be\/|v=|shorts\/)([\w-]{11})/);
-    if (ytMatch) return { type: 'youtube', src: `https://www.youtube.com/embed/${ytMatch[1]}` };
-
-    const vimeoMatch = url.match(/vimeo\.com\/(\d+)/);
-    if (vimeoMatch) return { type: 'vimeo', src: `https://player.vimeo.com/video/${vimeoMatch[1]}` };
-
-    if (
-      url.startsWith('/api/chat/media/') ||
-      /\.(mp4|mov|m4v|webm|mkv|avi|3gp|3g2|ogv|mpeg|mpg|ts|mts)(\?|$)/i.test(url)
-    ) {
-      return { type: 'direct', src: url };
-    }
-
-    return null;
-  };
-
-  const embedInfo = getEmbedInfo(exercise.v);
+  const hasLinkedDirectFile =
+    Boolean(exercise.vf) ||
+    Boolean(exercise.v?.startsWith('/api/chat/media/')) ||
+    isFirestoreMediaUrl(exercise.v);
 
   return (
     <div
@@ -124,13 +106,14 @@ export const MediaModal: React.FC<MediaModalProps> = ({
       <div className="bg-[#150c0c] border-t sm:border border-[#d9ac3c] rounded-t-2xl sm:rounded-2xl w-full max-w-xl overflow-hidden shadow-2xl">
         {/* Modal Header */}
         <div className="flex items-center justify-between px-4 sm:px-6 py-3.5 sm:py-4 border-b border-[#3b1b18] bg-[#211312]">
-          <h2 className="font-cinzel text-base sm:text-lg font-bold text-[#d9ac3c] truncate">
+          <h2 className="font-cinzel text-lg sm:text-xl font-bold text-[#d9ac3c] truncate">
             {exercise.n}
           </h2>
           <button
             onClick={onClose}
             disabled={uploading}
-            className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg text-[#ab9a86] hover:text-[#f2e8d2] hover:bg-[#3b1b18] disabled:opacity-40 cursor-pointer"
+            className="min-w-[48px] min-h-[48px] flex items-center justify-center rounded-xl text-[#ab9a86] hover:text-[#f2e8d2] hover:bg-[#3b1b18] disabled:opacity-40 cursor-pointer"
+            aria-label="Fechar janela"
           >
             <X className="w-5 h-5" />
           </button>
@@ -148,7 +131,7 @@ export const MediaModal: React.FC<MediaModalProps> = ({
                   className="w-full max-h-[68dvh] object-contain rounded-xl border border-[#3b1b18]"
                 />
               ) : (
-                <div className="w-full h-48 rounded-xl bg-[#211312] border border-[#3b1b18] flex items-center justify-center text-[#ab9a86]">
+                <div className="w-full h-48 rounded-xl bg-[#211312] border border-[#3b1b18] flex items-center justify-center text-base text-[#ab9a86]">
                   Sem foto para este exercício.
                 </div>
               )}
@@ -158,58 +141,29 @@ export const MediaModal: React.FC<MediaModalProps> = ({
           {/* Video Player */}
           {type === 'video_player' && (
             <div className="space-y-4">
-              {localVideoSrc ? (
-                <video
-                  ref={videoRef}
-                  src={localVideoSrc}
-                  controls
-                  autoPlay
-                  playsInline
-                  className="w-full rounded-xl bg-black border border-[#3b1b18] aspect-video"
-                />
-              ) : embedInfo ? (
-                embedInfo.type === 'direct' ? (
-                  <video
-                    ref={videoRef}
-                    src={embedInfo.src}
-                    controls
-                    autoPlay
-                    playsInline
-                    className="w-full rounded-xl bg-black border border-[#3b1b18] aspect-video"
-                  />
-                ) : (
-                  <iframe
-                    src={embedInfo.src}
-                    allow="autoplay; encrypted-media; picture-in-picture"
-                    allowFullScreen
-                    className="w-full aspect-video rounded-xl border border-[#3b1b18]"
-                  />
-                )
-              ) : (
-                <div className="p-8 text-center text-[#ab9a86] bg-[#211312] rounded-xl border border-[#3b1b18]">
-                  Vídeo não configurado ou indisponível neste aparelho.
-                </div>
-              )}
+              <ExerciseVideoPlayer
+                exercise={exercise}
+                autoPlay={false}
+                onVideoRefChange={(el) => {
+                  videoRef.current = el;
+                }}
+              />
 
               <VideoTechniqueFeedbackPanel
                 key={exercise.n}
                 lib={[exercise]}
                 student={student}
                 fixedExercise={exercise}
-                getVideoElement={
-                  localVideoSrc || embedInfo?.type === 'direct'
-                    ? () => videoRef.current
-                    : undefined
-                }
+                getVideoElement={() => videoRef.current}
               />
 
-              {exercise.v && (
+              {exercise.v && !isFirestoreMediaUrl(exercise.v) && (
                 <div className="text-center pt-1">
                   <a
                     href={exercise.v}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#211312] border border-[#3b1b18] text-[#d9ac3c] hover:border-[#d9ac3c] text-sm font-semibold transition-colors"
+                    className="inline-flex items-center justify-center gap-2 min-h-[48px] px-4 py-2 rounded-xl bg-[#211312] border border-[#3b1b18] text-[#d9ac3c] hover:border-[#d9ac3c] text-sm font-semibold transition-colors"
                   >
                     <span>Abrir / Baixar vídeo original</span>
                     <ExternalLink className="w-4 h-4" />
@@ -223,7 +177,7 @@ export const MediaModal: React.FC<MediaModalProps> = ({
           {type === 'video_edit' && (
             <form onSubmit={handleSaveVideoEdit} className="space-y-4">
               <div>
-                <label className="block text-xs text-[#ab9a86] uppercase tracking-wider mb-1 font-medium">
+                <label className="block text-sm text-[#ab9a86] uppercase tracking-wider mb-1.5 font-semibold">
                   Link do Vídeo (YouTube, Vimeo ou .mp4)
                 </label>
                 <input
@@ -231,16 +185,16 @@ export const MediaModal: React.FC<MediaModalProps> = ({
                   value={videoUrlInput}
                   onChange={(e) => setVideoUrlInput(e.target.value)}
                   placeholder="https://www.youtube.com/watch?v=..."
-                  className="w-full bg-[#211312] border border-[#3b1b18] rounded-xl px-4 py-2.5 text-sm text-[#f2e8d2] focus:outline-none focus:border-[#d9ac3c]"
+                  className="w-full min-h-[48px] bg-[#211312] border border-[#3b1b18] rounded-xl px-4 py-2.5 text-base text-[#f2e8d2] focus:outline-none focus:border-[#d9ac3c]"
                 />
               </div>
 
-              <div className="pt-2 border-t border-[#3b1b18] space-y-2">
-                <label className="block text-xs text-[#ab9a86] uppercase tracking-wider font-medium">
-                  ou Enviar arquivo de vídeo (todos os formatos, até 500 MB)
+              <div className="pt-2 border-t border-[#3b1b18] space-y-2.5">
+                <label className="block text-sm text-[#ab9a86] uppercase tracking-wider font-semibold">
+                  ou Enviar arquivo MP4 de execução (até 95 MB na nuvem)
                 </label>
                 <label
-                  className={`flex items-center justify-center gap-2 w-full p-4 border-2 border-dashed border-[#3b1b18] hover:border-[#d9ac3c] rounded-xl cursor-pointer bg-[#211312] text-[#f2e8d2] text-sm font-semibold transition-colors ${
+                  className={`flex items-center justify-center gap-2 w-full min-h-[52px] p-4 border-2 border-dashed border-[#3b1b18] hover:border-[#d9ac3c] rounded-xl cursor-pointer bg-[#211312] text-[#f2e8d2] text-base font-semibold transition-colors ${
                     uploading ? 'opacity-60 pointer-events-none' : ''
                   }`}
                 >
@@ -252,12 +206,12 @@ export const MediaModal: React.FC<MediaModalProps> = ({
                   ) : (
                     <>
                       <Upload className="w-5 h-5 text-[#d9ac3c]" />
-                      <span>Escolher arquivo de vídeo</span>
+                      <span>Escolher vídeo MP4</span>
                     </>
                   )}
                   <input
                     type="file"
-                    accept="video/*,.mp4,.mov,.m4v,.webm,.mkv,.avi,.3gp,.3g2,.mts,.m2ts,.ts,.flv,.wmv,.mpeg,.mpg,.ogv"
+                    accept="video/mp4,video/*,.mp4,.mov,.m4v,.webm"
                     className="sr-only"
                     disabled={uploading}
                     onChange={(e) => {
@@ -270,7 +224,7 @@ export const MediaModal: React.FC<MediaModalProps> = ({
                 </label>
 
                 {uploadProgress !== null && (
-                  <div className="w-full h-1.5 bg-[#211312] rounded-full overflow-hidden">
+                  <div className="w-full h-2 bg-[#211312] rounded-full overflow-hidden">
                     <div
                       className="h-full bg-gradient-to-r from-[#e8c056] to-[#b88a22] transition-all duration-200"
                       style={{ width: `${uploadProgress}%` }}
@@ -279,22 +233,22 @@ export const MediaModal: React.FC<MediaModalProps> = ({
                 )}
 
                 {uploadError && (
-                  <p className="text-xs text-[#c0261c] font-semibold">{uploadError}</p>
+                  <p className="text-sm text-[#f87171] font-semibold">{uploadError}</p>
                 )}
 
-                {(exercise.vf || exercise.v?.startsWith('/api/chat/media/')) && (
-                  <p className="text-xs text-[#d9ac3c]">
+                {hasLinkedDirectFile && (
+                  <p className="text-sm text-[#d9ac3c] font-medium">
                     ✓ Existe um arquivo de vídeo vinculado a este exercício.
                   </p>
                 )}
               </div>
 
-              <div className="flex items-center justify-between pt-4 border-t border-[#3b1b18]">
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-4 border-t border-[#3b1b18]">
                 <button
                   type="button"
                   disabled={uploading}
                   onClick={handleRemoveVideo}
-                  className="px-4 py-2 rounded-xl bg-[#c0261c]/20 border border-[#c0261c] text-[#c0261c] hover:bg-[#c0261c] hover:text-white text-xs font-semibold flex items-center gap-1.5 transition-colors disabled:opacity-40"
+                  className="min-h-[48px] px-4 py-2 rounded-xl bg-[#c0261c]/20 border border-[#c0261c] text-[#f87171] hover:bg-[#c0261c] hover:text-white text-sm font-semibold flex items-center gap-1.5 transition-colors disabled:opacity-40 cursor-pointer"
                 >
                   <Trash2 className="w-4 h-4" />
                   <span>Remover vídeo</span>
@@ -305,14 +259,14 @@ export const MediaModal: React.FC<MediaModalProps> = ({
                     type="button"
                     disabled={uploading}
                     onClick={onClose}
-                    className="px-4 py-2 rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] text-xs font-semibold hover:border-[#d9ac3c] disabled:opacity-40"
+                    className="min-h-[48px] px-4 py-2 rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] text-sm font-semibold hover:border-[#d9ac3c] disabled:opacity-40 cursor-pointer"
                   >
                     Cancelar
                   </button>
                   <button
                     type="submit"
                     disabled={uploading}
-                    className="px-5 py-2 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] text-xs font-bold hover:brightness-110 disabled:opacity-40"
+                    className="min-h-[48px] px-5 py-2 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] text-sm font-bold hover:brightness-110 disabled:opacity-40 cursor-pointer"
                   >
                     Salvar
                   </button>

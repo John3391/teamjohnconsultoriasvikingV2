@@ -33,6 +33,7 @@ import { TrainingCalendar } from '../components/TrainingCalendar';
 import { GoalsSection } from '../components/GoalsSection';
 import { ResumoPerformance } from '../components/ResumoPerformance';
 import { MonthlyFinancialSummary } from '../components/MonthlyFinancialSummary';
+import { ProgressionTrackerSection } from '../components/ProgressionTrackerSection';
 
 interface PainelViewProps {
   store: TeamStore;
@@ -894,6 +895,19 @@ export const PainelView: React.FC<PainelViewProps> = ({
         onChangeStudentFilter={setGoalStudentFilter}
         onUpdateStore={onUpdateStore}
         onOpenMonthlyReport={() => setIsMonthlyReportModalOpen(true)}
+      />
+
+      {/* 7.5 Progressão de Cargas, Histórico & Sugestões do Treinador */}
+      <ProgressionTrackerSection
+        store={store}
+        onUpdateStore={(nextStore) => onUpdateStore?.(nextStore)}
+        onOpenStudentWorkout={(studentId, weekIndex, tab) => {
+          if (onOpenWorkoutSheet && weekIndex !== undefined && tab) {
+            onOpenWorkoutSheet(studentId, weekIndex, tab);
+          } else {
+            onSelectStudent(studentId, 'per');
+          }
+        }}
       />
 
       {/* 8. Load Updates & Upcoming Competitions */}

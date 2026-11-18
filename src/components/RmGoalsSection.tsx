@@ -174,7 +174,12 @@ export const RmGoalsSection: React.FC<RmGoalsSectionProps> = ({
         : 0;
     const reachedCount = configured.filter((i) => i.reached).length;
     const maxPct = Math.max(100, ...items.map((i) => i.progressPct));
-    const yAxisMax = Math.ceil((maxPct + 15) / 10) * 10;
+    const yStep = 25;
+    const yAxisMax = maxPct <= 100 ? 100 : Math.ceil(maxPct / yStep) * yStep;
+    const yTicks: number[] = [];
+    for (let t = 0; t <= yAxisMax; t += yStep) {
+      yTicks.push(t);
+    }
 
     return {
       items,
@@ -185,6 +190,7 @@ export const RmGoalsSection: React.FC<RmGoalsSectionProps> = ({
       avgPct,
       reachedCount,
       yAxisMax,
+      yTicks,
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [student.rm, student.rmTargets, student.rmGoals, currentRms]);
@@ -435,7 +441,7 @@ export const RmGoalsSection: React.FC<RmGoalsSectionProps> = ({
           <ResponsiveContainer width="100%" height={260}>
             <BarChart
               data={model.items}
-              margin={{ top: 22, right: 16, left: -6, bottom: 4 }}
+              margin={{ top: 24, right: 16, left: -4, bottom: 4 }}
               barCategoryGap="28%"
             >
               <CartesianGrid strokeDasharray="3 3" stroke="#3b1b18" vertical={false} />
@@ -450,9 +456,11 @@ export const RmGoalsSection: React.FC<RmGoalsSectionProps> = ({
                 stroke="#ab9a86"
                 fontSize={11}
                 tickLine={false}
-                width={50}
+                width={52}
                 domain={[0, model.yAxisMax]}
-                unit="%"
+                ticks={model.yTicks}
+                allowDecimals={false}
+                tickFormatter={(v) => `${v}%`}
               />
               <Tooltip
                 content={<RmGoalsTooltip />}

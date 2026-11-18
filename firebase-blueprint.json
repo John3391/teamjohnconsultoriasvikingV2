@@ -115,6 +115,9 @@
         },
         "notificationPreferences": {
           "type": "object"
+        },
+        "workoutNotifications": {
+          "type": "array"
         }
       },
       "required": ["id", "name", "user", "mod", "rm"]

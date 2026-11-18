@@ -56,6 +56,7 @@ export interface UnifiedPerformanceSession {
   avgRpe: number | null;
   source: 'log' | 'workout';
   weekIndex?: number;
+  notes?: string;
 }
 
 const VALID_DATE_RE = /^\d{4}-\d{2}-\d{2}/;
@@ -268,6 +269,7 @@ export const extractUnifiedExerciseSessions = (
     const dateISO = String(log.d).slice(0, 10);
     if (!VALID_DATE_RE.test(dateISO)) return;
     const reps = Math.max(1, Math.round(Number(log.r) || 1));
+    const sets = Math.max(1, Math.round(Number(log.sets) || 1));
     const weight = Number(log.k) || 0;
     const est = Math.round(e1(weight, reps) * 10) / 10;
     manualKeys.add(`${dateISO}::${log.l.trim().toLowerCase()}`);
@@ -277,11 +279,13 @@ export const extractUnifiedExerciseSessions = (
       liftName: log.l,
       weight,
       reps,
-      sets: 1,
+      sets,
       e1rm: est,
-      tonnageKg: Math.round(weight * reps),
+      tonnageKg: Math.round(weight * reps * sets),
       avgRpe: null,
       source: 'log',
+      weekIndex: log.weekIndex,
+      notes: log.notes,
     });
   });
 
@@ -306,14 +310,14 @@ export const extractUnifiedExerciseSessions = (
       const load = getExerciseLoad(student, x);
       if (load <= 0) return;
 
-      const sets = Math.max(1, parsed.setsCount || 1);
+      const sets = Math.max(1, x.actualSets || parsed.setsCount || 1);
       const executedSets =
         doneWorkingKeys.length > 0
           ? Math.min(sets, doneWorkingKeys.length)
           : isCompleted
           ? sets
-          : 1;
-      const reps = Math.max(1, parsed.repsOrMinutes || 1);
+          : x.actualSets || 1;
+      const reps = Math.max(1, x.actualReps || parsed.repsOrMinutes || 1);
 
       const dateISO =
         x.ku && VALID_DATE_RE.test(String(x.ku)) ? String(x.ku).slice(0, 10) : fallbackWeekDate;
@@ -349,6 +353,7 @@ export const extractUnifiedExerciseSessions = (
         avgRpe,
         source: 'workout',
         weekIndex: wIdx,
+        notes: x.studentNotes || x.fb?.t,
       });
     });
   });

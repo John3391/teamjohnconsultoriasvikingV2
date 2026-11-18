@@ -56,6 +56,8 @@ import {
   genWeeks,
   formatDateBR,
   sanitizeTemplateWeeks,
+  findExerciseLibraryItem,
+  findExerciseVideoItem,
 } from '../utils/calc';
 import {
   getLatestStore,
@@ -65,12 +67,14 @@ import {
   subscribeToSyncStatus,
   getSyncStatus,
   flushPendingStoreSync,
+  upsertAccessorySessionLog,
   SyncStatus,
 } from '../utils/storage';
 import { exportWorkoutPDF } from '../utils/pdf';
 import { appConfirm, appToast } from '../components/AppDialogHost';
 import { DiarioBordo } from '../components/DiarioBordo';
 import { ApplyTemplateModal } from '../components/ApplyTemplateModal';
+import { ExerciseVideoPlayer } from '../components/ExerciseVideoPlayer';
 import {
   Plus,
   Trash2,
@@ -108,6 +112,7 @@ import {
   Users,
   Eye,
   EyeOff,
+  Video,
 } from 'lucide-react';
 
 interface PctInputProps {
@@ -234,9 +239,15 @@ interface KgInputProps {
   value: number;
   onChange: (val: number) => void;
   step?: number;
+  placeholder?: string;
 }
 
-const KgInput: React.FC<KgInputProps> = ({ value, onChange, step = 2.5 }) => {
+const KgInput: React.FC<KgInputProps> = ({
+  value,
+  onChange,
+  step = 2.5,
+  placeholder = 'Carga utilizada',
+}) => {
   const [draft, setDraft] = useState<string>(value > 0 ? String(value) : '');
   const [isFocused, setIsFocused] = useState<boolean>(false);
 
@@ -271,17 +282,17 @@ const KgInput: React.FC<KgInputProps> = ({ value, onChange, step = 2.5 }) => {
       <button
         type="button"
         onClick={() => stepBy(-step)}
-        className="min-h-[40px] sm:min-h-[34px] px-2.5 py-1.5 rounded-lg bg-[#150c0c] border border-[#3b1b18] text-[#ab9a86] hover:text-[#d9ac3c] hover:border-[#d9ac3c] text-xs font-bold cursor-pointer select-none tabular-nums"
+        className="min-w-[48px] min-h-[48px] sm:min-w-[44px] sm:min-h-[40px] px-2.5 py-1.5 rounded-xl bg-[#150c0c] border border-[#3b1b18] text-[#f2e8d2] hover:text-[#d9ac3c] hover:border-[#d9ac3c] text-base font-bold cursor-pointer select-none tabular-nums flex items-center justify-center"
         title={`Diminuir ${step} kg`}
       >
         −{step}
       </button>
-      <div className="relative flex-1 min-w-[78px]">
+      <div className="relative flex-1 min-w-[96px]">
         <input
           type="text"
           inputMode="decimal"
           value={draft}
-          placeholder="0"
+          placeholder={placeholder}
           onFocus={(e) => {
             setIsFocused(true);
             e.target.select();
@@ -306,16 +317,16 @@ const KgInput: React.FC<KgInputProps> = ({ value, onChange, step = 2.5 }) => {
             setIsFocused(false);
             commit(draft);
           }}
-          className="w-full min-h-[40px] sm:min-h-[34px] bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-2.5 pr-7 py-1.5 text-sm text-[#d9ac3c] font-bold text-center tabular-nums focus:outline-none"
+          className="w-full min-h-[48px] sm:min-h-[40px] bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-xl px-3 pr-8 py-1.5 text-base sm:text-lg text-[#d9ac3c] font-bold text-center tabular-nums focus:outline-none placeholder:text-xs placeholder:text-[#ab9a86]/70 placeholder:font-normal"
         />
-        <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] text-[#ab9a86] pointer-events-none">
+        <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-[#ab9a86] pointer-events-none font-semibold">
           kg
         </span>
       </div>
       <button
         type="button"
         onClick={() => stepBy(step)}
-        className="min-h-[40px] sm:min-h-[34px] px-2.5 py-1.5 rounded-lg bg-[#150c0c] border border-[#3b1b18] text-[#ab9a86] hover:text-[#d9ac3c] hover:border-[#d9ac3c] text-xs font-bold cursor-pointer select-none tabular-nums"
+        className="min-w-[48px] min-h-[48px] sm:min-w-[44px] sm:min-h-[40px] px-2.5 py-1.5 rounded-xl bg-[#150c0c] border border-[#3b1b18] text-[#f2e8d2] hover:text-[#d9ac3c] hover:border-[#d9ac3c] text-base font-bold cursor-pointer select-none tabular-nums flex items-center justify-center"
         title={`Aumentar ${step} kg`}
       >
         +{step}
@@ -432,6 +443,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
       setCollapsedExercises({});
       setOpenMethodPanels({});
       setOpenAdvancedPanels({});
+      setOpenInlineVideoCards({});
       setNewlyPublishedWeekIndex(null);
       setShowCycleModal(false);
       setShowCompModal(false);
@@ -694,6 +706,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
   const [collapsedExercises, setCollapsedExercises] = useState<Record<number, boolean>>({});
   const [openMethodPanels, setOpenMethodPanels] = useState<Record<number, boolean>>({});
   const [openAdvancedPanels, setOpenAdvancedPanels] = useState<Record<number, boolean>>({});
+  const [openInlineVideoCards, setOpenInlineVideoCards] = useState<Record<number, boolean>>({});
   const [showObsDetails, setShowObsDetails] = useState<boolean>(() => {
     try {
       const saved = localStorage.getItem('tj_show_obs_details_v1');
@@ -724,6 +737,30 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
     time: number;
     lockedAxis: 'x' | 'y' | null;
   } | null>(null);
+
+  // Coach workout day tab press-and-drag sideways reordering state
+  const tabItemRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const justDraggedTabRef = useRef<boolean>(false);
+  const tabDragCleanupRef = useRef<(() => void) | null>(null);
+  const handleReorderWorkoutTabRef = useRef<(fromIndex: number, toIndex: number) => void>(() => {});
+  const [dragTabState, setDragTabState] = useState<{
+    fromIndex: number;
+    fromLetter: string;
+    overIndex: number;
+    offsetX: number;
+    itemWidth: number;
+  } | null>(null);
+
+  useEffect(() => {
+    return () => {
+      tabDragCleanupRef.current?.();
+      tabDragCleanupRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    setOpenInlineVideoCards({});
+  }, [activeWeekIndex, activeTab]);
 
   const goToExercise = (targetIdx: number) => {
     setSlideDirection((prev) => {
@@ -886,8 +923,9 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
     Deload: '#6b6258',
   };
 
-  // Helper for exercise lookup in library
-  const getLibItem = (name: string) => store.lib.find((e) => e.n === name);
+  // Helper for exercise lookup in library (supports trimmed/case-insensitive & variation fallback)
+  const getLibItem = (name: string) => findExerciseLibraryItem(name, store.lib);
+  const getVideoLibItem = (name: string) => findExerciseVideoItem(name, store.lib);
 
   const getDefaultEquipForExercise = (
     exerciseName: string,
@@ -1127,7 +1165,22 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
       (st) => {
         const w = st.weeks[weekIndex];
         if (!w) return;
-        w.fin = w.fin ? null : iso(new Date());
+        const nextFin = w.fin ? null : iso(new Date());
+        w.fin = nextFin;
+        if (nextFin) {
+          st.workoutNotifications = st.workoutNotifications || [];
+          st.workoutNotifications.unshift({
+            id: uid(),
+            studentId: st.id,
+            studentName: st.name,
+            weekIndex,
+            tab: 'Semana completa',
+            completedAt: new Date().toISOString(),
+            summary: `${(w.ex || []).length} exercícios`,
+            readByCoach: false,
+          });
+          st.workoutNotifications = st.workoutNotifications.slice(0, 40);
+        }
       },
       { immediate: true }
     );
@@ -1162,6 +1215,19 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
           w.fin = null;
         } else {
           w.completedTabs.push(tabLabel);
+          const tabExCount = (w.ex || []).filter((item) => item.d === tabLabel).length;
+          st.workoutNotifications = st.workoutNotifications || [];
+          st.workoutNotifications.unshift({
+            id: uid(),
+            studentId: st.id,
+            studentName: st.name,
+            weekIndex,
+            tab: tabLabel,
+            completedAt: new Date().toISOString(),
+            summary: `${tabExCount} exercício(s)`,
+            readByCoach: false,
+          });
+          st.workoutNotifications = st.workoutNotifications.slice(0, 40);
           const allDone = w.tr.every((t) => w.completedTabs?.includes(t));
           if (allDone) {
             w.fin = iso(new Date());
@@ -1180,9 +1246,9 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
     if (wasTabDone) {
       appToast(`Treino ${tabLabel} reaberto.`, 'info');
     } else if (completedWholeWeek) {
-      appToast(`Treino ${tabLabel} e Semana ${weekIndex + 1} concluídos!`, 'success');
+      appToast(`Treino ${tabLabel} e Semana ${weekIndex + 1} concluídos! Treinador notificado.`, 'success');
     } else {
-      appToast(`Treino ${tabLabel} concluído!`, 'success');
+      appToast(`Treino ${tabLabel} concluído! Treinador notificado.`, 'success');
     }
   };
 
@@ -1321,6 +1387,213 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
     appToast(`Treino ${tabLetter} excluído.`, 'info');
   };
 
+  const handleReorderWorkoutTab = (fromIndex: number, toIndex: number) => {
+    if (readOnly || activeWeekIndex === null || fromIndex === toIndex) return;
+    const week = student.weeks[activeWeekIndex];
+    if (!week || !week.tr || week.tr.length <= 1) return;
+    if (
+      fromIndex < 0 ||
+      fromIndex >= week.tr.length ||
+      toIndex < 0 ||
+      toIndex >= week.tr.length
+    ) {
+      return;
+    }
+
+    const baseTabs = [...week.tr];
+    const movedOrder = [...baseTabs];
+    const [draggedLetter] = movedOrder.splice(fromIndex, 1);
+    movedOrder.splice(toIndex, 0, draggedLetter);
+
+    const letterMap: Record<string, string> = {};
+    baseTabs.forEach((slotLetter, idx) => {
+      const sourceLetter = movedOrder[idx];
+      if (sourceLetter) {
+        letterMap[sourceLetter] = slotLetter;
+      }
+    });
+
+    const targetLetter = letterMap[draggedLetter] || draggedLetter;
+
+    updateStudent(
+      (st) => {
+        const w = st.weeks[activeWeekIndex];
+        if (!w) return;
+
+        // Remap each exercise's day assignment and preserve relative order inside each day
+        const dayOrderIndex = new Map(w.tr.map((t, i) => [t, i]));
+        w.ex = w.ex.map((ex) => ({
+          ...ex,
+          d: letterMap[ex.d] || ex.d,
+        }));
+        w.ex.sort(
+          (a, b) =>
+            (dayOrderIndex.get(a.d) ?? 999) - (dayOrderIndex.get(b.d) ?? 999)
+        );
+
+        // Remap coach per-day notes
+        if (w.notes) {
+          const nextNotes: Record<string, string> = {};
+          Object.entries(w.notes).forEach(([k, v]) => {
+            const mappedKey = letterMap[k] || k;
+            if (v) nextNotes[mappedKey] = v;
+          });
+          w.notes = nextNotes;
+        }
+
+        // Remap completed tabs for this week
+        if (w.completedTabs && w.completedTabs.length > 0) {
+          w.completedTabs = Array.from(
+            new Set(w.completedTabs.map((t) => letterMap[t] || t))
+          );
+        }
+
+        // Keep calendar scheduled workouts aligned with the moved day
+        if (st.scheduledWorkouts) {
+          Object.keys(st.scheduledWorkouts).forEach((dateKey) => {
+            const sched = st.scheduledWorkouts![dateKey];
+            if (sched && sched.weekIndex === activeWeekIndex) {
+              sched.workoutLabel =
+                letterMap[sched.workoutLabel] || sched.workoutLabel;
+            }
+          });
+        }
+      },
+      { immediate: true }
+    );
+
+    setSlideDirection(null);
+    setSwipeOffsetX(0);
+    setIsSwiping(false);
+    setActiveTab(targetLetter);
+    setCurrentExIndex(0);
+    appToast(
+      `Treino ${draggedLetter} movido para Treino ${targetLetter}!`,
+      'success'
+    );
+  };
+
+  handleReorderWorkoutTabRef.current = handleReorderWorkoutTab;
+
+  const handleTabPointerDown = (
+    e: React.PointerEvent<HTMLButtonElement>,
+    letter: string,
+    index: number
+  ) => {
+    if (readOnly || activeWeekIndex === null) return;
+    const week = student.weeks[activeWeekIndex];
+    if (!week || week.tr.length <= 1) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+
+    tabDragCleanupRef.current?.();
+
+    const initialRects = week.tr.map((_, idx) => {
+      const el = tabItemRefs.current[idx];
+      if (!el) return { left: idx * 110, right: (idx + 1) * 110, center: idx * 110 + 55, width: 102 };
+      const rect = el.getBoundingClientRect();
+      return {
+        left: rect.left,
+        right: rect.right,
+        center: rect.left + rect.width / 2,
+        width: rect.width,
+      };
+    });
+
+    const fromRect = initialRects[index];
+    const nextRect = initialRects[index + 1];
+    const prevRect = initialRects[index - 1];
+    const itemWidth = nextRect
+      ? Math.max(60, nextRect.left - fromRect.left)
+      : prevRect
+      ? Math.max(60, fromRect.left - prevRect.left)
+      : fromRect.width + 8;
+
+    const buttonEl = e.currentTarget;
+    const pointerId = e.pointerId;
+    const startX = e.clientX;
+    const startY = e.clientY;
+    let isDragging = false;
+    let currentOverIndex = index;
+
+    const computeOverIndex = (dx: number) => {
+      const draggedCenter = fromRect.center + dx;
+      let bestIdx = index;
+      let bestDist = Infinity;
+      initialRects.forEach((r, idx) => {
+        const dist = Math.abs(draggedCenter - r.center);
+        if (dist < bestDist) {
+          bestDist = dist;
+          bestIdx = idx;
+        }
+      });
+      return bestIdx;
+    };
+
+    const cleanup = () => {
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerEnd);
+      window.removeEventListener('pointercancel', onPointerEnd);
+      try {
+        if (buttonEl.hasPointerCapture?.(pointerId)) {
+          buttonEl.releasePointerCapture(pointerId);
+        }
+      } catch {}
+      tabDragCleanupRef.current = null;
+    };
+
+    const onPointerMove = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+
+      if (!isDragging) {
+        if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) {
+          cleanup();
+          return;
+        }
+        if (Math.abs(dx) < 8) return;
+        isDragging = true;
+        justDraggedTabRef.current = true;
+        try {
+          buttonEl.setPointerCapture?.(pointerId);
+          window.getSelection()?.removeAllRanges?.();
+        } catch {}
+      }
+
+      currentOverIndex = computeOverIndex(dx);
+      setDragTabState({
+        fromIndex: index,
+        fromLetter: letter,
+        overIndex: currentOverIndex,
+        offsetX: dx,
+        itemWidth,
+      });
+    };
+
+    const onPointerEnd = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      cleanup();
+      if (isDragging) {
+        const finalDx = ev.clientX - startX;
+        const finalOverIndex = computeOverIndex(finalDx);
+        setDragTabState(null);
+        if (ev.type === 'pointerup' && finalOverIndex !== index) {
+          handleReorderWorkoutTabRef.current(index, finalOverIndex);
+        }
+        window.setTimeout(() => {
+          justDraggedTabRef.current = false;
+        }, 80);
+      } else {
+        setDragTabState(null);
+      }
+    };
+
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerEnd);
+    window.addEventListener('pointercancel', onPointerEnd);
+    tabDragCleanupRef.current = cleanup;
+  };
+
   // Exercise set interactions in bottom sheet (student execution only)
   const handleToggleSet = (weekIdx: number, exIdx: number, setKey: string, customRestSec?: number) => {
     if (!readOnly) return;
@@ -1419,15 +1692,60 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
   const handleAdjustAccessoryLoad = (weekIdx: number, exIdx: number, newKg: number) => {
     updateStudent((st) => {
       const x = st.weeks[weekIdx].ex[exIdx];
-      x.k = Math.max(0, Math.round(newKg * 10) / 10);
+      const cleanKg = Math.max(0, Math.round(newKg * 10) / 10);
+      x.k = cleanKg;
       x.ku = new Date().toISOString();
+      const parsed = parseExercisePrescription(x.sr, false);
+      const effectiveSets = Math.max(1, x.actualSets || parsed.setsCount || 1);
+      const effectiveReps = Math.max(1, x.actualReps || parsed.repsOrMinutes || 1);
+      upsertAccessorySessionLog(st, {
+        exerciseName: x.n,
+        loadKg: cleanKg,
+        reps: effectiveReps,
+        sets: effectiveSets,
+        notes: x.studentNotes,
+        weekIndex: weekIdx,
+        tab: x.d,
+      });
       if (x.wu && !isCardioExercise(x.n, store.lib) && !isMobilityExercise(x.n, store.lib)) {
-        const reps = parseExercisePrescription(x.sr, false).repsOrMinutes || 10;
         const load = getExerciseLoad(st, x);
-        x.wl = generateWarmupRoutine(load, x.n, reps).sets.map((s) => [s.kg, s.reps]);
+        x.wl = generateWarmupRoutine(load, x.n, effectiveReps).sets.map((s) => [s.kg, s.reps]);
       } else {
         delete x.wl;
       }
+    });
+  };
+
+  const handleUpdateAccessoryDetails = (
+    weekIdx: number,
+    exIdx: number,
+    patch: { actualSets?: number; actualReps?: number; studentNotes?: string }
+  ) => {
+    updateStudent((st) => {
+      const x = st.weeks[weekIdx].ex[exIdx];
+      if (patch.actualSets !== undefined) {
+        x.actualSets = Math.max(1, Math.round(patch.actualSets));
+      }
+      if (patch.actualReps !== undefined) {
+        x.actualReps = Math.max(1, Math.round(patch.actualReps));
+      }
+      if (patch.studentNotes !== undefined) {
+        x.studentNotes = patch.studentNotes;
+      }
+      x.ku = new Date().toISOString();
+      const parsed = parseExercisePrescription(x.sr, false);
+      const effectiveSets = Math.max(1, x.actualSets || parsed.setsCount || 1);
+      const effectiveReps = Math.max(1, x.actualReps || parsed.repsOrMinutes || 1);
+      const effectiveLoad = getExerciseLoad(st, x);
+      upsertAccessorySessionLog(st, {
+        exerciseName: x.n,
+        loadKg: effectiveLoad,
+        reps: effectiveReps,
+        sets: effectiveSets,
+        notes: x.studentNotes,
+        weekIndex: weekIdx,
+        tab: x.d,
+      });
     });
   };
 
@@ -4688,7 +5006,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                 <>
                   {/* Workout Tabs A B C D E... & Completion Status */}
                   <div className="flex flex-wrap items-center justify-between gap-3 pb-2 border-b border-[#3b1b18]">
-                    <div className="flex gap-2 overflow-x-auto no-scrollbar">
+                    <div className="flex gap-2 overflow-x-auto no-scrollbar py-1">
                       {(() => {
                         const workoutAlphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
                         const maxExistingIdx = activeWeek.tr.reduce(
@@ -4705,22 +5023,88 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
 
                         return (
                           <>
-                            {activeWeek.tr.map((L) => {
+                            {activeWeek.tr.map((L, tabIdx) => {
                               const isActive = activeTab === L;
                               const isTabDone = Boolean(activeWeek.completedTabs?.includes(L));
                               const canDeleteTab = !readOnly && activeWeek.tr.length > 1;
+                              const canReorderTabs = !readOnly && activeWeek.tr.length > 1;
+                              const isDraggingThis = dragTabState?.fromIndex === tabIdx;
+                              const isDropTarget =
+                                dragTabState !== null &&
+                                dragTabState.fromIndex !== tabIdx &&
+                                dragTabState.overIndex === tabIdx;
+
+                              let shiftPx = 0;
+                              if (dragTabState && !isDraggingThis) {
+                                if (
+                                  dragTabState.fromIndex < dragTabState.overIndex &&
+                                  tabIdx > dragTabState.fromIndex &&
+                                  tabIdx <= dragTabState.overIndex
+                                ) {
+                                  shiftPx = -dragTabState.itemWidth;
+                                } else if (
+                                  dragTabState.fromIndex > dragTabState.overIndex &&
+                                  tabIdx >= dragTabState.overIndex &&
+                                  tabIdx < dragTabState.fromIndex
+                                ) {
+                                  shiftPx = dragTabState.itemWidth;
+                                }
+                              }
+
                               return (
-                                <div key={L} className="flex items-center flex-none">
+                                <div
+                                  key={L}
+                                  ref={(el) => {
+                                    tabItemRefs.current[tabIdx] = el;
+                                  }}
+                                  style={
+                                    isDraggingThis
+                                      ? {
+                                          transform: `translateX(${dragTabState.offsetX}px) scale(1.04)`,
+                                          zIndex: 30,
+                                          position: 'relative',
+                                        }
+                                      : shiftPx !== 0
+                                      ? {
+                                          transform: `translateX(${shiftPx}px)`,
+                                          transition: 'transform 160ms ease',
+                                        }
+                                      : dragTabState
+                                      ? {
+                                          transition: 'transform 160ms ease',
+                                        }
+                                      : undefined
+                                  }
+                                  className="flex items-center flex-none"
+                                >
                                   <button
                                     type="button"
+                                    onPointerDown={
+                                      canReorderTabs
+                                        ? (e) => handleTabPointerDown(e, L, tabIdx)
+                                        : undefined
+                                    }
                                     onClick={() => {
+                                      if (justDraggedTabRef.current) return;
                                       setSlideDirection(null);
                                       setSwipeOffsetX(0);
                                       setIsSwiping(false);
                                       setActiveTab(L);
                                       setCurrentExIndex(0);
                                     }}
-                                    className={`px-3.5 py-2 text-xs font-bold transition-all flex-none flex items-center gap-1.5 cursor-pointer ${
+                                    style={canReorderTabs ? { touchAction: 'pan-y' } : undefined}
+                                    title={
+                                      canReorderTabs
+                                        ? 'Toque para abrir · Aperte e arraste para o lado para trocar os dias'
+                                        : undefined
+                                    }
+                                    className={`px-3.5 py-2 text-xs font-bold flex-none flex items-center gap-1.5 ${
+                                      isDraggingThis
+                                        ? 'transition-none select-none cursor-grabbing ring-2 ring-[#d9ac3c] shadow-xl brightness-110'
+                                        : canReorderTabs
+                                        ? 'transition-all select-none cursor-grab active:cursor-grabbing'
+                                        : 'transition-all cursor-pointer'
+                                    } ${isDropTarget ? 'ring-1 ring-[#d9ac3c]/80' : ''} ${
                                       canDeleteTab ? 'rounded-l-xl' : 'rounded-xl'
                                     } ${
                                       isActive
@@ -4793,7 +5177,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                       <button
                         type="button"
                         onClick={() => activeWeekIndex !== null && handleFinishWorkoutTab(activeWeekIndex, activeTab)}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer shadow-sm flex-none ${
+                        className={`min-h-[48px] sm:min-h-[38px] px-4 py-2 rounded-xl text-sm sm:text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer shadow-sm flex-none ${
                           activeWeek.completedTabs?.includes(activeTab)
                             ? 'bg-[#211312] border border-[#3b1b18] text-[#d9ac3c]'
                             : 'bg-[#d9ac3c] text-black hover:brightness-110'
@@ -4902,6 +5286,10 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                       const methodMeta = getMethodologyMeta(x.method);
                       const equipMeta = getEquipmentMeta(x.equip);
                       const libItem = getLibItem(x.n);
+                      const videoLibItem = getVideoLibItem(x.n);
+                      const hasExerciseVideo = Boolean(
+                        videoLibItem && (videoLibItem.v || videoLibItem.vf)
+                      );
                       const isCardio = isCardioExercise(x.n, store.lib);
                       const isMobility =
                         libItem?.g === 'Mobilidade' ||
@@ -4935,6 +5323,10 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                         isIsoMobility
                       );
                       const setsCount = parsedRx.setsCount;
+                      const effectiveSetsCount =
+                        !parsedRx.isDuration && x.actualSets && x.actualSets > 0
+                          ? x.actualSets
+                          : setsCount;
                       const repsCount = parsedRx.repsOrMinutes;
                       const doneMap = x.dn || {};
                       const effectiveRestSec = getRecommendedRestSeconds(
@@ -4964,10 +5356,10 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                           : warmupRoutine.sets;
 
                       // Done count
-                      const doneWorkingCount = Array.from({ length: setsCount }).filter(
+                      const doneWorkingCount = Array.from({ length: effectiveSetsCount }).filter(
                         (_, sIdx) => doneMap[`s${sIdx}`]
                       ).length;
-                      const isAllDone = setsCount > 0 && doneWorkingCount >= setsCount;
+                      const isAllDone = effectiveSetsCount > 0 && doneWorkingCount >= effectiveSetsCount;
                       const isCollapsed = !isFocus && !!collapsedExercises[j];
                       const isCardObsVisible =
                         cardObsOverrides[j] !== undefined ? cardObsOverrides[j] : showObsDetails;
@@ -4992,10 +5384,10 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                           }
                           className={`rounded-xl border transition-all ${
                             isFocus
-                              ? 'p-4 md:p-5 bg-gradient-to-b from-[#180d0c] to-[#100706] border-[#d9ac3c] shadow-xl'
+                              ? 'p-3.5 sm:p-5 bg-gradient-to-b from-[#180d0c] to-[#100706] border-[#d9ac3c] shadow-xl'
                               : isAllDone
-                              ? 'p-4 bg-[#140c0b] border-[#d9ac3c]/40'
-                              : 'p-4 bg-[#120a09] border-[#3b1b18]'
+                              ? 'p-3.5 sm:p-4 bg-[#140c0b] border-[#d9ac3c]/40'
+                              : 'p-3.5 sm:p-4 bg-[#120a09] border-[#3b1b18]'
                           } space-y-3`}
                         >
                           {/* Card Header */}
@@ -5032,7 +5424,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                               )}
                               <div>
                                 <div className="flex flex-wrap items-center gap-2">
-                                  <strong className="text-base text-[#f2e8d2] font-bold block">
+                                  <strong className="text-lg sm:text-xl text-[#f2e8d2] font-bold block">
                                     {x.n}
                                   </strong>
                                   {equipMeta && (
@@ -5104,7 +5496,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                     </span>
                                   )}
                                 </div>
-                                <span className="text-xs text-[#ab9a86] block mt-0.5 tabular-nums">
+                                <span className="text-base text-[#c2b29d] block mt-1 tabular-nums">
                                   {parsedRx.isDuration ? (
                                     <>
                                       {parsedRx.displaySummary}
@@ -5119,7 +5511,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                     </>
                                   ) : (
                                     <>
-                                      {setsCount}×{repsCount}
+                                      {x.actualSets || setsCount}×{x.actualReps || repsCount}
                                       {isMobility
                                         ? ` · ${
                                             effectiveStretchType === 'estatico'
@@ -5147,7 +5539,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                         borderColor: rpeStyle.badgeBorder,
                                         color: rpeStyle.color,
                                       }}
-                                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border font-semibold ml-1.5 text-[11px]"
+                                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border font-semibold ml-1.5 text-xs"
                                       title={`RPE médio: ${rpeStats.avgRpe}${
                                         rpeStats.maxRpe ? ` · Pico: ${rpeStats.maxRpe}` : ''
                                       }`}
@@ -5163,11 +5555,11 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                       <span className="opacity-80">· {rpeStyle.label}</span>
                                     </span>
                                   )}
-                                  {setsCount > 0 && (
+                                  {effectiveSetsCount > 0 && (
                                     <span className="text-[#d9ac3c] font-semibold ml-1.5">
-                                      · {doneWorkingCount}/{setsCount}{' '}
+                                      · {doneWorkingCount}/{effectiveSetsCount}{' '}
                                       {parsedRx.unitLabel === 'min'
-                                        ? setsCount === 1
+                                        ? effectiveSetsCount === 1
                                           ? 'concluído'
                                           : 'blocos'
                                         : parsedRx.isIsometry
@@ -5179,7 +5571,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                               </div>
                             </div>
 
-                            <div className="flex items-center gap-1.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
                               <button
                                 type="button"
                                 onClick={(e) => {
@@ -5189,7 +5581,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                     [j]: !isCardObsVisible,
                                   }));
                                 }}
-                                className={`px-2 py-1.5 rounded-lg border text-xs font-semibold flex items-center gap-1 cursor-pointer transition-colors ${
+                                className={`min-h-[44px] sm:min-h-[38px] px-3 py-1.5 rounded-xl border text-sm font-semibold flex items-center gap-1.5 cursor-pointer transition-colors ${
                                   isCardObsVisible
                                     ? 'bg-[#211312] border-[#d9ac3c]/50 text-[#d9ac3c] hover:bg-[#d9ac3c]/15'
                                     : 'bg-[#150c0c] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2] hover:border-[#d9ac3c]/40'
@@ -5206,19 +5598,71 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                 }
                               >
                                 {isCardObsVisible ? (
-                                  <Eye className="w-3.5 h-3.5" />
+                                  <Eye className="w-4 h-4" />
                                 ) : (
-                                  <EyeOff className="w-3.5 h-3.5" />
+                                  <EyeOff className="w-4 h-4" />
                                 )}
                                 <span className="hidden md:inline">Obs.</span>
                               </button>
 
-                              {(libItem?.v || libItem?.vf) && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  const nextOpen = !openInlineVideoCards[j];
+                                  setOpenInlineVideoCards((prev) => ({
+                                    ...prev,
+                                    [j]: nextOpen,
+                                  }));
+                                  if (nextOpen && isCollapsed) {
+                                    setCollapsedExercises((prev) => ({
+                                      ...prev,
+                                      [j]: false,
+                                    }));
+                                  }
+                                }}
+                                className={`min-h-[48px] sm:min-h-[38px] px-3.5 py-2 rounded-xl text-sm font-bold flex items-center gap-1.5 cursor-pointer transition-all ${
+                                  openInlineVideoCards[j]
+                                    ? 'bg-[#211312] border border-[#d9ac3c] text-[#d9ac3c]'
+                                    : hasExerciseVideo
+                                    ? 'bg-[#d9ac3c] text-black hover:brightness-110'
+                                    : 'bg-[#1a100e] border border-[#3b1b18] text-[#d9ac3c] hover:border-[#d9ac3c]'
+                                }`}
+                                title={
+                                  hasExerciseVideo
+                                    ? 'Assistir vídeo de execução do exercício'
+                                    : 'Ver instruções de execução e vídeo'
+                                }
+                              >
+                                {openInlineVideoCards[j] ? (
+                                  <>
+                                    <X className="w-4 h-4" />
+                                    <span>Fechar vídeo</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Play className="w-4 h-4 fill-current" />
+                                    <span>{hasExerciseVideo ? 'Ver execução' : 'Vídeo / Execução'}</span>
+                                  </>
+                                )}
+                              </button>
+
+                              {!readOnly && (
                                 <button
-                                  onClick={() => onOpenVideoPlayer(x.n)}
-                                  className="px-2.5 py-1.5 rounded-lg bg-[#d9ac3c] text-black text-xs font-semibold flex items-center gap-1 hover:brightness-110 cursor-pointer"
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onOpenVideoEdit(x.n);
+                                  }}
+                                  className="min-h-[44px] sm:min-h-[38px] px-3 py-1.5 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#d9ac3c] text-sm font-semibold flex items-center gap-1.5 cursor-pointer"
+                                  title={
+                                    hasExerciseVideo
+                                      ? 'Alterar ou remover vídeo de execução'
+                                      : 'Enviar vídeo MP4 ou adicionar link de execução'
+                                  }
                                 >
-                                  <Play className="w-3.5 h-3.5" /> Vídeo
+                                  <Video className="w-4 h-4" />
+                                  <span>{hasExerciseVideo ? 'Editar vídeo' : '+ Vídeo'}</span>
                                 </button>
                               )}
 
@@ -5230,14 +5674,14 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                       `${x.n} · Sem ${activeWeekIndex + 1} (${activeTab})`
                                     )
                                   }
-                                  className="px-2.5 py-1.5 rounded-lg bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#f2e8d2] text-xs font-semibold flex items-center gap-1 cursor-pointer"
+                                  className="min-h-[44px] sm:min-h-[38px] px-3 py-1.5 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#f2e8d2] text-sm font-semibold flex items-center gap-1.5 cursor-pointer"
                                   title={
                                     readOnly
                                       ? 'Enviar vídeo ou mensagem para o treinador sobre este exercício'
                                       : 'Abrir chat sobre este exercício'
                                   }
                                 >
-                                  <MessageSquare className="w-3.5 h-3.5 text-[#d9ac3c]" />
+                                  <MessageSquare className="w-4 h-4 text-[#d9ac3c]" />
                                   <span className="hidden sm:inline">
                                     {readOnly ? 'Enviar Vídeo' : 'Chat'}
                                   </span>
@@ -6158,26 +6602,181 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                 );
                               })()}
 
-                              {/* Student Editable Accessory Load Strip */}
+                              {/* Embedded Execution Video Player inside Exercise Card */}
+                              {openInlineVideoCards[j] && (
+                                <div
+                                  data-no-swipe="true"
+                                  className="p-3 rounded-xl bg-[#150c0c] border border-[#d9ac3c]/50 space-y-2.5"
+                                >
+                                  <ExerciseVideoPlayer
+                                    exercise={
+                                      videoLibItem ||
+                                      libItem || {
+                                        n: x.n,
+                                        g: 'Pernas',
+                                      }
+                                    }
+                                    instructionText={fixedTechNote || progressionText}
+                                    compact={true}
+                                    onRequestVideoFromCoach={
+                                      readOnly && onOpenChatWithExercise
+                                        ? () =>
+                                            onOpenChatWithExercise(
+                                              `${x.n} · Sem ${activeWeekIndex + 1} (${activeTab})`
+                                            )
+                                        : undefined
+                                    }
+                                  />
+                                  <div className="flex flex-wrap items-center justify-end gap-2">
+                                    {!readOnly && (
+                                      <button
+                                        type="button"
+                                        onClick={() => onOpenVideoEdit(x.n)}
+                                        className="min-h-[44px] px-3 py-1.5 rounded-lg bg-[#211312] border border-[#3b1b18] text-sm font-semibold text-[#f2e8d2] hover:border-[#d9ac3c] cursor-pointer"
+                                      >
+                                        {hasExerciseVideo ? 'Alterar vídeo' : 'Adicionar vídeo'}
+                                      </button>
+                                    )}
+                                    {hasExerciseVideo && (
+                                      <button
+                                        type="button"
+                                        onClick={() => onOpenVideoPlayer(x.n)}
+                                        className="min-h-[44px] px-3 py-1.5 rounded-lg bg-[#211312] border border-[#3b1b18] text-sm font-semibold text-[#d9ac3c] hover:border-[#d9ac3c] cursor-pointer"
+                                      >
+                                        Abrir em tela cheia / Análise IA
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                              )}
+
+                              {/* Coach Progression Suggestion Banner */}
+                              {x.progressionSuggestion && (
+                                <div className="p-3.5 rounded-xl bg-[#102418] border border-[#34d399]/50 text-base space-y-2">
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <strong className="text-[#34d399] font-bold flex items-center gap-1.5">
+                                      <Sparkles className="w-4 h-4 flex-none" />
+                                      <span>Sugestão de Progressão do Treinador</span>
+                                    </strong>
+                                    <span className="text-xs text-[#c2b29d]">
+                                      {formatDateBR(x.progressionSuggestion.date)}
+                                    </span>
+                                  </div>
+                                  <p className="text-[#f2e8d2] text-base leading-relaxed">
+                                    {x.progressionSuggestion.text}
+                                  </p>
+                                  {readOnly &&
+                                    isAccessory &&
+                                    x.progressionSuggestion.suggestedLoadKg &&
+                                    x.progressionSuggestion.suggestedLoadKg > 0 && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          handleAdjustAccessoryLoad(
+                                            activeWeekIndex,
+                                            j,
+                                            x.progressionSuggestion!.suggestedLoadKg!
+                                          )
+                                        }
+                                        className="min-h-[48px] px-4 py-2 rounded-xl bg-[#34d399] text-[#0b1f14] font-bold text-sm hover:brightness-110 cursor-pointer"
+                                      >
+                                        Aplicar {x.progressionSuggestion.suggestedLoadKg} kg agora
+                                      </button>
+                                    )}
+                                </div>
+                              )}
+
+                              {/* Student Editable Accessory Load, Reps, Sets & Notes Strip */}
                               {readOnly && isAccessory && !isMobility && (
-                                <div className="p-3 rounded-xl bg-[#1a100e] border border-[#d9ac3c]/40 flex flex-wrap items-center justify-between gap-3 text-xs">
-                                  <div className="flex items-center gap-2">
-                                    <SlidersHorizontal className="w-4 h-4 text-[#d9ac3c] flex-none" />
-                                    <div>
-                                      <strong className="text-[#f2e8d2] block">
-                                        Carga do Acessório
+                                <div className="p-3.5 rounded-xl bg-[#1a100e] border border-[#d9ac3c]/50 space-y-3 text-base">
+                                  <div className="flex items-center justify-between gap-2">
+                                    <div className="flex items-center gap-2">
+                                      <SlidersHorizontal className="w-4 h-4 text-[#d9ac3c] flex-none" />
+                                      <strong className="text-[#f2e8d2] text-base font-bold">
+                                        Registro de Carga & Execução
                                       </strong>
-                                      <span className="text-[11px] text-[#ab9a86]">
-                                        Você pode ajustar os kg usados neste exercício
-                                      </span>
+                                    </div>
+                                    <span className="text-xs text-[#34d399] font-semibold">
+                                      Salvo auto
+                                    </span>
+                                  </div>
+
+                                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
+                                    <div className="sm:col-span-6 space-y-1">
+                                      <label className="block text-xs font-bold uppercase tracking-wider text-[#d9ac3c]">
+                                        Carga (kg)
+                                      </label>
+                                      <KgInput
+                                        value={x.k || 0}
+                                        step={2.5}
+                                        placeholder="Carga utilizada"
+                                        onChange={(val) =>
+                                          handleAdjustAccessoryLoad(activeWeekIndex, j, val)
+                                        }
+                                      />
+                                    </div>
+
+                                    <div className="grid grid-cols-2 gap-2.5 sm:col-span-6">
+                                      <div className="space-y-1">
+                                        <label className="block text-xs font-bold uppercase tracking-wider text-[#c2b29d]">
+                                          Séries
+                                        </label>
+                                        <input
+                                          type="number"
+                                          min={1}
+                                          max={30}
+                                          inputMode="numeric"
+                                          value={x.actualSets ?? setsCount}
+                                          onChange={(e) => {
+                                            const n = parseInt(e.target.value, 10);
+                                            if (Number.isFinite(n) && n > 0) {
+                                              handleUpdateAccessoryDetails(activeWeekIndex, j, {
+                                                actualSets: n,
+                                              });
+                                            }
+                                          }}
+                                          className="w-full min-h-[48px] sm:min-h-[40px] bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-xl px-3 text-base sm:text-lg font-bold text-[#f2e8d2] text-center tabular-nums focus:outline-none"
+                                        />
+                                      </div>
+
+                                      <div className="space-y-1">
+                                        <label className="block text-xs font-bold uppercase tracking-wider text-[#c2b29d]">
+                                          Repetições
+                                        </label>
+                                        <input
+                                          type="number"
+                                          min={1}
+                                          max={100}
+                                          inputMode="numeric"
+                                          value={x.actualReps ?? repsCount}
+                                          onChange={(e) => {
+                                            const n = parseInt(e.target.value, 10);
+                                            if (Number.isFinite(n) && n > 0) {
+                                              handleUpdateAccessoryDetails(activeWeekIndex, j, {
+                                                actualReps: n,
+                                              });
+                                            }
+                                          }}
+                                          className="w-full min-h-[48px] sm:min-h-[40px] bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-xl px-3 text-base sm:text-lg font-bold text-[#f2e8d2] text-center tabular-nums focus:outline-none"
+                                        />
+                                      </div>
                                     </div>
                                   </div>
-                                  <div className="w-full sm:w-auto sm:min-w-[210px]">
-                                    <KgInput
-                                      value={x.k || 0}
-                                      onChange={(val) =>
-                                        handleAdjustAccessoryLoad(activeWeekIndex, j, val)
+
+                                  <div className="space-y-1">
+                                    <label className="block text-xs font-bold uppercase tracking-wider text-[#c2b29d]">
+                                      Observações da sessão
+                                    </label>
+                                    <input
+                                      type="text"
+                                      value={x.studentNotes || ''}
+                                      placeholder='Ex: "drop-set", "falhou na última série"'
+                                      onChange={(e) =>
+                                        handleUpdateAccessoryDetails(activeWeekIndex, j, {
+                                          studentNotes: e.target.value,
+                                        })
                                       }
+                                      className="w-full min-h-[48px] sm:min-h-[40px] bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-xl px-3.5 py-2 text-base text-[#f2e8d2] focus:outline-none placeholder:text-sm placeholder:text-[#ab9a86]/70"
                                     />
                                   </div>
                                 </div>
@@ -6205,7 +6804,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                           effectiveRestSec - 15
                                         )
                                       }
-                                      className="min-h-[34px] px-2.5 rounded-lg bg-[#150c0c] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#f2e8d2] font-bold tabular-nums cursor-pointer"
+                                      className="min-h-[48px] sm:min-h-[36px] min-w-[48px] px-3 rounded-lg bg-[#150c0c] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#f2e8d2] text-sm font-bold tabular-nums cursor-pointer"
                                       title="Diminuir 15s no descanso deste exercício"
                                     >
                                       −15s
@@ -6219,7 +6818,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                           effectiveRestSec + 15
                                         )
                                       }
-                                      className="min-h-[34px] px-2.5 rounded-lg bg-[#150c0c] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#f2e8d2] font-bold tabular-nums cursor-pointer"
+                                      className="min-h-[48px] sm:min-h-[36px] min-w-[48px] px-3 rounded-lg bg-[#150c0c] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#f2e8d2] text-sm font-bold tabular-nums cursor-pointer"
                                       title="Aumentar 15s no descanso deste exercício"
                                     >
                                       +15s
@@ -6227,7 +6826,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                     <button
                                       type="button"
                                       onClick={() => onTriggerRestTimer(effectiveRestSec)}
-                                      className="min-h-[34px] px-3 rounded-lg bg-[#d9ac3c] text-black font-bold hover:brightness-110 cursor-pointer whitespace-nowrap"
+                                      className="min-h-[48px] sm:min-h-[36px] px-4 rounded-lg bg-[#d9ac3c] text-black text-sm font-bold hover:brightness-110 cursor-pointer whitespace-nowrap"
                                     >
                                       Iniciar
                                     </button>
@@ -6650,7 +7249,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                 )}
 
                                 {/* Main Working Sets */}
-                                {Array.from({ length: setsCount }).map((_, sIdx) => {
+                                {Array.from({ length: effectiveSetsCount }).map((_, sIdx) => {
                                   const setKey = `s${sIdx}`;
                                   const isDone = doneMap[setKey];
                                   const isFailedSet = failure?.setIndex === sIdx;
@@ -6695,27 +7294,27 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                             </span>
                                           )}
                                         </div>
-                                        <b className="flex-1 min-w-[96px] text-[#d9ac3c] text-xs sm:text-sm tabular-nums whitespace-nowrap">
+                                        <b className="flex-1 min-w-[96px] text-[#d9ac3c] text-base sm:text-xl font-bold tabular-nums whitespace-nowrap">
                                           {parsedRx.unitLabel === 'min'
                                             ? `${repsCount} min${targetLoad ? ` · ${targetLoad} kg` : ''}`
                                             : parsedRx.isIsometry
                                             ? `${repsCount}s sustentação`
                                             : isMobility
                                             ? `${repsCount} reps`
-                                            : `${targetLoad ? `${targetLoad} kg` : 'Livre'} × ${repsCount} reps`}
+                                            : `${targetLoad ? `${targetLoad} kg` : 'Livre'} × ${x.actualReps || repsCount} reps`}
                                         </b>
                                         {readOnly ? (
-                                          <div className="flex items-center gap-1.5 sm:gap-2 ml-auto flex-none">
+                                          <div className="flex items-center gap-2 ml-auto flex-none">
                                             <div
                                               style={
                                                 setRpeStyle
                                                   ? { borderColor: setRpeStyle.badgeBorder }
                                                   : undefined
                                               }
-                                              className="flex items-center gap-1 bg-[#150c0c] border border-[#3b1b18] px-1.5 sm:px-2 py-0.5 rounded-lg focus-within:border-[#d9ac3c]"
+                                              className="flex items-center gap-1 bg-[#150c0c] border border-[#3b1b18] px-2 py-1 rounded-xl focus-within:border-[#d9ac3c] min-h-[48px] sm:min-h-[40px]"
                                               title="Registrar RPE percebido nesta série"
                                             >
-                                              <span className="text-[10px] text-[#ab9a86] font-semibold uppercase">
+                                              <span className="text-xs text-[#ab9a86] font-semibold uppercase">
                                                 RPE
                                               </span>
                                               <input
@@ -6736,7 +7335,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                                 style={
                                                   setRpeStyle ? { color: setRpeStyle.color } : undefined
                                                 }
-                                                className="w-9 sm:w-10 bg-transparent text-center font-bold text-[#d9ac3c] focus:outline-none tabular-nums"
+                                                className="w-11 bg-transparent text-center text-base font-bold text-[#d9ac3c] focus:outline-none tabular-nums"
                                               />
                                             </div>
                                             <button
@@ -6744,11 +7343,12 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                               onClick={() =>
                                                 handleToggleSet(activeWeekIndex, j, setKey)
                                               }
-                                              className={`w-9 h-9 flex-none rounded-full flex items-center justify-center border font-bold text-sm cursor-pointer ${
+                                              className={`w-12 h-12 sm:w-10 sm:h-10 flex-none rounded-full flex items-center justify-center border font-bold text-base cursor-pointer ${
                                                 isDone
                                                   ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
                                                   : 'border-[#d9ac3c] text-[#d9ac3c]'
                                               }`}
+                                              aria-label={`Marcar ${setKey} como concluída`}
                                             >
                                               {isDone ? '✔' : '○'}
                                             </button>
@@ -6760,8 +7360,9 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                                     st.weeks[activeWeekIndex].ex[j].fp = sIdx;
                                                   })
                                                 }
-                                                className="w-9 h-9 flex-none rounded-full flex items-center justify-center border border-[#c0261c] text-[#c0261c] hover:bg-[#c0261c] hover:text-white text-xs font-bold cursor-pointer"
+                                                className="w-12 h-12 sm:w-10 sm:h-10 flex-none rounded-full flex items-center justify-center border border-[#c0261c] text-[#c0261c] hover:bg-[#c0261c] hover:text-white text-sm font-bold cursor-pointer"
                                                 title="Registrar falha nesta série"
+                                                aria-label="Registrar falha nesta série"
                                               >
                                                 ✕
                                               </button>

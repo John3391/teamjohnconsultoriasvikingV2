@@ -5,7 +5,13 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import { TeamStore, UserSession, Student, ExerciseLibraryItem, ChatMessage } from './types';
-import { genWeeks, iso, getStudentNotificationPreferences } from './utils/calc';
+import {
+  genWeeks,
+  iso,
+  getStudentNotificationPreferences,
+  findExerciseLibraryItem,
+  findExerciseVideoItem,
+} from './utils/calc';
 import { compressImageToDataUrl } from './utils/imageUpload';
 import {
   loadStore,
@@ -343,10 +349,24 @@ export default function App() {
     name: string,
     type: 'zoom' | 'video_player' | 'video_edit'
   ) => {
-    const item = store.lib.find((e) => e.n === name) || {
-      n: name,
-      g: 'Pernas',
-    };
+    const cleanName = name.trim();
+    const exactOrCi =
+      store.lib.find((e) => e.n === cleanName) ||
+      store.lib.find((e) => e.n.trim().toLowerCase() === cleanName.toLowerCase());
+    const resolved =
+      type === 'video_player'
+        ? findExerciseVideoItem(cleanName, store.lib)
+        : exactOrCi || findExerciseLibraryItem(cleanName, store.lib);
+    const item =
+      type === 'video_edit'
+        ? exactOrCi || {
+            n: cleanName,
+            g: resolved?.g || 'Pernas',
+          }
+        : resolved || {
+            n: cleanName,
+            g: 'Pernas',
+          };
     setSelectedMediaExercise(item);
     setMediaType(type);
   };
@@ -417,13 +437,23 @@ export default function App() {
     setStore(committed);
   };
 
-  // Unread chat count for current viewer
+  // Unread chat count & workout completion notifications for current viewer
   const isStudentViewer = session?.r === 'a' || readOnlyMode;
   const unreadChatCount = isStudentViewer
     ? chatMessages.filter(
         (m) => m.studentId === currentStudent.id && m.senderRole === 'c' && !m.readByStudent
       ).length
     : chatMessages.filter((m) => m.senderRole === 'a' && !m.readByCoach).length;
+
+  const unreadWorkoutNotifications = !isStudentViewer
+    ? (store.students || [])
+        .flatMap((s) =>
+          (s.workoutNotifications || [])
+            .filter((n) => !n.readByCoach)
+            .map((n) => ({ ...n, studentId: s.id, studentName: s.name }))
+        )
+        .sort((a, b) => (a.completedAt < b.completedAt ? 1 : -1))
+    : [];
 
   // Browser Push notifications honoring student preferences (workout, chat, financial)
   const notifiedKeysRef = useRef<Set<string>>(new Set());
@@ -545,6 +575,7 @@ export default function App() {
           canNavigateBack={historyIndex > 0}
           canNavigateForward={historyIndex < historyStack.length - 1}
           pendingStudents={store.pending}
+          workoutNotifications={unreadWorkoutNotifications}
           unreadChatCount={unreadChatCount}
           isSyncing={isSyncing}
           onToggleSidebar={handleToggleSidebar}
@@ -562,11 +593,27 @@ export default function App() {
           onRefreshSync={handleRefreshSync}
           onAcceptPending={handleAcceptPendingStudent}
           onRejectPending={handleRejectPendingStudent}
+          onMarkWorkoutNotificationRead={(studentId, notifId) => {
+            const committed = updateStudentInStore(
+              studentId,
+              (draft) => {
+                draft.workoutNotifications = (draft.workoutNotifications || []).map((n) =>
+                  n.id === notifId ? { ...n, readByCoach: true } : n
+                );
+              },
+              { immediate: true }
+            );
+            setStore(committed);
+          }}
+          onOpenStudentWorkout={(studentId, weekIdx, tab) => {
+            setWorkoutSheetConfig({ weekIndex: weekIdx, tab });
+            navigateTo('per', studentId);
+          }}
           onGoToPanel={() => navigateTo('painel')}
         />
 
         {/* View Main Wrapper */}
-        <main className="px-3.5 py-4 sm:p-5 md:p-8 max-w-6xl mx-auto pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] md:pb-12 space-y-4">
+        <main className="px-2.5 py-3.5 sm:p-5 md:p-8 max-w-6xl mx-auto pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] md:pb-12 space-y-4 overflow-x-clip">
           {isStudentViewer && (
             <section
               aria-label="Dieta e Calculadoras"

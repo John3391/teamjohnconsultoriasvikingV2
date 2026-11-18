@@ -3185,6 +3185,7 @@ export const uploadChatMedia = async (
   fileName: string,
   options?: {
     mediaHint?: 'video' | 'image' | 'audio';
+    preferFirestore?: boolean;
     onProgress?: (percent: number) => void;
   }
 ): Promise<{ url: string; mediaType: 'video' | 'image' | 'audio'; name: string; size: number }> => {
@@ -3197,7 +3198,10 @@ export const uploadChatMedia = async (
   const mediaHint = options?.mediaHint;
   const CHUNK_SIZE = 1024 * 1024; // 1 MB per request (safe on mobile 4G, iOS/Android & all proxies)
 
-  if (serverUploadEndpointUnavailable) {
+  if (
+    serverUploadEndpointUnavailable ||
+    (options?.preferFirestore && file.size <= FIRESTORE_MEDIA_MAX_BYTES)
+  ) {
     return uploadChatMediaToFirestore(file, safeName, options);
   }
 
@@ -3310,10 +3314,11 @@ export const uploadChatMedia = async (
       });
 
       const normalized = normalizeMediaResult(data);
-      // On AI Studio dev origin (auth cookie gated), mirror smaller files to Firestore so Vercel athletes can also view them
+      // On AI Studio dev/preview origin (auth cookie gated), mirror smaller files to Firestore so athletes on any origin can view them
       if (
         typeof window !== 'undefined' &&
-        window.location.hostname.startsWith('ais-dev-') &&
+        (window.location.hostname.startsWith('ais-dev-') ||
+          window.location.hostname.startsWith('ais-pre-')) &&
         file.size <= FIRESTORE_MEDIA_MAX_BYTES
       ) {
         try {
@@ -3394,7 +3399,8 @@ export const uploadChatMedia = async (
     const normalized = normalizeMediaResult(result);
     if (
       typeof window !== 'undefined' &&
-      window.location.hostname.startsWith('ais-dev-') &&
+      (window.location.hostname.startsWith('ais-dev-') ||
+        window.location.hostname.startsWith('ais-pre-')) &&
       (normalized.size || file.size) <= FIRESTORE_MEDIA_MAX_BYTES
     ) {
       try {
@@ -3415,6 +3421,214 @@ export const uploadChatMedia = async (
       return uploadChatMediaToFirestore(file, safeName, options);
     }
     throw err;
+  }
+};
+
+const hashMediaUrlKey = (url: string): string => {
+  let hash = 2166136261;
+  for (let i = 0; i < url.length; i++) {
+    hash ^= url.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `ext_${(hash >>> 0).toString(36)}`;
+};
+
+const resolvedExternalMediaCache = new Map<string, { url: string; mimeType: string; fromCache: boolean }>();
+
+export const cacheDirectVideoUrl = async (videoUrl: string): Promise<boolean> => {
+  if (!videoUrl || isFirestoreMediaUrl(videoUrl)) return false;
+  if (/youtu\.be\/|youtube\.com|vimeo\.com|drive\.google\.com/i.test(videoUrl)) return false;
+  const normalizedUrl = /dropbox\.com/i.test(videoUrl)
+    ? videoUrl.replace(/[?&]dl=[01]/g, (m) => `${m[0]}raw=1`)
+    : videoUrl;
+  const cacheKey = hashMediaUrlKey(normalizedUrl);
+  try {
+    const existing = await readMediaBlobFromCache(cacheKey);
+    if (existing?.blob && existing.blob.size > 0) return true;
+    const res = await fetch(normalizedUrl, { mode: 'cors' });
+    if (!res.ok) return false;
+    const blob = await res.blob();
+    if (!blob || blob.size === 0 || blob.size > FIRESTORE_MEDIA_MAX_BYTES) return false;
+    const mimeType = blob.type || 'video/mp4';
+    await writeMediaBlobToCache(cacheKey, {
+      blob,
+      mimeType,
+      name: 'exercicio.mp4',
+    });
+    const objUrl = URL.createObjectURL(blob);
+    resolvedExternalMediaCache.set(cacheKey, { url: objUrl, mimeType, fromCache: true });
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+export const resolveExerciseVideoForPlayback = async (
+  videoUrl?: string | null,
+  localBlobKey?: string | null
+): Promise<{
+  kind: 'direct' | 'youtube' | 'vimeo' | 'embed';
+  url: string;
+  mimeType: string;
+  fromCache: boolean;
+} | null> => {
+  if (localBlobKey) {
+    const localBlob = await getVideoBlob(localBlobKey);
+    if (localBlob && localBlob.size > 0) {
+      return {
+        kind: 'direct',
+        url: URL.createObjectURL(localBlob),
+        mimeType: localBlob.type || 'video/mp4',
+        fromCache: true,
+      };
+    }
+  }
+
+  let raw = (videoUrl || '').trim();
+  if (!raw) return null;
+
+  const ytMatch = raw.match(/(?:youtu\.be\/|v=|shorts\/|embed\/|live\/)([\w-]{11})/);
+  if (ytMatch) {
+    return {
+      kind: 'youtube',
+      url: `https://www.youtube.com/embed/${ytMatch[1]}?playsinline=1&rel=0`,
+      mimeType: 'text/html',
+      fromCache: false,
+    };
+  }
+
+  const vimeoMatch = raw.match(/vimeo\.com\/(?:video\/)?(\d+)/);
+  if (vimeoMatch) {
+    return {
+      kind: 'vimeo',
+      url: `https://player.vimeo.com/video/${vimeoMatch[1]}?playsinline=1`,
+      mimeType: 'text/html',
+      fromCache: false,
+    };
+  }
+
+  const driveMatch =
+    raw.match(/drive\.google\.com\/file\/d\/([\w-]+)/i) ||
+    raw.match(/drive\.google\.com\/open\?id=([\w-]+)/i);
+  if (driveMatch) {
+    return {
+      kind: 'embed',
+      url: `https://drive.google.com/file/d/${driveMatch[1]}/preview`,
+      mimeType: 'text/html',
+      fromCache: false,
+    };
+  }
+
+  if (/dropbox\.com/i.test(raw)) {
+    raw = raw.includes('raw=1')
+      ? raw
+      : raw.includes('?')
+      ? raw.replace(/[?&]dl=[01]/g, (m) => `${m[0]}raw=1`)
+      : `${raw}?raw=1`;
+  }
+
+  if (isFirestoreMediaUrl(raw)) {
+    const resolved = await resolveFirestoreChatMedia(raw);
+    return {
+      kind: 'direct',
+      url: resolved.url,
+      mimeType: resolved.mimeType || 'video/mp4',
+      fromCache: true,
+    };
+  }
+
+  const cacheKey = hashMediaUrlKey(raw);
+  const mem = resolvedExternalMediaCache.get(cacheKey);
+  if (mem) {
+    return {
+      kind: 'direct',
+      url: mem.url,
+      mimeType: mem.mimeType,
+      fromCache: true,
+    };
+  }
+
+  const cachedEntry = await readMediaBlobFromCache(cacheKey);
+  if (cachedEntry?.blob && cachedEntry.blob.size > 0) {
+    const objUrl = URL.createObjectURL(cachedEntry.blob);
+    const mimeType = cachedEntry.mimeType || cachedEntry.blob.type || 'video/mp4';
+    resolvedExternalMediaCache.set(cacheKey, { url: objUrl, mimeType, fromCache: true });
+    return {
+      kind: 'direct',
+      url: objUrl,
+      mimeType,
+      fromCache: true,
+    };
+  }
+
+  return {
+    kind: 'direct',
+    url: raw,
+    mimeType: raw.toLowerCase().includes('.webm')
+      ? 'video/webm'
+      : raw.toLowerCase().includes('.mov')
+      ? 'video/quicktime'
+      : 'video/mp4',
+    fromCache: false,
+  };
+};
+
+export const upsertAccessorySessionLog = (
+  student: Student,
+  params: {
+    exerciseName: string;
+    loadKg: number;
+    reps: number;
+    sets: number;
+    notes?: string;
+    weekIndex?: number;
+    tab?: string;
+    dateISO?: string;
+  }
+) => {
+  const dateISO = params.dateISO || iso(new Date());
+  const nowIso = new Date().toISOString();
+  const cleanName = params.exerciseName.trim();
+  const cleanNotes = params.notes?.trim() || undefined;
+  const cleanLoad = Math.max(0, Math.round((Number(params.loadKg) || 0) * 10) / 10);
+  const cleanReps = Math.max(1, Math.round(Number(params.reps) || 1));
+  const cleanSets = Math.max(1, Math.round(Number(params.sets) || 1));
+
+  student.logs = student.logs || [];
+  const existingIdx = student.logs.findIndex(
+    (entry) =>
+      entry.kind !== 'diario' &&
+      entry.d === dateISO &&
+      entry.l.trim().toLowerCase() === cleanName.toLowerCase() &&
+      (entry.source === 'accessory' ||
+        (params.weekIndex !== undefined && entry.weekIndex === params.weekIndex))
+  );
+
+  const nextEntry = {
+    d: dateISO,
+    l: cleanName,
+    k: cleanLoad,
+    r: cleanReps,
+    sets: cleanSets,
+    kind: 'lift' as const,
+    source: 'accessory' as const,
+    ...(params.weekIndex !== undefined ? { weekIndex: params.weekIndex } : {}),
+    ...(params.tab ? { tab: params.tab } : {}),
+    ...(cleanNotes ? { notes: cleanNotes } : {}),
+    createdAt: nowIso,
+  };
+
+  if (existingIdx >= 0) {
+    student.logs[existingIdx] = nextEntry;
+  } else {
+    student.logs.push(nextEntry);
+  }
+
+  student.lastWorkoutDate = dateISO;
+  student.lastWorkoutTime = nowIso;
+  student.activityDates = student.activityDates || [];
+  if (!student.activityDates.includes(dateISO)) {
+    student.activityDates.push(dateISO);
   }
 };
 

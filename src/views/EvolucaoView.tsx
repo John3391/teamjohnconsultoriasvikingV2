@@ -863,9 +863,11 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
                     stroke="#ab9a86"
                     fontSize={11}
                     tickLine={false}
-                    width={52}
+                    width={56}
                     domain={['auto', 'auto']}
-                    unit={gainMode === 'kg' ? 'kg' : '%'}
+                    tickFormatter={(v) =>
+                      `${Math.round(Number(v) * 10) / 10}${gainMode === 'kg' ? ' kg' : '%'}`
+                    }
                   />
                   <ReferenceLine y={0} stroke="#57463e" strokeDasharray="4 4" />
                   <Tooltip
@@ -1156,9 +1158,11 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
                     stroke="#ab9a86"
                     fontSize={11}
                     tickLine={false}
-                    width={52}
+                    width={56}
                     domain={['auto', 'auto']}
-                    unit={compareMode === 'kg' ? 'kg' : '%'}
+                    tickFormatter={(v) =>
+                      `${Math.round(Number(v) * 10) / 10}${compareMode === 'kg' ? ' kg' : '%'}`
+                    }
                   />
                   {compareMode === 'pct' && (
                     <ReferenceLine y={0} stroke="#57463e" strokeDasharray="4 4" />

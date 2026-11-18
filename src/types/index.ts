@@ -97,6 +97,17 @@ export interface ExerciseSetItem {
   fb?: ExerciseFeedback | null; // Student feedback on this exercise
   fbn?: number; // 1 if unread student feedback for coach
   fr?: string; // Coach reply to student feedback
+  actualSets?: number; // Actual sets performed/adjusted by student
+  actualReps?: number; // Actual reps performed/adjusted by student
+  studentNotes?: string; // Student execution notes (e.g. drop-set, falhou na última série)
+  progressionSuggestion?: {
+    text: string;
+    suggestedLoadKg?: number;
+    suggestedReps?: string;
+    date: string;
+    coachName?: string;
+    seenByStudent?: boolean;
+  } | null; // Coach progression suggestion sent to athlete
 }
 
 export interface WeekPeriod {
@@ -119,12 +130,27 @@ export interface LogEntry {
   l: string; // Lift name (or 'Diário de Bordo' for subjective daily entries)
   k: number; // weight kg (0 for subjective daily entries)
   r: number; // reps (0 for subjective daily entries)
+  sets?: number; // sets performed
   kind?: 'lift' | 'diario'; // Entry discriminator
+  source?: 'accessory' | 'workout' | 'manual'; // Origin of log record
+  weekIndex?: number; // Optional week index
+  tab?: string; // Optional workout tab label (A, B, C...)
   sleepQuality?: number; // 1-5 subjective sleep quality
   stressLevel?: number; // 1-5 subjective stress level
   readiness?: number; // 1-5 subjective pre-workout readiness/disposition
-  notes?: string; // Subjective daily observations before training
+  notes?: string; // Subjective daily observations or exercise notes
   createdAt?: string; // ISO timestamp
+}
+
+export interface WorkoutCompletionNotification {
+  id: string;
+  studentId: string;
+  studentName: string;
+  weekIndex: number;
+  tab: string;
+  completedAt: string; // ISO timestamp
+  summary?: string;
+  readByCoach?: boolean;
 }
 
 export interface PaymentItem {
@@ -268,6 +294,7 @@ export interface Student {
   remindedAt?: string; // ISO date when coach sent workout reminder
   lastWorkoutDate?: string; // YYYY-MM-DD date of last recorded workout set
   lastWorkoutTime?: string; // ISO string with precise time (e.g. 2026-11-12T03:30:00Z) of last recorded activity
+  workoutNotifications?: WorkoutCompletionNotification[]; // Coach notifications when athlete completes a workout
   updatedAt?: string; // ISO timestamp of last update to this student document
 }
 

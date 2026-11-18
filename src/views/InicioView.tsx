@@ -1,11 +1,28 @@
 import React, { useState } from 'react';
 import { Student, TeamStore } from '../types';
-import { LIFTS, formatBRL, formatDateBR, getPaymentStatus, getExerciseLoad, getMethodologyMeta, getRpeColorStyle, getExerciseRecordedRpeStats, getDivisionMeta, getEquipmentMeta, isCardioExercise, parseExercisePrescription, getExerciseSetsCount } from '../utils/calc';
+import {
+  LIFTS,
+  formatBRL,
+  formatDateBR,
+  getPaymentStatus,
+  getExerciseLoad,
+  getMethodologyMeta,
+  getRpeColorStyle,
+  getExerciseRecordedRpeStats,
+  getDivisionMeta,
+  getEquipmentMeta,
+  isCardioExercise,
+  parseExercisePrescription,
+  getExerciseSetsCount,
+  findExerciseLibraryItem,
+  findExerciseVideoItem,
+} from '../utils/calc';
 import { updateStudentInStore } from '../utils/storage';
 import { exportWorkoutPDF } from '../utils/pdf';
 import { appToast } from '../components/AppDialogHost';
 import { DiarioBordo } from '../components/DiarioBordo';
-import { Bell, CheckCircle, Calendar, Play, Smartphone, ChevronRight, Pin, FileDown, Eye, EyeOff } from 'lucide-react';
+import { ExerciseVideoPlayer } from '../components/ExerciseVideoPlayer';
+import { Bell, CheckCircle, Calendar, Play, Smartphone, ChevronRight, Pin, FileDown, Eye, EyeOff, Sparkles, X } from 'lucide-react';
 
 interface InicioViewProps {
   store: TeamStore;
@@ -33,6 +50,7 @@ export const InicioView: React.FC<InicioViewProps> = ({
       return true;
     }
   });
+  const [openInlineVideos, setOpenInlineVideos] = useState<Record<string, boolean>>({});
   const toggleShowObsDetails = () => {
     setShowObsDetails((prev) => {
       const next = !prev;
@@ -221,13 +239,13 @@ export const InicioView: React.FC<InicioViewProps> = ({
       {/* Active Week & Workouts */}
       {activeWeek ? (
         <div className="space-y-4">
-          <div className="card-viking p-5 space-y-3">
+          <div className="card-viking p-4 sm:p-5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-3">
-                <h3 className="font-cinzel text-lg font-bold text-[#f2e8d2]">
+                <h3 className="font-cinzel text-xl font-bold text-[#f2e8d2]">
                   Semana {activeWeekIndex + 1}
                 </h3>
-                <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold border border-[#d9ac3c] text-[#d9ac3c]">
+                <span className="px-2.5 py-0.5 rounded-full text-sm font-semibold border border-[#d9ac3c] text-[#d9ac3c]">
                   {activeWeek.ph}
                 </span>
               </div>
@@ -328,9 +346,9 @@ export const InicioView: React.FC<InicioViewProps> = ({
 
           {/* Workout Summaries */}
           {activeWeek.tr.map((L) => (
-            <div key={L} className="card-viking p-4 sm:p-5 space-y-3">
+            <div key={L} className="card-viking p-3.5 sm:p-5 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="font-cinzel text-base font-bold text-[#d9ac3c]">Treino {L}</h3>
+                <h3 className="font-cinzel text-xl font-bold text-[#d9ac3c]">Treino {L}</h3>
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
@@ -384,11 +402,10 @@ export const InicioView: React.FC<InicioViewProps> = ({
                       rpeStats.effectiveRpe !== null
                         ? getRpeColorStyle(rpeStats.effectiveRpe)
                         : null;
-                    const hasVideo = store.lib.some(
-                      (e) => e.n === x.n && (e.v || e.vf)
-                    );
+                    const libItem = findExerciseLibraryItem(x.n, store.lib);
+                    const videoLibItem = findExerciseVideoItem(x.n, store.lib);
+                    const hasVideo = Boolean(videoLibItem && (videoLibItem.v || videoLibItem.vf));
                     const isCardio = isCardioExercise(x.n, store.lib);
-                    const libItem = store.lib.find((e) => e.n === x.n);
                     const isMobility =
                       libItem?.g === 'Mobilidade' ||
                       Boolean(x.mobilityMode) ||
@@ -404,6 +421,9 @@ export const InicioView: React.FC<InicioViewProps> = ({
                     const doneSets = Object.keys(dnMap).filter((k) => k.startsWith('s') && dnMap[k]).length;
                     const isAllDone = totalSets > 0 && doneSets >= totalSets;
 
+                    const inlineKey = `${activeWeekIndex}_${L}_${idx}`;
+                    const isInlineVideoOpen = Boolean(openInlineVideos[inlineKey]);
+
                     return (
                       <div
                         key={idx}
@@ -415,114 +435,170 @@ export const InicioView: React.FC<InicioViewProps> = ({
                               }
                             : undefined
                         }
-                        className={`flex items-center justify-between p-3 rounded-xl border text-xs transition-colors ${
+                        className={`p-3.5 rounded-xl border text-base transition-colors space-y-3 ${
                           isAllDone
                             ? 'bg-[#2a2008] border-[#d9ac3c]/50'
                             : 'bg-[#211312] border-[#3b1b18] hover:border-[#d9ac3c]/60'
                         }`}
                       >
-                        <div
-                          onClick={() => onOpenWorkoutSheet(activeWeekIndex, L, true, idx)}
-                          className="flex-1 cursor-pointer pr-2"
-                        >
-                          <div className="flex flex-wrap items-center gap-2">
-                            <strong className="text-sm font-bold text-[#f2e8d2] block">{x.n}</strong>
-                            {equipMeta && (
-                              <span
-                                className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${equipMeta.badgeBg} ${equipMeta.badgeBorder}`}
-                                style={{ color: equipMeta.color }}
-                              >
-                                {equipMeta.badge}
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                          <div
+                            onClick={() => onOpenWorkoutSheet(activeWeekIndex, L, true, idx)}
+                            className="flex-1 cursor-pointer min-w-0"
+                          >
+                            <div className="flex flex-wrap items-center gap-2">
+                              <strong className="text-lg sm:text-xl font-bold text-[#f2e8d2] block">
+                                {x.n}
+                              </strong>
+                              {equipMeta && (
+                                <span
+                                  className={`px-2 py-0.5 rounded text-xs font-bold border ${equipMeta.badgeBg} ${equipMeta.badgeBorder}`}
+                                  style={{ color: equipMeta.color }}
+                                >
+                                  {equipMeta.badge}
+                                </span>
+                              )}
+                              {isRpg && (
+                                <span className="px-2 py-0.5 rounded text-xs font-bold border bg-[#2a1818] border-[#c0261c]/40 text-[#f87171]">
+                                  RPG · {(x.rpgChain || libItem?.rpgChain || 'cadeia_mestra').replace('_', ' ')}
+                                </span>
+                              )}
+                              {methodMeta && (
+                                <span
+                                  className={`px-2 py-0.5 rounded text-xs font-bold border ${methodMeta.badgeBg} ${methodMeta.badgeBorder}`}
+                                  style={{ color: methodMeta.color }}
+                                >
+                                  {methodMeta.shortLabel}
+                                  {x.methodPair ? ` · ${x.methodPair}` : ''}
+                                </span>
+                              )}
+                              {rpeStats.avgRpe !== null && rpeStyle && (
+                                <span
+                                  style={{
+                                    backgroundColor: rpeStyle.badgeBg,
+                                    borderColor: rpeStyle.badgeBorder,
+                                    color: rpeStyle.color,
+                                  }}
+                                  className="px-2 py-0.5 rounded text-xs font-bold border"
+                                >
+                                  RPE {rpeStats.avgRpe} · {rpeStyle.label}
+                                </span>
+                              )}
+                              {isAllDone && (
+                                <span className="px-2 py-0.5 rounded text-xs bg-[#d9ac3c] text-black font-bold">
+                                  Concluído
+                                </span>
+                              )}
+                            </div>
+                            <span className="text-base text-[#c2b29d] block mt-1 tabular-nums">
+                              {parsedRx.displaySummary}
+                              {isMobility
+                                ? ` · ${
+                                    (x.stretchType || libItem?.stretchType) === 'estatico'
+                                      ? 'Along. Estático'
+                                      : 'Along. Dinâmico'
+                                  }`
+                                : ''}
+                              {targetKg ? ` · ${targetKg} kg` : ''} · RPE {x.r || (isCardio || isMobility ? 7 : 8)}
+                              {totalSets > 0 && (
+                                <span className="text-[#d9ac3c] ml-1.5 font-semibold">
+                                  ({doneSets}/{totalSets}{' '}
+                                  {parsedRx.unitLabel === 'min'
+                                    ? totalSets === 1
+                                      ? 'concluído'
+                                      : 'blocos'
+                                    : parsedRx.isIsometry
+                                    ? 'isometrias'
+                                    : 'séries'}
+                                  )
+                                </span>
+                              )}
+                            </span>
+                            {x.progressionSuggestion && (
+                              <span className="mt-1.5 inline-flex items-center gap-1.5 text-sm text-[#34d399] bg-[#102418] border border-[#34d399]/40 rounded-lg px-2.5 py-1 font-semibold">
+                                <Sparkles className="w-4 h-4 flex-none" />
+                                <span>
+                                  Sugestão:{' '}
+                                  {x.progressionSuggestion.suggestedLoadKg
+                                    ? `${x.progressionSuggestion.suggestedLoadKg} kg · `
+                                    : ''}
+                                  {x.progressionSuggestion.text}
+                                </span>
                               </span>
                             )}
-                            {isRpg && (
-                              <span className="px-1.5 py-0.5 rounded text-[10px] font-bold border bg-[#2a1818] border-[#c0261c]/40 text-[#f87171]">
-                                RPG · {(x.rpgChain || libItem?.rpgChain || 'cadeia_mestra').replace('_', ' ')}
-                              </span>
-                            )}
-                            {methodMeta && (
+                            {showObsDetails && methodMeta && (x.methodDetail || methodMeta.defaultDetail) && (
                               <span
-                                className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${methodMeta.badgeBg} ${methodMeta.badgeBorder}`}
+                                className="mt-1 inline-block text-sm leading-snug"
                                 style={{ color: methodMeta.color }}
                               >
-                                {methodMeta.shortLabel}
-                                {x.methodPair ? ` · ${x.methodPair}` : ''}
+                                {methodMeta.shortLabel}: {x.methodDetail || methodMeta.defaultDetail}
                               </span>
                             )}
-                            {rpeStats.avgRpe !== null && rpeStyle && (
-                              <span
-                                style={{
-                                  backgroundColor: rpeStyle.badgeBg,
-                                  borderColor: rpeStyle.badgeBorder,
-                                  color: rpeStyle.color,
-                                }}
-                                className="px-1.5 py-0.5 rounded text-[10px] font-bold border"
-                              >
-                                RPE {rpeStats.avgRpe} · {rpeStyle.label}
-                              </span>
-                            )}
-                            {isAllDone && (
-                              <span className="px-1.5 py-0.5 rounded text-[10px] bg-[#d9ac3c] text-black font-bold">
-                                Concluído
+                            {showObsDetails && student.techniqueNotes?.[x.n]?.trim() && (
+                              <span className="mt-1 inline-flex items-center gap-1.5 text-sm text-[#e8c056] bg-[#18100c] border border-[#d9ac3c]/35 rounded-md px-2.5 py-1">
+                                <Pin className="w-3.5 h-3.5 flex-none text-[#d9ac3c]" />
+                                <span className="line-clamp-2">{student.techniqueNotes[x.n]}</span>
                               </span>
                             )}
                           </div>
-                          <span className="text-[#ab9a86] block mt-0.5 tabular-nums">
-                            {parsedRx.displaySummary}
-                            {isMobility
-                              ? ` · ${
-                                  (x.stretchType || libItem?.stretchType) === 'estatico'
-                                    ? 'Along. Estático'
-                                    : 'Along. Dinâmico'
-                                }`
-                              : ''}
-                            {targetKg ? ` · ${targetKg} kg` : ''} · RPE {x.r || (isCardio || isMobility ? 7 : 8)}
-                            {totalSets > 0 && (
-                              <span className="text-[#d9ac3c] ml-1.5 font-semibold">
-                                ({doneSets}/{totalSets}{' '}
-                                {parsedRx.unitLabel === 'min'
-                                  ? totalSets === 1
-                                    ? 'concluído'
-                                    : 'blocos'
-                                  : parsedRx.isIsometry
-                                  ? 'isometrias'
-                                  : 'séries'}
-                                )
-                              </span>
+                          <div className="flex items-center gap-2 flex-none">
+                            {hasVideo && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setOpenInlineVideos((prev) => ({
+                                    ...prev,
+                                    [inlineKey]: !prev[inlineKey],
+                                  }))
+                                }
+                                className={`min-h-[48px] px-3.5 py-2 rounded-xl text-sm font-bold flex items-center gap-1.5 cursor-pointer transition-all ${
+                                  isInlineVideoOpen
+                                    ? 'bg-[#211312] border border-[#d9ac3c] text-[#d9ac3c]'
+                                    : 'bg-[#d9ac3c] text-black hover:brightness-110'
+                                }`}
+                              >
+                                {isInlineVideoOpen ? (
+                                  <>
+                                    <X className="w-4 h-4" />
+                                    <span>Fechar vídeo</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Play className="w-4 h-4" />
+                                    <span>Ver execução</span>
+                                  </>
+                                )}
+                              </button>
                             )}
-                          </span>
-                          {showObsDetails && methodMeta && (x.methodDetail || methodMeta.defaultDetail) && (
-                            <span
-                              className="mt-1 inline-block text-[11px] leading-snug"
-                              style={{ color: methodMeta.color }}
-                            >
-                              {methodMeta.shortLabel}: {x.methodDetail || methodMeta.defaultDetail}
-                            </span>
-                          )}
-                          {showObsDetails && student.techniqueNotes?.[x.n]?.trim() && (
-                            <span className="mt-1 inline-flex items-center gap-1 text-[11px] text-[#e8c056] bg-[#18100c] border border-[#d9ac3c]/35 rounded-md px-2 py-0.5">
-                              <Pin className="w-3 h-3 flex-none text-[#d9ac3c]" />
-                              <span className="line-clamp-1">{student.techniqueNotes[x.n]}</span>
-                            </span>
-                          )}
-                        </div>
-                        <div className="flex items-center gap-2 flex-none">
-                          {hasVideo && (
                             <button
-                              onClick={() => onOpenVideoPlayer(x.n)}
-                              className="px-2.5 py-1 rounded-lg bg-[#d9ac3c] text-black text-xs font-semibold flex items-center gap-1 cursor-pointer hover:brightness-110"
+                              type="button"
+                              onClick={() => onOpenWorkoutSheet(activeWeekIndex, L, true, idx)}
+                              className="min-w-[48px] min-h-[48px] flex items-center justify-center rounded-xl bg-[#150c0c] border border-[#3b1b18] text-[#f2e8d2] hover:text-[#d9ac3c] hover:border-[#d9ac3c] cursor-pointer"
+                              title="Abrir este exercício no celular"
                             >
-                              <Play className="w-3.5 h-3.5" /> Vídeo
+                              <ChevronRight className="w-5 h-5" />
                             </button>
-                          )}
-                          <button
-                            onClick={() => onOpenWorkoutSheet(activeWeekIndex, L, true, idx)}
-                            className="p-1.5 rounded-lg text-[#ab9a86] hover:text-[#d9ac3c] hover:bg-[#3b1b18] cursor-pointer"
-                            title="Abrir este exercício no celular"
-                          >
-                            <ChevronRight className="w-4 h-4" />
-                          </button>
+                          </div>
                         </div>
+
+                        {isInlineVideoOpen && videoLibItem && (
+                          <div className="pt-2 border-t border-[#3b1b18] space-y-2">
+                            <ExerciseVideoPlayer
+                              exercise={videoLibItem}
+                              instructionText={student.techniqueNotes?.[x.n]}
+                              compact={true}
+                            />
+                            <div className="flex justify-end">
+                              <button
+                                type="button"
+                                onClick={() => onOpenVideoPlayer(x.n)}
+                                className="min-h-[44px] px-3 py-1.5 rounded-lg bg-[#150c0c] border border-[#3b1b18] text-sm font-semibold text-[#d9ac3c] hover:border-[#d9ac3c] cursor-pointer"
+                              >
+                                Abrir em janela ampliada
+                              </button>
+                            </div>
+                          </div>
+                        )}
                       </div>
                     );
                   })}

@@ -17,7 +17,7 @@ import {
   Utensils,
   SlidersHorizontal,
 } from 'lucide-react';
-import { UserSession, PendingStudent } from '../types';
+import { UserSession, PendingStudent, WorkoutCompletionNotification } from '../types';
 import { appConfirm } from './AppDialogHost';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -28,6 +28,7 @@ interface HeaderProps {
   canNavigateBack: boolean;
   canNavigateForward: boolean;
   pendingStudents: PendingStudent[];
+  workoutNotifications?: WorkoutCompletionNotification[];
   unreadChatCount?: number;
   isSyncing?: boolean;
   onToggleSidebar: () => void;
@@ -42,6 +43,8 @@ interface HeaderProps {
   onRefreshSync?: () => void;
   onAcceptPending: (id: string) => void;
   onRejectPending: (id: string) => void;
+  onMarkWorkoutNotificationRead?: (studentId: string, notifId: string) => void;
+  onOpenStudentWorkout?: (studentId: string, weekIndex: number, tab: string) => void;
   onGoToPanel: () => void;
 }
 
@@ -52,6 +55,7 @@ export const Header: React.FC<HeaderProps> = ({
   canNavigateBack,
   canNavigateForward,
   pendingStudents,
+  workoutNotifications = [],
   unreadChatCount = 0,
   isSyncing = false,
   onToggleSidebar,
@@ -66,6 +70,8 @@ export const Header: React.FC<HeaderProps> = ({
   onRefreshSync,
   onAcceptPending,
   onRejectPending,
+  onMarkWorkoutNotificationRead,
+  onOpenStudentWorkout,
   onGoToPanel,
 }) => {
   const isStudent = session?.r === 'a';
@@ -89,6 +95,8 @@ export const Header: React.FC<HeaderProps> = ({
   }, []);
 
   const pendingCount = pendingStudents.length;
+  const unreadWorkoutCount = workoutNotifications.length;
+  const totalBellCount = pendingCount + unreadWorkoutCount;
 
   const handleConfirmLogout = async () => {
     setShowToolsMenu(false);
@@ -153,17 +161,17 @@ export const Header: React.FC<HeaderProps> = ({
               setShowNotifications(!showNotifications);
             }}
             className={`relative flex items-center justify-center w-10 h-10 rounded-xl bg-[#211312] border transition-all cursor-pointer ${
-              pendingCount > 0
+              totalBellCount > 0
                 ? 'border-[#c0261c] text-[#d9ac3c]'
                 : 'border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2] hover:border-[#d9ac3c]'
             }`}
-            title="Notificações de Cadastro"
-            aria-label="Notificações de cadastro"
+            title="Notificações"
+            aria-label="Notificações"
           >
-            <Bell className={`w-5 h-5 ${pendingCount > 0 ? 'text-[#d9ac3c]' : ''}`} />
-            {pendingCount > 0 && (
+            <Bell className={`w-5 h-5 ${totalBellCount > 0 ? 'text-[#d9ac3c]' : ''}`} />
+            {totalBellCount > 0 && (
               <span className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-[#c0261c] text-white font-bold text-[10px] flex items-center justify-center border border-[#d9ac3c] shadow-md">
-                {pendingCount}
+                {totalBellCount > 99 ? '99+' : totalBellCount}
               </span>
             )}
           </button>
@@ -174,15 +182,61 @@ export const Header: React.FC<HeaderProps> = ({
               <div className="flex items-center justify-between pb-2 border-b border-[#3b1b18]">
                 <h3 className="font-cinzel text-sm font-bold text-[#d9ac3c] flex items-center gap-2">
                   <UserPlus className="w-4 h-4 text-[#d9ac3c]" />
-                  <span>Solicitações Pendentes</span>
+                  <span>Notificações</span>
                 </h3>
                 <span className="px-2 py-0.5 rounded-full bg-[#c0261c] text-white font-bold text-xs">
-                  {pendingCount}
+                  {totalBellCount}
                 </span>
               </div>
 
+              {unreadWorkoutCount > 0 && (
+                <div className="space-y-2 max-h-48 overflow-y-auto pr-1 no-scrollbar">
+                  <span className="text-[11px] uppercase tracking-wider font-bold text-[#d9ac3c] block">
+                    Treinos Finalizados ({unreadWorkoutCount})
+                  </span>
+                  {workoutNotifications.slice(0, 5).map((wn) => (
+                    <div
+                      key={wn.id}
+                      className="p-2.5 rounded-xl bg-[#211312] border border-[#d9ac3c]/40 space-y-1.5"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <strong className="text-xs text-[#f2e8d2] font-bold block truncate">
+                            {wn.studentName} · Treino {wn.tab}
+                          </strong>
+                          <span className="text-[11px] text-[#ab9a86] block">
+                            Semana {wn.weekIndex + 1} concluída
+                          </span>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowNotifications(false);
+                            onMarkWorkoutNotificationRead?.(wn.studentId, wn.id);
+                            onOpenStudentWorkout?.(wn.studentId, wn.weekIndex, wn.tab);
+                          }}
+                          className="flex-1 min-h-[36px] py-1 rounded-lg bg-[#d9ac3c] text-black font-bold text-xs cursor-pointer"
+                        >
+                          Abrir Treino
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onMarkWorkoutNotificationRead?.(wn.studentId, wn.id)}
+                          className="min-h-[36px] px-2.5 py-1 rounded-lg bg-[#150c0c] border border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2] text-xs cursor-pointer"
+                          title="Marcar como lida"
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
               {pendingCount > 0 ? (
-                <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1 no-scrollbar">
+                <div className="space-y-2.5 max-h-56 overflow-y-auto pr-1 no-scrollbar">
                   {pendingStudents.map((p) => (
                     <div
                       key={p.id}
@@ -225,13 +279,13 @@ export const Header: React.FC<HeaderProps> = ({
                     </div>
                   ))}
                 </div>
-              ) : (
+              ) : unreadWorkoutCount === 0 ? (
                 <div className="py-6 text-center text-xs text-[#ab9a86] italic">
-                  Nenhuma solicitação de aluno pendente no momento.
+                  Nenhuma notificação pendente no momento.
                 </div>
-              )}
+              ) : null}
 
-              {pendingCount > 0 && (
+              {totalBellCount > 0 && (
                 <button
                   type="button"
                   onClick={() => {

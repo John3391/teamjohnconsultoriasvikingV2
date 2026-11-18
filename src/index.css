@@ -7,7 +7,7 @@
     --pn2: #211312;
     --ln: #3b1b18;
     --tx: #f2e8d2;
-    --mu: #ab9a86;
+    --mu: #c2b29d;
     --go: #d9ac3c;
     --rd: #c0261c;
     --ic: #efe6d2;
@@ -27,6 +27,8 @@
     background-attachment: scroll;
     color: var(--tx);
     font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    font-size: 16px;
+    line-height: 1.5;
     min-height: 100dvh;
     overflow-x: clip;
     overscroll-behavior-y: contain;
