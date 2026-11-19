@@ -11,6 +11,7 @@ import { appConfirm, appPrompt, appToast } from '../components/AppDialogHost';
 import { DiarioBordo, isDiarioLogEntry } from '../components/DiarioBordo';
 import { RmHistoryChart } from '../components/RmHistoryChart';
 import { WeightRpeScatterChart } from '../components/WeightRpeScatterChart';
+import { RpeTrendSection } from '../components/RpeTrendSection';
 import { BodyWeightChart } from '../components/BodyWeightChart';
 import { RmGoalsSection } from '../components/RmGoalsSection';
 import { BodyWeightGoalsSection } from '../components/BodyWeightGoalsSection';
@@ -1032,6 +1033,9 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
 
         {/* Recharts Scatter Chart - Load vs RPE Correlation */}
         <WeightRpeScatterChart student={student} lib={store.lib} />
+
+        {/* Recharts Line Chart - RPE Trend & Fatigue Peaks over Last 8 Weeks */}
+        <RpeTrendSection student={student} lib={store.lib} />
 
         {/* Recharts Line Chart Card - Strength Evolution (Absolute 1RM + Target Line) */}
         <div className="card-viking p-5 space-y-4">
