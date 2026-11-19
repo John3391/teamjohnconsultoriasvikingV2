@@ -4,6 +4,7 @@ import { FoodItem, Student, TeamStore } from '../types';
 import { DietMacroCalculator } from './DietMacroCalculator';
 import { MealMonitor } from './MealMonitor';
 import { SmartNutritionTips } from './SmartNutritionTips';
+import { MacroDistributionPieCard } from './MacroDistributionPieCard';
 import { getLocalDateISO, summarizeDayMeals } from '../utils/nutrition';
 
 interface MacroDietModalProps {
@@ -119,6 +120,12 @@ export const MacroDietModal: React.FC<MacroDietModalProps> = ({
             selectedDate={selectedDate}
             onOpenCalculator={() => setActiveTab('calculadora')}
             onSelectSuggestedFood={readOnly ? undefined : handleSelectSuggestedFood}
+          />
+
+          <MacroDistributionPieCard
+            student={student}
+            selectedDate={selectedDate}
+            onOpenCalculator={() => setActiveTab('calculadora')}
           />
 
           {activeTab === 'refeicoes' ? (
