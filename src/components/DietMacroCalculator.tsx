@@ -7,7 +7,8 @@ import {
   formatDateBR,
   iso,
 } from '../utils/calc';
-import { saveStore } from '../utils/storage';
+import { saveStore, updateStudentInStore } from '../utils/storage';
+import { suggestDefaultFiberGoal } from '../utils/nutrition';
 import { appToast } from './AppDialogHost';
 import {
   Check,
@@ -24,6 +25,7 @@ interface DietMacroCalculatorProps {
   student: Student;
   onUpdateStore: (newStore: TeamStore) => void;
   onSaved?: () => void;
+  onUseGoalAndMonitor?: () => void;
 }
 
 export const DietMacroCalculator: React.FC<DietMacroCalculatorProps> = ({
@@ -31,6 +33,7 @@ export const DietMacroCalculator: React.FC<DietMacroCalculatorProps> = ({
   student,
   onUpdateStore,
   onSaved,
+  onUseGoalAndMonitor,
 }) => {
   const [macroBw, setMacroBw] = useState<number>(() => student.macroGoal?.bw || student.bw || 75);
   const [macroActivity, setMacroActivity] = useState<ActivityLevel>(
@@ -48,32 +51,36 @@ export const DietMacroCalculator: React.FC<DietMacroCalculatorProps> = ({
     setMacroActivity(student.macroGoal?.activityLevel || 'moderado');
     setMacroObjective(student.macroGoal?.objective || 'manutencao');
     setMacroSavedFeedback(false);
-  }, [student.id]);
+  }, [student.id, student.macroGoal?.updatedAt, student.macroGoal?.coachUpdatedAt]);
 
   const macroResult = useMemo(
     () => calculateDailyMacros(macroBw, macroActivity, macroObjective),
     [macroBw, macroActivity, macroObjective]
   );
 
+  const suggestedFiberG = useMemo(
+    () => suggestDefaultFiberGoal(macroResult.calories),
+    [macroResult.calories]
+  );
+
   const handleSaveMacroGoal = () => {
     const todayStr = iso(new Date());
-    const updatedStudents = store.students.map((s) => {
-      if (s.id !== student.id) return s;
-      const nextBw = syncProfileBw && macroResult.bw !== s.bw ? macroResult.bw : s.bw;
-      const nextBwLogs = [...(s.bwLogs || [])];
-      if (syncProfileBw && macroResult.bw !== s.bw) {
-        const existingIdx = nextBwLogs.findIndex((b) => b.d === todayStr);
-        if (existingIdx >= 0) {
-          nextBwLogs[existingIdx] = { d: todayStr, bw: macroResult.bw };
-        } else {
-          nextBwLogs.push({ d: todayStr, bw: macroResult.bw });
+    const committed = updateStudentInStore(
+      student.id,
+      (s) => {
+        const nextBw = syncProfileBw && macroResult.bw !== s.bw ? macroResult.bw : s.bw;
+        const nextBwLogs = [...(s.bwLogs || [])];
+        if (syncProfileBw && macroResult.bw !== s.bw) {
+          const existingIdx = nextBwLogs.findIndex((b) => b.d === todayStr);
+          if (existingIdx >= 0) {
+            nextBwLogs[existingIdx] = { d: todayStr, bw: macroResult.bw };
+          } else {
+            nextBwLogs.push({ d: todayStr, bw: macroResult.bw });
+          }
         }
-      }
-      return {
-        ...s,
-        bw: nextBw,
-        bwLogs: nextBwLogs,
-        macroGoal: {
+        s.bw = nextBw;
+        s.bwLogs = nextBwLogs;
+        s.macroGoal = {
           bw: macroResult.bw,
           activityLevel: macroResult.activityLevel,
           objective: macroResult.objective,
@@ -81,17 +88,27 @@ export const DietMacroCalculator: React.FC<DietMacroCalculatorProps> = ({
           proteinG: macroResult.proteinG,
           carbsG: macroResult.carbsG,
           fatG: macroResult.fatG,
+          fiberG: suggestedFiberG,
+          coachNote: s.macroGoal?.coachNote,
+          updatedBy: 'student',
           updatedAt: todayStr,
-        },
-      };
-    });
+        };
+      },
+      { immediate: true }
+    );
 
-    const updatedStore = { ...store, students: updatedStudents };
-    saveStore(updatedStore);
-    onUpdateStore(updatedStore);
+    if (committed) {
+      onUpdateStore(committed);
+    } else {
+      const updatedStore = { ...store };
+      saveStore(updatedStore);
+      onUpdateStore(updatedStore);
+    }
+
     setMacroSavedFeedback(true);
-    appToast(`Meta diária de ${macroResult.calories} kcal salva!`, 'success');
+    appToast(`Meta diária de ${macroResult.calories} kcal definida para suas refeições!`, 'success');
     if (onSaved) onSaved();
+    if (onUseGoalAndMonitor) onUseGoalAndMonitor();
     setTimeout(() => setMacroSavedFeedback(false), 3500);
   };
 
@@ -99,20 +116,29 @@ export const DietMacroCalculator: React.FC<DietMacroCalculatorProps> = ({
     <div className="space-y-5">
       {/* Saved Goal Status Banner */}
       {student.macroGoal && (
-        <div className="p-3.5 rounded-xl bg-gradient-to-r from-[#211510] to-[#150c0c] border border-[#d9ac3c]/50 flex flex-wrap items-center justify-between gap-2 text-xs">
-          <div className="flex items-center gap-2">
-            <Check className="w-4 h-4 text-[#d9ac3c] flex-none" />
-            <span className="text-[#f2e8d2]">
-              Meta salva em <strong>{formatDateBR(student.macroGoal.updatedAt)}</strong>:{' '}
-              <strong className="text-[#d9ac3c] tabular-nums">{student.macroGoal.calories} kcal/dia</strong>{' '}
-              <span className="text-[#ab9a86] tabular-nums">
-                ({student.macroGoal.proteinG}g P · {student.macroGoal.carbsG}g C · {student.macroGoal.fatG}g G)
+        <div className="p-3.5 rounded-xl bg-gradient-to-r from-[#211510] to-[#150c0c] border border-[#d9ac3c]/50 space-y-1.5 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Check className="w-4 h-4 text-[#d9ac3c] flex-none" />
+              <span className="text-[#f2e8d2]">
+                Meta ativa ({student.macroGoal.updatedBy === 'coach' ? 'ajustada pelo treinador' : 'salva'} em{' '}
+                <strong>{formatDateBR(student.macroGoal.updatedAt)}</strong>):{' '}
+                <strong className="text-[#d9ac3c] tabular-nums">{student.macroGoal.calories} kcal/dia</strong>{' '}
+                <span className="text-[#ab9a86] tabular-nums">
+                  ({student.macroGoal.proteinG}g P · {student.macroGoal.carbsG}g C · {student.macroGoal.fatG}g G
+                  {student.macroGoal.fiberG ? ` · ${student.macroGoal.fiberG}g Fib` : ''})
+                </span>
               </span>
+            </div>
+            <span className="text-[11px] text-[#ab9a86] tabular-nums">
+              Peso base: {student.macroGoal.bw} kg
             </span>
           </div>
-          <span className="text-[11px] text-[#ab9a86] tabular-nums">
-            Peso base: {student.macroGoal.bw} kg
-          </span>
+          {student.macroGoal.coachNote && (
+            <p className="text-[11px] text-[#34d399] pl-6 italic">
+              Orientação do treinador: &ldquo;{student.macroGoal.coachNote}&rdquo;
+            </p>
+          )}
         </div>
       )}
 
@@ -372,6 +398,11 @@ export const DietMacroCalculator: React.FC<DietMacroCalculatorProps> = ({
           </div>
         </div>
 
+        <div className="px-3.5 py-2 rounded-xl bg-[#160d0d] border border-emerald-500/35 flex items-center justify-between text-xs tabular-nums">
+          <span className="text-[#ab9a86]">Meta sugerida de fibras (14g / 1.000 kcal):</span>
+          <strong className="text-emerald-400 font-bold">{suggestedFiberG}g / dia</strong>
+        </div>
+
         {/* Per-Meal Breakdown Helper */}
         <div className="p-3.5 rounded-xl bg-[#160d0d] border border-[#3b1b18] space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -422,15 +453,15 @@ export const DietMacroCalculator: React.FC<DietMacroCalculatorProps> = ({
           <button
             type="button"
             onClick={handleSaveMacroGoal}
-            className="w-full py-3 min-h-[44px] rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-sm hover:brightness-110 flex items-center justify-center gap-2 shadow-md cursor-pointer transition-all"
+            className="w-full py-3 min-h-[48px] rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-base sm:text-sm hover:brightness-110 flex items-center justify-center gap-2 shadow-md cursor-pointer transition-all"
           >
             <Check className="w-4 h-4" />
-            <span>Salvar Meta Diária no Perfil</span>
+            <span>Usar como meta do dia</span>
           </button>
 
           {macroSavedFeedback && (
             <div className="p-2.5 rounded-xl bg-emerald-950/50 border border-emerald-500/50 text-emerald-300 text-xs font-semibold text-center animate-fade-in">
-              Meta diária de {macroResult.calories} kcal salva com sucesso!
+              Meta diária de {macroResult.calories} kcal definida para o monitor de refeições!
             </div>
           )}
 

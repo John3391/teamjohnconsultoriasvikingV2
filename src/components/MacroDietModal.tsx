@@ -1,7 +1,10 @@
-import React from 'react';
-import { X, Utensils } from 'lucide-react';
-import { Student, TeamStore } from '../types';
+import React, { useEffect, useState } from 'react';
+import { X, Utensils, Calculator } from 'lucide-react';
+import { FoodItem, Student, TeamStore } from '../types';
 import { DietMacroCalculator } from './DietMacroCalculator';
+import { MealMonitor } from './MealMonitor';
+import { SmartNutritionTips } from './SmartNutritionTips';
+import { getLocalDateISO, summarizeDayMeals } from '../utils/nutrition';
 
 interface MacroDietModalProps {
   isOpen: boolean;
@@ -9,6 +12,7 @@ interface MacroDietModalProps {
   student: Student;
   onUpdateStore: (newStore: TeamStore) => void;
   onClose: () => void;
+  readOnly?: boolean;
 }
 
 export const MacroDietModal: React.FC<MacroDietModalProps> = ({
@@ -17,8 +21,30 @@ export const MacroDietModal: React.FC<MacroDietModalProps> = ({
   student,
   onUpdateStore,
   onClose,
+  readOnly = false,
 }) => {
+  const [activeTab, setActiveTab] = useState<'refeicoes' | 'calculadora'>('refeicoes');
+  const [selectedDate, setSelectedDate] = useState<string>(() => getLocalDateISO());
+  const [quickFoodRequest, setQuickFoodRequest] = useState<{
+    food: FoodItem;
+    nonce: number;
+  } | null>(null);
+
+  useEffect(() => {
+    if (isOpen) {
+      setSelectedDate(getLocalDateISO());
+    }
+  }, [isOpen]);
+
   if (!isOpen) return null;
+
+  const todayTotals = summarizeDayMeals(student.mealLogs, selectedDate).totals;
+
+  const handleSelectSuggestedFood = (food: FoodItem) => {
+    if (readOnly) return;
+    setActiveTab('refeicoes');
+    setQuickFoodRequest({ food, nonce: Date.now() });
+  };
 
   return (
     <div
@@ -27,39 +53,93 @@ export const MacroDietModal: React.FC<MacroDietModalProps> = ({
       }}
       className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 animate-fade-in"
     >
-      <div className="bg-[#150c0c] border border-[#d9ac3c] rounded-t-2xl sm:rounded-2xl w-full max-w-2xl h-[92dvh] sm:h-auto sm:max-h-[90dvh] flex flex-col shadow-2xl overflow-hidden">
+      <div className="bg-[#150c0c] border border-[#d9ac3c] rounded-t-2xl sm:rounded-2xl w-full max-w-2xl h-[94dvh] sm:h-auto sm:max-h-[92dvh] flex flex-col shadow-2xl overflow-hidden">
         {/* Header */}
-        <div className="flex items-center justify-between px-5 py-4 border-b border-[#3b1b18] bg-[#211312] shrink-0">
+        <div className="flex items-center justify-between px-4 sm:px-5 py-3.5 border-b border-[#3b1b18] bg-[#211312] shrink-0">
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-10 h-10 rounded-full border border-[#d9ac3c] bg-[#4f120e] flex items-center justify-center shrink-0">
               <Utensils className="w-5 h-5 text-[#d9ac3c]" />
             </div>
             <div className="min-w-0">
               <h2 className="font-cinzel text-base sm:text-lg font-bold text-[#d9ac3c] truncate">
-                Dieta & Calculadora de Macros
+                Dieta & Monitor de Refeições
               </h2>
-              <p className="text-xs text-[#ab9a86] truncate">
-                Calorias, proteínas, carboidratos, gorduras, água e média por refeição · {student.name}
+              <p className="text-xs text-[#ab9a86] truncate tabular-nums">
+                {student.name} · {selectedDate === getLocalDateISO() ? 'Hoje' : selectedDate}:{' '}
+                {todayTotals.kcal}
+                {student.macroGoal ? ` / ${student.macroGoal.calories}` : ''} kcal
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-2 rounded-lg text-[#ab9a86] hover:text-[#f2e8d2] hover:bg-[#3b1b18] cursor-pointer shrink-0"
+            className="min-w-[48px] min-h-[48px] rounded-xl text-[#ab9a86] hover:text-[#f2e8d2] hover:bg-[#3b1b18] flex items-center justify-center cursor-pointer shrink-0"
             aria-label="Fechar Dieta e Macros"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
+        {/* Segmented Navigation: Minhas Refeições | Calculadora */}
+        <div className="px-4 sm:px-6 pt-3 pb-2 bg-[#150c0c] border-b border-[#3b1b18] shrink-0">
+          <div className="grid grid-cols-2 gap-2 p-1 rounded-2xl bg-[#110909] border border-[#3b1b18]">
+            <button
+              type="button"
+              onClick={() => setActiveTab('refeicoes')}
+              className={`min-h-[48px] px-3 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                activeTab === 'refeicoes'
+                  ? 'bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] shadow-md'
+                  : 'text-[#ab9a86] hover:text-[#f2e8d2] hover:bg-[#211312]'
+              }`}
+            >
+              <Utensils className="w-4 h-4 shrink-0" />
+              <span className="truncate">Minhas Refeições</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('calculadora')}
+              className={`min-h-[48px] px-3 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                activeTab === 'calculadora'
+                  ? 'bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] shadow-md'
+                  : 'text-[#ab9a86] hover:text-[#f2e8d2] hover:bg-[#211312]'
+              }`}
+            >
+              <Calculator className="w-4 h-4 shrink-0" />
+              <span className="truncate">Calculadora</span>
+            </button>
+          </div>
+        </div>
+
         {/* Scrollable Body */}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-6">
-          <DietMacroCalculator
-            store={store}
+        <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4">
+          <SmartNutritionTips
             student={student}
-            onUpdateStore={onUpdateStore}
+            selectedDate={selectedDate}
+            onOpenCalculator={() => setActiveTab('calculadora')}
+            onSelectSuggestedFood={readOnly ? undefined : handleSelectSuggestedFood}
           />
+
+          {activeTab === 'refeicoes' ? (
+            <MealMonitor
+              store={store}
+              student={student}
+              onUpdateStore={onUpdateStore}
+              onOpenCalculator={() => setActiveTab('calculadora')}
+              readOnly={readOnly}
+              selectedDate={selectedDate}
+              onChangeDate={setSelectedDate}
+              quickFoodRequest={quickFoodRequest}
+              onConsumeQuickFoodRequest={() => setQuickFoodRequest(null)}
+            />
+          ) : (
+            <DietMacroCalculator
+              store={store}
+              student={student}
+              onUpdateStore={onUpdateStore}
+              onUseGoalAndMonitor={() => setActiveTab('refeicoes')}
+            />
+          )}
         </div>
 
         {/* Footer */}
@@ -67,7 +147,7 @@ export const MacroDietModal: React.FC<MacroDietModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="px-5 py-2 min-h-[40px] rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] font-semibold text-xs hover:border-[#d9ac3c] cursor-pointer"
+            className="px-5 py-2 min-h-[44px] rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] font-semibold text-xs hover:border-[#d9ac3c] cursor-pointer"
           >
             Fechar
           </button>

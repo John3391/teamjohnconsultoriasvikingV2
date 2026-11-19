@@ -13,6 +13,8 @@ import { updateStudentInStore } from '../utils/storage';
 import { IMAGE_ACCEPT_ATTR, compressImageToDataUrl } from '../utils/imageUpload';
 import { appConfirm, appToast } from '../components/AppDialogHost';
 import { DietMacroCalculator } from '../components/DietMacroCalculator';
+import { MealMonitor } from '../components/MealMonitor';
+import { getLocalDateISO, summarizeDayMeals } from '../utils/nutrition';
 import { PWAInstallButton } from '../components/PWAInstallButton';
 import { NotificationPreferencesPanel } from '../components/NotificationPreferencesPanel';
 import { HealthDashboardSection } from '../components/HealthDashboardSection';
@@ -54,7 +56,7 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
   onUpdateStore,
   onLogout,
 }) => {
-  const [activeProfileTab, setActiveProfileTab] = useState<'geral' | 'macros'>('geral');
+  const [activeProfileTab, setActiveProfileTab] = useState<'geral' | 'refeicoes' | 'macros'>('geral');
   const [editingRmGoals, setEditingRmGoals] = useState(false);
   const [draftTargets, setDraftTargets] = useState<Record<string, number>>({});
   const [draftDeadlines, setDraftDeadlines] = useState<Record<string, string>>({});
@@ -278,30 +280,42 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
       <PWAInstallButton variant="banner" />
 
       {/* Profile Navigation Tabs */}
-      <div className="grid grid-cols-2 gap-2 p-1.5 rounded-2xl bg-[#150c0c] border border-[#3b1b18]">
+      <div className="grid grid-cols-3 gap-1.5 sm:gap-2 p-1.5 rounded-2xl bg-[#150c0c] border border-[#3b1b18]">
         <button
           type="button"
           onClick={() => setActiveProfileTab('geral')}
-          className={`py-2.5 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
+          className={`min-h-[44px] py-2.5 px-2 sm:px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
             activeProfileTab === 'geral'
               ? 'bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] shadow-md'
               : 'text-[#ab9a86] hover:text-[#f2e8d2] hover:bg-[#211312]'
           }`}
         >
           <User className="w-4 h-4 flex-none" />
-          <span className="truncate">Perfil & Conquistas</span>
+          <span className="truncate">Perfil</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveProfileTab('refeicoes')}
+          className={`min-h-[44px] py-2.5 px-2 sm:px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+            activeProfileTab === 'refeicoes'
+              ? 'bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] shadow-md'
+              : 'text-[#ab9a86] hover:text-[#f2e8d2] hover:bg-[#211312]'
+          }`}
+        >
+          <Utensils className="w-4 h-4 flex-none" />
+          <span className="truncate">Minhas Refeições</span>
         </button>
         <button
           type="button"
           onClick={() => setActiveProfileTab('macros')}
-          className={`py-2.5 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
+          className={`min-h-[44px] py-2.5 px-2 sm:px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
             activeProfileTab === 'macros'
               ? 'bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] shadow-md'
               : 'text-[#ab9a86] hover:text-[#f2e8d2] hover:bg-[#211312]'
           }`}
         >
           <Calculator className="w-4 h-4 flex-none" />
-          <span className="truncate">Calculadora de Macros</span>
+          <span className="truncate">Calculadora</span>
           {student.macroGoal && (
             <span
               className={`hidden sm:inline-block px-1.5 py-0.5 rounded text-[10px] tabular-nums ${
@@ -310,7 +324,7 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
                   : 'bg-[#211312] border border-[#3b1b18] text-[#d9ac3c]'
               }`}
             >
-              {student.macroGoal.calories} kcal
+              {student.macroGoal.calories}
             </span>
           )}
         </button>
@@ -515,38 +529,52 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
           </div>
 
           {/* Quick Diet & Macro Goal Summary Strip */}
-          <div className="card-viking p-4 flex flex-wrap items-center justify-between gap-3 border-[#d9ac3c]/40">
-            <div className="flex items-center gap-2.5">
-              <span className="p-2 rounded-xl bg-[#34d399]/15 text-[#34d399] border border-[#34d399]/40">
-                <Utensils className="w-4 h-4" />
-              </span>
-              <div>
-                <strong className="text-xs font-bold text-[#f2e8d2] block">
-                  {student.macroGoal
-                    ? `Dieta & Macros (${student.macroGoal.calories} kcal/dia)`
-                    : 'Dieta & Calculadora de Macros'}
-                </strong>
-                <span className="text-[11px] text-[#ab9a86] tabular-nums">
-                  {student.macroGoal ? (
-                    <>
-                      P: <strong className="text-[#d9ac3c]">{student.macroGoal.proteinG}g</strong> · C:{' '}
-                      <strong className="text-[#6fa8bf]">{student.macroGoal.carbsG}g</strong> · G:{' '}
-                      <strong className="text-[#e67e22]">{student.macroGoal.fatG}g</strong>
-                    </>
-                  ) : (
-                    'Calcule suas calorias diárias, proteínas, carboidratos, gorduras e refeições.'
-                  )}
-                </span>
+          {(() => {
+            const todayTotals = summarizeDayMeals(student.mealLogs, getLocalDateISO()).totals;
+            return (
+              <div className="card-viking p-4 flex flex-wrap items-center justify-between gap-3 border-[#d9ac3c]/40">
+                <div className="flex items-center gap-2.5">
+                  <span className="p-2 rounded-xl bg-[#34d399]/15 text-[#34d399] border border-[#34d399]/40">
+                    <Utensils className="w-4 h-4" />
+                  </span>
+                  <div>
+                    <strong className="text-xs font-bold text-[#f2e8d2] block tabular-nums">
+                      {student.macroGoal
+                        ? `Hoje: ${todayTotals.kcal} / ${student.macroGoal.calories} kcal`
+                        : `Minhas Refeições (${todayTotals.kcal} kcal hoje)`}
+                    </strong>
+                    <span className="text-[11px] text-[#ab9a86] tabular-nums">
+                      {student.macroGoal ? (
+                        <>
+                          Meta: <strong className="text-[#d9ac3c]">{student.macroGoal.proteinG}g P</strong> ·{' '}
+                          <strong className="text-[#6fa8bf]">{student.macroGoal.carbsG}g C</strong> ·{' '}
+                          <strong className="text-[#e67e22]">{student.macroGoal.fatG}g G</strong>
+                        </>
+                      ) : (
+                        'Registre refeições diárias e calcule sua meta nutricional.'
+                      )}
+                    </span>
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setActiveProfileTab('refeicoes')}
+                    className="min-h-[40px] px-3.5 py-2 rounded-lg bg-[#d9ac3c] text-black text-xs font-bold cursor-pointer whitespace-nowrap hover:brightness-110"
+                  >
+                    Minhas Refeições →
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveProfileTab('macros')}
+                    className="min-h-[40px] px-3.5 py-2 rounded-lg bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-xs font-semibold text-[#d9ac3c] cursor-pointer whitespace-nowrap"
+                  >
+                    {student.macroGoal ? 'Recalcular' : 'Calculadora'}
+                  </button>
+                </div>
               </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => setActiveProfileTab('macros')}
-              className="px-3.5 py-2 rounded-lg bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-xs font-semibold text-[#d9ac3c] cursor-pointer whitespace-nowrap"
-            >
-              {student.macroGoal ? 'Recalcular Dieta →' : 'Abrir Calculadora →'}
-            </button>
-          </div>
+            );
+          })()}
 
       {/* Automatic Medals & Badges Showcase */}
       {(() => {
@@ -992,6 +1020,17 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
         )}
       </div>
         </>
+      ) : activeProfileTab === 'refeicoes' ? (
+        /* Meal Monitor Tab */
+        <div className="animate-fade-in">
+          <MealMonitor
+            store={store}
+            student={student}
+            onUpdateStore={onUpdateStore}
+            onOpenCalculator={() => setActiveProfileTab('macros')}
+            readOnly={readOnly}
+          />
+        </div>
       ) : (
         /* Macro Calculator Tab */
         <div className="animate-fade-in">
@@ -999,6 +1038,7 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
             store={store}
             student={student}
             onUpdateStore={onUpdateStore}
+            onUseGoalAndMonitor={() => setActiveProfileTab('refeicoes')}
           />
         </div>
       )}

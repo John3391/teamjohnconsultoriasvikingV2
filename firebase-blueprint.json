@@ -79,6 +79,21 @@
         "macroGoal": {
           "type": "object"
         },
+        "mealLogs": {
+          "type": "array"
+        },
+        "favoriteFoodIds": {
+          "type": "array"
+        },
+        "recentFoodIds": {
+          "type": "array"
+        },
+        "nutritionAlertEnabled": {
+          "type": "boolean"
+        },
+        "nutritionGoalSeenAt": {
+          "type": "string"
+        },
         "habitPillars": {
           "type": "array"
         },

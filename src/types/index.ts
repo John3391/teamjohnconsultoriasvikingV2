@@ -229,7 +229,64 @@ export interface StudentMacroGoal {
   proteinG: number; // grams/day
   carbsG: number; // grams/day
   fatG: number; // grams/day
+  fiberG?: number; // grams/day
+  coachNote?: string; // Coach nutrition comment / adjustment guidance
+  updatedBy?: 'coach' | 'student'; // Who updated the target last
+  coachUpdatedAt?: string; // ISO timestamp of coach adjustment
   updatedAt: string; // YYYY-MM-DD
+}
+
+export type MealPeriod = 'cafe' | 'almoco' | 'jantar' | 'lanches' | 'extra';
+
+export interface FoodUnitOption {
+  label: string; // e.g. 'g', 'ml', 'unidade', 'colher de sopa', 'xícara'
+  grams: number; // conversion factor to grams/ml
+}
+
+export interface FoodItem {
+  id: string;
+  name: string;
+  category:
+    | 'Proteínas'
+    | 'Carboidratos'
+    | 'Frutas'
+    | 'Vegetais'
+    | 'Gorduras'
+    | 'Laticínios'
+    | 'Suplementos'
+    | 'Bebidas';
+  kcal: number; // per 100g/100ml
+  protein: number; // per 100g/100ml
+  carbs: number; // per 100g/100ml
+  fat: number; // per 100g/100ml
+  fiber: number; // per 100g/100ml
+  units: FoodUnitOption[];
+}
+
+export interface MealFoodItem {
+  id: string;
+  foodId: string;
+  foodName: string;
+  quantity: number;
+  unitLabel: string;
+  unitGrams: number;
+  gramsEquivalent: number;
+  kcal: number; // integer
+  protein: number; // 1 decimal
+  carbs: number; // 1 decimal
+  fat: number; // 1 decimal
+  fiber: number; // 1 decimal
+}
+
+export interface MealEntry {
+  id: string;
+  date: string; // YYYY-MM-DD in student local timezone
+  period: MealPeriod;
+  title: string; // e.g. 'Café da manhã', 'Pré-treino'
+  time?: string; // HH:mm
+  items: MealFoodItem[];
+  createdAt: string;
+  updatedAt: string;
 }
 
 export type HabitCategory = 'sono' | 'hidratacao' | 'nutricao' | 'movimento' | 'recuperacao';
@@ -292,6 +349,11 @@ export interface Student {
   activityDates?: string[]; // Deduplicated YYYY-MM-DD dates of workout sessions
   badges?: StudentBadgeRecord[]; // Persisted unlock timestamps for automatic medals
   macroGoal?: StudentMacroGoal; // Saved daily macro targets from macro calculator
+  mealLogs?: MealEntry[]; // Daily meal entries with food items & calculated nutrition
+  favoriteFoodIds?: string[]; // Student favorite food IDs for quick logging
+  recentFoodIds?: string[]; // Recently logged food IDs
+  nutritionAlertEnabled?: boolean; // Optional coach alert if student has 2+ days without meal logs
+  nutritionGoalSeenAt?: string; // Timestamp when student acknowledged coach nutritional target update
   habitPillars?: HabitPillar[]; // Customizable daily consulting pillars outside training
   habitLogs?: DailyHabitEntry[]; // Daily habit adherence records (YYYY-MM-DD -> completed pillar IDs)
   checkInDates?: string[]; // YYYY-MM-DD scheduled check-in dates

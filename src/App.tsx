@@ -736,12 +736,23 @@ export default function App() {
                   </span>
                   <div className="min-w-0 flex-1">
                     <strong className="text-xs font-bold text-[#f2e8d2] block truncate">
-                      Dieta & Macros
+                      Minhas Refeições & Macros
                     </strong>
                     <span className="text-[11px] text-[#ab9a86] block truncate tabular-nums">
-                      {currentStudent.macroGoal
-                        ? `${currentStudent.macroGoal.calories} kcal · ${currentStudent.macroGoal.proteinG}g P · ${currentStudent.macroGoal.carbsG}g C · ${currentStudent.macroGoal.fatG}g G`
-                        : 'Calcular calorias, P/C/G, água e refeições'}
+                      {(() => {
+                        const todayStr = new Date().toLocaleDateString('en-CA');
+                        const todayKcal = (currentStudent.mealLogs || [])
+                          .filter((m) => m.date === todayStr)
+                          .flatMap((m) => m.items || [])
+                          .reduce((acc, it) => acc + (Number(it.kcal) || 0), 0);
+                        if (currentStudent.macroGoal) {
+                          return `Hoje: ${todayKcal} / ${currentStudent.macroGoal.calories} kcal · P ${currentStudent.macroGoal.proteinG}g`;
+                        }
+                        if (todayKcal > 0) {
+                          return `Hoje: ${todayKcal} kcal registradas · Definir meta`;
+                        }
+                        return 'Registrar refeições, calorias, P/C/G e fibras';
+                      })()}
                     </span>
                   </div>
                 </button>
@@ -1020,6 +1031,7 @@ export default function App() {
         student={currentStudent}
         onUpdateStore={applyStoreCommit}
         onClose={() => setShowMacroDietModal(false)}
+        readOnly={readOnlyMode}
       />
 
       {/* Exercise Media Modal */}

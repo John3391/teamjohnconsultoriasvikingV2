@@ -8,12 +8,21 @@ import path from 'path';
 import crypto from 'crypto';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
+import {
+  calculateFoodNutrition,
+  findFoodById,
+  getLocalDateISO,
+  searchFoodsLocal,
+  summarizeDayMeals,
+} from './src/utils/nutrition';
+import { MealEntry, MealPeriod } from './src/types';
 
 const execFileAsync = promisify(execFile);
 
 dotenv.config();
 
 const CHAT_UPLOADS_DIR = path.resolve(process.cwd(), 'uploads', 'chat');
+const NUTRITION_STORE_FILE = path.resolve(process.cwd(), 'uploads', 'nutrition_meals.json');
 fs.mkdirSync(CHAT_UPLOADS_DIR, { recursive: true });
 
 async function startServer() {
@@ -1035,6 +1044,169 @@ ${
       const status = typeof err?.status === 'number' && err.status >= 400 ? err.status : 500;
       res.status(status).json({ error: friendlyMessage });
     }
+  });
+
+  // Nutrition & Meal Tracking REST API
+  const readMealsStore = (): Record<string, MealEntry[]> => {
+    try {
+      if (fs.existsSync(NUTRITION_STORE_FILE)) {
+        const raw = fs.readFileSync(NUTRITION_STORE_FILE, 'utf8');
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') return parsed;
+      }
+    } catch {}
+    return {};
+  };
+
+  const writeMealsStore = (data: Record<string, MealEntry[]>) => {
+    try {
+      fs.writeFileSync(NUTRITION_STORE_FILE, JSON.stringify(data, null, 2));
+    } catch (e) {
+      console.error('Failed persisting nutrition_meals.json:', e);
+    }
+  };
+
+  app.get('/api/alimentos', (req, res) => {
+    const busca = String(req.query.busca || '');
+    const categoria = String(req.query.categoria || 'all');
+    const page = Math.max(1, parseInt(String(req.query.page || '1'), 10) || 1);
+    const limit = Math.min(100, Math.max(1, parseInt(String(req.query.limit || '30'), 10) || 30));
+    const result = searchFoodsLocal(busca, categoria, page, limit);
+    res.json(result);
+  });
+
+  app.get('/api/refeicoes/dia', (req, res) => {
+    const studentId = String(req.query.studentId || '').trim();
+    const dateISO = String(req.query.data || getLocalDateISO()).slice(0, 10);
+    if (!studentId) {
+      return res.status(400).json({ error: 'studentId é obrigatório.' });
+    }
+    const storeMap = readMealsStore();
+    const studentMeals = Array.isArray(storeMap[studentId]) ? storeMap[studentId] : [];
+    const summary = summarizeDayMeals(studentMeals, dateISO);
+    res.json(summary);
+  });
+
+  app.post('/api/refeicoes', (req, res) => {
+    const { studentId, date, period, title, time, items } = req.body || {};
+    if (!studentId || typeof studentId !== 'string') {
+      return res.status(400).json({ error: 'studentId inválido.' });
+    }
+    const cleanDate = String(date || getLocalDateISO()).slice(0, 10);
+    const validPeriod: MealPeriod = ['cafe', 'almoco', 'jantar', 'lanches', 'extra'].includes(period)
+      ? period
+      : 'extra';
+    if (!Array.isArray(items) || items.length === 0) {
+      return res.status(400).json({ error: 'Adicione pelo menos um alimento com quantidade positiva.' });
+    }
+
+    const calculatedItems = [];
+    for (const rawItem of items) {
+      const food = findFoodById(String(rawItem?.foodId || ''));
+      const qty = Number(rawItem?.quantity);
+      const unitGrams = Number(rawItem?.unitGrams || 1);
+      const unitLabel = String(rawItem?.unitLabel || 'g');
+      if (!food) {
+        return res.status(400).json({ error: 'Alimento não encontrado na base TACO/USDA.' });
+      }
+      if (!Number.isFinite(qty) || qty <= 0) {
+        return res.status(400).json({ error: 'Quantidade deve ser maior que zero.' });
+      }
+      const calc = calculateFoodNutrition(food, qty, unitGrams, unitLabel, rawItem?.id);
+      if (!calc) {
+        return res.status(400).json({ error: 'Falha ao calcular valores nutricionais do item.' });
+      }
+      calculatedItems.push(calc);
+    }
+
+    const nowIso = new Date().toISOString();
+    const newMeal: MealEntry = {
+      id: typeof req.body?.id === 'string' && req.body.id ? req.body.id : crypto.randomUUID(),
+      date: cleanDate,
+      period: validPeriod,
+      title: String(title || 'Refeição').slice(0, 80),
+      time: time ? String(time).slice(0, 10) : undefined,
+      items: calculatedItems,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    const storeMap = readMealsStore();
+    const list = Array.isArray(storeMap[studentId]) ? storeMap[studentId] : [];
+    const existingIdx = list.findIndex((m) => m.id === newMeal.id);
+    if (existingIdx >= 0) {
+      list[existingIdx] = newMeal;
+    } else {
+      list.push(newMeal);
+    }
+    storeMap[studentId] = list;
+    writeMealsStore(storeMap);
+
+    res.status(201).json(newMeal);
+  });
+
+  app.put('/api/refeicoes/:id', (req, res) => {
+    const mealId = String(req.params.id || '').trim();
+    const { studentId, title, time, items, period, date } = req.body || {};
+    if (!studentId || !mealId) {
+      return res.status(400).json({ error: 'studentId e id da refeição são obrigatórios.' });
+    }
+    const storeMap = readMealsStore();
+    const list = Array.isArray(storeMap[studentId]) ? storeMap[studentId] : [];
+    const idx = list.findIndex((m) => m.id === mealId);
+    if (idx === -1) {
+      return res.status(404).json({ error: 'Refeição não encontrada.' });
+    }
+
+    const existing = list[idx];
+    let nextItems = existing.items;
+    if (Array.isArray(items)) {
+      const recalculated = [];
+      for (const rawItem of items) {
+        const food = findFoodById(String(rawItem?.foodId || ''));
+        const qty = Number(rawItem?.quantity);
+        if (!food || !Number.isFinite(qty) || qty <= 0) {
+          return res.status(400).json({ error: 'Item inválido ou quantidade menor ou igual a zero.' });
+        }
+        const calc = calculateFoodNutrition(
+          food,
+          qty,
+          Number(rawItem?.unitGrams || 1),
+          String(rawItem?.unitLabel || 'g'),
+          rawItem?.id
+        );
+        if (calc) recalculated.push(calc);
+      }
+      nextItems = recalculated;
+    }
+
+    const updated: MealEntry = {
+      ...existing,
+      date: date ? String(date).slice(0, 10) : existing.date,
+      period: ['cafe', 'almoco', 'jantar', 'lanches', 'extra'].includes(period) ? period : existing.period,
+      title: title ? String(title).slice(0, 80) : existing.title,
+      time: time !== undefined ? String(time).slice(0, 10) : existing.time,
+      items: nextItems,
+      updatedAt: new Date().toISOString(),
+    };
+
+    list[idx] = updated;
+    storeMap[studentId] = list;
+    writeMealsStore(storeMap);
+    res.json(updated);
+  });
+
+  app.delete('/api/refeicoes/:id', (req, res) => {
+    const mealId = String(req.params.id || '').trim();
+    const studentId = String(req.query.studentId || req.body?.studentId || '').trim();
+    if (!studentId || !mealId) {
+      return res.status(400).json({ error: 'studentId e id da refeição são obrigatórios.' });
+    }
+    const storeMap = readMealsStore();
+    const list = Array.isArray(storeMap[studentId]) ? storeMap[studentId] : [];
+    storeMap[studentId] = list.filter((m) => m.id !== mealId);
+    writeMealsStore(storeMap);
+    res.json({ ok: true, id: mealId });
   });
 
   // Serve Vite in development mode

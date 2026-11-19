@@ -1,0 +1,1523 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  FoodItem,
+  MealEntry,
+  MealFoodItem,
+  MealPeriod,
+  Student,
+  TeamStore,
+} from '../types';
+import { formatDateBR, uid } from '../utils/calc';
+import { updateStudentInStore } from '../utils/storage';
+import {
+  FOOD_DATABASE,
+  MEAL_PERIOD_META,
+  MEAL_PERIOD_ORDER,
+  calculateFoodNutrition,
+  findFoodById,
+  getLocalDateISO,
+  searchFoodsLocal,
+  shiftLocalDateISO,
+  suggestDefaultFiberGoal,
+  sumMealItems,
+  summarizeDayMeals,
+  summarizeNutritionRange,
+} from '../utils/nutrition';
+import { appConfirm, appToast } from './AppDialogHost';
+import {
+  Bell,
+  Calculator,
+  Calendar,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  Edit3,
+  History,
+  Plus,
+  Search,
+  Star,
+  Trash2,
+  Utensils,
+  X,
+} from 'lucide-react';
+
+interface MealMonitorProps {
+  store: TeamStore;
+  student: Student;
+  onUpdateStore: (newStore: TeamStore) => void;
+  onOpenCalculator: () => void;
+  readOnly?: boolean;
+  selectedDate?: string;
+  onChangeDate?: (date: string) => void;
+  quickFoodRequest?: { food: FoodItem; nonce: number } | null;
+  onConsumeQuickFoodRequest?: () => void;
+}
+
+const FOOD_CATEGORIES = [
+  'all',
+  'Proteínas',
+  'Carboidratos',
+  'Frutas',
+  'Vegetais',
+  'Gorduras',
+  'Laticínios',
+  'Suplementos',
+  'Bebidas',
+] as const;
+
+const getDefaultPeriodByTime = (): MealPeriod => {
+  const hour = new Date().getHours();
+  if (hour < 11) return 'cafe';
+  if (hour < 15) return 'almoco';
+  if (hour < 19) return 'lanches';
+  return 'jantar';
+};
+
+export const MealMonitor: React.FC<MealMonitorProps> = ({
+  store: _store,
+  student,
+  onUpdateStore,
+  onOpenCalculator,
+  readOnly = false,
+  selectedDate: controlledDate,
+  onChangeDate,
+  quickFoodRequest,
+  onConsumeQuickFoodRequest,
+}) => {
+  const todayISO = useMemo(() => getLocalDateISO(), []);
+  const [internalDate, setInternalDate] = useState<string>(todayISO);
+  const selectedDate = controlledDate || internalDate;
+  const setSelectedDate = (updater: string | ((prev: string) => string)) => {
+    const next = typeof updater === 'function' ? updater(selectedDate) : updater;
+    if (onChangeDate) {
+      onChangeDate(next);
+    } else {
+      setInternalDate(next);
+    }
+  };
+  const [monitorTab, setMonitorTab] = useState<'dia' | 'historico'>('dia');
+  const [historyDays, setHistoryDays] = useState<7 | 14>(7);
+
+  // Food search & edit modal state
+  const [foodModalState, setFoodModalState] = useState<{
+    open: boolean;
+    targetPeriod: MealPeriod;
+    targetMealId?: string;
+    targetCustomName?: string;
+    editingItem?: MealFoodItem;
+  }>({
+    open: false,
+    targetPeriod: 'cafe',
+  });
+
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchCategory, setSearchCategory] = useState<string>('all');
+  const [selectedFood, setSelectedFood] = useState<FoodItem | null>(null);
+  const [quantityInput, setQuantityInput] = useState<string>('100');
+  const [selectedUnitIdx, setSelectedUnitIdx] = useState<number>(0);
+
+  // Extra custom meal modal state
+  const [extraMealModalOpen, setExtraMealModalOpen] = useState(false);
+  const [extraMealName, setExtraMealName] = useState('Pré-treino');
+  const [extraMealTime, setExtraMealTime] = useState('18:00');
+
+  const macroGoal = student.macroGoal;
+  const fiberGoal = macroGoal
+    ? macroGoal.fiberG ?? suggestDefaultFiberGoal(macroGoal.calories)
+    : null;
+
+  const hasUnseenCoachUpdate = Boolean(
+    macroGoal?.updatedBy === 'coach' &&
+      macroGoal?.coachUpdatedAt &&
+      macroGoal.coachUpdatedAt !== student.nutritionGoalSeenAt
+  );
+
+  const daySummary = useMemo(
+    () => summarizeDayMeals(student.mealLogs, selectedDate),
+    [student.mealLogs, selectedDate]
+  );
+
+  const rangeSummary = useMemo(
+    () => summarizeNutritionRange(student, historyDays),
+    [student, historyDays]
+  );
+
+  const favoriteFoods = useMemo(() => {
+    const favIds = student.favoriteFoodIds || [];
+    return favIds
+      .map((id) => findFoodById(id))
+      .filter((item): item is FoodItem => Boolean(item));
+  }, [student.favoriteFoodIds]);
+
+  const recentFoods = useMemo(() => {
+    const recIds = student.recentFoodIds || [];
+    return recIds
+      .map((id) => findFoodById(id))
+      .filter((item): item is FoodItem => Boolean(item))
+      .slice(0, 6);
+  }, [student.recentFoodIds]);
+
+  const searchResults = useMemo(
+    () => searchFoodsLocal(searchQuery, searchCategory, 1, 50).items,
+    [searchQuery, searchCategory]
+  );
+
+  // Best-effort background REST sync (offline-first: localStorage + Firestore remain primary)
+  const syncMealEndpointBestEffort = (
+    method: 'POST' | 'PUT' | 'DELETE',
+    meal: MealEntry
+  ) => {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+    const url = method === 'POST' ? '/api/refeicoes' : `/api/refeicoes/${encodeURIComponent(meal.id)}`;
+    void fetch(url, {
+      method,
+      headers: { 'Content-Type': 'application/json' },
+      body:
+        method === 'DELETE'
+          ? JSON.stringify({ studentId: student.id })
+          : JSON.stringify({
+              ...meal,
+              studentId: student.id,
+            }),
+    }).catch(() => {
+      // Offline / transient network errors are safely covered by Firestore + localStorage queue
+    });
+  };
+
+  const handleDismissCoachBanner = () => {
+    if (!macroGoal?.coachUpdatedAt) return;
+    const committed = updateStudentInStore(
+      student.id,
+      (s) => {
+        s.nutritionGoalSeenAt = macroGoal.coachUpdatedAt;
+      },
+      { immediate: true }
+    );
+    if (committed) onUpdateStore(committed);
+  };
+
+  const handleToggleFavoriteFood = (foodId: string) => {
+    const committed = updateStudentInStore(
+      student.id,
+      (s) => {
+        const cur = s.favoriteFoodIds || [];
+        if (cur.includes(foodId)) {
+          s.favoriteFoodIds = cur.filter((id) => id !== foodId);
+        } else {
+          s.favoriteFoodIds = [foodId, ...cur].slice(0, 25);
+        }
+      },
+      { immediate: true }
+    );
+    if (committed) onUpdateStore(committed);
+  };
+
+  const openAddFoodModal = (
+    period: MealPeriod,
+    mealId?: string,
+    customName?: string
+  ) => {
+    setFoodModalState({
+      open: true,
+      targetPeriod: period,
+      targetMealId: mealId,
+      targetCustomName: customName,
+      editingItem: undefined,
+    });
+    setSearchQuery('');
+    setSearchCategory('all');
+    setSelectedFood(null);
+    setQuantityInput('100');
+    setSelectedUnitIdx(0);
+  };
+
+  const openEditFoodModal = (meal: MealEntry, item: MealFoodItem) => {
+    const food = findFoodById(item.foodId);
+    if (!food) {
+      appToast('Alimento não encontrado na tabela para edição.', 'error');
+      return;
+    }
+    const unitIdx = Math.max(
+      0,
+      food.units.findIndex((u) => u.label === item.unitLabel)
+    );
+    setFoodModalState({
+      open: true,
+      targetPeriod: meal.period,
+      targetMealId: meal.id,
+      targetCustomName: meal.title,
+      editingItem: item,
+    });
+    setSelectedFood(food);
+    setQuantityInput(String(item.quantity));
+    setSelectedUnitIdx(unitIdx);
+  };
+
+  const handleSelectFoodForPreview = (food: FoodItem) => {
+    setSelectedFood(food);
+    setSelectedUnitIdx(0);
+    const defaultUnit = food.units[0];
+    if (defaultUnit && defaultUnit.grams > 1) {
+      setQuantityInput('1');
+    } else {
+      setQuantityInput('100');
+    }
+  };
+
+  useEffect(() => {
+    if (!quickFoodRequest || readOnly) return;
+    const period = getDefaultPeriodByTime();
+    const existing = daySummary.meals.find((m) => m.period === period);
+    setMonitorTab('dia');
+    setFoodModalState({
+      open: true,
+      targetPeriod: period,
+      targetMealId: existing?.id,
+      targetCustomName: existing?.title,
+      editingItem: undefined,
+    });
+    handleSelectFoodForPreview(quickFoodRequest.food);
+    onConsumeQuickFoodRequest?.();
+  }, [quickFoodRequest?.nonce]);
+
+  const parsedQty = parseFloat(quantityInput.replace(',', '.'));
+  const activeUnit = selectedFood?.units[selectedUnitIdx] || selectedFood?.units[0];
+
+  const livePreview = useMemo(() => {
+    if (!selectedFood || !activeUnit || !Number.isFinite(parsedQty) || parsedQty <= 0) {
+      return null;
+    }
+    return calculateFoodNutrition(
+      selectedFood,
+      parsedQty,
+      activeUnit.grams,
+      activeUnit.label,
+      foodModalState.editingItem?.id
+    );
+  }, [selectedFood, activeUnit, parsedQty, foodModalState.editingItem?.id]);
+
+  const handleConfirmFood = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedFood || !activeUnit) return;
+    if (!Number.isFinite(parsedQty) || parsedQty <= 0) {
+      appToast('Informe uma quantidade maior que zero.', 'error');
+      return;
+    }
+
+    const computedItem = calculateFoodNutrition(
+      selectedFood,
+      parsedQty,
+      activeUnit.grams,
+      activeUnit.label,
+      foodModalState.editingItem?.id
+    );
+    if (!computedItem) {
+      appToast('Quantidade inválida.', 'error');
+      return;
+    }
+
+    let syncedMeal: MealEntry | null = null;
+    let syncMethod: 'POST' | 'PUT' = 'POST';
+
+    const committed = updateStudentInStore(
+      student.id,
+      (s) => {
+        const logs = [...(s.mealLogs || [])];
+        const nowIso = new Date().toISOString();
+
+        // Update recent foods list
+        const prevRecents = (s.recentFoodIds || []).filter((id) => id !== selectedFood.id);
+        s.recentFoodIds = [selectedFood.id, ...prevRecents].slice(0, 12);
+
+        let mealIdx = -1;
+        if (foodModalState.targetMealId) {
+          mealIdx = logs.findIndex((m) => m.id === foodModalState.targetMealId);
+        }
+        if (mealIdx < 0 && foodModalState.targetPeriod !== 'extra') {
+          mealIdx = logs.findIndex(
+            (m) => m.date === selectedDate && m.period === foodModalState.targetPeriod
+          );
+        }
+
+        if (mealIdx >= 0) {
+          const targetMeal = { ...logs[mealIdx], items: [...(logs[mealIdx].items || [])] };
+          if (foodModalState.editingItem) {
+            const itemIdx = targetMeal.items.findIndex(
+              (it) => it.id === foodModalState.editingItem?.id
+            );
+            if (itemIdx >= 0) {
+              targetMeal.items[itemIdx] = computedItem;
+            } else {
+              targetMeal.items.push(computedItem);
+            }
+          } else {
+            targetMeal.items.push(computedItem);
+          }
+          targetMeal.updatedAt = nowIso;
+          logs[mealIdx] = targetMeal;
+          syncedMeal = targetMeal;
+          syncMethod = 'PUT';
+        } else {
+          const newMeal: MealEntry = {
+            id: foodModalState.targetMealId || `meal_${uid()}`,
+            date: selectedDate,
+            period: foodModalState.targetPeriod,
+            title:
+              foodModalState.targetCustomName ||
+              MEAL_PERIOD_META[foodModalState.targetPeriod].label,
+            time: MEAL_PERIOD_META[foodModalState.targetPeriod].defaultTime,
+            items: [computedItem],
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          };
+          logs.push(newMeal);
+          syncedMeal = newMeal;
+          syncMethod = 'POST';
+        }
+
+        s.mealLogs = logs;
+      },
+      { immediate: true }
+    );
+
+    if (committed) {
+      onUpdateStore(committed);
+      if (syncedMeal) syncMealEndpointBestEffort(syncMethod, syncedMeal);
+      appToast(
+        foodModalState.editingItem
+          ? `${selectedFood.name} atualizado!`
+          : `${selectedFood.name} adicionado (+${computedItem.kcal} kcal)`,
+        'success'
+      );
+    }
+
+    setFoodModalState({ open: false, targetPeriod: 'cafe' });
+  };
+
+  const handleDeleteFoodItem = async (meal: MealEntry, item: MealFoodItem) => {
+    const ok = await appConfirm(
+      `Remover "${item.foodName}" (${item.kcal} kcal) desta refeição?`,
+      { title: 'Remover Alimento', confirmLabel: 'Remover', danger: true }
+    );
+    if (!ok) return;
+
+    let updatedOrDeletedMeal: MealEntry = meal;
+    let deletedEntireMeal = false;
+
+    const committed = updateStudentInStore(
+      student.id,
+      (s) => {
+        const logs = [...(s.mealLogs || [])];
+        const idx = logs.findIndex((m) => m.id === meal.id);
+        if (idx < 0) return;
+
+        const nextItems = (logs[idx].items || []).filter((it) => it.id !== item.id);
+        if (nextItems.length === 0 && logs[idx].period === 'extra') {
+          deletedEntireMeal = true;
+          logs.splice(idx, 1);
+        } else {
+          const nextMeal: MealEntry = {
+            ...logs[idx],
+            items: nextItems,
+            updatedAt: new Date().toISOString(),
+          };
+          logs[idx] = nextMeal;
+          updatedOrDeletedMeal = nextMeal;
+        }
+        s.mealLogs = logs;
+      },
+      { immediate: true }
+    );
+
+    if (committed) {
+      onUpdateStore(committed);
+      syncMealEndpointBestEffort(deletedEntireMeal ? 'DELETE' : 'PUT', updatedOrDeletedMeal);
+      appToast('Alimento removido e totais recalculados.', 'info');
+    }
+  };
+
+  const handleCreateExtraMeal = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmedName = extraMealName.trim() || 'Refeição Extra';
+    const nowIso = new Date().toISOString();
+    const newMeal: MealEntry = {
+      id: `meal_${uid()}`,
+      date: selectedDate,
+      period: 'extra',
+      title: trimmedName,
+      time: extraMealTime || '18:00',
+      items: [],
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    const committed = updateStudentInStore(
+      student.id,
+      (s) => {
+        s.mealLogs = [...(s.mealLogs || []), newMeal];
+      },
+      { immediate: true }
+    );
+
+    if (committed) {
+      onUpdateStore(committed);
+      syncMealEndpointBestEffort('POST', newMeal);
+    }
+
+    setExtraMealModalOpen(false);
+    openAddFoodModal('extra', newMeal.id, trimmedName);
+  };
+
+  const handleDeleteExtraMeal = async (meal: MealEntry) => {
+    const ok = await appConfirm(
+      `Excluir a refeição "${meal.title || 'Refeição Extra'}" e todos os seus itens?`,
+      { title: 'Excluir Refeição', confirmLabel: 'Excluir', danger: true }
+    );
+    if (!ok) return;
+
+    const committed = updateStudentInStore(
+      student.id,
+      (s) => {
+        s.mealLogs = (s.mealLogs || []).filter((m) => m.id !== meal.id);
+      },
+      { immediate: true }
+    );
+
+    if (committed) {
+      onUpdateStore(committed);
+      syncMealEndpointBestEffort('DELETE', meal);
+      appToast('Refeição removida.', 'info');
+    }
+  };
+
+  // Calorie progress ring metrics
+  const goalKcal = macroGoal?.calories && macroGoal.calories > 0 ? macroGoal.calories : null;
+  const kcalPct = goalKcal
+    ? Math.min(100, Math.round((daySummary.totals.kcal / goalKcal) * 100))
+    : 0;
+  const remainingKcal = goalKcal ? goalKcal - daySummary.totals.kcal : null;
+  const ringRadius = 36;
+  const ringCircumference = 2 * Math.PI * ringRadius;
+  const ringDashOffset = ringCircumference - (kcalPct / 100) * ringCircumference;
+
+  const extraMealsForDay = daySummary.meals.filter((m) => m.period === 'extra');
+
+  return (
+    <div className="space-y-4 pb-20 sm:pb-6 relative">
+      {/* Coach Goal Update Banner */}
+      {hasUnseenCoachUpdate && macroGoal && (
+        <div className="p-4 rounded-2xl bg-gradient-to-r from-[#1c281f] to-[#150c0c] border border-emerald-500/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-lg animate-fade-in">
+          <div className="flex items-start gap-3">
+            <span className="p-2 rounded-xl bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 shrink-0">
+              <Bell className="w-5 h-5" />
+            </span>
+            <div className="space-y-1">
+              <strong className="text-sm font-bold text-emerald-300 block">
+                Seu treinador atualizou sua meta nutricional!
+              </strong>
+              <p className="text-xs text-[#f2e8d2] tabular-nums">
+                Nova meta: <strong>{macroGoal.calories} kcal/dia</strong> ({macroGoal.proteinG}g P ·{' '}
+                {macroGoal.carbsG}g C · {macroGoal.fatG}g G
+                {fiberGoal ? ` · ${fiberGoal}g Fibras` : ''})
+              </p>
+              {macroGoal.coachNote && (
+                <p className="text-xs text-emerald-200/90 italic">
+                  &ldquo;{macroGoal.coachNote}&rdquo;
+                </p>
+              )}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={handleDismissCoachBanner}
+            className="min-h-[48px] px-4 py-2 rounded-xl bg-emerald-500 text-[#0c1a10] font-bold text-xs hover:brightness-110 cursor-pointer shrink-0 flex items-center justify-center gap-1.5"
+          >
+            <Check className="w-4 h-4" />
+            <span>Entendido</span>
+          </button>
+        </div>
+      )}
+
+      {/* Sub-navigation: Day vs History */}
+      <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-[#110909] border border-[#3b1b18]">
+        <button
+          type="button"
+          onClick={() => setMonitorTab('dia')}
+          className={`min-h-[48px] px-3 rounded-lg text-sm font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
+            monitorTab === 'dia'
+              ? 'bg-[#211512] text-[#d9ac3c] border border-[#d9ac3c]/60 shadow-sm'
+              : 'text-[#ab9a86] hover:text-[#f2e8d2]'
+          }`}
+        >
+          <Utensils className="w-4 h-4" />
+          <span>Diário de Hoje</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setMonitorTab('historico')}
+          className={`min-h-[48px] px-3 rounded-lg text-sm font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
+            monitorTab === 'historico'
+              ? 'bg-[#211512] text-[#d9ac3c] border border-[#d9ac3c]/60 shadow-sm'
+              : 'text-[#ab9a86] hover:text-[#f2e8d2]'
+          }`}
+        >
+          <History className="w-4 h-4" />
+          <span>Histórico ({rangeSummary.loggedDaysCount}d)</span>
+        </button>
+      </div>
+
+      {monitorTab === 'dia' ? (
+        <>
+          {/* Date Selector Bar */}
+          <div className="flex items-center justify-between gap-2 p-2 rounded-2xl bg-[#150c0c] border border-[#3b1b18]">
+            <button
+              type="button"
+              onClick={() => setSelectedDate((prev) => shiftLocalDateISO(prev, -1))}
+              className="min-w-[48px] min-h-[48px] rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#f2e8d2] flex items-center justify-center cursor-pointer"
+              aria-label="Dia anterior"
+            >
+              <ChevronLeft className="w-5 h-5" />
+            </button>
+
+            <div className="flex flex-wrap items-center justify-center gap-2 flex-1 min-w-0">
+              <div className="flex items-center gap-1.5 px-2">
+                <Calendar className="w-4 h-4 text-[#d9ac3c] shrink-0" />
+                <input
+                  type="date"
+                  value={selectedDate}
+                  onChange={(e) => {
+                    if (e.target.value) setSelectedDate(e.target.value);
+                  }}
+                  className="bg-transparent text-base sm:text-sm font-bold text-[#f2e8d2] focus:outline-none cursor-pointer tabular-nums"
+                  aria-label="Selecionar data"
+                />
+              </div>
+              {selectedDate !== todayISO && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedDate(todayISO)}
+                  className="px-3 py-1.5 min-h-[36px] rounded-lg bg-[#d9ac3c]/15 border border-[#d9ac3c]/50 text-[#d9ac3c] text-xs font-bold cursor-pointer hover:bg-[#d9ac3c]/25"
+                >
+                  Ir para Hoje
+                </button>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setSelectedDate((prev) => shiftLocalDateISO(prev, 1))}
+              className="min-w-[48px] min-h-[48px] rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#f2e8d2] flex items-center justify-center cursor-pointer"
+              aria-label="Próximo dia"
+            >
+              <ChevronRight className="w-5 h-5" />
+            </button>
+          </div>
+
+          {/* Daily Nutrition Summary Card */}
+          <div className="card-viking p-4 sm:p-5 border-[#d9ac3c]/60 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="flex items-center gap-4 min-w-0">
+                {/* Progress Ring */}
+                <div className="relative w-24 h-24 shrink-0 flex items-center justify-center">
+                  <svg className="w-24 h-24 -rotate-90" viewBox="0 0 88 88">
+                    <circle
+                      cx="44"
+                      cy="44"
+                      r={ringRadius}
+                      fill="none"
+                      stroke="#2a1614"
+                      strokeWidth="8"
+                    />
+                    <circle
+                      cx="44"
+                      cy="44"
+                      r={ringRadius}
+                      fill="none"
+                      stroke={
+                        goalKcal && daySummary.totals.kcal > goalKcal * 1.15
+                          ? '#f87171'
+                          : '#d9ac3c'
+                      }
+                      strokeWidth="8"
+                      strokeLinecap="round"
+                      strokeDasharray={ringCircumference}
+                      strokeDashoffset={goalKcal ? ringDashOffset : ringCircumference * 0.25}
+                      className="transition-all duration-500"
+                    />
+                  </svg>
+                  <div className="absolute inset-0 flex flex-col items-center justify-center text-center tabular-nums">
+                    <strong className="font-cinzel text-lg font-bold text-[#f2e8d2] leading-none">
+                      {goalKcal ? `${kcalPct}%` : daySummary.totals.kcal}
+                    </strong>
+                    <span className="text-[10px] text-[#ab9a86] mt-0.5">
+                      {goalKcal ? 'da meta' : 'kcal'}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="min-w-0 space-y-1">
+                  <span className="text-xs font-semibold text-[#ab9a86] block">
+                    {selectedDate === todayISO ? 'Consumo de Hoje' : `Consumo em ${formatDateBR(selectedDate)}`}
+                  </span>
+                  <div className="flex items-baseline gap-1.5 flex-wrap tabular-nums">
+                    <strong className="font-cinzel text-2xl sm:text-3xl font-bold text-[#f2e8d2]">
+                      {daySummary.totals.kcal}
+                    </strong>
+                    {goalKcal ? (
+                      <span className="text-sm text-[#ab9a86] font-semibold">
+                        / {goalKcal} kcal
+                      </span>
+                    ) : (
+                      <span className="text-sm text-[#d9ac3c] font-semibold">kcal consumidas</span>
+                    )}
+                  </div>
+                  <p className="text-xs tabular-nums">
+                    {remainingKcal !== null ? (
+                      remainingKcal >= 0 ? (
+                        <span className="text-emerald-400 font-semibold">
+                          Restam {remainingKcal} kcal para a meta diária
+                        </span>
+                      ) : (
+                        <span className="text-[#f87171] font-semibold">
+                          +{Math.abs(remainingKcal)} kcal acima da meta diária
+                        </span>
+                      )
+                    ) : (
+                      <span className="text-[#ab9a86]">
+                        Sem meta diária definida — exibindo apenas o total consumido.
+                      </span>
+                    )}
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={onOpenCalculator}
+                className="w-full sm:w-auto min-h-[48px] px-4 py-2.5 rounded-xl bg-[#211312] border border-[#d9ac3c]/60 hover:border-[#d9ac3c] hover:bg-[#2a1917] text-[#d9ac3c] text-xs font-bold flex items-center justify-center gap-2 cursor-pointer transition-colors shrink-0"
+              >
+                <Calculator className="w-4 h-4" />
+                <span>{goalKcal ? 'Recalcular meta' : 'Definir meta na Calculadora'}</span>
+              </button>
+            </div>
+
+            {/* Coach note reminder if present */}
+            {macroGoal?.coachNote && (
+              <div className="p-2.5 rounded-xl bg-[#160d0d] border border-[#34d399]/40 text-xs text-[#34d399]">
+                <strong>Nota do treinador:</strong> {macroGoal.coachNote}
+              </div>
+            )}
+
+            {/* Macro Progress Bars (Proteína, Carboidrato, Gordura, Fibras) */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              {[
+                {
+                  label: 'Proteína',
+                  consumed: daySummary.totals.protein,
+                  target: macroGoal?.proteinG || null,
+                  color: '#d9ac3c',
+                  textClass: 'text-[#d9ac3c]',
+                },
+                {
+                  label: 'Carboidrato',
+                  consumed: daySummary.totals.carbs,
+                  target: macroGoal?.carbsG || null,
+                  color: '#6fa8bf',
+                  textClass: 'text-[#6fa8bf]',
+                },
+                {
+                  label: 'Gordura',
+                  consumed: daySummary.totals.fat,
+                  target: macroGoal?.fatG || null,
+                  color: '#e67e22',
+                  textClass: 'text-[#e67e22]',
+                },
+                {
+                  label: 'Fibras',
+                  consumed: daySummary.totals.fiber,
+                  target: fiberGoal,
+                  color: '#34d399',
+                  textClass: 'text-emerald-400',
+                },
+              ].map((m) => {
+                const pct = m.target && m.target > 0 ? Math.min(100, (m.consumed / m.target) * 100) : 0;
+                return (
+                  <div
+                    key={m.label}
+                    className="p-3 rounded-xl bg-[#160d0d] border border-[#3b1b18] space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between text-xs">
+                      <span className={`font-bold ${m.textClass}`}>{m.label}</span>
+                    </div>
+                    <div className="text-sm font-bold text-[#f2e8d2] tabular-nums">
+                      {m.consumed}g
+                      {m.target ? (
+                        <span className="text-xs font-normal text-[#ab9a86]"> / {m.target}g</span>
+                      ) : null}
+                    </div>
+                    <div className="w-full h-2 rounded-full bg-[#241312] overflow-hidden border border-[#3b1b18]">
+                      <div
+                        className="h-full rounded-full transition-all duration-300"
+                        style={{
+                          width: `${m.target ? pct : m.consumed > 0 ? 100 : 0}%`,
+                          backgroundColor: m.color,
+                        }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Standard Meal Period Cards */}
+          <div className="space-y-3">
+            {MEAL_PERIOD_ORDER.map((periodKey) => {
+              const meta = MEAL_PERIOD_META[periodKey];
+              const existingMeal = daySummary.meals.find((m) => m.period === periodKey);
+              const items = existingMeal?.items || [];
+              const mealTotals = sumMealItems(items);
+
+              return (
+                <div
+                  key={periodKey}
+                  className="card-viking p-4 space-y-3 border-[#3b1b18]"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-[#3b1b18]">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className="w-3 h-3 rounded-full shrink-0"
+                        style={{ backgroundColor: meta.color }}
+                      />
+                      <div className="min-w-0">
+                        <h4 className="font-cinzel text-base font-bold text-[#f2e8d2] truncate">
+                          {meta.label}
+                        </h4>
+                        <span className="text-xs text-[#ab9a86] tabular-nums block">
+                          {items.length > 0
+                            ? `${mealTotals.kcal} kcal · ${mealTotals.protein}g P · ${mealTotals.carbs}g C · ${mealTotals.fat}g G · ${mealTotals.fiber}g Fib`
+                            : 'Nenhum alimento lançado'}
+                        </span>
+                      </div>
+                    </div>
+
+                    {!readOnly && (
+                      <button
+                        type="button"
+                        onClick={() => openAddFoodModal(periodKey, existingMeal?.id)}
+                        className="min-h-[48px] px-4 py-2 rounded-xl bg-[#211312] border border-[#d9ac3c]/60 hover:border-[#d9ac3c] hover:bg-[#2b1a18] text-[#d9ac3c] text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors shrink-0"
+                      >
+                        <Plus className="w-4 h-4" />
+                        <span>+ Adicionar alimento</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {items.length > 0 && (
+                    <div className="space-y-2">
+                      {items.map((item) => (
+                        <div
+                          key={item.id}
+                          className="p-3 rounded-xl bg-[#160d0d] border border-[#3b1b18] flex items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            <strong className="text-sm font-bold text-[#f2e8d2] block truncate">
+                              {item.foodName}
+                            </strong>
+                            <span className="text-xs text-[#ab9a86] block tabular-nums">
+                              {item.quantity} {item.unitLabel}
+                              {item.unitLabel !== 'g' && item.unitLabel !== 'ml'
+                                ? ` (${item.gramsEquivalent}g)`
+                                : ''}{' '}
+                              · <strong className="text-[#d9ac3c]">{item.kcal} kcal</strong>
+                            </span>
+                            <span className="text-[11px] text-[#ab9a86] block tabular-nums">
+                              P: {item.protein}g · C: {item.carbs}g · G: {item.fat}g · Fib: {item.fiber}g
+                            </span>
+                          </div>
+
+                          {!readOnly && existingMeal && (
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => openEditFoodModal(existingMeal, item)}
+                                className="min-w-[44px] min-h-[44px] rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#f2e8d2] flex items-center justify-center cursor-pointer"
+                                aria-label={`Editar ${item.foodName}`}
+                                title="Editar quantidade"
+                              >
+                                <Edit3 className="w-4 h-4 text-[#d9ac3c]" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleDeleteFoodItem(existingMeal, item)}
+                                className="min-w-[44px] min-h-[44px] rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#c0261c] hover:bg-[#c0261c]/20 text-[#f87171] flex items-center justify-center cursor-pointer"
+                                aria-label={`Excluir ${item.foodName}`}
+                                title="Excluir item"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+
+            {/* Custom Extra Meals */}
+            {extraMealsForDay.map((meal) => {
+              const items = meal.items || [];
+              const mealTotals = sumMealItems(items);
+              return (
+                <div
+                  key={meal.id}
+                  className="card-viking p-4 space-y-3 border-[#c084fc]/50"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-[#3b1b18]">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="w-3 h-3 rounded-full bg-[#c084fc] shrink-0" />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <h4 className="font-cinzel text-base font-bold text-[#f2e8d2] truncate">
+                            {meal.title || 'Refeição Extra'}
+                          </h4>
+                          {meal.time && (
+                            <span className="text-xs text-[#ab9a86] flex items-center gap-1 tabular-nums">
+                              <Clock className="w-3 h-3" />
+                              {meal.time}
+                            </span>
+                          )}
+                        </div>
+                        <span className="text-xs text-[#ab9a86] tabular-nums block">
+                          {items.length > 0
+                            ? `${mealTotals.kcal} kcal · ${mealTotals.protein}g P · ${mealTotals.carbs}g C · ${mealTotals.fat}g G · ${mealTotals.fiber}g Fib`
+                            : 'Refeição extra vazia'}
+                        </span>
+                      </div>
+                    </div>
+
+                    {!readOnly && (
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => openAddFoodModal('extra', meal.id, meal.title)}
+                          className="min-h-[48px] px-3.5 py-2 rounded-xl bg-[#211312] border border-[#d9ac3c]/60 hover:border-[#d9ac3c] text-[#d9ac3c] text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Plus className="w-4 h-4" />
+                          <span>+ Adicionar alimento</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteExtraMeal(meal)}
+                          className="min-w-[48px] min-h-[48px] rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#c0261c] text-[#f87171] flex items-center justify-center cursor-pointer"
+                          title="Excluir refeição extra"
+                          aria-label="Excluir refeição extra"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {items.length > 0 && (
+                    <div className="space-y-2">
+                      {items.map((item) => (
+                        <div
+                          key={item.id}
+                          className="p-3 rounded-xl bg-[#160d0d] border border-[#3b1b18] flex items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            <strong className="text-sm font-bold text-[#f2e8d2] block truncate">
+                              {item.foodName}
+                            </strong>
+                            <span className="text-xs text-[#ab9a86] block tabular-nums">
+                              {item.quantity} {item.unitLabel} ·{' '}
+                              <strong className="text-[#d9ac3c]">{item.kcal} kcal</strong>
+                            </span>
+                            <span className="text-[11px] text-[#ab9a86] block tabular-nums">
+                              P: {item.protein}g · C: {item.carbs}g · G: {item.fat}g · Fib: {item.fiber}g
+                            </span>
+                          </div>
+                          {!readOnly && (
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => openEditFoodModal(meal, item)}
+                                className="min-w-[44px] min-h-[44px] rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#f2e8d2] flex items-center justify-center cursor-pointer"
+                                aria-label={`Editar ${item.foodName}`}
+                              >
+                                <Edit3 className="w-4 h-4 text-[#d9ac3c]" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleDeleteFoodItem(meal, item)}
+                                className="min-w-[44px] min-h-[44px] rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#c0261c] text-[#f87171] flex items-center justify-center cursor-pointer"
+                                aria-label={`Excluir ${item.foodName}`}
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Floating "+ Refeição" Action Button */}
+          {!readOnly && (
+            <div className="sticky bottom-3 z-20 flex justify-end pointer-events-none pt-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setExtraMealName('Pré-treino');
+                  setExtraMealTime('18:00');
+                  setExtraMealModalOpen(true);
+                }}
+                className="pointer-events-auto min-h-[48px] px-5 py-3 rounded-full bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-sm shadow-xl border border-[#f8df94]/70 hover:brightness-110 flex items-center gap-2 cursor-pointer"
+              >
+                <Plus className="w-5 h-5" />
+                <span>+ Refeição</span>
+              </button>
+            </div>
+          )}
+        </>
+      ) : (
+        /* History Tab */
+        <div className="space-y-4 animate-fade-in">
+          <div className="card-viking p-4 sm:p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#3b1b18]">
+              <div>
+                <h3 className="font-cinzel text-base sm:text-lg font-bold text-[#d9ac3c]">
+                  Histórico & Adesão Alimentar
+                </h3>
+                <p className="text-xs text-[#ab9a86]">
+                  Média dos dias registrados e comparação diária com sua meta
+                </p>
+              </div>
+              <div className="flex gap-1.5">
+                {([7, 14] as const).map((daysOpt) => (
+                  <button
+                    key={daysOpt}
+                    type="button"
+                    onClick={() => setHistoryDays(daysOpt)}
+                    className={`min-h-[40px] px-3 rounded-xl text-xs font-bold border cursor-pointer ${
+                      historyDays === daysOpt
+                        ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
+                        : 'bg-[#211312] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2]'
+                    }`}
+                  >
+                    {daysOpt} dias
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-center tabular-nums">
+              <div className="p-3 rounded-xl bg-[#160d0d] border border-[#3b1b18]">
+                <span className="text-[11px] text-[#ab9a86] block">Média Calórica</span>
+                <strong className="font-cinzel text-xl font-bold text-[#d9ac3c]">
+                  {rangeSummary.averages.kcal} kcal
+                </strong>
+              </div>
+              <div className="p-3 rounded-xl bg-[#160d0d] border border-[#3b1b18]">
+                <span className="text-[11px] text-[#ab9a86] block">Média P / C / G</span>
+                <strong className="text-sm font-bold text-[#f2e8d2] block mt-1">
+                  {rangeSummary.averages.protein} / {rangeSummary.averages.carbs} /{' '}
+                  {rangeSummary.averages.fat}g
+                </strong>
+              </div>
+              <div className="p-3 rounded-xl bg-[#160d0d] border border-[#3b1b18]">
+                <span className="text-[11px] text-[#ab9a86] block">Média Fibras</span>
+                <strong className="font-cinzel text-xl font-bold text-emerald-400">
+                  {rangeSummary.averages.fiber}g
+                </strong>
+              </div>
+              <div className="p-3 rounded-xl bg-[#160d0d] border border-[#3b1b18]">
+                <span className="text-[11px] text-[#ab9a86] block">
+                  {goalKcal ? 'Adesão à Meta' : 'Dias Registrados'}
+                </span>
+                <strong className="font-cinzel text-xl font-bold text-[#f2e8d2]">
+                  {goalKcal
+                    ? `${rangeSummary.metDaysCount}/${rangeSummary.totalDays}d`
+                    : `${rangeSummary.loggedDaysCount}/${rangeSummary.totalDays}d`}
+                </strong>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              {rangeSummary.dailyList.map((day) => {
+                const pct =
+                  day.goalCalories && day.goalCalories > 0
+                    ? Math.min(100, Math.round((day.totals.kcal / day.goalCalories) * 100))
+                    : 0;
+                const badge =
+                  day.adherenceStatus === 'met'
+                    ? { label: 'Na meta', cls: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/50' }
+                    : day.adherenceStatus === 'over'
+                    ? { label: 'Acima', cls: 'bg-[#c0261c]/20 text-[#f87171] border-[#c0261c]/50' }
+                    : day.adherenceStatus === 'under'
+                    ? { label: 'Abaixo', cls: 'bg-amber-500/20 text-amber-300 border-amber-500/50' }
+                    : day.adherenceStatus === 'no_goal'
+                    ? { label: 'Registrado', cls: 'bg-[#d9ac3c]/20 text-[#d9ac3c] border-[#d9ac3c]/40' }
+                    : { label: 'Sem registro', cls: 'bg-[#211312] text-[#ab9a86] border-[#3b1b18]' };
+
+                return (
+                  <button
+                    key={day.date}
+                    type="button"
+                    onClick={() => {
+                      setSelectedDate(day.date);
+                      setMonitorTab('dia');
+                    }}
+                    className="w-full text-left p-3.5 rounded-xl bg-[#160d0d] border border-[#3b1b18] hover:border-[#d9ac3c] transition-colors cursor-pointer space-y-2"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <strong className="text-sm font-bold text-[#f2e8d2]">
+                          {day.date === todayISO
+                            ? `Hoje (${formatDateBR(day.date)})`
+                            : formatDateBR(day.date)}
+                        </strong>
+                        <span className="text-xs text-[#ab9a86] ml-2">
+                          {day.mealsCount} refeição(ões)
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2 tabular-nums">
+                        <strong className="text-sm font-bold text-[#d9ac3c]">
+                          {day.totals.kcal}
+                          {day.goalCalories ? ` / ${day.goalCalories}` : ''} kcal
+                        </strong>
+                        <span className={`px-2 py-0.5 rounded-md text-[11px] font-bold border ${badge.cls}`}>
+                          {badge.label}
+                        </span>
+                      </div>
+                    </div>
+
+                    {day.goalCalories && day.totals.itemsCount > 0 && (
+                      <div className="w-full h-1.5 rounded-full bg-[#241312] overflow-hidden">
+                        <div
+                          className="h-full rounded-full transition-all"
+                          style={{
+                            width: `${pct}%`,
+                            backgroundColor:
+                              day.adherenceStatus === 'over' ? '#f87171' : '#d9ac3c',
+                          }}
+                        />
+                      </div>
+                    )}
+
+                    {day.totals.itemsCount > 0 && (
+                      <div className="text-xs text-[#ab9a86] tabular-nums">
+                        P: {day.totals.protein}g · C: {day.totals.carbs}g · G: {day.totals.fat}g · Fibras:{' '}
+                        {day.totals.fiber}g
+                      </div>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Food Search & Quantity Modal */}
+      {foodModalState.open && (
+        <div
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              setFoodModalState({ open: false, targetPeriod: 'cafe' });
+            }
+          }}
+          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 animate-fade-in"
+        >
+          <div className="bg-[#150c0c] border border-[#d9ac3c] rounded-t-2xl sm:rounded-2xl w-full max-w-xl h-[92dvh] sm:h-auto sm:max-h-[90dvh] flex flex-col shadow-2xl overflow-hidden">
+            <div className="px-4 py-3.5 border-b border-[#3b1b18] bg-[#211312] flex items-center justify-between gap-2 shrink-0">
+              <div className="min-w-0">
+                <h3 className="font-cinzel text-base font-bold text-[#d9ac3c] truncate">
+                  {foodModalState.editingItem
+                    ? 'Editar Alimento'
+                    : `Adicionar em ${
+                        foodModalState.targetCustomName ||
+                        MEAL_PERIOD_META[foodModalState.targetPeriod].label
+                      }`}
+                </h3>
+                <p className="text-xs text-[#ab9a86] truncate">
+                  Valores nutricionais por 100g/100ml com conversão de medidas caseiras
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setFoodModalState({ open: false, targetPeriod: 'cafe' })}
+                className="min-w-[48px] min-h-[48px] rounded-xl text-[#ab9a86] hover:text-[#f2e8d2] hover:bg-[#3b1b18] flex items-center justify-center cursor-pointer shrink-0"
+                aria-label="Fechar busca de alimento"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4 space-y-4">
+              {!selectedFood ? (
+                <>
+                  {/* Search Input */}
+                  <div className="relative">
+                    <Search className="w-5 h-5 text-[#ab9a86] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="Buscar alimento (ex: frango, arroz, ovo, whey...)"
+                      className="w-full min-h-[48px] pl-11 pr-4 py-2.5 rounded-xl bg-[#211312] border border-[#3b1b18] focus:border-[#d9ac3c] text-base text-[#f2e8d2] placeholder:text-[#ab9a86]/70 focus:outline-none"
+                      autoFocus
+                    />
+                  </div>
+
+                  {/* Category Chips */}
+                  <div className="flex gap-1.5 overflow-x-auto pb-1">
+                    {FOOD_CATEGORIES.map((cat) => (
+                      <button
+                        key={cat}
+                        type="button"
+                        onClick={() => setSearchCategory(cat)}
+                        className={`min-h-[40px] px-3 rounded-xl text-xs font-bold border whitespace-nowrap cursor-pointer transition-colors ${
+                          searchCategory === cat
+                            ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
+                            : 'bg-[#211312] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2]'
+                        }`}
+                      >
+                        {cat === 'all' ? 'Todos' : cat}
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Favorites & Recents quick section when query is empty */}
+                  {!searchQuery.trim() && searchCategory === 'all' && (favoriteFoods.length > 0 || recentFoods.length > 0) && (
+                    <div className="space-y-3">
+                      {favoriteFoods.length > 0 && (
+                        <div className="space-y-1.5">
+                          <span className="text-xs font-bold text-[#d9ac3c] flex items-center gap-1.5">
+                            <Star className="w-3.5 h-3.5 fill-[#d9ac3c]" />
+                            <span>Favoritos</span>
+                          </span>
+                          <div className="flex flex-wrap gap-1.5">
+                            {favoriteFoods.map((f) => (
+                              <button
+                                key={f.id}
+                                type="button"
+                                onClick={() => handleSelectFoodForPreview(f)}
+                                className="min-h-[44px] px-3 py-1.5 rounded-xl bg-[#211510] border border-[#d9ac3c]/50 hover:border-[#d9ac3c] text-xs font-semibold text-[#f2e8d2] cursor-pointer text-left"
+                              >
+                                {f.name}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {recentFoods.length > 0 && (
+                        <div className="space-y-1.5">
+                          <span className="text-xs font-bold text-[#ab9a86] flex items-center gap-1.5">
+                            <Clock className="w-3.5 h-3.5" />
+                            <span>Recentes</span>
+                          </span>
+                          <div className="flex flex-wrap gap-1.5">
+                            {recentFoods.map((f) => (
+                              <button
+                                key={f.id}
+                                type="button"
+                                onClick={() => handleSelectFoodForPreview(f)}
+                                className="min-h-[44px] px-3 py-1.5 rounded-xl bg-[#1c1110] border border-[#3b1b18] hover:border-[#d9ac3c] text-xs font-semibold text-[#f2e8d2] cursor-pointer text-left"
+                              >
+                                {f.name}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Food Results List */}
+                  <div className="space-y-2">
+                    <span className="text-xs text-[#ab9a86] block tabular-nums">
+                      {searchResults.length} de {FOOD_DATABASE.length} alimento(s)
+                    </span>
+                    {searchResults.length > 0 ? (
+                      searchResults.map((food) => {
+                        const isFav = (student.favoriteFoodIds || []).includes(food.id);
+                        return (
+                          <div
+                            key={food.id}
+                            className="p-3 rounded-xl bg-[#1c1110] border border-[#3b1b18] hover:border-[#d9ac3c]/70 flex items-center justify-between gap-2"
+                          >
+                            <button
+                              type="button"
+                              onClick={() => handleSelectFoodForPreview(food)}
+                              className="flex-1 min-w-0 text-left cursor-pointer space-y-0.5 py-1"
+                            >
+                              <strong className="text-sm font-bold text-[#f2e8d2] block truncate">
+                                {food.name}
+                              </strong>
+                              <span className="text-xs text-[#ab9a86] block tabular-nums">
+                                {food.category} · <strong className="text-[#d9ac3c]">{food.kcal} kcal</strong> /100g
+                                {' · '}P {food.protein}g · C {food.carbs}g · G {food.fat}g
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleToggleFavoriteFood(food.id)}
+                              className="min-w-[48px] min-h-[48px] rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] flex items-center justify-center cursor-pointer shrink-0"
+                              aria-label={isFav ? 'Remover dos favoritos' : 'Favoritar alimento'}
+                            >
+                              <Star
+                                className={`w-4 h-4 ${
+                                  isFav ? 'text-[#d9ac3c] fill-[#d9ac3c]' : 'text-[#ab9a86]'
+                                }`}
+                              />
+                            </button>
+                          </div>
+                        );
+                      })
+                    ) : (
+                      <div className="p-6 rounded-xl bg-[#160d0d] border border-[#3b1b18] text-center text-sm text-[#ab9a86]">
+                        Nenhum alimento encontrado para &ldquo;{searchQuery}&rdquo;.
+                      </div>
+                    )}
+                  </div>
+                </>
+              ) : (
+                /* Quantity + Unit + Real-Time Nutrition Preview */
+                <form onSubmit={handleConfirmFood} className="space-y-4">
+                  <div className="p-3.5 rounded-xl bg-[#211312] border border-[#d9ac3c]/50 flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-[#d9ac3c] block">
+                        {selectedFood.category} · Base 100g ({selectedFood.kcal} kcal)
+                      </span>
+                      <strong className="text-base font-bold text-[#f2e8d2] block truncate">
+                        {selectedFood.name}
+                      </strong>
+                    </div>
+                    {!foodModalState.editingItem && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedFood(null)}
+                        className="min-h-[44px] px-3 rounded-xl bg-[#150c0c] border border-[#3b1b18] hover:border-[#d9ac3c] text-xs font-bold text-[#f2e8d2] cursor-pointer shrink-0"
+                      >
+                        Trocar
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Quantity + Unit Inputs (16px font size for mobile) */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-bold text-[#f2e8d2] block">
+                        Quantidade
+                      </label>
+                      <input
+                        type="number"
+                        step="0.5"
+                        min="0.1"
+                        inputMode="decimal"
+                        value={quantityInput}
+                        onChange={(e) => setQuantityInput(e.target.value)}
+                        className="w-full min-h-[48px] px-4 py-2.5 rounded-xl bg-[#211312] border border-[#3b1b18] focus:border-[#d9ac3c] text-base font-bold text-[#d9ac3c] focus:outline-none tabular-nums"
+                        required
+                      />
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-bold text-[#f2e8d2] block">
+                        Unidade / Medida caseira
+                      </label>
+                      <select
+                        value={selectedUnitIdx}
+                        onChange={(e) => {
+                          const idx = Number(e.target.value);
+                          setSelectedUnitIdx(idx);
+                          const nextUnit = selectedFood.units[idx];
+                          if (nextUnit) {
+                            setQuantityInput(nextUnit.grams > 1 ? '1' : '100');
+                          }
+                        }}
+                        className="w-full min-h-[48px] px-3 py-2.5 rounded-xl bg-[#211312] border border-[#3b1b18] focus:border-[#d9ac3c] text-base font-semibold text-[#f2e8d2] focus:outline-none cursor-pointer"
+                      >
+                        {selectedFood.units.map((u, idx) => (
+                          <option key={u.label} value={idx}>
+                            {u.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  {/* Quick portion helpers */}
+                  <div className="flex flex-wrap gap-1.5">
+                    {(activeUnit && activeUnit.grams > 1
+                      ? [0.5, 1, 2, 3, 4]
+                      : [50, 100, 150, 200, 250]
+                    ).map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => setQuantityInput(String(preset))}
+                        className="min-h-[40px] px-3 rounded-xl bg-[#1c1110] border border-[#3b1b18] hover:border-[#d9ac3c] text-xs font-bold text-[#f2e8d2] cursor-pointer tabular-nums"
+                      >
+                        {preset} {activeUnit?.grams === 1 ? activeUnit.label : 'x'}
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Real-time Calculation Preview */}
+                  <div className="p-4 rounded-2xl bg-[#1c1110] border border-[#d9ac3c]/60 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-[#d9ac3c]">
+                        Prévia em tempo real
+                      </span>
+                      {livePreview && (
+                        <span className="text-xs text-[#ab9a86] tabular-nums">
+                          Equivalente: {livePreview.gramsEquivalent}g
+                        </span>
+                      )}
+                    </div>
+
+                    {livePreview ? (
+                      <div className="grid grid-cols-5 gap-1.5 text-center tabular-nums">
+                        <div className="p-2 rounded-xl bg-[#150c0c] border border-[#3b1b18]">
+                          <span className="text-[10px] text-[#ab9a86] block">Kcal</span>
+                          <strong className="text-sm font-bold text-[#f2e8d2]">
+                            {livePreview.kcal}
+                          </strong>
+                        </div>
+                        <div className="p-2 rounded-xl bg-[#150c0c] border border-[#3b1b18]">
+                          <span className="text-[10px] text-[#d9ac3c] block">Prot</span>
+                          <strong className="text-sm font-bold text-[#f2e8d2]">
+                            {livePreview.protein}g
+                          </strong>
+                        </div>
+                        <div className="p-2 rounded-xl bg-[#150c0c] border border-[#3b1b18]">
+                          <span className="text-[10px] text-[#6fa8bf] block">Carb</span>
+                          <strong className="text-sm font-bold text-[#f2e8d2]">
+                            {livePreview.carbs}g
+                          </strong>
+                        </div>
+                        <div className="p-2 rounded-xl bg-[#150c0c] border border-[#3b1b18]">
+                          <span className="text-[10px] text-[#e67e22] block">Gord</span>
+                          <strong className="text-sm font-bold text-[#f2e8d2]">
+                            {livePreview.fat}g
+                          </strong>
+                        </div>
+                        <div className="p-2 rounded-xl bg-[#150c0c] border border-[#3b1b18]">
+                          <span className="text-[10px] text-emerald-400 block">Fibra</span>
+                          <strong className="text-sm font-bold text-[#f2e8d2]">
+                            {livePreview.fiber}g
+                          </strong>
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="text-xs text-[#f87171]">
+                        Informe uma quantidade positiva para visualizar os nutrientes.
+                      </p>
+                    )}
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={!livePreview}
+                    className="w-full min-h-[48px] py-3 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-base sm:text-sm hover:brightness-110 disabled:opacity-40 flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <Check className="w-5 h-5" />
+                    <span>
+                      {foodModalState.editingItem ? 'Salvar alteração' : 'Confirmar alimento'}
+                    </span>
+                  </button>
+                </form>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Extra Custom Meal Modal */}
+      {extraMealModalOpen && (
+        <div
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setExtraMealModalOpen(false);
+          }}
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 animate-fade-in"
+        >
+          <form
+            onSubmit={handleCreateExtraMeal}
+            className="bg-[#150c0c] border border-[#d9ac3c] rounded-t-2xl sm:rounded-2xl w-full max-w-md p-5 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-center justify-between pb-2 border-b border-[#3b1b18]">
+              <h3 className="font-cinzel text-base font-bold text-[#d9ac3c]">
+                Nova Refeição Personalizada
+              </h3>
+              <button
+                type="button"
+                onClick={() => setExtraMealModalOpen(false)}
+                className="min-w-[48px] min-h-[48px] rounded-xl text-[#ab9a86] hover:text-white flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <div>
+                <label className="text-xs font-bold text-[#f2e8d2] block mb-1">
+                  Nome da Refeição
+                </label>
+                <input
+                  type="text"
+                  value={extraMealName}
+                  onChange={(e) => setExtraMealName(e.target.value)}
+                  placeholder="Ex: Pré-treino, Ceia, Pós-treino"
+                  className="w-full min-h-[48px] px-3.5 py-2.5 rounded-xl bg-[#211312] border border-[#3b1b18] focus:border-[#d9ac3c] text-base text-[#f2e8d2] focus:outline-none"
+                  required
+                />
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {['Pré-treino', 'Pós-treino', 'Ceia', 'Lanche da Manhã'].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setExtraMealName(preset)}
+                    className="min-h-[40px] px-3 rounded-lg bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-xs text-[#f2e8d2] cursor-pointer"
+                  >
+                    {preset}
+                  </button>
+                ))}
+              </div>
+              <div>
+                <label className="text-xs font-bold text-[#f2e8d2] block mb-1">
+                  Horário aproximado
+                </label>
+                <input
+                  type="time"
+                  value={extraMealTime}
+                  onChange={(e) => setExtraMealTime(e.target.value)}
+                  className="w-full min-h-[48px] px-3.5 py-2.5 rounded-xl bg-[#211312] border border-[#3b1b18] focus:border-[#d9ac3c] text-base text-[#f2e8d2] focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              className="w-full min-h-[48px] py-3 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-base sm:text-sm hover:brightness-110 flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <Plus className="w-5 h-5" />
+              <span>Criar Refeição e Adicionar Alimento</span>
+            </button>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+};

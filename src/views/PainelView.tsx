@@ -34,6 +34,7 @@ import { GoalsSection } from '../components/GoalsSection';
 import { ResumoPerformance } from '../components/ResumoPerformance';
 import { MonthlyFinancialSummary } from '../components/MonthlyFinancialSummary';
 import { ProgressionTrackerSection } from '../components/ProgressionTrackerSection';
+import { CoachNutritionSection } from '../components/CoachNutritionSection';
 
 interface PainelViewProps {
   store: TeamStore;
@@ -912,6 +913,12 @@ export const PainelView: React.FC<PainelViewProps> = ({
             onSelectStudent(studentId, 'per');
           }
         }}
+      />
+
+      {/* 7.6 Acompanhamento Nutricional dos Alunos */}
+      <CoachNutritionSection
+        store={store}
+        onUpdateStore={(nextStore) => onUpdateStore?.(nextStore)}
       />
 
       {/* 8. Load Updates & Upcoming Competitions */}

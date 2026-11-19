@@ -21,6 +21,12 @@ import {
   iso,
   parseExercisePrescription,
 } from './calc';
+import {
+  MEAL_PERIOD_META,
+  suggestDefaultFiberGoal,
+  summarizeDayMeals,
+  summarizeNutritionRange,
+} from './nutrition';
 
 export interface PDFExportResult {
   filename: string;
@@ -1699,4 +1705,220 @@ export const exportWorkoutImage = async (
   }, 120_000);
 
   return { filename, method: 'saved' };
+};
+
+export const exportNutritionReportPDF = async (
+  store: TeamStore,
+  student: Student,
+  days: number = 7
+): Promise<PDFExportResult> => {
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const marginX = 12;
+  const contentWidth = pageWidth - marginX * 2;
+  const bottomLimit = pageHeight - 16;
+
+  const summary = summarizeNutritionRange(student, days);
+  const goal = student.macroGoal;
+  const fiberGoal = goal ? goal.fiberG ?? suggestDefaultFiberGoal(goal.calories) : null;
+
+  let y = 12;
+  doc.setFillColor(21, 12, 12);
+  doc.roundedRect(marginX, y, contentWidth, 22, 2.5, 2.5, 'F');
+  doc.setDrawColor(217, 172, 60);
+  doc.roundedRect(marginX, y, contentWidth, 22, 2.5, 2.5, 'S');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(13);
+  doc.setTextColor(217, 172, 60);
+  doc.text(cleanPdfText(store.name || 'Team John Consultorias').toUpperCase(), marginX + 4, y + 8);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9);
+  doc.setTextColor(242, 232, 210);
+  doc.text(
+    cleanPdfText(`Relatorio Nutricional (${days} dias) - Atleta: ${student.name}`),
+    marginX + 4,
+    y + 14.5
+  );
+  doc.setFontSize(7.5);
+  doc.setTextColor(185, 168, 150);
+  doc.text(cleanPdfText(`Emitido em ${formatDateBR(iso(new Date()))}`), marginX + 4, y + 19.5);
+  y += 26;
+
+  // Goal & Averages strip
+  doc.setFillColor(250, 247, 242);
+  doc.setDrawColor(220, 210, 195);
+  doc.roundedRect(marginX, y, contentWidth, 16, 1.5, 1.5, 'FD');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.5);
+  doc.setTextColor(28, 22, 20);
+  const goalStr = goal
+    ? `Meta Diaria: ${goal.calories} kcal (P ${goal.proteinG}g · C ${goal.carbsG}g · G ${goal.fatG}g · Fib ${fiberGoal}g)`
+    : 'Meta Diaria: Nao definida';
+  doc.text(cleanPdfText(goalStr), marginX + 3.5, y + 6);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8);
+  doc.setTextColor(90, 80, 72);
+  const avgStr = `Media (${summary.loggedDaysCount} dias com registro): ${summary.averages.kcal} kcal · P ${summary.averages.protein}g · C ${summary.averages.carbs}g · G ${summary.averages.fat}g · Fib ${summary.averages.fiber}g | Adesao: ${summary.metDaysCount}/${days} dias`;
+  doc.text(cleanPdfText(avgStr), marginX + 3.5, y + 11.8);
+  y += 20;
+
+  if (goal?.coachNote) {
+    const noteLines = doc.splitTextToSize(
+      cleanPdfText(`Comentario do Treinador: ${goal.coachNote}`),
+      contentWidth - 6
+    );
+    const boxH = noteLines.length * 4 + 4;
+    doc.setFillColor(254, 247, 228);
+    doc.setDrawColor(217, 172, 60);
+    doc.roundedRect(marginX, y, contentWidth, boxH, 1.2, 1.2, 'FD');
+    doc.setFont('helvetica', 'italic');
+    doc.setFontSize(8);
+    doc.setTextColor(28, 22, 20);
+    doc.text(noteLines, marginX + 3, y + 4.3);
+    y += boxH + 4;
+  }
+
+  const ensureSpace = (needed: number) => {
+    if (y + needed > bottomLimit) {
+      doc.addPage();
+      y = 14;
+    }
+  };
+
+  // Daily summary table header
+  const drawHeader = () => {
+    doc.setFillColor(48, 32, 28);
+    doc.rect(marginX, y, contentWidth, 6.8, 'F');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.8);
+    doc.setTextColor(242, 232, 210);
+    doc.text('DATA', marginX + 3, y + 4.6);
+    doc.text('KCAL', marginX + 34, y + 4.6);
+    doc.text('PROT', marginX + 60, y + 4.6);
+    doc.text('CARB', marginX + 82, y + 4.6);
+    doc.text('GORD', marginX + 104, y + 4.6);
+    doc.text('FIBRA', marginX + 126, y + 4.6);
+    doc.text('STATUS', pageWidth - marginX - 3, y + 4.6, { align: 'right' });
+    y += 6.8;
+  };
+  drawHeader();
+
+  summary.dailyList.forEach((day, idx) => {
+    ensureSpace(10);
+    if (idx % 2 === 1) {
+      doc.setFillColor(250, 247, 242);
+      doc.rect(marginX, y, contentWidth, 7, 'F');
+    }
+    doc.setDrawColor(230, 222, 210);
+    doc.line(marginX, y + 7, marginX + contentWidth, y + 7);
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8);
+    doc.setTextColor(28, 22, 20);
+    doc.text(cleanPdfText(formatDateBR(day.date)), marginX + 3, y + 4.8);
+    doc.text(cleanPdfText(`${day.totals.kcal}`), marginX + 34, y + 4.8);
+
+    doc.setFont('helvetica', 'normal');
+    doc.text(cleanPdfText(`${day.totals.protein}g`), marginX + 60, y + 4.8);
+    doc.text(cleanPdfText(`${day.totals.carbs}g`), marginX + 82, y + 4.8);
+    doc.text(cleanPdfText(`${day.totals.fat}g`), marginX + 104, y + 4.8);
+    doc.text(cleanPdfText(`${day.totals.fiber}g`), marginX + 126, y + 4.8);
+
+    const statusLabel =
+      day.adherenceStatus === 'met'
+        ? 'Na meta'
+        : day.adherenceStatus === 'over'
+        ? 'Acima'
+        : day.adherenceStatus === 'under'
+        ? 'Abaixo'
+        : day.adherenceStatus === 'no_goal'
+        ? 'Registrado'
+        : 'Sem registro';
+    doc.setFont('helvetica', 'bold');
+    if (day.adherenceStatus === 'met') doc.setTextColor(34, 139, 94);
+    else if (day.adherenceStatus === 'over') doc.setTextColor(192, 38, 28);
+    else if (day.adherenceStatus === 'under') doc.setTextColor(184, 138, 34);
+    else doc.setTextColor(105, 92, 82);
+    doc.text(cleanPdfText(statusLabel), pageWidth - marginX - 3, y + 4.8, { align: 'right' });
+
+    y += 7;
+  });
+
+  // Detailed meal breakdown for logged days
+  const loggedDays = summary.dailyList.filter((d) => d.totals.itemsCount > 0);
+  if (loggedDays.length > 0) {
+    y += 6;
+    ensureSpace(14);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10);
+    doc.setTextColor(28, 22, 20);
+    doc.text('Detalhamento das Refeicoes Registradas', marginX, y);
+    y += 5;
+
+    loggedDays.forEach((day) => {
+      const dayDetail = summarizeDayMeals(student.mealLogs, day.date);
+      ensureSpace(12);
+      doc.setFillColor(237, 228, 210);
+      doc.rect(marginX, y, contentWidth, 6, 'F');
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8.2);
+      doc.setTextColor(28, 22, 20);
+      doc.text(
+        cleanPdfText(`${formatDateBR(day.date)} - Total: ${day.totals.kcal} kcal`),
+        marginX + 3,
+        y + 4.2
+      );
+      y += 7.5;
+
+      dayDetail.meals
+        .filter((m) => (m.items || []).length > 0)
+        .forEach((meal) => {
+          const mLabel = meal.title || MEAL_PERIOD_META[meal.period]?.label || meal.period;
+          ensureSpace(7);
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(7.8);
+          doc.setTextColor(184, 138, 34);
+          doc.text(cleanPdfText(`· ${mLabel}`), marginX + 4, y + 3.5);
+          y += 4.5;
+
+          meal.items.forEach((item) => {
+            ensureSpace(5);
+            doc.setFont('helvetica', 'normal');
+            doc.setFontSize(7.4);
+            doc.setTextColor(60, 52, 46);
+            doc.text(
+              cleanPdfText(
+                `${item.foodName} (${item.quantity} ${item.unitLabel}) - ${item.kcal} kcal | P:${item.protein}g C:${item.carbs}g G:${item.fat}g Fib:${item.fiber}g`
+              ),
+              marginX + 8,
+              y + 3.2
+            );
+            y += 4.2;
+          });
+        });
+      y += 2;
+    });
+  }
+
+  const totalPages = doc.getNumberOfPages();
+  for (let p = 1; p <= totalPages; p++) {
+    doc.setPage(p);
+    doc.setDrawColor(224, 214, 198);
+    doc.line(marginX, pageHeight - 11, pageWidth - marginX, pageHeight - 11);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.5);
+    doc.setTextColor(105, 92, 82);
+    doc.text(
+      cleanPdfText(`${store.name || 'Team John'} · Relatorio Nutricional de ${student.name}`),
+      marginX,
+      pageHeight - 6.5
+    );
+    doc.text(`Pagina ${p} de ${totalPages}`, pageWidth - marginX, pageHeight - 6.5, {
+      align: 'right',
+    });
+  }
+
+  const filename = `nutricao_${slugifyFilename(student.name)}_${days}d_${iso(new Date())}.pdf`;
+  return deliverPDF(doc, filename);
 };
