@@ -1,4 +1,12 @@
-import { FoodItem, MealEntry, MealFoodItem, MealPeriod, Student } from '../types';
+import {
+  FoodItem,
+  MealEntry,
+  MealFoodItem,
+  MealPeriod,
+  MealReminderSlot,
+  Student,
+  StudentMealNotificationSettings,
+} from '../types';
 import { uid } from './calc';
 
 export const MEAL_PERIOD_ORDER: MealPeriod[] = ['cafe', 'almoco', 'jantar', 'lanches'];
@@ -1161,3 +1169,134 @@ export const suggestDefaultFiberGoal = (calories: number): number => {
   if (!Number.isFinite(calories) || calories <= 0) return 28;
   return Math.min(45, Math.max(22, Math.round((calories / 1000) * 14)));
 };
+
+export const createDefaultMealReminders = (): MealReminderSlot[] =>
+  MEAL_PERIOD_ORDER.map((period) => ({
+    id: `meal_${period}`,
+    period,
+    label: MEAL_PERIOD_META[period].label,
+    time: MEAL_PERIOD_META[period].defaultTime,
+    enabled: true,
+  })).sort((a, b) => a.time.localeCompare(b.time));
+
+export const isValidHHmm = (value: string): boolean => /^([01]\d|2[0-3]):[0-5]\d$/.test(value.trim());
+
+export const getStudentMealNotificationSettings = (
+  student: Student
+): StudentMealNotificationSettings => {
+  const saved = student.mealReminders;
+  const rawList =
+    saved?.reminders && saved.reminders.length > 0
+      ? saved.reminders
+      : createDefaultMealReminders();
+
+  const reminders = rawList
+    .map((slot) => ({
+      id: slot.id || uid(),
+      period: slot.period || 'lanches',
+      label: (slot.label || MEAL_PERIOD_META[slot.period || 'lanches'].label).trim(),
+      time: isValidHHmm(slot.time || '') ? slot.time.trim() : MEAL_PERIOD_META[slot.period || 'lanches'].defaultTime,
+      enabled: slot.enabled !== false,
+    }))
+    .sort((a, b) => a.time.localeCompare(b.time));
+
+  return {
+    enabled: Boolean(saved?.enabled),
+    onlyIfUnlogged: saved?.onlyIfUnlogged !== false,
+    reminders,
+    updatedAt: saved?.updatedAt,
+  };
+};
+
+export const isMealSlotLoggedOnDate = (
+  mealLogs: MealEntry[] | undefined,
+  dateISO: string,
+  slot: MealReminderSlot
+): boolean => {
+  const dayMeals = (mealLogs || []).filter(
+    (m) => m.date === dateISO && (m.items || []).length > 0
+  );
+  if (dayMeals.length === 0) return false;
+
+  if (slot.period !== 'extra') {
+    return dayMeals.some((m) => m.period === slot.period);
+  }
+
+  const normalizedSlotLabel = slot.label.trim().toLowerCase();
+  return dayMeals.some(
+    (m) =>
+      m.period === 'extra' &&
+      (m.title.trim().toLowerCase() === normalizedSlotLabel || m.time === slot.time)
+  );
+};
+
+export const buildMealReminderNotificationPayload = (
+  student: Student,
+  slot: MealReminderSlot,
+  dateISO: string = getLocalDateISO()
+): { title: string; body: string; tag: string } => {
+  const todayTotals = summarizeDayMeals(student.mealLogs, dateISO).totals;
+  const goal = student.macroGoal;
+
+  const title = `Hora de registrar: ${slot.label}`;
+  let body: string;
+
+  if (goal && goal.calories > 0) {
+    const remainingKcal = Math.max(0, Math.round(goal.calories - todayTotals.kcal));
+    const planOrigin = goal.updatedBy === 'coach' ? 'plano do treinador' : 'sua meta diária';
+    const basePart =
+      todayTotals.kcal > 0
+        ? `Registre sua refeição (${slot.time}) seguindo o ${planOrigin}: restam ${remainingKcal} kcal de ${goal.calories} kcal (${goal.proteinG}g P).`
+        : `Registre sua refeição (${slot.time}) conforme o ${planOrigin}: meta de ${goal.calories} kcal · ${goal.proteinG}g P · ${goal.carbsG}g C · ${goal.fatG}g G.`;
+    body = goal.coachNote ? `${basePart} Orientação: ${goal.coachNote}` : basePart;
+  } else {
+    body = `Lembrete diário (${slot.time}): abra Minhas Refeições para registrar os alimentos consumidos.`;
+  }
+
+  return {
+    title,
+    body,
+    tag: `meal-reminder-${student.id}-${dateISO}-${slot.id}`,
+  };
+};
+
+export const sendBrowserPushNotification = async (
+  title: string,
+  body: string,
+  tag?: string
+): Promise<boolean> => {
+  if (typeof window === 'undefined' || typeof Notification === 'undefined') {
+    return false;
+  }
+  if (Notification.permission !== 'granted') {
+    return false;
+  }
+
+  try {
+    if ('serviceWorker' in navigator) {
+      const registration = await Promise.race([
+        navigator.serviceWorker.ready,
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 1200)),
+      ]);
+      if (registration && typeof registration.showNotification === 'function') {
+        await registration.showNotification(title, {
+          body,
+          tag,
+          icon: '/pwa-192x192.png',
+          badge: '/pwa-192x192.png',
+        });
+        return true;
+      }
+    }
+  } catch {
+    // Fallback to window Notification constructor below
+  }
+
+  try {
+    new Notification(title, { body, tag });
+    return true;
+  } catch {
+    return false;
+  }
+};
+

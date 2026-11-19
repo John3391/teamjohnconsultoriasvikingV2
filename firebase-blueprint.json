@@ -134,6 +134,9 @@
         "notificationPreferences": {
           "type": "object"
         },
+        "mealReminders": {
+          "type": "object"
+        },
         "workoutNotifications": {
           "type": "array"
         },

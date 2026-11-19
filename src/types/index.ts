@@ -318,6 +318,21 @@ export interface StudentNotificationPreferences {
   updatedAt?: string;
 }
 
+export interface MealReminderSlot {
+  id: string;
+  period: MealPeriod;
+  label: string;
+  time: string; // HH:mm in student local time
+  enabled: boolean;
+}
+
+export interface StudentMealNotificationSettings {
+  enabled: boolean;
+  onlyIfUnlogged?: boolean;
+  reminders: MealReminderSlot[];
+  updatedAt?: string;
+}
+
 export interface Student {
   id: string;
   name: string;
@@ -338,6 +353,7 @@ export interface Student {
   overdueMessage?: string; // Custom warning message displayed on student profile for overdue payment
   email?: string; // Student email for notifications
   notificationPreferences?: StudentNotificationPreferences; // Push and email preferences per category
+  mealReminders?: StudentMealNotificationSettings; // Daily scheduled meal reminder push notifications
   rm: Record<string, number>; // 1RM map: { Agachamento: 140, Supino: 90, Terra: 160 }
   rmTargets?: Record<string, number>; // Target 1RM map: { Agachamento: 155, Supino: 100, Terra: 175 }
   rmGoals?: Record<string, { target: number; deadline?: string; notes?: string; updatedAt?: string }>; // Extended RM target metadata

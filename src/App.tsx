@@ -12,6 +12,13 @@ import {
   findExerciseLibraryItem,
   findExerciseVideoItem,
 } from './utils/calc';
+import {
+  buildMealReminderNotificationPayload,
+  getLocalDateISO,
+  getStudentMealNotificationSettings,
+  isMealSlotLoggedOnDate,
+  sendBrowserPushNotification,
+} from './utils/nutrition';
 import { compressImageToDataUrl } from './utils/imageUpload';
 import {
   loadStore,
@@ -605,6 +612,71 @@ export default function App() {
       }
     }
   }, [session?.r, currentStudent, chatMessages]);
+
+  // Scheduled daily meal push notifications honoring student mealReminders config
+  useEffect(() => {
+    if (session?.r !== 'a' || !currentStudent?.id || typeof window === 'undefined') {
+      return;
+    }
+
+    const settings = getStudentMealNotificationSettings(currentStudent);
+    if (!settings.enabled || settings.reminders.length === 0) {
+      return;
+    }
+
+    const checkAndDispatchMealReminders = () => {
+      const now = new Date();
+      const todayISO = getLocalDateISO(now);
+      const nowMinutes = now.getHours() * 60 + now.getMinutes();
+
+      settings.reminders.forEach((slot) => {
+        if (!slot.enabled) return;
+        const [hhStr, mmStr] = slot.time.split(':');
+        const hh = Number(hhStr);
+        const mm = Number(mmStr);
+        if (!Number.isFinite(hh) || !Number.isFinite(mm)) return;
+
+        const slotMinutes = hh * 60 + mm;
+        if (nowMinutes < slotMinutes || nowMinutes > slotMinutes + 2) return;
+
+        if (
+          settings.onlyIfUnlogged !== false &&
+          isMealSlotLoggedOnDate(currentStudent.mealLogs, todayISO, slot)
+        ) {
+          return;
+        }
+
+        const storageKey = `jc_meal_push_${currentStudent.id}_${todayISO}_${slot.id}_${slot.time}`;
+        if (notifiedKeysRef.current.has(storageKey)) return;
+        try {
+          if (window.localStorage.getItem(storageKey)) {
+            notifiedKeysRef.current.add(storageKey);
+            return;
+          }
+        } catch {
+          // Ignore storage access errors
+        }
+
+        notifiedKeysRef.current.add(storageKey);
+        try {
+          window.localStorage.setItem(storageKey, now.toISOString());
+        } catch {
+          // Ignore storage quota errors
+        }
+
+        const payload = buildMealReminderNotificationPayload(currentStudent, slot, todayISO);
+        if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+          void sendBrowserPushNotification(payload.title, payload.body, payload.tag);
+        } else {
+          appToast(`${payload.title} — ${payload.body}`, 'info');
+        }
+      });
+    };
+
+    checkAndDispatchMealReminders();
+    const timerId = window.setInterval(checkAndDispatchMealReminders, 20000);
+    return () => window.clearInterval(timerId);
+  }, [session?.r, currentStudent]);
 
   // Page titles map
   const TITLES: Record<ViewType, string> = {

@@ -114,6 +114,7 @@ export const MacroDietModal: React.FC<MacroDietModalProps> = ({
         {/* Scrollable Body */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4">
           <SmartNutritionTips
+            key={selectedDate}
             student={student}
             selectedDate={selectedDate}
             onOpenCalculator={() => setActiveTab('calculadora')}

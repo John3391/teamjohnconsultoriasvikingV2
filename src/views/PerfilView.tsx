@@ -17,6 +17,7 @@ import { MealMonitor } from '../components/MealMonitor';
 import { getLocalDateISO, summarizeDayMeals } from '../utils/nutrition';
 import { PWAInstallButton } from '../components/PWAInstallButton';
 import { NotificationPreferencesPanel } from '../components/NotificationPreferencesPanel';
+import { MealNotificationsPanel } from '../components/MealNotificationsPanel';
 import { HealthDashboardSection } from '../components/HealthDashboardSection';
 import {
   Camera,
@@ -514,6 +515,14 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
           <NotificationPreferencesPanel
             student={student}
             onUpdateStore={onUpdateStore}
+          />
+
+          {/* Notificações de Refeições (Horários diários de Push conforme plano do treinador) */}
+          <MealNotificationsPanel
+            student={student}
+            onUpdateStore={onUpdateStore}
+            readOnly={readOnly}
+            onOpenMeals={() => setActiveProfileTab('refeicoes')}
           />
 
           {/* 1RM Lift Cards */}
@@ -1022,12 +1031,17 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
         </>
       ) : activeProfileTab === 'refeicoes' ? (
         /* Meal Monitor Tab */
-        <div className="animate-fade-in">
+        <div className="animate-fade-in space-y-4">
           <MealMonitor
             store={store}
             student={student}
             onUpdateStore={onUpdateStore}
             onOpenCalculator={() => setActiveProfileTab('macros')}
+            readOnly={readOnly}
+          />
+          <MealNotificationsPanel
+            student={student}
+            onUpdateStore={onUpdateStore}
             readOnly={readOnly}
           />
         </div>
