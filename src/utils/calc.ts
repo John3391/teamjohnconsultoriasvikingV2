@@ -2739,3 +2739,14 @@ export const getStudentNotificationPreferences = (
     updatedAt: saved?.updatedAt,
   };
 };
+
+export const getExerciseThumbnailUrl = (ex: ExerciseLibraryItem): string | null => {
+  if (ex.im) return ex.im;
+  if (!ex.v) return null;
+  const url = ex.v.trim();
+  const ytMatch = url.match(/(?:youtu\.be\/|youtube\.com\/(?:watch\?v=|shorts\/|embed\/))([\w-]{11})/);
+  if (ytMatch && ytMatch[1]) {
+    return `https://img.youtube.com/vi/${ytMatch[1]}/hqdefault.jpg`;
+  }
+  return null;
+};

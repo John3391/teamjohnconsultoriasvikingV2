@@ -17,6 +17,7 @@ import {
   formatRestDuration,
   getRecommendedMethodologies,
   getExerciseStandardDescription,
+  getExerciseThumbnailUrl,
 } from '../utils/calc';
 import { appConfirm, appToast } from '../components/AppDialogHost';
 import {
@@ -172,7 +173,7 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
       ? newExMethods
       : [newExDefaultMethod, ...newExMethods];
 
-    return {
+    const item: ExerciseLibraryItem = {
       n: name,
       g: newExGroup,
       defaultMethod: newExDefaultMethod,
@@ -199,6 +200,12 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
       ...(newExPhoto ? { im: newExPhoto } : {}),
       ...(newExVideoUrl.trim() ? { v: newExVideoUrl.trim() } : {}),
     };
+
+    const autoThumb = getExerciseThumbnailUrl(item);
+    if (autoThumb && !item.im) {
+      item.im = autoThumb;
+    }
+    return item;
   };
 
   const handleAddExercise = (openEditorAfter = false) => {
@@ -335,7 +342,7 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
         rpgProtocolNote: _removedRpgNote,
         ...rest
       } = ex;
-      return {
+      const updatedItem: ExerciseLibraryItem = {
         ...rest,
         n: cleanedName,
         g: draftGroup,
@@ -363,6 +370,12 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
         ...(draftPhoto ? { im: draftPhoto } : {}),
         ...(draftVideoUrl.trim() ? { v: draftVideoUrl.trim() } : {}),
       };
+
+      const autoThumb = getExerciseThumbnailUrl(updatedItem);
+      if (autoThumb && !updatedItem.im) {
+        updatedItem.im = autoThumb;
+      }
+      return updatedItem;
     });
 
     const updatedStudents =
@@ -1230,15 +1243,22 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
                 >
                   {/* Aspect Ratio Box */}
                   <div
-                    onClick={() => (e.im ? onOpenImageZoom(e.n) : !readOnly && openUnifiedEditor(e))}
-                    className="aspect-4/3 rounded-lg bg-[#211312] border border-[#3b1b18] overflow-hidden flex items-center justify-center cursor-pointer group"
+                    onClick={() => (getExerciseThumbnailUrl(e) ? onOpenImageZoom(e.n) : !readOnly && openUnifiedEditor(e))}
+                    className="aspect-4/3 rounded-lg bg-[#211312] border border-[#3b1b18] overflow-hidden flex items-center justify-center cursor-pointer group relative"
                   >
-                    {e.im ? (
-                      <img
-                        src={e.im}
-                        alt={e.n}
-                        className="w-full h-full object-cover group-hover:scale-105 transition-transform"
-                      />
+                    {getExerciseThumbnailUrl(e) ? (
+                      <>
+                        <img
+                          src={getExerciseThumbnailUrl(e)!}
+                          alt={e.n}
+                          className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                        />
+                        {e.v && (
+                          <div className="absolute bottom-1.5 right-1.5 bg-black/75 px-1.5 py-0.5 rounded text-[10px] font-bold text-[#d9ac3c] flex items-center gap-1 border border-[#d9ac3c]/30">
+                            <Play className="w-2.5 h-2.5 fill-current" /> Vídeo
+                          </div>
+                        )}
+                      </>
                     ) : (
                       <span className="font-cinzel text-3xl text-[#d9ac3c] opacity-60">
                         ᚠ

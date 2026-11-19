@@ -18,6 +18,7 @@ import { BodyWeightGoalsSection } from '../components/BodyWeightGoalsSection';
 import { WaterIntakeSection } from '../components/WaterIntakeSection';
 import { CardioRankingSection } from '../components/CardioRankingSection';
 import { TeamRmRankingSection } from '../components/TeamRmRankingSection';
+import { TopLiftsRankingSection } from '../components/TopLiftsRankingSection';
 import { CompetitiveRmComparisonSection } from '../components/CompetitiveRmComparisonSection';
 import { BadgesSection } from '../components/BadgesSection';
 import {
@@ -1024,6 +1025,15 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
 
         {/* Team 1RM Ranking Section */}
         <TeamRmRankingSection students={store.students} lib={store.lib} />
+
+        {/* Top 5 Team Ranking by Lift (Agachamento, Supino, Terra) */}
+        <TopLiftsRankingSection
+          students={store.students}
+          currentStudentId={student.id}
+          lib={store.lib}
+          readOnly={readOnly}
+          onSelectStudentId={onSelectStudentId}
+        />
 
         {/* Competitive Category RM Comparison Section */}
         <CompetitiveRmComparisonSection student={student} store={store} />
