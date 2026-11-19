@@ -35,6 +35,7 @@ import { ResumoPerformance } from '../components/ResumoPerformance';
 import { MonthlyFinancialSummary } from '../components/MonthlyFinancialSummary';
 import { ProgressionTrackerSection } from '../components/ProgressionTrackerSection';
 import { CoachNutritionSection } from '../components/CoachNutritionSection';
+import { WeeklyPerformanceSummaryCard } from '../components/WeeklyPerformanceSummaryCard';
 
 interface PainelViewProps {
   store: TeamStore;
@@ -599,6 +600,12 @@ export const PainelView: React.FC<PainelViewProps> = ({
             </div>
           </div>
         </div>
+
+        {/* Resumo de Performance Semanal (Recharts - Últimos 7 dias por aluno & por dia) */}
+        <WeeklyPerformanceSummaryCard
+          store={store}
+          onSelectStudent={onSelectStudent}
+        />
       </section>
 
       {/* 1. Pending Registrations */}

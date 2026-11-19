@@ -1,6 +1,8 @@
 import { ExerciseLibraryItem, Student, WeekPeriod } from '../types';
 import {
+  LIFTS,
   e1,
+  findExerciseLibraryItem,
   getExerciseLoad,
   isCardioExercise,
   isMobilityExercise,
@@ -9,6 +11,42 @@ import {
   parseExercisePrescription,
 } from './calc';
 import { isDiarioLogEntry } from '../components/DiarioBordo';
+
+export interface WeekExerciseDetail {
+  name: string;
+  muscleGroup: string;
+  load: number;
+  setsPrescribed: number;
+  setsExecuted: number;
+  reps: number;
+  prescribedVolumeKg: number;
+  executedVolumeKg: number;
+  avgRpe: number | null;
+  isFinished: boolean;
+}
+
+export interface ExerciseAggregateDetail {
+  name: string;
+  muscleGroup: string;
+  sessionsCount: number;
+  maxLoadKg: number;
+  bestE1rmKg: number;
+  setsPrescribed: number;
+  setsExecuted: number;
+  prescribedVolumeKg: number;
+  executedVolumeKg: number;
+  adherencePct: number;
+  avgRpe: number | null;
+}
+
+export interface MuscleGroupVolumeDetail {
+  group: string;
+  prescribedVolumeKg: number;
+  executedVolumeKg: number;
+  setsPrescribed: number;
+  setsExecuted: number;
+  adherencePct: number;
+}
 
 export interface WeekVolumeData {
   weekIndex: number;
@@ -25,6 +63,11 @@ export interface WeekVolumeData {
   setsCount: number;
   executedSetsCount: number;
   repsCount: number;
+  avgRpe: number | null;
+  rpeSamplesCount: number;
+  totalTabsCount: number;
+  completedTabsCount: number;
+  exercises: WeekExerciseDetail[];
 }
 
 export interface StudentVolumeSummary {
@@ -33,17 +76,48 @@ export interface StudentVolumeSummary {
   studentMod: string;
   studentDivision?: string;
   photo: string | null;
+  bw: number;
+  rm: Record<string, number>;
+  sbdTotal: number;
+  lastWorkoutDate?: string;
+  lastWorkoutTime?: string;
   totalPrescribedVolumeKg: number;
   totalExecutedVolumeKg: number;
   totalPrescribedTons: number;
   totalExecutedTons: number;
   adherencePct: number;
+  totalSetsPrescribed: number;
+  totalSetsExecuted: number;
+  totalRepsPrescribed: number;
+  avgRpe: number | null;
+  avgIntensityPct: number | null;
+  finishedWeeksCount: number;
+  publishedWeeksCount: number;
   peakWeekIndex: number;
   peakVolumeKg: number;
   peakExecutedWeekIndex: number;
   peakExecutedVolumeKg: number;
   weeks: WeekVolumeData[];
+  exerciseBreakdown: ExerciseAggregateDetail[];
+  muscleGroupVolume: MuscleGroupVolumeDetail[];
 }
+
+const resolveExerciseMuscleGroup = (name: string, lib: ExerciseLibraryItem[]): string => {
+  const found = findExerciseLibraryItem(name, lib);
+  if (found?.g) return found.g;
+  const low = name
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+  if (/agach|squat|leg|hack|extensora|flexora|panturrilha|passada|bulgaro/.test(low)) return 'Pernas';
+  if (/supino|bench|crucifixo|peito|crossover|peck/.test(low)) return 'Peito';
+  if (/terra|deadlift|remada|puxada|pulldown|barra fixa|stiff|serrote|dorsal/.test(low)) return 'Costas';
+  if (/desenvolvimento|militar|elevacao lateral|ombro|face pull/.test(low)) return 'Ombros';
+  if (/rosca|biceps|martelo|scott/.test(low)) return 'Bíceps';
+  if (/triceps|testa|frances|corda|mergulho/.test(low)) return 'Tríceps';
+  if (/abdom|prancha|core/.test(low)) return 'Core';
+  return 'Geral';
+};
 
 export interface UnifiedPerformanceSession {
   dateISO: string;
@@ -116,12 +190,43 @@ export const calculateStudentVolumeSummary = (
   student: Student,
   lib: ExerciseLibraryItem[]
 ): StudentVolumeSummary => {
+  const exerciseMap = new Map<
+    string,
+    {
+      name: string;
+      muscleGroup: string;
+      sessionsCount: number;
+      maxLoadKg: number;
+      bestE1rmKg: number;
+      setsPrescribed: number;
+      setsExecuted: number;
+      prescribedVolumeKg: number;
+      executedVolumeKg: number;
+      rpeValues: number[];
+    }
+  >();
+
+  const muscleMap = new Map<
+    string,
+    {
+      group: string;
+      prescribedVolumeKg: number;
+      executedVolumeKg: number;
+      setsPrescribed: number;
+      setsExecuted: number;
+    }
+  >();
+
+  const allRpeValues: number[] = [];
+
   const weeksData: WeekVolumeData[] = (student.weeks || []).map((w, wIdx) => {
     let weekPrescribedKg = 0;
     let weekExecutedKg = 0;
     let weekSets = 0;
     let weekExecutedSets = 0;
     let weekReps = 0;
+    const weekRpeValues: number[] = [];
+    const weekExercises: WeekExerciseDetail[] = [];
     const completedTabsSet = new Set(w.completedTabs || []);
 
     (w.ex || []).forEach((x) => {
@@ -134,10 +239,14 @@ export const calculateStudentVolumeSummary = (
       const sets = Math.max(1, parsed.setsCount || 1);
       const reps = Math.max(1, parsed.repsOrMinutes || 1);
       const load = getExerciseLoad(student, x);
+      const muscleGroup = resolveExerciseMuscleGroup(x.n, lib);
+
+      let exPrescribedKg = sets * reps * load;
+      let exExecutedKg = 0;
+      let exTotalSets = sets;
 
       // Working sets volume
-      const workingTonnage = sets * reps * load;
-      weekPrescribedKg += workingTonnage;
+      weekPrescribedKg += exPrescribedKg;
       weekSets += sets;
       weekReps += sets * reps;
 
@@ -146,8 +255,10 @@ export const calculateStudentVolumeSummary = (
         x.wl.forEach(([wKg, wR], wSetIdx) => {
           const wVol = (wKg || 0) * (wR || 0);
           weekPrescribedKg += wVol;
+          exPrescribedKg += wVol;
           if (x.dn?.[`w${wSetIdx}`]) {
             weekExecutedKg += wVol;
+            exExecutedKg += wVol;
           }
         });
       }
@@ -158,7 +269,9 @@ export const calculateStudentVolumeSummary = (
         const boReps = Math.max(1, x.bo.n || 5);
         const boTonnage = boReps * boLoad;
         weekPrescribedKg += boTonnage;
+        exPrescribedKg += boTonnage;
         weekSets += 1;
+        exTotalSets += 1;
         weekReps += boReps;
       }
 
@@ -173,24 +286,100 @@ export const calculateStudentVolumeSummary = (
         doneCount = sets;
       }
 
+      let exDoneSets = doneCount;
       if (doneCount > 0) {
         weekExecutedSets += doneCount;
-        weekExecutedKg += doneCount * reps * load;
+        const doneVol = doneCount * reps * load;
+        weekExecutedKg += doneVol;
+        exExecutedKg += doneVol;
 
         // Include back-off set if checked OR if whole exercise/week marked finished
         if (x.bo && (x.bo.k || 0) > 0 && (x.dn?.['b0'] || isMarkedComplete)) {
           const boLoad = x.bo.k || 0;
           const boReps = Math.max(1, x.bo.n || 5);
-          weekExecutedKg += boReps * boLoad;
+          const boDoneVol = boReps * boLoad;
+          weekExecutedKg += boDoneVol;
+          exExecutedKg += boDoneVol;
           weekExecutedSets += 1;
+          exDoneSets += 1;
         }
       }
+
+      // Collect RPE values
+      const exRpes = Object.values(x.rpe || {})
+        .map(Number)
+        .filter((n) => Number.isFinite(n) && n >= 1 && n <= 10);
+      if (exRpes.length > 0) {
+        weekRpeValues.push(...exRpes);
+        allRpeValues.push(...exRpes);
+      }
+      const exAvgRpe =
+        exRpes.length > 0
+          ? Math.round((exRpes.reduce((a, b) => a + b, 0) / exRpes.length) * 10) / 10
+          : null;
+
+      weekExercises.push({
+        name: x.n,
+        muscleGroup,
+        load: Math.round(load * 10) / 10,
+        setsPrescribed: exTotalSets,
+        setsExecuted: exDoneSets,
+        reps,
+        prescribedVolumeKg: Math.round(exPrescribedKg),
+        executedVolumeKg: Math.round(exExecutedKg),
+        avgRpe: exAvgRpe,
+        isFinished: isMarkedComplete || exDoneSets >= exTotalSets,
+      });
+
+      // Aggregate per exercise
+      const exKey = x.n.trim().toLowerCase();
+      const prevEx = exerciseMap.get(exKey) || {
+        name: x.n,
+        muscleGroup,
+        sessionsCount: 0,
+        maxLoadKg: 0,
+        bestE1rmKg: 0,
+        setsPrescribed: 0,
+        setsExecuted: 0,
+        prescribedVolumeKg: 0,
+        executedVolumeKg: 0,
+        rpeValues: [],
+      };
+      prevEx.sessionsCount += 1;
+      prevEx.maxLoadKg = Math.max(prevEx.maxLoadKg, Math.round(load * 10) / 10);
+      const est1rm = load > 0 ? Math.round(e1(load, reps) * 10) / 10 : 0;
+      prevEx.bestE1rmKg = Math.max(prevEx.bestE1rmKg, est1rm);
+      prevEx.setsPrescribed += exTotalSets;
+      prevEx.setsExecuted += exDoneSets;
+      prevEx.prescribedVolumeKg += Math.round(exPrescribedKg);
+      prevEx.executedVolumeKg += Math.round(exExecutedKg);
+      if (exRpes.length > 0) prevEx.rpeValues.push(...exRpes);
+      exerciseMap.set(exKey, prevEx);
+
+      // Aggregate per muscle group
+      const prevGrp = muscleMap.get(muscleGroup) || {
+        group: muscleGroup,
+        prescribedVolumeKg: 0,
+        executedVolumeKg: 0,
+        setsPrescribed: 0,
+        setsExecuted: 0,
+      };
+      prevGrp.prescribedVolumeKg += Math.round(exPrescribedKg);
+      prevGrp.executedVolumeKg += Math.round(exExecutedKg);
+      prevGrp.setsPrescribed += exTotalSets;
+      prevGrp.setsExecuted += exDoneSets;
+      muscleMap.set(muscleGroup, prevGrp);
     });
 
+    const totalTabsCount = (w.tr || []).length;
+    const completedTabsCount = (w.tr || []).filter((tab) => completedTabsSet.has(tab)).length;
     const isWeekDone = Boolean(
-      w.fin ||
-        ((w.tr || []).length > 0 && (w.tr || []).every((tab) => completedTabsSet.has(tab)))
+      w.fin || (totalTabsCount > 0 && completedTabsCount >= totalTabsCount)
     );
+    const weekAvgRpe =
+      weekRpeValues.length > 0
+        ? Math.round((weekRpeValues.reduce((a, b) => a + b, 0) / weekRpeValues.length) * 10) / 10
+        : null;
 
     return {
       weekIndex: wIdx,
@@ -207,15 +396,38 @@ export const calculateStudentVolumeSummary = (
       setsCount: weekSets,
       executedSetsCount: weekExecutedSets,
       repsCount: weekReps,
+      avgRpe: weekAvgRpe,
+      rpeSamplesCount: weekRpeValues.length,
+      totalTabsCount,
+      completedTabsCount,
+      exercises: weekExercises,
     };
   });
 
   const totalPrescribed = weeksData.reduce((acc, w) => acc + w.prescribedVolumeKg, 0);
   const totalExecuted = weeksData.reduce((acc, w) => acc + w.executedVolumeKg, 0);
+  const totalSetsPrescribed = weeksData.reduce((acc, w) => acc + w.setsCount, 0);
+  const totalSetsExecuted = weeksData.reduce((acc, w) => acc + w.executedSetsCount, 0);
+  const totalRepsPrescribed = weeksData.reduce((acc, w) => acc + w.repsCount, 0);
+  const finishedWeeksCount = weeksData.filter((w) => w.isFinished).length;
+  const publishedWeeksCount = weeksData.filter((w) => w.isPublished).length;
   const adherencePct =
     totalPrescribed > 0
       ? Math.min(100, Math.round((totalExecuted / totalPrescribed) * 100))
       : 0;
+
+  const avgRpe =
+    allRpeValues.length > 0
+      ? Math.round((allRpeValues.reduce((a, b) => a + b, 0) / allRpeValues.length) * 10) / 10
+      : null;
+
+  const intensityWeeks = weeksData.filter((w) => w.intensityPct > 0);
+  const avgIntensityPct =
+    intensityWeeks.length > 0
+      ? Math.round(
+          intensityWeeks.reduce((acc, w) => acc + w.intensityPct, 0) / intensityWeeks.length
+        )
+      : null;
 
   let peakWeekIdx = 0;
   let peakKg = 0;
@@ -232,22 +444,70 @@ export const calculateStudentVolumeSummary = (
     }
   });
 
+  const exerciseBreakdown: ExerciseAggregateDetail[] = Array.from(exerciseMap.values())
+    .map((ex) => ({
+      name: ex.name,
+      muscleGroup: ex.muscleGroup,
+      sessionsCount: ex.sessionsCount,
+      maxLoadKg: ex.maxLoadKg,
+      bestE1rmKg: ex.bestE1rmKg,
+      setsPrescribed: ex.setsPrescribed,
+      setsExecuted: ex.setsExecuted,
+      prescribedVolumeKg: ex.prescribedVolumeKg,
+      executedVolumeKg: ex.executedVolumeKg,
+      adherencePct:
+        ex.prescribedVolumeKg > 0
+          ? Math.min(100, Math.round((ex.executedVolumeKg / ex.prescribedVolumeKg) * 100))
+          : 0,
+      avgRpe:
+        ex.rpeValues.length > 0
+          ? Math.round((ex.rpeValues.reduce((a, b) => a + b, 0) / ex.rpeValues.length) * 10) / 10
+          : null,
+    }))
+    .sort((a, b) => b.prescribedVolumeKg - a.prescribedVolumeKg);
+
+  const muscleGroupVolume: MuscleGroupVolumeDetail[] = Array.from(muscleMap.values())
+    .map((g) => ({
+      ...g,
+      adherencePct:
+        g.prescribedVolumeKg > 0
+          ? Math.min(100, Math.round((g.executedVolumeKg / g.prescribedVolumeKg) * 100))
+          : 0,
+    }))
+    .sort((a, b) => b.prescribedVolumeKg - a.prescribedVolumeKg);
+
+  const sbdTotal = LIFTS.reduce((sum, lift) => sum + (Number(student.rm?.[lift]) || 0), 0);
+
   return {
     studentId: student.id,
     studentName: student.name,
     studentMod: student.mod,
     studentDivision: student.division,
     photo: student.photo,
+    bw: student.bw || 0,
+    rm: student.rm || {},
+    sbdTotal: Math.round(sbdTotal * 10) / 10,
+    lastWorkoutDate: student.lastWorkoutDate,
+    lastWorkoutTime: student.lastWorkoutTime,
     totalPrescribedVolumeKg: totalPrescribed,
     totalExecutedVolumeKg: totalExecuted,
     totalPrescribedTons: +(totalPrescribed / 1000).toFixed(2),
     totalExecutedTons: +(totalExecuted / 1000).toFixed(2),
     adherencePct,
+    totalSetsPrescribed,
+    totalSetsExecuted,
+    totalRepsPrescribed,
+    avgRpe,
+    avgIntensityPct,
+    finishedWeeksCount,
+    publishedWeeksCount,
     peakWeekIndex: peakWeekIdx,
     peakVolumeKg: peakKg,
     peakExecutedWeekIndex: peakExecWeekIdx,
     peakExecutedVolumeKg: peakExecKg,
     weeks: weeksData,
+    exerciseBreakdown,
+    muscleGroupVolume,
   };
 };
 
