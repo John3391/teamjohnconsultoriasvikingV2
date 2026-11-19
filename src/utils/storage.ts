@@ -1603,7 +1603,10 @@ export const normalizeStore = (raw: Partial<TeamStore> | null | undefined): Team
     s.user = s.user || (s.name || 'atleta').split(' ')[0].toLowerCase();
     s.ph = s.ph || hashPassword('1234');
     s.ps = s.ps || iso(new Date());
-    s.weeks = Array.isArray(s.weeks) ? s.weeks : [];
+    s.weeks =
+      Array.isArray(s.weeks) && s.weeks.length > 0
+        ? s.weeks
+        : genWeeks(4, s.rm || { Agachamento: 100, Supino: 70, Terra: 120 }, 0, s.division || 'raw_joelheira', true);
     s.logs = Array.isArray(s.logs) ? s.logs : [];
     s.rm = s.rm || { Agachamento: 100, Supino: 70, Terra: 120 };
     s.comps = s.comps || [];

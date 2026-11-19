@@ -17,6 +17,7 @@ import { BodyWeightGoalsSection } from '../components/BodyWeightGoalsSection';
 import { WaterIntakeSection } from '../components/WaterIntakeSection';
 import { CardioRankingSection } from '../components/CardioRankingSection';
 import { TeamRmRankingSection } from '../components/TeamRmRankingSection';
+import { CompetitiveRmComparisonSection } from '../components/CompetitiveRmComparisonSection';
 import { BadgesSection } from '../components/BadgesSection';
 import {
   Plus,
@@ -30,7 +31,9 @@ import {
   ArrowLeftRight,
   GitCompare,
   Medal,
+  Award,
 } from 'lucide-react';
+import { WeeklyReportModal } from '../components/WeeklyReportModal';
 import {
   ResponsiveContainer,
   LineChart,
@@ -64,6 +67,7 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
   const [gainMode, setGainMode] = useState<'kg' | 'pct'>('kg');
   const [focusedLift, setFocusedLift] = useState<'all' | 'Agachamento' | 'Supino' | 'Terra'>('all');
   const [prFilterMode, setPrFilterMode] = useState<'all' | 'prs'>('all');
+  const [isWeeklyReportModalOpen, setIsWeeklyReportModalOpen] = useState(false);
   const [isGeneratingPDF, setIsGeneratingPDF] = useState(false);
   const reportRef = useRef<HTMLDivElement>(null);
   const loadWeightInputRef = useRef<HTMLInputElement>(null);
@@ -689,25 +693,36 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
           </div>
         )}
 
-        {/* PDF Export Button */}
-        <button
-          onClick={handleExportPDF}
-          disabled={isGeneratingPDF}
-          className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-xs hover:brightness-110 flex items-center gap-2 shadow-md disabled:opacity-50 transition-all flex-none cursor-pointer"
-          title="Gerar relatório PDF contendo ganhos de carga, gráfico de volume de treino e lista de medalhas"
-        >
-          {isGeneratingPDF ? (
-            <>
-              <Loader2 className="w-4 h-4 animate-spin" />
-              <span>Gerando PDF...</span>
-            </>
-          ) : (
-            <>
-              <FileDown className="w-4 h-4" />
-              <span>Exportar Relatório PDF</span>
-            </>
-          )}
-        </button>
+        {/* Action Buttons: Weekly Report & PDF Export */}
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            onClick={() => setIsWeeklyReportModalOpen(true)}
+            className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-xs hover:brightness-110 flex items-center gap-2 shadow-md transition-all flex-none cursor-pointer"
+            title="Gerar Relatório Semanal compilando recordes pessoais batidos, variações de carga e volume semanal"
+          >
+            <Award className="w-4 h-4" />
+            <span>Gerar Relatório Semanal</span>
+          </button>
+
+          <button
+            onClick={handleExportPDF}
+            disabled={isGeneratingPDF}
+            className="px-4 py-2.5 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#f2e8d2] font-bold text-xs flex items-center gap-2 shadow-md disabled:opacity-50 transition-all flex-none cursor-pointer"
+            title="Gerar relatório PDF completo de evolução"
+          >
+            {isGeneratingPDF ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin" />
+                <span>Gerando PDF...</span>
+              </>
+            ) : (
+              <>
+                <FileDown className="w-4 h-4 text-[#d9ac3c]" />
+                <span>Exportar Relatório PDF</span>
+              </>
+            )}
+          </button>
+        </div>
       </div>
 
       {/* Period Filter Buttons */}
@@ -1008,6 +1023,9 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
 
         {/* Team 1RM Ranking Section */}
         <TeamRmRankingSection students={store.students} lib={store.lib} />
+
+        {/* Competitive Category RM Comparison Section */}
+        <CompetitiveRmComparisonSection student={student} store={store} />
 
         {/* Interactive Recharts RM History Line Chart (All Lifts Chronological) */}
         <RmHistoryChart student={student} lib={store.lib} onLogFirstLoad={handleJumpToLoadLogger} />
@@ -2122,6 +2140,14 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
           )}
         </button>
       </div>
+
+      {/* Weekly Report Modal */}
+      <WeeklyReportModal
+        isOpen={isWeeklyReportModalOpen}
+        student={student}
+        store={store}
+        onClose={() => setIsWeeklyReportModalOpen(false)}
+      />
     </div>
   );
 };

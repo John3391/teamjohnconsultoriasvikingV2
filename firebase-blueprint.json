@@ -52,6 +52,9 @@
         "bwLogs": {
           "type": "array"
         },
+        "healthLogs": {
+          "type": "array"
+        },
         "comps": {
           "type": "array"
         },

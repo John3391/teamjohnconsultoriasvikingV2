@@ -15,6 +15,7 @@ import { appConfirm, appToast } from '../components/AppDialogHost';
 import { DietMacroCalculator } from '../components/DietMacroCalculator';
 import { PWAInstallButton } from '../components/PWAInstallButton';
 import { NotificationPreferencesPanel } from '../components/NotificationPreferencesPanel';
+import { HealthDashboardSection } from '../components/HealthDashboardSection';
 import {
   Camera,
   LogOut,
@@ -487,6 +488,13 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
               </div>
             </div>
           </div>
+
+          {/* Dash de Saúde · Peso Corporal, Sono & Fadiga (Correlação Semanal) */}
+          <HealthDashboardSection
+            store={store}
+            student={student}
+            onUpdateStore={onUpdateStore}
+          />
 
           {/* Preferências de Notificações (Treino, Chat e Financeiro · Push & E-mail) */}
           <NotificationPreferencesPanel

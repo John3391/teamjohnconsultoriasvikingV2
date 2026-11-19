@@ -180,6 +180,15 @@ export interface BodyWeightLog {
   bw: number; // weight in kg
 }
 
+export interface HealthLogEntry {
+  d: string; // YYYY-MM-DD
+  sleep: number; // 1-10 scale (1 = péssimo, 10 = reparador)
+  fatigue: number; // 1-10 scale (1 = descansado, 10 = exausto)
+  bw?: number; // optional bodyweight in kg recorded on the same day
+  notes?: string;
+  updatedAt?: string;
+}
+
 export type GoalTerm = 'curto' | 'longo'; // Curto Prazo vs Longo Prazo
 export type GoalType = '1rm' | 'peso_corporal' | 'volume' | 'consistencia' | 'outro';
 export type GoalStatus = 'em_andamento' | 'concluida' | 'expirada';
@@ -263,6 +272,7 @@ export interface Student {
   tags?: string[]; // Organization & filter tags (e.g. 'Hipertrofia', 'Força', 'Iniciante')
   bw: number; // Bodyweight kg
   bwLogs?: BodyWeightLog[]; // History of bodyweight over time
+  healthLogs?: HealthLogEntry[]; // Daily sleep (1-10), fatigue (1-10) & health check-ins
   bwTarget?: number; // Target bodyweight in kg
   bwGoalType?: 'cutting' | 'bulking' | 'manutencao'; // Body weight goal strategy
   waterTargetMl?: number; // Daily water intake target in ml (e.g. 3000)

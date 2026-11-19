@@ -80,6 +80,7 @@ import {
   WorkoutExportModal,
   WorkoutExportModalConfig,
 } from '../components/WorkoutExportModal';
+import { SmartPlanningModal } from '../components/SmartPlanningModal';
 import {
   Plus,
   Trash2,
@@ -433,6 +434,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
   const [shareStudentSearch, setShareStudentSearch] = useState<string>('');
   const [exportModalConfig, setExportModalConfig] =
     useState<WorkoutExportModalConfig | null>(null);
+  const [isSmartPlanningOpen, setIsSmartPlanningOpen] = useState<boolean>(false);
 
   const lastConfettiRef = useRef<{ key: string; at: number } | null>(null);
   const triggerWorkoutConfetti = (sessionKey: string, force = false) => {
@@ -1965,6 +1967,26 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
           const reps = parseExercisePrescription(x.sr, false).repsOrMinutes || 5;
           x.wu = 1;
           x.wl = generateWarmupRoutine(load, x.n, reps).sets.map((s) => [s.kg, s.reps]);
+        }
+      });
+    });
+  };
+
+  const handleApplySmartAdjustments = (
+    adjustments: { exerciseIndex: number; newLoadKg: number; newPct?: number }[]
+  ) => {
+    if (activeWeekIndex === null) return;
+    updateStudent((st) => {
+      const w = st.weeks[activeWeekIndex];
+      if (!w || !w.ex) return;
+      adjustments.forEach((adj) => {
+        const exItem = w.ex[adj.exerciseIndex];
+        if (exItem) {
+          exItem.k = adj.newLoadKg;
+          if (adj.newPct !== undefined && adj.newPct > 0) {
+            exItem.p = adj.newPct;
+          }
+          exItem.ku = iso(new Date());
         }
       });
     });
@@ -8302,17 +8324,29 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                             )}
 
                             {!readOnly && workoutExercises.length > 0 && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  handleGenerateDayWarmups(activeWeekIndex, activeTab)
-                                }
-                                className="px-3 py-1.5 rounded-lg bg-[#150c0c] border border-[#d9ac3c]/50 hover:border-[#d9ac3c] text-[#d9ac3c] text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
-                                title="Calcular e sugerir rotina de aquecimento automática para todos os exercícios deste treino com base nas cargas do dia"
-                              >
-                                <Flame className="w-3.5 h-3.5" />
-                                <span>Aquecimento do Dia</span>
-                              </button>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleGenerateDayWarmups(activeWeekIndex, activeTab)
+                                  }
+                                  className="px-3 py-1.5 rounded-lg bg-[#150c0c] border border-[#d9ac3c]/50 hover:border-[#d9ac3c] text-[#d9ac3c] text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                                  title="Calcular e sugerir rotina de aquecimento automática para todos os exercícios deste treino com base nas cargas do dia"
+                                >
+                                  <Flame className="w-3.5 h-3.5" />
+                                  <span>Aquecimento do Dia</span>
+                                </button>
+
+                                <button
+                                  type="button"
+                                  onClick={() => setIsSmartPlanningOpen(true)}
+                                  className="px-3 py-1.5 rounded-lg bg-[#211312] border border-[#d9ac3c] hover:bg-[#d9ac3c] hover:text-black text-[#d9ac3c] text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shadow-sm"
+                                  title="Planejamento Inteligente · Sugestões automáticas de carga com base na progressão histórica de 1RM e RPE"
+                                >
+                                  <Sparkles className="w-3.5 h-3.5" />
+                                  <span>Planejamento Inteligente</span>
+                                </button>
+                              </div>
                             )}
 
                             {workoutViewMode === 'focus' &&
@@ -9430,6 +9464,15 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
         readOnly={readOnly}
         initialConfig={exportModalConfig}
         onClose={() => setExportModalConfig(null)}
+      />
+
+      <SmartPlanningModal
+        isOpen={isSmartPlanningOpen}
+        store={store}
+        student={student}
+        activeWeekIndex={activeWeekIndex ?? 0}
+        onClose={() => setIsSmartPlanningOpen(false)}
+        onApplyAdjustments={handleApplySmartAdjustments}
       />
     </div>
   );

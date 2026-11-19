@@ -309,7 +309,7 @@ export default function App() {
         mod: 'Powerlifting',
         bw: 80,
         rm: { Agachamento: 100, Supino: 70, Terra: 120 },
-        weeks: [],
+        weeks: genWeeks(4, { Agachamento: 100, Supino: 70, Terra: 120 }, 0, 'raw_joelheira', true),
         logs: [],
       };
     }
@@ -326,7 +326,7 @@ export default function App() {
       mod: 'Powerlifting',
       bw: 80,
       rm: { Agachamento: 100, Supino: 70, Terra: 120 },
-      weeks: [],
+      weeks: genWeeks(4, { Agachamento: 100, Supino: 70, Terra: 120 }, 0, 'raw_joelheira', true),
       logs: [],
     };
   };
