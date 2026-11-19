@@ -2364,14 +2364,14 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
 
       {/* Student Picker (Coach Mode) */}
       {!readOnly && (
-        <div className="flex items-center gap-3 bg-[#211312] border border-[#3b1b18] p-3 rounded-xl">
-          <span className="text-xs text-[#ab9a86] font-semibold uppercase tracking-wider">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-3 bg-[#211312] border border-[#3b1b18] p-3 rounded-xl min-w-0 max-w-full overflow-hidden">
+          <span className="text-[11px] sm:text-xs text-[#ab9a86] font-semibold uppercase tracking-wider shrink-0">
             Aluno Selecionado:
           </span>
           <select
             value={student.id}
             onChange={(e) => onSelectStudentId(e.target.value)}
-            className="flex-1 bg-[#150c0c] border border-[#3b1b18] rounded-lg px-3 py-1.5 text-sm font-semibold text-[#f2e8d2] focus:outline-none focus:border-[#d9ac3c]"
+            className="w-full min-w-0 flex-1 bg-[#150c0c] border border-[#3b1b18] rounded-lg px-3 py-2 sm:py-1.5 text-sm font-semibold text-[#f2e8d2] truncate focus:outline-none focus:border-[#d9ac3c]"
           >
             {store.students.map((s) => (
               <option key={s.id} value={s.id}>
