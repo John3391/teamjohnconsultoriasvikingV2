@@ -121,9 +121,19 @@ export const ResumoPerformance: React.FC<ResumoPerformanceProps> = ({
     adherence: number;
   } | null>(null);
 
+  const cardTopRef = useRef<HTMLDivElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
-  const [containerWidth, setContainerWidth] = useState<number>(700);
+  const [containerWidth, setContainerWidth] = useState<number>(340);
+
+  const selectStudentAndScroll = (studentId: string) => {
+    setSelectedStudentId(studentId);
+    if (studentId !== 'all') {
+      requestAnimationFrame(() => {
+        cardTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      });
+    }
+  };
 
   // Compute detailed Volume & Performance for all students
   const allStudentsVolume = useMemo<StudentVolumeSummary[]>(() => {
@@ -297,9 +307,15 @@ export const ResumoPerformance: React.FC<ResumoPerformanceProps> = ({
     };
   }, [filteredStudentsVolume, lineMode]);
 
-  // Observe container size
+  // Observe inner chart container size synchronously + via ResizeObserver
   useEffect(() => {
-    if (!containerRef.current) return;
+    const el = containerRef.current;
+    if (!el) return;
+    const measure = () => {
+      const w = Math.floor(el.clientWidth);
+      if (w > 0) setContainerWidth(w);
+    };
+    measure();
     const observer = new ResizeObserver((entries) => {
       for (const entry of entries) {
         if (entry.contentRect.width > 0) {
@@ -307,13 +323,15 @@ export const ResumoPerformance: React.FC<ResumoPerformanceProps> = ({
         }
       }
     });
-    observer.observe(containerRef.current);
+    observer.observe(el);
     return () => observer.disconnect();
   }, []);
 
   const maxWeeksCount = singleStudent ? singleStudent.weeks.length : clanAggregate.maxWeeksCount;
-  const svgWidth =
-    maxWeeksCount > 6 ? Math.max(containerWidth, 560) : Math.max(containerWidth, 300);
+  const needsHorizontalScroll = maxWeeksCount > 10;
+  const svgWidth = needsHorizontalScroll
+    ? Math.max(containerWidth, maxWeeksCount * 46)
+    : Math.max(containerWidth, 240);
 
   // -------------------------------------------------------------
   // D3 Chart Rendering
@@ -326,15 +344,19 @@ export const ResumoPerformance: React.FC<ResumoPerformanceProps> = ({
 
     const isNarrow = svgWidth < 460;
     const margin = {
-      top: 44,
-      right: isNarrow ? 18 : 32,
-      bottom: 40,
-      left: isNarrow ? 46 : 58,
+      top: 48,
+      right: isNarrow ? 24 : 34,
+      bottom: 36,
+      left: isNarrow ? 44 : 56,
     };
-    const width = Math.max(200, svgWidth - margin.left - margin.right);
-    const height = 290 - margin.top - margin.bottom;
+    const chartTotalHeight = 290;
+    const width = Math.max(180, svgWidth - margin.left - margin.right);
+    const height = chartTotalHeight - margin.top - margin.bottom;
 
-    svg.attr('viewBox', `0 0 ${svgWidth} 290`).attr('width', svgWidth);
+    svg
+      .attr('viewBox', `0 0 ${svgWidth} ${chartTotalHeight}`)
+      .attr('width', svgWidth)
+      .attr('height', chartTotalHeight);
 
     svg.on('click', () => {
       setTooltip(null);
@@ -422,7 +444,7 @@ export const ResumoPerformance: React.FC<ResumoPerformanceProps> = ({
       });
     }
 
-    const safeMaxY = maxYValue > 0 ? maxYValue * 1.18 : metricUnit === 't' ? 5 : 1000;
+    const safeMaxY = maxYValue > 0 ? maxYValue * 1.24 : metricUnit === 't' ? 5 : 1000;
     const yScale = d3.scaleLinear().domain([0, safeMaxY]).range([height, 0]).nice();
 
     const yAxisGrid = d3.axisLeft(yScale).tickSize(-width).tickFormat(() => '').ticks(5);
@@ -436,13 +458,16 @@ export const ResumoPerformance: React.FC<ResumoPerformanceProps> = ({
       .attr('opacity', 0.65);
     g.select('.y-grid .domain').remove();
 
-    const xAxis = d3.axisBottom(xScale).tickFormat((d) => `Sem ${Number(d) + 1}`);
+    const compactXLabels = isNarrow && maxWeeks > 5;
+    const xAxis = d3
+      .axisBottom(xScale)
+      .tickFormat((d) => `${compactXLabels ? 'S' : 'Sem '}${Number(d) + 1}`);
     const xAxisGroup = g.append('g').attr('transform', `translate(0,${height})`).call(xAxis);
     xAxisGroup.select('.domain').attr('stroke', '#3b1b18');
     xAxisGroup
       .selectAll('text')
       .attr('fill', '#ab9a86')
-      .attr('font-size', '11px')
+      .attr('font-size', compactXLabels ? '10px' : '11px')
       .attr('font-weight', '600')
       .attr('dy', '1.1em');
     xAxisGroup.selectAll('.tick line').attr('stroke', '#3b1b18');
@@ -498,26 +523,13 @@ export const ResumoPerformance: React.FC<ResumoPerformanceProps> = ({
           .y((d) => yScale(metricUnit === 't' ? d.prescribedTons : d.prescribedVolumeKg))
           .curve(d3.curveMonotoneX);
 
-        const path = g
-          .append('path')
+        g.append('path')
           .datum(studentData)
           .attr('fill', 'none')
           .attr('stroke', '#d9ac3c')
           .attr('stroke-width', 3)
           .attr('filter', 'url(#d3-viking-glow)')
           .attr('d', linePrescribed);
-
-        const totalLength = (path.node() as SVGPathElement)?.getTotalLength() || 1000;
-        path
-          .attr('stroke-dasharray', `${totalLength} ${totalLength}`)
-          .attr('stroke-dashoffset', totalLength)
-          .transition()
-          .duration(600)
-          .ease(d3.easeCubicOut)
-          .attr('stroke-dashoffset', 0)
-          .on('end', () => {
-            path.attr('stroke-dasharray', null);
-          });
       }
 
       if (lineMode === 'both' || lineMode === 'executed') {
@@ -527,25 +539,13 @@ export const ResumoPerformance: React.FC<ResumoPerformanceProps> = ({
           .y((d) => yScale(metricUnit === 't' ? d.executedTons : d.executedVolumeKg))
           .curve(d3.curveMonotoneX);
 
-        const pathExec = g
-          .append('path')
+        g.append('path')
           .datum(studentData)
           .attr('fill', 'none')
           .attr('stroke', '#10b981')
           .attr('stroke-width', lineMode === 'both' ? 2.5 : 3)
+          .attr('stroke-dasharray', lineMode === 'both' ? '5 3' : null)
           .attr('d', lineExecuted);
-
-        const totalLength = (pathExec.node() as SVGPathElement)?.getTotalLength() || 1000;
-        pathExec
-          .attr('stroke-dasharray', `${totalLength} ${totalLength}`)
-          .attr('stroke-dashoffset', totalLength)
-          .transition()
-          .duration(700)
-          .ease(d3.easeCubicOut)
-          .attr('stroke-dashoffset', 0)
-          .on('end', () => {
-            pathExec.attr('stroke-dasharray', lineMode === 'both' ? '4 3' : null);
-          });
       }
 
       const showEveryStep = studentData.length > 7 ? 2 : 1;
@@ -559,9 +559,9 @@ export const ResumoPerformance: React.FC<ResumoPerformanceProps> = ({
         const showLabel = idx % showEveryStep === 0 || idx === studentData.length - 1;
 
         if (showLabel) {
-          const anchorY = lineMode === 'executed' ? cyExec : cyPres;
-          const labelY = Math.max(10, anchorY - 14);
-          const valY = Math.max(20, anchorY - 4);
+          const anchorY = lineMode === 'executed' ? cyExec : Math.min(cyPres, cyExec);
+          const labelY = Math.max(-24, anchorY - 22);
+          const valY = Math.max(-13, anchorY - 11);
           const tonnageVal = lineMode === 'executed' ? w.executedTons : w.prescribedTons;
           const kgVal = lineMode === 'executed' ? w.executedVolumeKg : w.prescribedVolumeKg;
 
@@ -729,11 +729,11 @@ export const ResumoPerformance: React.FC<ResumoPerformanceProps> = ({
             .datum(st.weeks)
             .attr('class', 'student-line')
             .attr('data-student-id', st.studentId)
-            .attr('data-base-width', '2.2')
+            .attr('data-base-width', lineMode === 'both' ? '1.8' : '2.3')
             .attr('fill', 'none')
             .attr('stroke', color)
-            .attr('stroke-width', 2.2)
-            .attr('opacity', 0.9)
+            .attr('stroke-width', lineMode === 'both' ? 1.8 : 2.3)
+            .attr('opacity', lineMode === 'both' ? 0.55 : 0.9)
             .attr('d', lineGen)
             .attr('cursor', 'pointer')
             .on('mouseenter', () => setHoveredStudentId(st.studentId))
@@ -741,7 +741,10 @@ export const ResumoPerformance: React.FC<ResumoPerformanceProps> = ({
             .on('click', () => setSelectedStudentId(st.studentId));
         }
 
-        if (lineMode === 'executed' || lineMode === 'both') {
+        if (
+          (lineMode === 'executed' || lineMode === 'both') &&
+          (lineMode === 'executed' || st.totalExecutedVolumeKg > 0)
+        ) {
           const lineExecGen = d3
             .line<WeekVolumeData>()
             .x((d) => xScale(d.weekIndex) || 0)
@@ -752,12 +755,12 @@ export const ResumoPerformance: React.FC<ResumoPerformanceProps> = ({
             .datum(st.weeks)
             .attr('class', 'student-line')
             .attr('data-student-id', st.studentId)
-            .attr('data-base-width', lineMode === 'executed' ? '2.5' : '1.7')
+            .attr('data-base-width', '2.5')
             .attr('fill', 'none')
             .attr('stroke', color)
-            .attr('stroke-width', lineMode === 'executed' ? 2.5 : 1.7)
+            .attr('stroke-width', 2.5)
             .attr('stroke-dasharray', lineMode === 'both' ? '4 3' : null)
-            .attr('opacity', lineMode === 'both' ? 0.65 : 0.95)
+            .attr('opacity', 0.95)
             .attr('d', lineExecGen)
             .attr('cursor', 'pointer')
             .on('mouseenter', () => setHoveredStudentId(st.studentId))
@@ -874,23 +877,26 @@ export const ResumoPerformance: React.FC<ResumoPerformanceProps> = ({
     : null;
 
   return (
-    <div className="card-viking p-3.5 sm:p-5 space-y-5 border-[#d9ac3c] min-w-0 max-w-full overflow-hidden">
+    <div
+      ref={cardTopRef}
+      className="card-viking p-3 sm:p-5 space-y-3.5 sm:space-y-4 border-[#d9ac3c] min-w-0 max-w-full overflow-hidden"
+    >
       {/* Header with Title and Clean Responsive Controls */}
-      <div className="space-y-3.5 pb-3.5 border-b border-[#3b1b18]">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-start gap-2.5 min-w-0">
-            <span className="p-2 rounded-xl bg-[#d9ac3c]/15 text-[#d9ac3c] border border-[#d9ac3c]/35 shrink-0 mt-0.5">
-              <TrendingUp className="w-5 h-5" />
+      <div className="space-y-2.5 sm:space-y-3 pb-3 border-b border-[#3b1b18]">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="p-2 rounded-xl bg-[#d9ac3c]/15 text-[#d9ac3c] border border-[#d9ac3c]/35 shrink-0">
+              <TrendingUp className="w-4 h-4 sm:w-5 sm:h-5" />
             </span>
             <div className="min-w-0">
-              <h3 className="font-cinzel text-base md:text-lg font-bold text-[#d9ac3c] flex flex-wrap items-center gap-2">
+              <h3 className="font-cinzel text-sm sm:text-lg font-bold text-[#d9ac3c] flex flex-wrap items-center gap-2">
                 <span>Resumo de Performance</span>
                 <span className="text-[10px] px-2 py-0.5 rounded-md bg-[#2a2008] border border-[#d9ac3c]/50 text-[#d9ac3c] font-sans font-bold uppercase tracking-wider">
                   Tonnage & Execução
                 </span>
               </h3>
-              <p className="text-xs text-[#ab9a86] mt-0.5">
-                Acompanhe carga total (séries × reps × kg), adesão real, RPE médio e detalhamento por exercício.
+              <p className="text-[11px] sm:text-xs text-[#ab9a86] mt-0.5 line-clamp-1 sm:line-clamp-none">
+                Carga total (séries × reps × kg), adesão real, RPE médio e detalhamento por exercício.
               </p>
             </div>
           </div>
@@ -899,7 +905,7 @@ export const ResumoPerformance: React.FC<ResumoPerformanceProps> = ({
             <button
               type="button"
               onClick={() => setSelectedStudentId('all')}
-              className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[#211312] border border-[#d9ac3c]/50 text-[#d9ac3c] hover:bg-[#d9ac3c] hover:text-black text-xs font-bold cursor-pointer whitespace-nowrap self-start sm:self-auto transition-colors"
+              className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#211312] border border-[#d9ac3c]/50 text-[#d9ac3c] hover:bg-[#d9ac3c] hover:text-black text-xs font-bold cursor-pointer whitespace-nowrap self-start sm:self-auto transition-colors"
             >
               ← Voltar ao Clã ({filteredStudentsVolume.length})
             </button>
@@ -907,19 +913,19 @@ export const ResumoPerformance: React.FC<ResumoPerformanceProps> = ({
         </div>
 
         {/* Filter Selectors & Toggles */}
-        <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center">
+        <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
           {availableModalities.length > 1 && (
             <div className="sm:col-span-3 min-w-0">
               <select
                 aria-label="Filtrar por modalidade"
                 value={modalityFilter}
                 onChange={(e) => setModalityFilter(e.target.value)}
-                className="w-full min-w-0 px-3 py-2 min-h-[42px] rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] text-xs font-semibold focus:border-[#d9ac3c] outline-none truncate"
+                className="w-full min-w-0 px-3 py-1.5 min-h-[38px] rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] text-xs font-semibold focus:border-[#d9ac3c] outline-none truncate"
               >
                 <option value="all">Todas Modalidades</option>
                 {availableModalities.map((m) => (
                   <option key={m} value={m}>
-                    {m}
+                    {m === 'Funcional' ? 'Treino Funcional' : m}
                   </option>
                 ))}
               </select>
@@ -931,7 +937,7 @@ export const ResumoPerformance: React.FC<ResumoPerformanceProps> = ({
               aria-label="Selecionar atleta para resumo detalhado"
               value={selectedStudentId}
               onChange={(e) => setSelectedStudentId(e.target.value)}
-              className="w-full min-w-0 px-3 py-2 min-h-[42px] rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] text-xs font-semibold focus:border-[#d9ac3c] outline-none truncate"
+              className="w-full min-w-0 px-3 py-1.5 min-h-[38px] rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] text-xs font-semibold focus:border-[#d9ac3c] outline-none truncate"
             >
               <option value="all">
                 Visão Comparativa do Clã ({filteredStudentsVolume.length})
@@ -944,39 +950,39 @@ export const ResumoPerformance: React.FC<ResumoPerformanceProps> = ({
             </select>
           </div>
 
-          <div className={`${availableModalities.length > 1 ? 'sm:col-span-5' : 'sm:col-span-6'} flex flex-wrap items-center gap-2 sm:justify-end`}>
+          <div className={`${availableModalities.length > 1 ? 'sm:col-span-5' : 'sm:col-span-6'} flex flex-wrap items-center justify-between sm:justify-end gap-1.5`}>
             {/* Metric Unit Toggle */}
-            <div className="flex items-center rounded-xl bg-[#211312] border border-[#3b1b18] p-1 text-xs">
+            <div className="flex items-center rounded-xl bg-[#211312] border border-[#3b1b18] p-0.5 text-[11px] sm:text-xs">
               <button
                 type="button"
                 onClick={() => setMetricUnit('t')}
-                className={`px-2.5 py-1.5 min-h-[34px] rounded-lg font-semibold transition-all cursor-pointer whitespace-nowrap ${
+                className={`px-2.5 py-1 min-h-[32px] rounded-lg font-semibold transition-all cursor-pointer whitespace-nowrap ${
                   metricUnit === 't'
                     ? 'bg-[#d9ac3c] text-black shadow'
                     : 'text-[#ab9a86] hover:text-[#f2e8d2]'
                 }`}
               >
-                Toneladas (t)
+                Ton (t)
               </button>
               <button
                 type="button"
                 onClick={() => setMetricUnit('kg')}
-                className={`px-2.5 py-1.5 min-h-[34px] rounded-lg font-semibold transition-all cursor-pointer whitespace-nowrap ${
+                className={`px-2.5 py-1 min-h-[32px] rounded-lg font-semibold transition-all cursor-pointer whitespace-nowrap ${
                   metricUnit === 'kg'
                     ? 'bg-[#d9ac3c] text-black shadow'
                     : 'text-[#ab9a86] hover:text-[#f2e8d2]'
                 }`}
               >
-                Kg (kg)
+                Kg
               </button>
             </div>
 
             {/* Line Mode Toggle */}
-            <div className="flex items-center rounded-xl bg-[#211312] border border-[#3b1b18] p-1 text-xs">
+            <div className="flex items-center rounded-xl bg-[#211312] border border-[#3b1b18] p-0.5 text-[11px] sm:text-xs">
               <button
                 type="button"
                 onClick={() => setLineMode('both')}
-                className={`px-2.5 py-1.5 min-h-[34px] rounded-lg font-semibold transition-all cursor-pointer whitespace-nowrap ${
+                className={`px-2 sm:px-2.5 py-1 min-h-[32px] rounded-lg font-semibold transition-all cursor-pointer whitespace-nowrap ${
                   lineMode === 'both'
                     ? 'bg-[#d9ac3c] text-black'
                     : 'text-[#ab9a86] hover:text-[#f2e8d2]'
@@ -987,7 +993,7 @@ export const ResumoPerformance: React.FC<ResumoPerformanceProps> = ({
               <button
                 type="button"
                 onClick={() => setLineMode('prescribed')}
-                className={`px-2.5 py-1.5 min-h-[34px] rounded-lg font-semibold transition-all cursor-pointer whitespace-nowrap ${
+                className={`px-2 sm:px-2.5 py-1 min-h-[32px] rounded-lg font-semibold transition-all cursor-pointer whitespace-nowrap ${
                   lineMode === 'prescribed'
                     ? 'bg-[#d9ac3c] text-black'
                     : 'text-[#ab9a86] hover:text-[#f2e8d2]'
@@ -998,7 +1004,7 @@ export const ResumoPerformance: React.FC<ResumoPerformanceProps> = ({
               <button
                 type="button"
                 onClick={() => setLineMode('executed')}
-                className={`px-2.5 py-1.5 min-h-[34px] rounded-lg font-semibold transition-all cursor-pointer whitespace-nowrap ${
+                className={`px-2 sm:px-2.5 py-1 min-h-[32px] rounded-lg font-semibold transition-all cursor-pointer whitespace-nowrap ${
                   lineMode === 'executed'
                     ? 'bg-[#10b981] text-black'
                     : 'text-[#ab9a86] hover:text-[#f2e8d2]'
@@ -1077,9 +1083,9 @@ export const ResumoPerformance: React.FC<ResumoPerformanceProps> = ({
       )}
 
       {/* KPI Summary Cards */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5 sm:gap-3">
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-2 sm:gap-3">
         {/* Card 1: Volume (Executed / Prescribed) */}
-        <div className="card-viking p-3 sm:p-3.5 bg-[#180e0e]/85 space-y-1">
+        <div className="card-viking p-2.5 sm:p-3.5 bg-[#180e0e]/85 space-y-0.5 sm:space-y-1">
           <div className="flex items-center justify-between text-[#ab9a86] text-[11px] gap-1">
             <span className="truncate">
               {lineMode === 'executed'
@@ -1139,7 +1145,7 @@ export const ResumoPerformance: React.FC<ResumoPerformanceProps> = ({
         </div>
 
         {/* Card 2: Adherence & Executed Sets */}
-        <div className="card-viking p-3 sm:p-3.5 bg-[#180e0e]/85 space-y-1">
+        <div className="card-viking p-2.5 sm:p-3.5 bg-[#180e0e]/85 space-y-0.5 sm:space-y-1">
           <div className="flex items-center justify-between text-[#ab9a86] text-[11px] gap-1">
             <span className="truncate">Adesão & Séries</span>
             <Target className="w-4 h-4 text-[#10b981] shrink-0" />
@@ -1159,7 +1165,7 @@ export const ResumoPerformance: React.FC<ResumoPerformanceProps> = ({
         </div>
 
         {/* Card 3: Weekly Average & RPE */}
-        <div className="card-viking p-3 sm:p-3.5 bg-[#180e0e]/85 space-y-1">
+        <div className="card-viking p-2.5 sm:p-3.5 bg-[#180e0e]/85 space-y-0.5 sm:space-y-1">
           <div className="flex items-center justify-between text-[#ab9a86] text-[11px] gap-1">
             <span className="truncate">Média / Semana</span>
             <Flame className="w-4 h-4 text-[#38bdf8] shrink-0" />
@@ -1204,7 +1210,7 @@ export const ResumoPerformance: React.FC<ResumoPerformanceProps> = ({
         </div>
 
         {/* Card 4: Peak Volume / SBD */}
-        <div className="card-viking p-3 sm:p-3.5 bg-[#180e0e]/85 space-y-1">
+        <div className="card-viking p-2.5 sm:p-3.5 bg-[#180e0e]/85 space-y-0.5 sm:space-y-1">
           <div className="flex items-center justify-between text-[#ab9a86] text-[11px] gap-1">
             <span className="truncate">
               {singleStudent && singleStudent.sbdTotal > 0 ? 'Pico & SBD Atual' : 'Pico de Volume'}
@@ -1250,22 +1256,27 @@ export const ResumoPerformance: React.FC<ResumoPerformanceProps> = ({
       </div>
 
       {/* D3.js Chart Area */}
-      <div className="relative w-full rounded-xl bg-[#120909]/80 border border-[#3b1b18] p-2 sm:p-3" ref={containerRef}>
-        <div className="overflow-x-auto no-scrollbar">
+      <div className="relative w-full rounded-xl bg-[#120909]/80 border border-[#3b1b18] p-2 sm:p-3">
+        <div ref={containerRef} className="w-full overflow-x-auto no-scrollbar">
           <svg
             ref={svgRef}
-            className="block h-auto select-none"
-            style={{ minHeight: '290px' }}
+            className="block select-none"
+            style={{ width: `${svgWidth}px`, height: '290px', maxWidth: 'none' }}
           />
         </div>
+        {needsHorizontalScroll && (
+          <div className="text-[10px] text-[#ab9a86] text-right pt-1 pr-1">
+            ← Deslize o gráfico para ver todas as {maxWeeksCount} semanas →
+          </div>
+        )}
 
         {/* Interactive Floating Tooltip */}
         {tooltip && tooltip.visible && (
           <div
-            className="absolute z-30 pointer-events-none p-3 rounded-xl bg-[#1c1010]/95 border border-[#d9ac3c] shadow-2xl backdrop-blur-md text-xs space-y-1.5 min-w-[215px] transition-all duration-75"
+            className="absolute z-30 pointer-events-none p-3 rounded-xl bg-[#1c1010]/95 border border-[#d9ac3c] shadow-2xl backdrop-blur-md text-xs space-y-1.5 min-w-[205px] max-w-[260px]"
             style={{
-              left: Math.min(Math.max(8, tooltip.x + 12), Math.max(8, containerWidth - 235)),
-              top: Math.max(8, tooltip.y - 45),
+              left: Math.min(Math.max(8, tooltip.x + 12), Math.max(8, containerWidth - 220)),
+              top: Math.min(Math.max(8, tooltip.y - 45), 145),
             }}
           >
             <div className="flex items-center gap-2 pb-1.5 border-b border-[#3b1b18]">
@@ -1406,8 +1417,8 @@ export const ResumoPerformance: React.FC<ResumoPerformanceProps> = ({
             </div>
 
             {clanDetailTab === 'athletes' && (
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="relative flex-1 sm:w-44">
+              <div className="flex flex-col sm:flex-row sm:items-center gap-2 min-w-0">
+                <div className="relative flex-1 sm:w-44 min-w-0">
                   <Search className="w-3.5 h-3.5 text-[#ab9a86] absolute left-2.5 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
@@ -1423,7 +1434,7 @@ export const ResumoPerformance: React.FC<ResumoPerformanceProps> = ({
                   onChange={(e) =>
                     setAthleteSort(e.target.value as 'adherence' | 'executed' | 'prescribed' | 'name')
                   }
-                  className="min-h-[38px] px-2.5 rounded-xl bg-[#160d0d] border border-[#3b1b18] focus:border-[#d9ac3c] text-xs text-[#f2e8d2] font-semibold focus:outline-none"
+                  className="w-full sm:w-auto min-w-0 min-h-[38px] px-2.5 rounded-xl bg-[#160d0d] border border-[#3b1b18] focus:border-[#d9ac3c] text-xs text-[#f2e8d2] font-semibold focus:outline-none truncate"
                 >
                   <option value="executed">Maior Vol. Realizado</option>
                   <option value="adherence">Maior Adesão %</option>
@@ -1542,7 +1553,7 @@ export const ResumoPerformance: React.FC<ResumoPerformanceProps> = ({
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                       <button
                         type="button"
-                        onClick={() => setSelectedStudentId(st.studentId)}
+                        onClick={() => selectStudentAndScroll(st.studentId)}
                         className="min-h-[36px] flex-1 px-3 py-1.5 rounded-xl bg-[#d9ac3c]/15 border border-[#d9ac3c]/50 hover:bg-[#d9ac3c] hover:text-black text-[#d9ac3c] text-xs font-bold cursor-pointer transition-colors"
                       >
                         Detalhar Resultados
@@ -1655,7 +1666,7 @@ export const ResumoPerformance: React.FC<ResumoPerformanceProps> = ({
         <div className="pt-3 border-t border-[#3b1b18] space-y-3.5 animate-fade-in">
           {/* 1RM Snapshot Strip when available */}
           {singleStudent.sbdTotal > 0 && (
-            <div className="grid grid-cols-4 gap-2 text-center tabular-nums">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center tabular-nums">
               {(['Agachamento', 'Supino', 'Terra'] as const).map((lift) => (
                 <div
                   key={lift}
@@ -1677,41 +1688,41 @@ export const ResumoPerformance: React.FC<ResumoPerformanceProps> = ({
           )}
 
           {/* Student Detail Sub-Tabs */}
-          <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-[#110909] border border-[#3b1b18]">
+          <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#110909] border border-[#3b1b18]">
             <button
               type="button"
               onClick={() => setStudentDetailTab('weeks')}
-              className={`min-h-[40px] px-2 py-1.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
+              className={`min-h-[40px] px-1.5 sm:px-2 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1 cursor-pointer transition-all min-w-0 ${
                 studentDetailTab === 'weeks'
                   ? 'bg-[#d9ac3c] text-black shadow'
                   : 'text-[#ab9a86] hover:text-[#f2e8d2]'
               }`}
             >
-              <Layers className="w-3.5 h-3.5 shrink-0" />
+              <Layers className="w-3.5 h-3.5 shrink-0 hidden sm:block" />
               <span className="truncate">Semanas ({singleStudent.weeks.length})</span>
             </button>
             <button
               type="button"
               onClick={() => setStudentDetailTab('exercises')}
-              className={`min-h-[40px] px-2 py-1.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
+              className={`min-h-[40px] px-1.5 sm:px-2 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1 cursor-pointer transition-all min-w-0 ${
                 studentDetailTab === 'exercises'
                   ? 'bg-[#d9ac3c] text-black shadow'
                   : 'text-[#ab9a86] hover:text-[#f2e8d2]'
               }`}
             >
-              <Dumbbell className="w-3.5 h-3.5 shrink-0" />
+              <Dumbbell className="w-3.5 h-3.5 shrink-0 hidden sm:block" />
               <span className="truncate">Exercícios ({singleStudent.exerciseBreakdown.length})</span>
             </button>
             <button
               type="button"
               onClick={() => setStudentDetailTab('muscles')}
-              className={`min-h-[40px] px-2 py-1.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
+              className={`min-h-[40px] px-1.5 sm:px-2 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1 cursor-pointer transition-all min-w-0 ${
                 studentDetailTab === 'muscles'
                   ? 'bg-[#d9ac3c] text-black shadow'
                   : 'text-[#ab9a86] hover:text-[#f2e8d2]'
               }`}
             >
-              <Activity className="w-3.5 h-3.5 shrink-0" />
+              <Activity className="w-3.5 h-3.5 shrink-0 hidden sm:block" />
               <span className="truncate">Grupos ({singleStudent.muscleGroupVolume.length})</span>
             </button>
           </div>

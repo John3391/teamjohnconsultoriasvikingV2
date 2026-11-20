@@ -159,12 +159,22 @@ export const resolveWeekReferenceDate = (
     return kuDates[kuDates.length - 1];
   }
 
-  // 3. Explicit week completion date if formatted as YYYY-MM-DD
+  // 3. Matching workoutNotifications completedAt for this weekIndex
+  const notifDates = (student.workoutNotifications || [])
+    .filter((n) => n && n.weekIndex === weekIndex && n.completedAt)
+    .map((n) => String(n.completedAt).slice(0, 10))
+    .filter((d) => VALID_DATE_RE.test(d))
+    .sort();
+  if (notifDates.length > 0) {
+    return notifDates[notifDates.length - 1];
+  }
+
+  // 4. Explicit week completion date if formatted as YYYY-MM-DD
   if (typeof week.fin === 'string' && VALID_DATE_RE.test(week.fin)) {
     return week.fin.slice(0, 10);
   }
 
-  // 4. Plan start (student.ps) + weekIndex * 7 days
+  // 5. Plan start (student.ps) + weekIndex * 7 days
   const baseStr =
     student.ps && VALID_DATE_RE.test(student.ps)
       ? student.ps.slice(0, 10)
@@ -178,7 +188,7 @@ export const resolveWeekReferenceDate = (
     return dt.toISOString().slice(0, 10);
   }
 
-  // 5. Fallback spread backwards from today so weeks remain chronologically separated
+  // 6. Fallback spread backwards from today so weeks remain chronologically separated
   const totalWeeks = Math.max(1, (student.weeks || []).length);
   const offsetDays = (totalWeeks - 1 - weekIndex) * 7;
   const now = new Date();
@@ -275,21 +285,25 @@ export const calculateStudentVolumeSummary = (
         weekReps += boReps;
       }
 
-      // Executed working sets (explicit checkmarks s0..sN, or completed tab/exercise/week)
+      // Executed working sets (explicit checkmarks s0..sN, logged RPE s0..sN, or completed tab/exercise/week)
       const doneWorkingKeys = Object.keys(x.dn || {}).filter(
         (k) => /^s\d+$/.test(k) && Boolean(x.dn?.[k])
       );
+      const rpeWorkingKeys = Object.keys(x.rpe || {}).filter(
+        (k) => /^s\d+$/.test(k) && Number(x.rpe?.[k]) >= 1
+      );
       const isMarkedComplete = Boolean(w.fin || x.fin || completedTabsSet.has(x.d));
+      const execReps = Math.max(1, x.actualReps || reps);
 
-      let doneCount = Math.min(sets, doneWorkingKeys.length);
+      let doneCount = Math.min(sets, Math.max(doneWorkingKeys.length, rpeWorkingKeys.length));
       if (doneCount === 0 && isMarkedComplete) {
-        doneCount = sets;
+        doneCount = x.actualSets && x.actualSets > 0 ? Math.min(sets, x.actualSets) : sets;
       }
 
       let exDoneSets = doneCount;
       if (doneCount > 0) {
         weekExecutedSets += doneCount;
-        const doneVol = doneCount * reps * load;
+        const doneVol = doneCount * execReps * load;
         weekExecutedKg += doneVol;
         exExecutedKg += doneVol;
 
@@ -563,8 +577,12 @@ export const extractUnifiedExerciseSessions = (
       const doneWorkingKeys = Object.keys(x.dn || {}).filter(
         (k) => /^s\d+$/.test(k) && Boolean(x.dn?.[k])
       );
+      const rpeWorkingKeys = Object.keys(x.rpe || {}).filter(
+        (k) => /^s\d+$/.test(k) && Number(x.rpe?.[k]) >= 1
+      );
+      const recordedSetCount = Math.max(doneWorkingKeys.length, rpeWorkingKeys.length);
       const isCompleted = Boolean(w.fin || x.fin || completedTabsSet.has(x.d));
-      const hasExecution = doneWorkingKeys.length > 0 || isCompleted || Boolean(x.ku);
+      const hasExecution = recordedSetCount > 0 || isCompleted || Boolean(x.ku);
       if (!hasExecution) return;
 
       const load = getExerciseLoad(student, x);
@@ -572,15 +590,22 @@ export const extractUnifiedExerciseSessions = (
 
       const sets = Math.max(1, x.actualSets || parsed.setsCount || 1);
       const executedSets =
-        doneWorkingKeys.length > 0
-          ? Math.min(sets, doneWorkingKeys.length)
+        recordedSetCount > 0
+          ? Math.min(sets, recordedSetCount)
           : isCompleted
           ? sets
           : x.actualSets || 1;
       const reps = Math.max(1, x.actualReps || parsed.repsOrMinutes || 1);
 
+      const matchingNotif = (student.workoutNotifications || []).find(
+        (n) => n && n.weekIndex === wIdx && n.tab === x.d && VALID_DATE_RE.test(String(n.completedAt))
+      );
       const dateISO =
-        x.ku && VALID_DATE_RE.test(String(x.ku)) ? String(x.ku).slice(0, 10) : fallbackWeekDate;
+        x.ku && VALID_DATE_RE.test(String(x.ku))
+          ? String(x.ku).slice(0, 10)
+          : matchingNotif
+          ? String(matchingNotif.completedAt).slice(0, 10)
+          : fallbackWeekDate;
 
       // Average RPE recorded on this exercise
       const rpeVals = Object.values(x.rpe || {})

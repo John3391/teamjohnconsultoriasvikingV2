@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Student, TeamStore } from '../types';
 import { LIFTS, getPaymentStatus, formatDateBR, formatBRL, getExerciseSetsCount } from '../utils/calc';
 import { exportBackupJSON, updateStudentInStore, updateStudentsBatchInStore } from '../utils/storage';
@@ -27,6 +27,8 @@ import {
   CheckCircle2,
   DollarSign,
   Send,
+  Filter,
+  RotateCcw,
 } from 'lucide-react';
 import { MonthlyPerformanceReportModal } from '../components/MonthlyPerformanceReportModal';
 import { TrainingCalendar } from '../components/TrainingCalendar';
@@ -62,10 +64,51 @@ export const PainelView: React.FC<PainelViewProps> = ({
   onNavigateToFinancial,
   onUpdateStore,
 }) => {
-  const { students, pending } = store;
+  const { students: allStudents, pending } = store;
   const [isGeneratingPDF, setIsGeneratingPDF] = useState(false);
   const [isMonthlyReportModalOpen, setIsMonthlyReportModalOpen] = useState(false);
   const [goalStudentFilter, setGoalStudentFilter] = useState<string>('all');
+  const [paymentFilter, setPaymentFilter] = useState<'all' | 'ok' | 'atr' | 'ven' | 'sem'>('all');
+  const [categoryFilter, setCategoryFilter] = useState<string>('all');
+
+  const categoryOptions = useMemo(() => {
+    const base = ['Powerlifting', 'Hipertrofia', 'Funcional', 'Emagrecimento', 'Crossfit'];
+    const extras = allStudents.map((s) => s.mod).filter(Boolean);
+    return Array.from(new Set([...base, ...extras]));
+  }, [allStudents]);
+
+  const paymentCounts = useMemo(() => {
+    const counts = { all: allStudents.length, ok: 0, atr: 0, ven: 0, sem: 0 };
+    allStudents.forEach((s) => {
+      const k = getPaymentStatus(s).k as 'ok' | 'atr' | 'ven' | 'sem';
+      if (k in counts) counts[k] += 1;
+    });
+    return counts;
+  }, [allStudents]);
+
+  const students = useMemo(() => {
+    return allStudents.filter((s) => {
+      if (paymentFilter !== 'all' && getPaymentStatus(s).k !== paymentFilter) {
+        return false;
+      }
+      if (categoryFilter !== 'all' && s.mod !== categoryFilter) {
+        return false;
+      }
+      return true;
+    });
+  }, [allStudents, paymentFilter, categoryFilter]);
+
+  const hasActiveFilters = paymentFilter !== 'all' || categoryFilter !== 'all';
+
+  const filteredStore = useMemo<TeamStore>(
+    () => (hasActiveFilters ? { ...store, students } : store),
+    [store, students, hasActiveFilters]
+  );
+
+  const effectiveGoalStudentFilter =
+    goalStudentFilter === 'all' || students.some((s) => s.id === goalStudentFilter)
+      ? goalStudentFilter
+      : 'all';
 
   const totalWeeks = students.reduce((acc, s) => acc + s.weeks.length, 0);
   const totalLogs = students.reduce(
@@ -115,7 +158,10 @@ export const PainelView: React.FC<PainelViewProps> = ({
     (acc, s) => acc + s.weeks.filter((w) => Boolean(w.pub)).length,
     0
   );
-  const unpublishedWeeks = Math.max(0, totalWeeks - publishedWeeks);
+  const unpublishedWeeks = allStudents.reduce(
+    (acc, s) => acc + s.weeks.filter((w) => !w.pub).length,
+    0
+  );
   const weekCompletionRate = totalWeeks > 0 ? Math.round((completedWeeks / totalWeeks) * 100) : 0;
 
   const handleReleaseAllStudentsWeeks = () => {
@@ -123,7 +169,7 @@ export const PainelView: React.FC<PainelViewProps> = ({
     const targets: { studentId: string; mutator: (draft: Student) => void }[] = [];
     let releasedCount = 0;
 
-    students.forEach((s) => {
+    allStudents.forEach((s) => {
       const pendingCount = (s.weeks || []).filter((w) => !w.pub).length;
       if (pendingCount > 0) {
         releasedCount += pendingCount;
@@ -421,6 +467,93 @@ export const PainelView: React.FC<PainelViewProps> = ({
           </div>
         </div>
 
+        {/* Seletor de Filtros do Painel (Status de Pagamento & Categoria de Treinamento) */}
+        <div className="card-viking p-3.5 sm:p-4 border-[#3b1b18] space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-bold text-[#d9ac3c]">
+              <Filter className="w-4 h-4" />
+              <span>Filtros do Painel</span>
+              <span className="px-2 py-0.5 rounded-md bg-[#211312] border border-[#3b1b18] text-[11px] font-semibold text-[#f2e8d2] tabular-nums">
+                Exibindo {students.length} de {allStudents.length} aluno(s)
+              </span>
+            </div>
+
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={() => {
+                  setPaymentFilter('all');
+                  setCategoryFilter('all');
+                }}
+                className="min-h-[34px] px-2.5 py-1 rounded-lg bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[11px] font-semibold text-[#d9ac3c] flex items-center gap-1.5 cursor-pointer transition-colors"
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>Limpar filtros</span>
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-center">
+            {/* Payment Status Filter Pills */}
+            <div className="lg:col-span-8 flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-semibold text-[#ab9a86] mr-1">
+                Pagamento:
+              </span>
+              {(
+                [
+                  { id: 'all', label: `Todos (${paymentCounts.all})` },
+                  { id: 'ok', label: `Em dia (${paymentCounts.ok})` },
+                  { id: 'atr', label: `Atrasado (${paymentCounts.atr})` },
+                  { id: 'ven', label: `Vence logo (${paymentCounts.ven})` },
+                  ...(paymentCounts.sem > 0
+                    ? [{ id: 'sem' as const, label: `Sem vencimento (${paymentCounts.sem})` }]
+                    : []),
+                ] satisfies { id: 'all' | 'ok' | 'atr' | 'ven' | 'sem'; label: string }[]
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setPaymentFilter(opt.id)}
+                  className={`min-h-[36px] px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer tabular-nums ${
+                    paymentFilter === opt.id
+                      ? opt.id === 'atr'
+                        ? 'bg-[#c0261c] border-[#c0261c] text-white shadow'
+                        : opt.id === 'ok'
+                        ? 'bg-emerald-500 border-emerald-400 text-[#071810] shadow'
+                        : 'bg-[#d9ac3c] border-[#d9ac3c] text-[#17130a] shadow'
+                      : 'bg-[#160d0d] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2] hover:border-[#d9ac3c]/50'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Training Category Filter Select */}
+            <div className="lg:col-span-4 flex items-center gap-2 min-w-0">
+              <label
+                htmlFor="painel-category-filter"
+                className="text-[11px] font-semibold text-[#ab9a86] shrink-0"
+              >
+                Categoria:
+              </label>
+              <select
+                id="painel-category-filter"
+                value={categoryFilter}
+                onChange={(e) => setCategoryFilter(e.target.value)}
+                className="w-full min-w-0 flex-1 min-h-[40px] px-3 py-1.5 rounded-xl bg-[#160d0d] border border-[#3b1b18] focus:border-[#d9ac3c] text-xs font-semibold text-[#f2e8d2] truncate focus:outline-none"
+              >
+                <option value="all">Todas as Categorias</option>
+                {categoryOptions.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat === 'Funcional' ? 'Treino Funcional' : cat}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        </div>
+
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
           {/* Widget 1: Alunos Ativos */}
           <div className="card-viking p-4 flex flex-col justify-between gap-3 border-[#d9ac3c]/50">
@@ -603,7 +736,7 @@ export const PainelView: React.FC<PainelViewProps> = ({
 
         {/* Resumo de Performance Semanal (Recharts - Últimos 7 dias por aluno & por dia) */}
         <WeeklyPerformanceSummaryCard
-          store={store}
+          store={filteredStore}
           onSelectStudent={onSelectStudent}
         />
       </section>
@@ -779,7 +912,7 @@ export const PainelView: React.FC<PainelViewProps> = ({
 
       {/* 3.5 Resumo Financeiro Mensal - Projetado vs Recebido */}
       <MonthlyFinancialSummary
-        store={store}
+        store={filteredStore}
         onNavigateToFinancial={onNavigateToFinancial}
       />
 
@@ -819,7 +952,7 @@ export const PainelView: React.FC<PainelViewProps> = ({
 
       {/* 5. Resumo de Performance - Evolução Semanal de Volume de Carga (D3.js) */}
       <ResumoPerformance
-        store={store}
+        store={filteredStore}
         onSelectStudent={onSelectStudent}
       />
 
@@ -842,53 +975,59 @@ export const PainelView: React.FC<PainelViewProps> = ({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-          {students.map((s) => {
-            const act = formatRelativeActivity(s.lastWorkoutTime, s.lastWorkoutDate);
-            return (
-              <div
-                key={s.id}
-                className="p-3 rounded-xl bg-[#170e0e] border border-[#3b1b18] flex items-center justify-between gap-3 hover:border-[#d9ac3c]/50 transition-colors"
-              >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="relative flex-none">
-                    <div className="w-10 h-10 rounded-full border border-[#d9ac3c] bg-[#140b0b] overflow-hidden flex items-center justify-center font-cinzel text-sm font-bold text-[#d9ac3c]">
-                      {s.photo ? (
-                        <img src={s.photo} alt={s.name} className="w-full h-full object-cover" />
-                      ) : (
-                        s.name[0] || '?'
-                      )}
-                    </div>
-                    <span
-                      className={`absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full border-2 border-[#170e0e] ${act.dotClass}`}
-                    />
-                  </div>
-                  <div className="min-w-0">
-                    <strong className="text-xs font-bold text-[#f2e8d2] block truncate">
-                      {s.name}
-                    </strong>
-                    <span className={`text-[11px] font-semibold block truncate ${act.toneClass}`}>
-                      {act.text}
-                    </span>
-                  </div>
-                </div>
-
-                <button
-                  onClick={() => onSelectStudent(s.id, 'per')}
-                  className="px-2.5 py-1.5 rounded-lg bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[11px] font-semibold text-[#f2e8d2] hover:text-[#d9ac3c] transition-colors cursor-pointer flex-none"
+        {students.length === 0 ? (
+          <div className="p-4 rounded-xl bg-[#170e0e] border border-[#3b1b18] text-center text-xs text-[#ab9a86]">
+            Nenhum atleta corresponde aos filtros selecionados.
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {students.map((s) => {
+              const act = formatRelativeActivity(s.lastWorkoutTime, s.lastWorkoutDate);
+              return (
+                <div
+                  key={s.id}
+                  className="p-3 rounded-xl bg-[#170e0e] border border-[#3b1b18] flex items-center justify-between gap-3 hover:border-[#d9ac3c]/50 transition-colors"
                 >
-                  Treino
-                </button>
-              </div>
-            );
-          })}
-        </div>
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="relative flex-none">
+                      <div className="w-10 h-10 rounded-full border border-[#d9ac3c] bg-[#140b0b] overflow-hidden flex items-center justify-center font-cinzel text-sm font-bold text-[#d9ac3c]">
+                        {s.photo ? (
+                          <img src={s.photo} alt={s.name} className="w-full h-full object-cover" />
+                        ) : (
+                          s.name[0] || '?'
+                        )}
+                      </div>
+                      <span
+                        className={`absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full border-2 border-[#170e0e] ${act.dotClass}`}
+                      />
+                    </div>
+                    <div className="min-w-0">
+                      <strong className="text-xs font-bold text-[#f2e8d2] block truncate">
+                        {s.name}
+                      </strong>
+                      <span className={`text-[11px] font-semibold block truncate ${act.toneClass}`}>
+                        {act.text}
+                      </span>
+                    </div>
+                  </div>
+
+                  <button
+                    onClick={() => onSelectStudent(s.id, 'per')}
+                    className="px-2.5 py-1.5 rounded-lg bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[11px] font-semibold text-[#f2e8d2] hover:text-[#d9ac3c] transition-colors cursor-pointer flex-none"
+                  >
+                    Treino
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* 6. Training Calendar */}
       <TrainingCalendar
         students={students}
-        store={store}
+        store={filteredStore}
         onUpdateStore={onUpdateStore}
         onOpenWorkout={(studentId, weekIndex, tab) => {
           if (onOpenWorkoutSheet) {
@@ -902,8 +1041,8 @@ export const PainelView: React.FC<PainelViewProps> = ({
 
       {/* 7. Clan Performance Goals (Modularized) */}
       <GoalsSection
-        store={store}
-        studentFilter={goalStudentFilter}
+        store={filteredStore}
+        studentFilter={effectiveGoalStudentFilter}
         onChangeStudentFilter={setGoalStudentFilter}
         onUpdateStore={onUpdateStore}
         onOpenMonthlyReport={() => setIsMonthlyReportModalOpen(true)}
@@ -911,7 +1050,7 @@ export const PainelView: React.FC<PainelViewProps> = ({
 
       {/* 7.5 Progressão de Cargas, Histórico & Sugestões do Treinador */}
       <ProgressionTrackerSection
-        store={store}
+        store={filteredStore}
         onUpdateStore={(nextStore) => onUpdateStore?.(nextStore)}
         onOpenStudentWorkout={(studentId, weekIndex, tab) => {
           if (onOpenWorkoutSheet && weekIndex !== undefined && tab) {
@@ -924,7 +1063,7 @@ export const PainelView: React.FC<PainelViewProps> = ({
 
       {/* 7.6 Acompanhamento Nutricional dos Alunos */}
       <CoachNutritionSection
-        store={store}
+        store={filteredStore}
         onUpdateStore={(nextStore) => onUpdateStore?.(nextStore)}
       />
 
@@ -997,9 +1136,29 @@ export const PainelView: React.FC<PainelViewProps> = ({
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {students.map((s) => {
+          {students.length === 0 ? (
+            <div className="sm:col-span-2 lg:col-span-3 card-viking p-6 text-center space-y-2.5">
+              <p className="text-sm font-semibold text-[#f2e8d2]">
+                Nenhum aluno encontrado para os filtros selecionados.
+              </p>
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPaymentFilter('all');
+                    setCategoryFilter('all');
+                  }}
+                  className="min-h-[38px] px-4 py-1.5 rounded-xl bg-[#d9ac3c] text-black text-xs font-bold cursor-pointer hover:brightness-110"
+                >
+                  Limpar filtros
+                </button>
+              )}
+            </div>
+          ) : (
+          students.map((s) => {
             const totalRm = LIFTS.reduce((acc, L) => acc + (s.rm[L] || 0), 0);
             const activeCount = (s.goals || []).filter((g) => g.status === 'em_andamento').length;
+            const paySt = getPaymentStatus(s);
 
             return (
               <div key={s.id} className="card-viking p-5 flex flex-col justify-between">
@@ -1012,11 +1171,28 @@ export const PainelView: React.FC<PainelViewProps> = ({
                         s.name[0] || '?'
                       )}
                     </div>
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1">
                       <h3 className="font-cinzel text-base font-bold text-[#f2e8d2] leading-tight truncate">
                         {s.name}
                       </h3>
-                      <span className="text-xs text-[#ab9a86] block">{s.mod}</span>
+                      <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+                        <span className="text-xs text-[#ab9a86]">
+                          {s.mod === 'Funcional' ? 'Treino Funcional' : s.mod}
+                        </span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${
+                            paySt.k === 'atr'
+                              ? 'bg-[#c0261c]/15 border-[#c0261c]/50 text-[#f87171]'
+                              : paySt.k === 'ven'
+                              ? 'bg-[#d9ac3c]/15 border-[#d9ac3c]/50 text-[#d9ac3c]'
+                              : paySt.k === 'ok'
+                              ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                              : 'bg-[#211312] border-[#3b1b18] text-[#ab9a86]'
+                          }`}
+                        >
+                          {paySt.t}
+                        </span>
+                      </div>
                       <div className="text-xs text-[#d9ac3c] font-semibold mt-0.5 tabular-nums">
                         Total 1RM: {totalRm} kg
                       </div>
@@ -1091,7 +1267,8 @@ export const PainelView: React.FC<PainelViewProps> = ({
                 </div>
               </div>
             );
-          })}
+          })
+          )}
         </div>
       </div>
 

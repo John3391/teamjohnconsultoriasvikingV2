@@ -157,9 +157,18 @@ export const WeeklyPerformanceSummaryCard: React.FC<WeeklyPerformanceSummaryCard
 }) => {
   const [chartTab, setChartTab] = useState<'ranking' | 'daily'>('ranking');
   const [unitMode, setUnitMode] = useState<'t' | 'kg'>('t');
+  const [periodMode, setPeriodMode] = useState<'7d' | '30d' | 'all'>('7d');
 
   const todayISO = useMemo(() => getLocalDateISO(), []);
-  const startISO = useMemo(() => shiftLocalDateISO(todayISO, -6), [todayISO]);
+  const start7dISO = useMemo(() => shiftLocalDateISO(todayISO, -6), [todayISO]);
+  const start30dISO = useMemo(() => shiftLocalDateISO(todayISO, -29), [todayISO]);
+  const activeStartISO =
+    periodMode === '7d' ? start7dISO : periodMode === '30d' ? start30dISO : '0000-01-01';
+  const dailyWindowDays = periodMode === '7d' ? 7 : 14;
+  const dailyStartISO = useMemo(
+    () => shiftLocalDateISO(todayISO, -(dailyWindowDays - 1)),
+    [todayISO, dailyWindowDays]
+  );
 
   const model = useMemo(() => {
     const dayMap = new Map<
@@ -167,14 +176,21 @@ export const WeeklyPerformanceSummaryCard: React.FC<WeeklyPerformanceSummaryCard
       { tonnageKg: number; setsCount: number; athleteIds: Set<string> }
     >();
 
-    for (let i = 0; i < 7; i++) {
-      const d = shiftLocalDateISO(startISO, i);
+    for (let i = 0; i < dailyWindowDays; i++) {
+      const d = shiftLocalDateISO(dailyStartISO, i);
       dayMap.set(d, { tonnageKg: 0, setsCount: 0, athleteIds: new Set() });
     }
 
+    let hasAnyCycleData = false;
+
     const rawRows = store.students.map((student) => {
-      const sessions = extractUnifiedExerciseSessions(student, store.lib).filter(
-        (s) => s.dateISO >= startISO && s.dateISO <= todayISO && s.tonnageKg > 0
+      const allSessions = extractUnifiedExerciseSessions(student, store.lib).filter(
+        (s) => s.tonnageKg > 0
+      );
+      if (allSessions.length > 0) hasAnyCycleData = true;
+
+      const sessions = allSessions.filter((s) =>
+        periodMode === 'all' ? true : s.dateISO >= activeStartISO && s.dateISO <= todayISO
       );
 
       let tonnageKg = 0;
@@ -266,8 +282,13 @@ export const WeeklyPerformanceSummaryCard: React.FC<WeeklyPerformanceSummaryCard
       sortedRows,
       displayRankingRows,
       dailyRows,
+      hasAnyCycleData,
     };
-  }, [store.students, store.lib, startISO, todayISO]);
+  }, [store.students, store.lib, activeStartISO, dailyStartISO, dailyWindowDays, periodMode, todayISO]);
+
+  const periodBadgeLabel =
+    periodMode === '7d' ? 'Últimos 7 dias' : periodMode === '30d' ? 'Últimos 30 dias' : 'Todo o Ciclo';
+  const periodShortTag = periodMode === '7d' ? '7d' : periodMode === '30d' ? '30d' : 'Ciclo';
 
   const dataKey = unitMode === 't' ? 'tonnageTons' : 'tonnageKg';
   const rankingChartHeight = Math.max(220, model.displayRankingRows.length * 38 + 30);
@@ -286,17 +307,40 @@ export const WeeklyPerformanceSummaryCard: React.FC<WeeklyPerformanceSummaryCard
                 Resumo de Performance Semanal
               </h3>
               <span className="px-2 py-0.5 rounded-md bg-[#2a2008] border border-[#d9ac3c]/45 text-[10px] font-bold uppercase tracking-wider text-[#d9ac3c]">
-                Últimos 7 dias
+                {periodBadgeLabel}
               </span>
             </div>
             <p className="text-xs text-[#ab9a86] mt-0.5">
-              Volume total de carga levantada (séries × reps × kg) por aluno na última semana — identifique rapidamente quem mais treinou.
+              Volume total de carga levantada (séries × reps × kg) por aluno — identifique rapidamente quem mais treinou.
             </p>
           </div>
         </div>
 
-        {/* View & Unit Controls */}
+        {/* View, Period & Unit Controls */}
         <div className="flex flex-wrap items-center gap-2 self-start lg:self-auto">
+          <div className="flex items-center gap-1 p-1 rounded-xl bg-[#150c0c] border border-[#3b1b18] text-xs">
+            {(
+              [
+                { id: '7d', label: '7d' },
+                { id: '30d', label: '30d' },
+                { id: 'all', label: 'Ciclo' },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setPeriodMode(opt.id)}
+                className={`min-h-[34px] px-2.5 py-1 rounded-lg font-bold cursor-pointer transition-colors whitespace-nowrap ${
+                  periodMode === opt.id
+                    ? 'bg-[#d9ac3c] text-black shadow'
+                    : 'text-[#ab9a86] hover:text-[#f2e8d2]'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
           <div className="flex items-center gap-1 p-1 rounded-xl bg-[#150c0c] border border-[#3b1b18] text-xs">
             <button
               type="button"
@@ -356,7 +400,7 @@ export const WeeklyPerformanceSummaryCard: React.FC<WeeklyPerformanceSummaryCard
         <div className="p-3 rounded-xl bg-[#160d0d] border border-[#3b1b18] flex items-center justify-between gap-3">
           <div className="min-w-0">
             <span className="text-[10px] font-bold uppercase tracking-wider text-[#ab9a86] block">
-              Carga Levantada (7d)
+              Carga Levantada ({periodShortTag})
             </span>
             <strong className="font-cinzel text-lg sm:text-xl font-bold text-[#d9ac3c] tabular-nums block">
               {unitMode === 't'
@@ -375,7 +419,7 @@ export const WeeklyPerformanceSummaryCard: React.FC<WeeklyPerformanceSummaryCard
         <div className="p-3 rounded-xl bg-[#160d0d] border border-[#d9ac3c]/40 flex items-center justify-between gap-3">
           <div className="min-w-0">
             <span className="text-[10px] font-bold uppercase tracking-wider text-[#d9ac3c] block">
-              Quem Mais Treinou (7d)
+              Quem Mais Treinou ({periodShortTag})
             </span>
             {model.leader ? (
               <>
@@ -391,7 +435,7 @@ export const WeeklyPerformanceSummaryCard: React.FC<WeeklyPerformanceSummaryCard
               </>
             ) : (
               <span className="text-xs text-[#ab9a86] block pt-0.5">
-                Sem cargas registradas nos últimos 7 dias
+                Sem cargas registradas neste período
               </span>
             )}
           </div>
@@ -403,7 +447,7 @@ export const WeeklyPerformanceSummaryCard: React.FC<WeeklyPerformanceSummaryCard
         <div className="p-3 rounded-xl bg-[#160d0d] border border-[#3b1b18] flex items-center justify-between gap-3">
           <div className="min-w-0">
             <span className="text-[10px] font-bold uppercase tracking-wider text-[#ab9a86] block">
-              Atletas com Carga (7d)
+              Atletas com Carga ({periodShortTag})
             </span>
             <strong className="font-cinzel text-lg sm:text-xl font-bold text-emerald-400 tabular-nums block">
               {model.activeCount} / {store.students.length}
@@ -426,22 +470,42 @@ export const WeeklyPerformanceSummaryCard: React.FC<WeeklyPerformanceSummaryCard
           Cadastre alunos e treinos para visualizar o volume semanal levantado.
         </div>
       ) : model.totalTeamKg === 0 ? (
-        <div className="p-6 rounded-xl bg-[#160d0d] border border-[#3b1b18] text-center space-y-1.5">
+        <div className="p-5 rounded-xl bg-[#160d0d] border border-[#3b1b18] text-center space-y-2.5">
           <p className="text-xs font-semibold text-[#f2e8d2]">
-            Nenhuma carga levantada foi registrada nos últimos 7 dias.
+            Nenhuma carga levantada foi registrada em {periodBadgeLabel.toLowerCase()}.
           </p>
           <p className="text-[11px] text-[#ab9a86]">
-            Assim que os alunos concluírem séries ou registrarem cargas no app, o ranking semanal aparecerá automaticamente aqui.
+            Assim que os alunos concluírem séries ou registrarem cargas no app, o ranking aparecerá automaticamente aqui.
           </p>
+          {model.hasAnyCycleData && periodMode !== 'all' && (
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+              {periodMode === '7d' && (
+                <button
+                  type="button"
+                  onClick={() => setPeriodMode('30d')}
+                  className="min-h-[34px] px-3 py-1 rounded-lg bg-[#211312] border border-[#d9ac3c]/50 text-[#d9ac3c] text-xs font-bold cursor-pointer hover:bg-[#d9ac3c] hover:text-black transition-colors"
+                >
+                  Ver últimos 30 dias
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setPeriodMode('all')}
+                className="min-h-[34px] px-3 py-1 rounded-lg bg-[#d9ac3c] text-black text-xs font-bold cursor-pointer hover:brightness-110 transition-all"
+              >
+                Ver ciclo completo
+              </button>
+            </div>
+          )}
         </div>
       ) : chartTab === 'ranking' ? (
         <div className="space-y-3">
           <div className="w-full min-w-0" style={{ height: rankingChartHeight }}>
-            <ResponsiveContainer width="100%" height={rankingChartHeight}>
+            <ResponsiveContainer width="100%" height={rankingChartHeight} minWidth={0}>
               <BarChart
                 data={model.displayRankingRows}
                 layout="vertical"
-                margin={{ top: 6, right: 54, left: 4, bottom: 6 }}
+                margin={{ top: 6, right: unitMode === 'kg' ? 76 : 56, left: 4, bottom: 6 }}
                 barCategoryGap="22%"
               >
                 <CartesianGrid strokeDasharray="3 3" stroke="#3b1b18" horizontal={false} />
@@ -462,7 +526,7 @@ export const WeeklyPerformanceSummaryCard: React.FC<WeeklyPerformanceSummaryCard
                 <YAxis
                   type="category"
                   dataKey="shortName"
-                  width={108}
+                  width={92}
                   stroke="#f2e8d2"
                   fontSize={11}
                   tickLine={false}
@@ -478,7 +542,10 @@ export const WeeklyPerformanceSummaryCard: React.FC<WeeklyPerformanceSummaryCard
                   isAnimationActive={false}
                   cursor="pointer"
                   onClick={(entry) => {
-                    const row = entry as unknown as StudentWeeklyVolumeRow;
+                    const wrapped = entry as unknown as {
+                      payload?: StudentWeeklyVolumeRow;
+                    } & Partial<StudentWeeklyVolumeRow>;
+                    const row = wrapped?.payload || wrapped;
                     if (row?.studentId && onSelectStudent) {
                       onSelectStudent(row.studentId, 'evol');
                     }
@@ -538,7 +605,7 @@ export const WeeklyPerformanceSummaryCard: React.FC<WeeklyPerformanceSummaryCard
         </div>
       ) : (
         <div className="w-full min-w-0 h-[240px]">
-          <ResponsiveContainer width="100%" height={240}>
+          <ResponsiveContainer width="100%" height={240} minWidth={0}>
             <BarChart
               data={model.dailyRows}
               margin={{ top: 14, right: 12, left: 4, bottom: 4 }}

@@ -81,6 +81,7 @@ import {
   WorkoutExportModalConfig,
 } from '../components/WorkoutExportModal';
 import { SmartPlanningModal } from '../components/SmartPlanningModal';
+import { SetCheckButton } from '../components/SetCheckButton';
 import {
   Plus,
   Trash2,
@@ -1363,6 +1364,14 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
           w.fin = null;
         } else {
           w.completedTabs.push(tabLabel);
+          const now = new Date();
+          const todayIso = iso(now);
+          st.lastWorkoutDate = todayIso;
+          st.lastWorkoutTime = now.toISOString();
+          st.activityDates = st.activityDates || [];
+          if (!st.activityDates.includes(todayIso)) {
+            st.activityDates.push(todayIso);
+          }
           const tabExCount = (w.ex || []).filter((item) => item.d === tabLabel).length;
           st.workoutNotifications = st.workoutNotifications || [];
           st.workoutNotifications.unshift({
@@ -1371,14 +1380,14 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
             studentName: st.name,
             weekIndex,
             tab: tabLabel,
-            completedAt: new Date().toISOString(),
+            completedAt: now.toISOString(),
             summary: `${tabExCount} exercício(s)`,
             readByCoach: false,
           });
           st.workoutNotifications = st.workoutNotifications.slice(0, 40);
           const allDone = w.tr.every((t) => w.completedTabs?.includes(t));
           if (allDone) {
-            w.fin = iso(new Date());
+            w.fin = todayIso;
             completedWholeWeek = true;
             const nextUnfinishedIdx = st.weeks.findIndex(
               (wk, i) => i > weekIndex && !wk.fin && (!readOnly || !!wk.pub)
@@ -7687,9 +7696,11 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                                   className="w-10 bg-transparent text-center font-bold text-[#d9ac3c] focus:outline-none"
                                                 />
                                               </div>
-                                              <button
-                                                type="button"
-                                                onClick={() =>
+                                              <SetCheckButton
+                                                isDone={Boolean(isDone)}
+                                                size="sm"
+                                                ariaLabel={`Marcar aquecimento ${wIdx + 1} como concluído`}
+                                                onToggle={() =>
                                                   handleToggleSet(
                                                     activeWeekIndex,
                                                     j,
@@ -7697,14 +7708,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                                     ws.restSec
                                                   )
                                                 }
-                                                className={`w-9 h-9 rounded-full flex items-center justify-center border font-bold text-sm cursor-pointer ${
-                                                  isDone
-                                                    ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
-                                                    : 'border-[#d9ac3c] text-[#d9ac3c]'
-                                                }`}
-                                              >
-                                                {isDone ? '✔' : '○'}
-                                              </button>
+                                              />
                                             </div>
                                           ) : (
                                             <div className="flex items-center gap-2 ml-auto">
@@ -7776,11 +7780,11 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                               }
                                             : undefined
                                         }
-                                        className={`flex flex-wrap sm:flex-nowrap items-center justify-between gap-1.5 sm:gap-2 p-2 sm:p-2.5 rounded-lg text-xs transition-colors ${
+                                        className={`flex flex-wrap sm:flex-nowrap items-center justify-between gap-1.5 sm:gap-2 p-2 sm:p-2.5 rounded-lg text-xs transition-all duration-300 ${
                                           isFailedSet
                                             ? 'bg-[#2a0b09] border border-[#c0261c]/80 text-[#f2e8d2]'
                                             : isDone
-                                            ? 'bg-[#2a2008] border border-[#d9ac3c]/50 text-[#f2e8d2]/70'
+                                            ? 'bg-[#2a2008] border border-[#d9ac3c]/60 text-[#f2e8d2]/80 shadow-[0_0_12px_rgba(217,172,60,0.12)]'
                                             : 'bg-[#211312] border border-[#3b1b18] text-[#f2e8d2]'
                                         }`}
                                       >
@@ -7844,20 +7848,14 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                                 className="w-11 bg-transparent text-center text-base font-bold text-[#d9ac3c] focus:outline-none tabular-nums"
                                               />
                                             </div>
-                                            <button
-                                              type="button"
-                                              onClick={() =>
+                                            <SetCheckButton
+                                              isDone={Boolean(isDone)}
+                                              size="md"
+                                              ariaLabel={`Marcar série ${sIdx + 1} como concluída`}
+                                              onToggle={() =>
                                                 handleToggleSet(activeWeekIndex, j, setKey)
                                               }
-                                              className={`w-12 h-12 sm:w-10 sm:h-10 flex-none rounded-full flex items-center justify-center border font-bold text-base cursor-pointer ${
-                                                isDone
-                                                  ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
-                                                  : 'border-[#d9ac3c] text-[#d9ac3c]'
-                                              }`}
-                                              aria-label={`Marcar ${setKey} como concluída`}
-                                            >
-                                              {isDone ? '✔' : '○'}
-                                            </button>
+                                            />
                                             {!parsedRx.isDuration && (
                                               <button
                                                 type="button"
@@ -7922,9 +7920,9 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                       return (
                                         <div
                                           key={setKey}
-                                          className={`flex flex-wrap sm:flex-nowrap items-center justify-between gap-1.5 sm:gap-2 p-2 sm:p-2.5 rounded-lg text-xs border border-dashed border-[#c0261c] ${
+                                          className={`flex flex-wrap sm:flex-nowrap items-center justify-between gap-1.5 sm:gap-2 p-2 sm:p-2.5 rounded-lg text-xs border border-dashed border-[#c0261c] transition-all duration-300 ${
                                             isDone
-                                              ? 'bg-[#2a2008] text-[#f2e8d2]/70'
+                                              ? 'bg-[#2a2008] text-[#f2e8d2]/80 shadow-[0_0_12px_rgba(217,172,60,0.12)]'
                                               : 'bg-[#211312] text-[#f2e8d2]'
                                           }`}
                                         >
@@ -7961,19 +7959,14 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                                   className="w-9 sm:w-10 bg-transparent text-center font-bold text-[#d9ac3c] focus:outline-none tabular-nums"
                                                 />
                                               </div>
-                                              <button
-                                                type="button"
-                                                onClick={() =>
+                                              <SetCheckButton
+                                                isDone={Boolean(isDone)}
+                                                size="sm"
+                                                ariaLabel={`Marcar back-off ${bIdx + 1} como concluído`}
+                                                onToggle={() =>
                                                   handleToggleSet(activeWeekIndex, j, setKey)
                                                 }
-                                                className={`w-9 h-9 flex-none rounded-full flex items-center justify-center border font-bold text-sm cursor-pointer ${
-                                                  isDone
-                                                    ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
-                                                    : 'border-[#d9ac3c] text-[#d9ac3c]'
-                                                }`}
-                                              >
-                                                {isDone ? '✔' : '○'}
-                                              </button>
+                                              />
                                             </div>
                                           ) : (
                                             <div className="flex items-center gap-1.5 sm:gap-2 ml-auto flex-none">
