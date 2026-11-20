@@ -15,6 +15,7 @@ import {
   getMethodologyMeta,
   getPaymentStatus,
   getResolvedExerciseRM,
+  getStudentLoadRoundingStep,
   isCardioExercise,
   isMobilityExercise,
   isRpgExercise,
@@ -454,11 +455,22 @@ export const exportWorkoutPDF = async ({
           subLines.push(`Protocolo: ${ex.methodDetail}`);
         }
 
-        if (ex.wu === 1 && targetLoad > 0 && !isCardio && !isMob && !isRpg) {
-          const wuRoutine = generateWarmupRoutine(targetLoad, ex.n, parsedPresc.repsOrMinutes || 5);
-          if (wuRoutine.sets.length > 0) {
-            const wuSummary = wuRoutine.sets.map((s) => `${s.kg}kg x${s.reps}`).join(' -> ');
+        if (ex.wu === 1 && !isCardio && !isMob && !isRpg) {
+          const customSets = ex.wl && ex.wl.length > 0 ? ex.wl : null;
+          if (customSets) {
+            const wuSummary = customSets.map(([k, r]) => `${k > 0 ? `${k}kg` : 'Leve'} x${r}`).join(' -> ');
             subLines.push(`Aquecimento: ${wuSummary}`);
+          } else if (targetLoad > 0) {
+            const wuRoutine = generateWarmupRoutine(
+              targetLoad,
+              ex.n,
+              parsedPresc.repsOrMinutes || 5,
+              getStudentLoadRoundingStep(student)
+            );
+            if (wuRoutine.sets.length > 0) {
+              const wuSummary = wuRoutine.sets.map((s) => `${s.kg}kg x${s.reps}`).join(' -> ');
+              subLines.push(`Aquecimento: ${wuSummary}`);
+            }
           }
         }
 

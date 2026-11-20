@@ -13,14 +13,50 @@ import {
   ExerciseLibraryItem,
   MuscleGroup,
   StudentNotificationPreferences,
+  LoadRoundingStep,
 } from '../types';
 
 export const LIFTS = ['Agachamento', 'Supino', 'Terra'] as const;
 export const LIFT_COLORS = ['#d9ac3c', '#c0261c', '#6fa8bf'] as const;
 export const COACH_HASH = 'sy1wkb'; // Hash for default coach password "1234"
 
+export const OHP_BASE_KEY = 'OHP' as const;
+export type PercentBaseLiftKey = 'Agachamento' | 'Supino' | 'Terra' | 'OHP';
+
+export const PERCENT_BASE_LIFT_OPTIONS: {
+  id: PercentBaseLiftKey;
+  label: string;
+  shortLabel: string;
+  rmKeys: string[];
+}[] = [
+  {
+    id: 'Agachamento',
+    label: 'Agachamento Livre',
+    shortLabel: 'Agachamento Livre',
+    rmKeys: ['Agachamento'],
+  },
+  {
+    id: 'Supino',
+    label: 'Supino',
+    shortLabel: 'Supino',
+    rmKeys: ['Supino'],
+  },
+  {
+    id: 'Terra',
+    label: 'Levantamento Terra',
+    shortLabel: 'Levantamento Terra',
+    rmKeys: ['Terra'],
+  },
+  {
+    id: 'OHP',
+    label: 'OHP / Press Militar',
+    shortLabel: 'OHP / Press',
+    rmKeys: ['OHP', 'Desenvolvimento Militar'],
+  },
+];
+
 export interface PowerliftingVariationInfo {
-  baseLift: 'Agachamento' | 'Supino' | 'Terra';
+  baseLift: PercentBaseLiftKey;
   defaultFactor: number;
   label: string;
 }
@@ -31,29 +67,39 @@ export const POWERLIFTING_VARIATIONS: Record<string, PowerliftingVariationInfo> 
   'Squat Low Bar': { baseLift: 'Agachamento', defaultFactor: 1.0, label: 'Low Bar' },
   'Squat High Bar': { baseLift: 'Agachamento', defaultFactor: 0.92, label: 'High Bar' },
   'Squat Safety Bar (SSB)': { baseLift: 'Agachamento', defaultFactor: 0.85, label: 'Safety Bar (SSB)' },
+  'Squat Safety Bar': { baseLift: 'Agachamento', defaultFactor: 0.85, label: 'Safety Bar (SSB)' },
   'Pause Squat': { baseLift: 'Agachamento', defaultFactor: 0.88, label: 'Pausa 2s' },
   'Pin Squat': { baseLift: 'Agachamento', defaultFactor: 0.85, label: 'Pin Squat' },
   'Box Squat': { baseLift: 'Agachamento', defaultFactor: 0.90, label: 'Box Squat' },
   'Tempo Squat (3-1-0)': { baseLift: 'Agachamento', defaultFactor: 0.85, label: 'Tempo Controlado' },
+  'Tempo Squat': { baseLift: 'Agachamento', defaultFactor: 0.85, label: 'Tempo Controlado' },
   'Agachamento frontal': { baseLift: 'Agachamento', defaultFactor: 0.80, label: 'Front Squat' },
+  'Agachamento Frontal': { baseLift: 'Agachamento', defaultFactor: 0.80, label: 'Front Squat' },
 
   // Deadlift Variations
   Terra: { baseLift: 'Terra', defaultFactor: 1.0, label: 'Competição' },
+  'Levantamento Terra': { baseLift: 'Terra', defaultFactor: 1.0, label: 'Convencional' },
   'Deadlift Convencional': { baseLift: 'Terra', defaultFactor: 1.0, label: 'Convencional' },
   'Deadlift Sumô': { baseLift: 'Terra', defaultFactor: 1.0, label: 'Sumô' },
   'Deficit Deadlift': { baseLift: 'Terra', defaultFactor: 0.90, label: 'Déficit' },
   'Block Pull / Rack Pull': { baseLift: 'Terra', defaultFactor: 1.05, label: 'Blocos / Rack' },
   'Paused Deadlift': { baseLift: 'Terra', defaultFactor: 0.88, label: 'Pausado' },
   'Levantamento terra romeno': { baseLift: 'Terra', defaultFactor: 0.78, label: 'RDL' },
+  'RDL com Barra': { baseLift: 'Terra', defaultFactor: 0.78, label: 'RDL Barra' },
+  'Stiff com Barra': { baseLift: 'Terra', defaultFactor: 0.75, label: 'Stiff Barra' },
   'Stiff / RDL': { baseLift: 'Terra', defaultFactor: 0.75, label: 'Stiff / RDL' },
 
   // Bench Variations
   Supino: { baseLift: 'Supino', defaultFactor: 1.0, label: 'Competição' },
+  'Supino Reto Barra': { baseLift: 'Supino', defaultFactor: 1.0, label: 'Supino Reto' },
   'Supino Pausa (Competição)': { baseLift: 'Supino', defaultFactor: 0.95, label: 'Pausa Comp.' },
   'Supino Pegada Fechada': { baseLift: 'Supino', defaultFactor: 0.88, label: 'Close Grip' },
   'Spotto Press': { baseLift: 'Supino', defaultFactor: 0.90, label: 'Spotto Press' },
   'Board Press': { baseLift: 'Supino', defaultFactor: 1.05, label: 'Board Press' },
   'Supino inclinado': { baseLift: 'Supino', defaultFactor: 0.80, label: 'Inclinado' },
+  'Supino Inclinado Barra': { baseLift: 'Supino', defaultFactor: 0.80, label: 'Inclinado Barra' },
+  'Supino Reto Halteres': { baseLift: 'Supino', defaultFactor: 0.75, label: 'Reto Halteres' },
+  'Supino Inclinado Halteres': { baseLift: 'Supino', defaultFactor: 0.65, label: 'Inclinado Halteres' },
   'Agachamento c/ Faixa': { baseLift: 'Agachamento', defaultFactor: 1.08, label: 'Faixa de Joelho' },
   'Agachamento Equipado': { baseLift: 'Agachamento', defaultFactor: 1.25, label: 'Equipado' },
   'Macaquinho Alças Baixas': { baseLift: 'Agachamento', defaultFactor: 1.12, label: 'Alças Baixas' },
@@ -63,8 +109,107 @@ export const POWERLIFTING_VARIATIONS: Record<string, PowerliftingVariationInfo> 
   'Deadlift Sumô Equipado': { baseLift: 'Terra', defaultFactor: 1.08, label: 'Sumô Equipado' },
 };
 
+export const OHP_DEFAULT_BENCH_RATIO = 0.65;
+
+export const OHP_VARIATIONS: Record<string, PowerliftingVariationInfo> = {
+  OHP: { baseLift: 'OHP', defaultFactor: 1.0, label: 'Overhead Press' },
+  'OHP / Press Militar': { baseLift: 'OHP', defaultFactor: 1.0, label: 'OHP / Press Militar' },
+  'Overhead Press': { baseLift: 'OHP', defaultFactor: 1.0, label: 'Overhead Press' },
+  'Overhead Press (OHP)': { baseLift: 'OHP', defaultFactor: 1.0, label: 'OHP' },
+  'Press Militar': { baseLift: 'OHP', defaultFactor: 1.0, label: 'Press Militar' },
+  'Desenvolvimento Militar': { baseLift: 'OHP', defaultFactor: 1.0, label: 'OHP / Militar' },
+  'Desenvolvimento Barra': { baseLift: 'OHP', defaultFactor: 1.0, label: 'OHP Barra' },
+  'Desenvolvimento Sentado Barra': { baseLift: 'OHP', defaultFactor: 0.95, label: 'OHP Sentado' },
+  'Push Press': { baseLift: 'OHP', defaultFactor: 1.15, label: 'Push Press' },
+  'Z-Press': { baseLift: 'OHP', defaultFactor: 0.82, label: 'Z-Press' },
+  'Pin Press (OHP)': { baseLift: 'OHP', defaultFactor: 0.90, label: 'Pin Press OHP' },
+  'OHP com Pausa': { baseLift: 'OHP', defaultFactor: 0.92, label: 'OHP Pausado' },
+  'Desenvolvimento Halteres': { baseLift: 'OHP', defaultFactor: 0.85, label: 'OHP Halteres' },
+  'Desenvolvimento Arnold': { baseLift: 'OHP', defaultFactor: 0.75, label: 'Arnold Press' },
+  'Desenvolvimento Máquina': { baseLift: 'OHP', defaultFactor: 0.90, label: 'OHP Máquina' },
+  'Desenvolvimento Smith': { baseLift: 'OHP', defaultFactor: 0.92, label: 'OHP Smith' },
+};
+
+const ALL_VARIATION_ENTRIES: [string, PowerliftingVariationInfo][] = [
+  ...Object.entries(POWERLIFTING_VARIATIONS),
+  ...Object.entries(OHP_VARIATIONS),
+];
+
+const stripLibraryModifierSuffix = (name: string): string =>
+  name.replace(/\s*\([^)]*\bv\d+\)\s*$/i, '').trim();
+
+export const getPercentVariationInfo = (name: string): PowerliftingVariationInfo | null => {
+  if (!name) return null;
+  const trimmed = name.trim();
+  if (POWERLIFTING_VARIATIONS[trimmed]) return POWERLIFTING_VARIATIONS[trimmed];
+  if (OHP_VARIATIONS[trimmed]) return OHP_VARIATIONS[trimmed];
+
+  const clean = stripLibraryModifierSuffix(trimmed);
+  if (POWERLIFTING_VARIATIONS[clean]) return POWERLIFTING_VARIATIONS[clean];
+  if (OHP_VARIATIONS[clean]) return OHP_VARIATIONS[clean];
+
+  const lowerClean = clean.toLowerCase();
+  const matched = ALL_VARIATION_ENTRIES.find(([k]) => k.toLowerCase() === lowerClean);
+  if (matched) return matched[1];
+
+  // Flexible keyword match for custom OHP / Press variations
+  if (
+    /\bohp\b|overhead press|press militar|push press|z-press|arnold press|desenvolvimento\b/i.test(
+      lowerClean
+    )
+  ) {
+    if (lowerClean.includes('push press')) return OHP_VARIATIONS['Push Press'];
+    if (lowerClean.includes('z-press') || lowerClean.includes('z press'))
+      return OHP_VARIATIONS['Z-Press'];
+    if (lowerClean.includes('arnold')) return OHP_VARIATIONS['Desenvolvimento Arnold'];
+    if (lowerClean.includes('halter')) return OHP_VARIATIONS['Desenvolvimento Halteres'];
+    if (lowerClean.includes('máquina') || lowerClean.includes('maquina'))
+      return OHP_VARIATIONS['Desenvolvimento Máquina'];
+    if (lowerClean.includes('smith')) return OHP_VARIATIONS['Desenvolvimento Smith'];
+    if (lowerClean.includes('pin')) return OHP_VARIATIONS['Pin Press (OHP)'];
+    if (lowerClean.includes('pausa')) return OHP_VARIATIONS['OHP com Pausa'];
+    if (lowerClean.includes('sentado')) return OHP_VARIATIONS['Desenvolvimento Sentado Barra'];
+    return OHP_VARIATIONS['OHP / Press Militar'];
+  }
+
+  return null;
+};
+
+export const getStudentOhpBaseRM = (st: Student): {
+  rm: number;
+  isEstimated: boolean;
+  sourceLabel: string;
+} => {
+  const direct = Number(st.rm?.OHP || st.rm?.['Desenvolvimento Militar'] || 0);
+  if (direct > 0) {
+    return { rm: direct, isEstimated: false, sourceLabel: 'OHP' };
+  }
+  const bench = Number(st.rm?.Supino || 0);
+  if (bench > 0) {
+    const step = getStudentLoadRoundingStep(st);
+    const est = Math.max(step, roundToStep(bench * OHP_DEFAULT_BENCH_RATIO, step));
+    return {
+      rm: est,
+      isEstimated: true,
+      sourceLabel: `Supino (Est. OHP ${Math.round(OHP_DEFAULT_BENCH_RATIO * 100)}%)`,
+    };
+  }
+  return { rm: 0, isEstimated: false, sourceLabel: 'OHP' };
+};
+
+export const isOhpExercise = (name: string): boolean => {
+  return getPercentVariationInfo(name)?.baseLift === 'OHP';
+};
+
 export const isPowerliftingExercise = (name: string): boolean => {
-  return Boolean(POWERLIFTING_VARIATIONS[name] || LIFTS.includes(name as any));
+  if (!name) return false;
+  if (POWERLIFTING_VARIATIONS[name] || LIFTS.includes(name as any)) return true;
+  const info = getPercentVariationInfo(name);
+  return Boolean(info && info.baseLift !== 'OHP');
+};
+
+export const isPercentCapableExercise = (name: string): boolean => {
+  return isPowerliftingExercise(name) || isOhpExercise(name);
 };
 
 export const CARDIO_DURATION_PRESETS = [
@@ -793,6 +938,60 @@ export const uid = (): string => Math.random().toString(36).slice(2, 9);
 
 export const round25 = (v: number): number => Math.round(v / 2.5) * 2.5;
 
+export const LOAD_ROUNDING_OPTIONS: {
+  step: LoadRoundingStep;
+  shortLabel: string;
+  label: string;
+  description: string;
+}[] = [
+  {
+    step: 2.5,
+    shortLabel: '2,5 kg',
+    label: '2,5 kg (Padrão · anilhas de 1,25 kg)',
+    description: 'Padrão powerlifting com anilhas de 1,25 kg por lado',
+  },
+  {
+    step: 5,
+    shortLabel: '5 kg',
+    label: '5 kg (Academia de rede · menor anilha 2,5 kg)',
+    description: 'Para academias sem anilhas de 1,25 kg (salto de 2,5 kg por lado)',
+  },
+  {
+    step: 10,
+    shortLabel: '10 kg',
+    label: '10 kg (Academia de rede · menor anilha 5 kg)',
+    description: 'Para academias sem anilhas de 1,25 kg e 2,5 kg (salto de 5 kg por lado)',
+  },
+  {
+    step: 2,
+    shortLabel: '2 kg',
+    label: '2 kg (Anilhas de 1 kg por lado)',
+    description: 'Progressão em incrementos pares de 2 kg totais',
+  },
+  {
+    step: 1,
+    shortLabel: '1 kg',
+    label: '1 kg (Máquinas / Microcargas)',
+    description: 'Ajuste fino de 1 em 1 kg para máquinas ou halteres',
+  },
+];
+
+export const getStudentLoadRoundingStep = (
+  st?: Partial<Student> | null
+): LoadRoundingStep => {
+  const step = st?.loadRoundingStep;
+  return step === 1 || step === 2 || step === 2.5 || step === 5 || step === 10
+    ? step
+    : 2.5;
+};
+
+export const roundToStep = (v: number, step: number = 2.5): number => {
+  if (!Number.isFinite(v) || v <= 0) return 0;
+  const safeStep = step > 0 ? step : 2.5;
+  const rounded = Math.round(v / safeStep) * safeStep;
+  return Math.round(rounded * 100) / 100;
+};
+
 export const hashPassword = (s: string): string => {
   let x = 5381;
   const str = 'tj' + s;
@@ -832,17 +1031,18 @@ export interface WarmupRoutine {
   sets: WarmupSetSuggestion[];
 }
 
-const roundWarmupKg = (rawKg: number): number => {
+const roundWarmupKg = (rawKg: number, step: LoadRoundingStep = 2.5): number => {
   if (rawKg <= 0) return 0;
-  if (rawKg < 10) return Math.max(1, Math.round(rawKg));
-  return Math.max(2.5, round25(rawKg));
+  if (rawKg < 10 && step <= 2.5) return Math.max(1, Math.round(rawKg));
+  return Math.max(step, roundToStep(rawKg, step));
 };
 
 // Intelligent warm-up routine generator based on work sets weight, exercise type, and target reps
 export const generateWarmupRoutine = (
   targetWeight: number,
   exerciseName: string = '',
-  workReps: number = 5
+  workReps: number = 5,
+  roundingStep: LoadRoundingStep = 2.5
 ): WarmupRoutine => {
   const isPwr = isPowerliftingExercise(exerciseName);
   const w = Math.max(0, +targetWeight || 0);
@@ -914,7 +1114,7 @@ export const generateWarmupRoutine = (
   // Round weights and ensure strictly ascending steps below targetWeight
   const sets: WarmupSetSuggestion[] = [];
   for (const step of template) {
-    const roundedKg = roundWarmupKg(step.kg);
+    const roundedKg = roundWarmupKg(step.kg, roundingStep);
     if (roundedKg <= 0 || roundedKg >= w) continue;
     if (sets.length > 0 && roundedKg <= sets[sets.length - 1].kg) continue;
     sets.push({
@@ -927,8 +1127,11 @@ export const generateWarmupRoutine = (
   }
 
   if (sets.length === 0 && w > 0) {
-    const fallbackKg = w < 10 ? Math.max(1, Math.floor(w * 0.6)) : Math.max(2.5, round25(w * 0.6));
-    if (fallbackKg < w) {
+    const fallbackKg =
+      w < 10 && roundingStep <= 2.5
+        ? Math.max(1, Math.floor(w * 0.6))
+        : roundToStep(w * 0.6, roundingStep);
+    if (fallbackKg > 0 && fallbackKg < w) {
       sets.push({
         kg: fallbackKg,
         reps: 6,
@@ -941,7 +1144,7 @@ export const generateWarmupRoutine = (
 
   return {
     protocolName,
-    summary: `Calculado automaticamente para work sets de ${w} kg`,
+    summary: `Calculado automaticamente para work sets de ${w} kg (arred. ${String(roundingStep).replace('.', ',')} kg)`,
     sets,
   };
 };
@@ -950,9 +1153,10 @@ export const generateWarmupRoutine = (
 export const calcRamp = (
   targetWeight: number,
   exerciseName: string = '',
-  workReps: number = 5
+  workReps: number = 5,
+  roundingStep: LoadRoundingStep = 2.5
 ): [number, number][] => {
-  return generateWarmupRoutine(targetWeight, exerciseName, workReps).sets.map((s) => [s.kg, s.reps]);
+  return generateWarmupRoutine(targetWeight, exerciseName, workReps, roundingStep).sets.map((s) => [s.kg, s.reps]);
 };
 
 export interface ResolvedExerciseRM {
@@ -964,14 +1168,47 @@ export interface ResolvedExerciseRM {
 }
 
 export const getResolvedExerciseRM = (st: Student, x: ExerciseSetItem): ResolvedExerciseRM => {
-  const variation = POWERLIFTING_VARIATIONS[x.n];
+  const variation = getPercentVariationInfo(x.n);
   const suggestedFactor = variation ? variation.defaultFactor : 1.0;
 
   if (x.rmRef === 'manual') {
     return { rm: 0, sourceLift: null, factor: 1, suggestedFactor, isVariation: Boolean(variation) };
   }
 
-  // 1. Explicit coach link (Agachamento, Supino, Terra, Agachamento (Faixa), Agachamento (Equipado), etc.)
+  // 1. Explicit coach link (Agachamento, Supino, Terra, OHP, Agachamento (Faixa), etc.)
+  if (x.rmRef === OHP_BASE_KEY || x.rmRef === 'Desenvolvimento Militar') {
+    const directOhp = Number(st.rm?.[OHP_BASE_KEY] || st.rm?.['Desenvolvimento Militar'] || 0);
+    const varFactor = variation?.baseLift === 'OHP' ? variation.defaultFactor : 1.0;
+    if (directOhp > 0) {
+      const factor = x.rmFactor ?? varFactor;
+      return {
+        rm: directOhp,
+        sourceLift: OHP_BASE_KEY,
+        factor,
+        suggestedFactor: varFactor,
+        isVariation: factor !== 1.0 || varFactor !== 1.0 || x.n !== 'Desenvolvimento Militar',
+      };
+    }
+    if (st.rm?.Supino && st.rm.Supino > 0) {
+      const estSuggest = Math.round(OHP_DEFAULT_BENCH_RATIO * varFactor * 100) / 100;
+      const factor = x.rmFactor ?? estSuggest;
+      return {
+        rm: st.rm.Supino,
+        sourceLift: `Supino (Est. OHP ${Math.round(OHP_DEFAULT_BENCH_RATIO * 100)}%)`,
+        factor,
+        suggestedFactor: estSuggest,
+        isVariation: true,
+      };
+    }
+    return {
+      rm: 0,
+      sourceLift: OHP_BASE_KEY,
+      factor: x.rmFactor ?? varFactor,
+      suggestedFactor: varFactor,
+      isVariation: true,
+    };
+  }
+
   if (x.rmRef && st.rm[x.rmRef]) {
     const factor = x.rmFactor ?? 1.0;
     return {
@@ -979,14 +1216,17 @@ export const getResolvedExerciseRM = (st: Student, x: ExerciseSetItem): Resolved
       sourceLift: x.rmRef,
       factor,
       suggestedFactor,
-      isVariation: Boolean(variation) || x.rmRef !== x.n,
+      isVariation: Boolean(variation) || x.rmRef !== x.n || factor !== 1.0,
     };
   }
 
-  // 2. Equipment-aware 1RM resolution (Raw de Faixa / Equipado)
-  const inferredBaseLift =
-    variation?.baseLift ||
-    (LIFTS.includes(x.n as any) ? (x.n as 'Agachamento' | 'Supino' | 'Terra') : null);
+  // 2. Equipment-aware 1RM resolution (Raw de Faixa / Equipado) for the 3 Powerlifting lifts
+  const inferredBaseLift: 'Agachamento' | 'Supino' | 'Terra' | null =
+    variation && variation.baseLift !== 'OHP'
+      ? variation.baseLift
+      : LIFTS.includes(x.n as any)
+      ? (x.n as 'Agachamento' | 'Supino' | 'Terra')
+      : null;
 
   if (x.equip && inferredBaseLift) {
     if (
@@ -1104,8 +1344,34 @@ export const getResolvedExerciseRM = (st: Student, x: ExerciseSetItem): Resolved
     };
   }
 
-  // 4. Automatic Powerlifting variation mapping to base lift (Agachamento / Supino / Terra)
-  if (variation && st.rm[variation.baseLift]) {
+  // 4. Automatic OHP Press & variations resolution (direct OHP 1RM or 65% Bench carryover fallback)
+  if (variation && variation.baseLift === 'OHP') {
+    const directOhp = Number(st.rm?.[OHP_BASE_KEY] || st.rm?.['Desenvolvimento Militar'] || 0);
+    if (directOhp > 0) {
+      const factor = x.rmFactor ?? variation.defaultFactor;
+      return {
+        rm: directOhp,
+        sourceLift: OHP_BASE_KEY,
+        factor,
+        suggestedFactor: variation.defaultFactor,
+        isVariation: factor !== 1.0 || x.n !== 'Desenvolvimento Militar',
+      };
+    }
+    if (st.rm?.Supino && st.rm.Supino > 0) {
+      const estFactor = Math.round(OHP_DEFAULT_BENCH_RATIO * variation.defaultFactor * 100) / 100;
+      const factor = x.rmFactor ?? estFactor;
+      return {
+        rm: st.rm.Supino,
+        sourceLift: `Supino (Est. OHP ${Math.round(OHP_DEFAULT_BENCH_RATIO * 100)}%)`,
+        factor,
+        suggestedFactor: estFactor,
+        isVariation: true,
+      };
+    }
+  }
+
+  // 5. Automatic Powerlifting variation mapping to base lift (Agachamento / Supino / Terra)
+  if (variation && variation.baseLift !== 'OHP' && st.rm[variation.baseLift]) {
     const factor = x.rmFactor ?? variation.defaultFactor;
     return {
       rm: st.rm[variation.baseLift],
@@ -1127,10 +1393,12 @@ export const getResolvedExerciseRM = (st: Student, x: ExerciseSetItem): Resolved
 
 // Calculate load for exercise set item
 export const getExerciseLoad = (st: Student, x: ExerciseSetItem): number => {
+  const step = getStudentLoadRoundingStep(st);
   if (x.p > 0) {
     const resolved = getResolvedExerciseRM(st, x);
     if (resolved.rm > 0) {
-      return round25((resolved.rm * resolved.factor * x.p) / 100);
+      const raw = (resolved.rm * resolved.factor * x.p) / 100;
+      return Math.max(step, roundToStep(raw, step));
     }
   }
   return +x.k || 0;

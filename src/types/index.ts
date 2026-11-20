@@ -87,6 +87,7 @@ export interface ExerciseSetItem {
   restSec?: number; // Custom rest time in seconds between sets for this exercise
   wu?: number; // 1 if warmup enabled
   wl?: [number, number][]; // Warmup sets array [kg, reps]
+  wlCustom?: boolean; // true if coach manually edited/added warmup loads or reps
   dn?: Record<string, boolean>; // Done status per set key ('s0', 'w0', 'b0')
   rpe?: Record<string, number>; // Registered perceived RPE per set key ('s0': 8.5, 'w0': 6, etc.)
   fp?: number | null; // Failed set index
@@ -334,6 +335,8 @@ export interface StudentMealNotificationSettings {
   updatedAt?: string;
 }
 
+export type LoadRoundingStep = 1 | 2 | 2.5 | 5 | 10;
+
 export interface Student {
   id: string;
   name: string;
@@ -363,6 +366,7 @@ export interface Student {
   goals?: StudentGoal[]; // Short and long term performance goals
   techniqueNotes?: Record<string, string>; // Fixed technique cues per exercise name (e.g. 'Agachamento': 'Foco em profundidade')
   defaultRestSec?: number; // Custom default rest timer in seconds for this student
+  loadRoundingStep?: LoadRoundingStep; // Plate increment rounding step in kg (e.g. 2.5, 5, 10 for commercial gyms)
   activityDates?: string[]; // Deduplicated YYYY-MM-DD dates of workout sessions
   badges?: StudentBadgeRecord[]; // Persisted unlock timestamps for automatic medals
   macroGoal?: StudentMacroGoal; // Saved daily macro targets from macro calculator

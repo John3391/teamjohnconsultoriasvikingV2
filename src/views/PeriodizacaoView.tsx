@@ -15,19 +15,30 @@ import {
   MobilityPrescriptionMode,
   StretchType,
   RpgChain,
+  LoadRoundingStep,
 } from '../types';
 import {
   LIFTS,
+  OHP_BASE_KEY,
+  OHP_DEFAULT_BENCH_RATIO,
+  PERCENT_BASE_LIFT_OPTIONS,
   e1,
   iso,
   uid,
   round25,
+  roundToStep,
+  LOAD_ROUNDING_OPTIONS,
+  getStudentLoadRoundingStep,
   calcRamp,
   generateWarmupRoutine,
   WarmupSetSuggestion,
   getExerciseLoad,
   getResolvedExerciseRM,
+  getPercentVariationInfo,
+  getStudentOhpBaseRM,
   isPowerliftingExercise,
+  isOhpExercise,
+  isPercentCapableExercise,
   isCardioExercise,
   isMobilityExercise,
   isRpgExercise,
@@ -121,6 +132,7 @@ import {
   EyeOff,
   Video,
   Image as ImageIcon,
+  PenLine,
 } from 'lucide-react';
 
 interface PctInputProps {
@@ -395,6 +407,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
   const [batchSelectedEx, setBatchSelectedEx] = useState<string[]>([]);
   const [batchSrPreset, setBatchSrPreset] = useState<string>('');
   const [batchMethod, setBatchMethod] = useState<'lib_default' | TrainingMethodology>('lib_default');
+  const [batchRmRef, setBatchRmRef] = useState<string>('');
   const [quickNewGroup, setQuickNewGroup] = useState<MuscleGroup>('Peito');
   const [pendingPickerEx, setPendingPickerEx] = useState<{
     name: string;
@@ -403,6 +416,9 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
     k: number;
     r: number;
     wu: number;
+    usePercent?: boolean;
+    rmRef?: string;
+    rmFactor?: number;
     equip?: ExerciseEquipmentTag;
     method: TrainingMethodology;
     methodDetail: string;
@@ -523,6 +539,9 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
       setActiveWeekIndex(null);
     }
   }, [activeWeekIndex, student.weeks.length]);
+
+  const studentRoundingStep = getStudentLoadRoundingStep(student);
+  const ohpBaseInfo = getStudentOhpBaseRM(student);
 
   const handleExportWorkoutPDF = async (
     scope: 'tab' | 'week' | 'cycle',
@@ -1879,9 +1898,10 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
   const handleAddBackOff = (weekIdx: number, exIdx: number, customKg?: number) => {
     updateStudent((st) => {
       const x = st.weeks[weekIdx].ex[exIdx];
+      const step = getStudentLoadRoundingStep(st);
       if (x.fl) {
         x.bo = {
-          k: customKg && customKg > 0 ? customKg : round25(x.fl.k * 0.9),
+          k: customKg && customKg > 0 ? customKg : Math.max(step, roundToStep(x.fl.k * 0.9, step)),
           n: x.fl.t,
         };
       }
@@ -1891,6 +1911,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
   const handleAdjustAccessoryLoad = (weekIdx: number, exIdx: number, newKg: number) => {
     updateStudent((st) => {
       const x = st.weeks[weekIdx].ex[exIdx];
+      const step = getStudentLoadRoundingStep(st);
       const cleanKg = Math.max(0, Math.round(newKg * 10) / 10);
       x.k = cleanKg;
       x.ku = new Date().toISOString();
@@ -1907,10 +1928,13 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
         tab: x.d,
       });
       if (x.wu && !isCardioExercise(x.n, store.lib) && !isMobilityExercise(x.n, store.lib)) {
-        const load = getExerciseLoad(st, x);
-        x.wl = generateWarmupRoutine(load, x.n, effectiveReps).sets.map((s) => [s.kg, s.reps]);
+        if (!x.wlCustom) {
+          const load = getExerciseLoad(st, x);
+          x.wl = generateWarmupRoutine(load, x.n, effectiveReps, step).sets.map((s) => [s.kg, s.reps]);
+        }
       } else {
         delete x.wl;
+        delete x.wlCustom;
       }
     });
   };
@@ -1948,21 +1972,147 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
     });
   };
 
+  const handleUpdateExerciseTrainingNotes = (
+    weekIdx: number,
+    exIdx: number,
+    notes: string
+  ) => {
+    updateStudent((st) => {
+      const x = st.weeks[weekIdx].ex[exIdx];
+      x.studentNotes = notes;
+      x.ku = new Date().toISOString();
+      const isPwr = isPowerliftingExercise(x.n) && x.p > 0;
+      if (!isPwr && !isMobilityExercise(x.n, store.lib)) {
+        const parsed = parseExercisePrescription(x.sr, isCardioExercise(x.n, store.lib));
+        const effectiveSets = Math.max(1, x.actualSets || parsed.setsCount || 1);
+        const effectiveReps = Math.max(1, x.actualReps || parsed.repsOrMinutes || 1);
+        const effectiveLoad = getExerciseLoad(st, x);
+        upsertAccessorySessionLog(st, {
+          exerciseName: x.n,
+          loadKg: effectiveLoad,
+          reps: effectiveReps,
+          sets: effectiveSets,
+          notes,
+          weekIndex: weekIdx,
+          tab: x.d,
+        });
+      }
+    });
+  };
+
+  const handleSetStudentRoundingStep = (step: LoadRoundingStep) => {
+    updateStudent(
+      (st) => {
+        st.loadRoundingStep = step;
+        (st.weeks || []).forEach((wk) => {
+          (wk.ex || []).forEach((ex) => {
+            if (
+              ex.wu &&
+              !ex.wlCustom &&
+              !isCardioExercise(ex.n, store.lib) &&
+              !isMobilityExercise(ex.n, store.lib)
+            ) {
+              const load = getExerciseLoad(st, ex);
+              const reps = parseExercisePrescription(ex.sr, false).repsOrMinutes || 5;
+              ex.wl = generateWarmupRoutine(load, ex.n, reps, step).sets.map((s) => [s.kg, s.reps]);
+            }
+          });
+        });
+      },
+      { immediate: true }
+    );
+    const meta = LOAD_ROUNDING_OPTIONS.find((o) => o.step === step);
+    appToast(`Arredondamento ajustado para ${meta?.label || `${step} kg`}.`, 'success');
+  };
+
   const handleGenerateExerciseWarmup = (weekIdx: number, exIdx: number, enable: boolean = true) => {
     updateStudent((st) => {
       const x = st.weeks[weekIdx].ex[exIdx];
+      const step = getStudentLoadRoundingStep(st);
       if (isCardioExercise(x.n, store.lib) || isMobilityExercise(x.n, store.lib)) {
         x.wu = 0;
         delete x.wl;
+        delete x.wlCustom;
         return;
       }
       x.wu = enable ? 1 : 0;
+      delete x.wlCustom;
       if (enable) {
         const load = getExerciseLoad(st, x);
         const reps = parseExercisePrescription(x.sr, false).repsOrMinutes || 5;
-        x.wl = generateWarmupRoutine(load, x.n, reps).sets.map((s) => [s.kg, s.reps]);
+        x.wl = generateWarmupRoutine(load, x.n, reps, step).sets.map((s) => [s.kg, s.reps]);
       } else {
         delete x.wl;
+      }
+    });
+  };
+
+  const ensureMaterializedWarmup = (st: Student, x: ExerciseSetItem): [number, number][] => {
+    if (x.wl && x.wl.length > 0) {
+      return x.wl.map(([k, r]) => [Number(k) || 0, Math.max(1, Number(r) || 1)]);
+    }
+    const step = getStudentLoadRoundingStep(st);
+    const load = getExerciseLoad(st, x);
+    const reps = parseExercisePrescription(x.sr, false).repsOrMinutes || 5;
+    return generateWarmupRoutine(load, x.n, reps, step).sets.map((s) => [s.kg, s.reps]);
+  };
+
+  const handleUpdateWarmupSet = (
+    weekIdx: number,
+    exIdx: number,
+    wIdx: number,
+    nextKg: number,
+    nextReps: number
+  ) => {
+    updateStudent((st) => {
+      const x = st.weeks[weekIdx].ex[exIdx];
+      const list = ensureMaterializedWarmup(st, x);
+      if (wIdx < 0 || wIdx >= list.length) return;
+      const cleanKg = Math.max(0, Math.round((Number.isFinite(nextKg) ? nextKg : 0) * 100) / 100);
+      const cleanReps = Math.max(1, Math.min(99, Math.round(Number.isFinite(nextReps) ? nextReps : 1)));
+      list[wIdx] = [cleanKg, cleanReps];
+      x.wu = 1;
+      x.wl = list;
+      x.wlCustom = true;
+    });
+  };
+
+  const handleAddWarmupSet = (weekIdx: number, exIdx: number) => {
+    updateStudent((st) => {
+      const x = st.weeks[weekIdx].ex[exIdx];
+      const step = getStudentLoadRoundingStep(st);
+      const load = getExerciseLoad(st, x);
+      const list = x.wu ? ensureMaterializedWarmup(st, x) : [];
+      const last = list[list.length - 1];
+      let suggestedKg = 20;
+      let suggestedReps = 5;
+      if (last) {
+        const candidate = roundToStep(last[0] + step, step);
+        suggestedKg = load > 0 ? Math.min(load, candidate) : Math.max(0, candidate);
+        suggestedReps = Math.max(1, Math.min(last[1], 5));
+      } else if (load > 0) {
+        suggestedKg = Math.max(step, roundToStep(load * 0.5, step));
+        suggestedReps = 5;
+      }
+      list.push([suggestedKg, suggestedReps]);
+      x.wu = 1;
+      x.wl = list;
+      x.wlCustom = true;
+    });
+  };
+
+  const handleRemoveWarmupSet = (weekIdx: number, exIdx: number, wIdx: number) => {
+    updateStudent((st) => {
+      const x = st.weeks[weekIdx].ex[exIdx];
+      const list = ensureMaterializedWarmup(st, x);
+      const filtered = list.filter((_, idx) => idx !== wIdx);
+      if (filtered.length === 0) {
+        x.wu = 0;
+        delete x.wl;
+        delete x.wlCustom;
+      } else {
+        x.wl = filtered;
+        x.wlCustom = true;
       }
     });
   };
@@ -1970,12 +2120,14 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
   const handleGenerateDayWarmups = (weekIdx: number, tab: string) => {
     updateStudent((st) => {
       const w = st.weeks[weekIdx];
+      const step = getStudentLoadRoundingStep(st);
       w.ex.forEach((x) => {
         if (x.d === tab && !isCardioExercise(x.n, store.lib) && !isMobilityExercise(x.n, store.lib)) {
           const load = getExerciseLoad(st, x);
           const reps = parseExercisePrescription(x.sr, false).repsOrMinutes || 5;
           x.wu = 1;
-          x.wl = generateWarmupRoutine(load, x.n, reps).sets.map((s) => [s.kg, s.reps]);
+          delete x.wlCustom;
+          x.wl = generateWarmupRoutine(load, x.n, reps, step).sets.map((s) => [s.kg, s.reps]);
         }
       });
     });
@@ -2026,6 +2178,9 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
       k: number;
       r: number;
       wu: number;
+      usePercent?: boolean;
+      rmRef?: string;
+      rmFactor?: number;
       equip?: ExerciseEquipmentTag;
       method: TrainingMethodology;
       methodDetail: string;
@@ -2038,12 +2193,13 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
   ) => {
     if (activeWeekIndex === null) return;
     const isPwr = isPowerliftingExercise(exerciseName);
+    const isOhp = isOhpExercise(exerciseName);
+    const isPctCapable = isPwr || isOhp;
     const isCardio = isCardioExercise(exerciseName, store.lib);
     const libItem = getLibItem(exerciseName);
     const isMob = libItem?.g === 'Mobilidade' || isMobilityExercise(exerciseName, store.lib);
     const mobMode = customConfig?.mobilityMode || libItem?.mobilityMode || 'reps';
     const mobStretch = customConfig?.stretchType || libItem?.stretchType || 'dinamico';
-    const variation = POWERLIFTING_VARIATIONS[exerciseName];
     const libDefaultMethod = libItem?.defaultMethod || 'Tradicional';
     const libDefaultMeta = METHODOLOGIES.find((m) => m.id === libDefaultMethod);
     const libDefaultDetail =
@@ -2059,14 +2215,13 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
     const chosenEquip =
       customConfig?.equip ??
       getDefaultEquipForExercise(exerciseName, activeWk?.division || student.division);
-    const shouldPersistVariationFactor =
-      Boolean(variation) &&
-      variation.defaultFactor < 1.0 &&
-      (!chosenEquip || chosenEquip === 'raw_joelheira' || chosenEquip === 'sem_acessorios');
     const chosenRestSec =
       customConfig?.restSec && customConfig.restSec > 0
         ? customConfig.restSec
         : libItem?.defaultRestSec;
+    const usesPercent = customConfig
+      ? Boolean(customConfig.usePercent ?? customConfig.p > 0)
+      : isPctCapable;
 
     let insertedGlobalIdx = -1;
     updateStudent(
@@ -2081,6 +2236,8 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
             customConfig?.sr ??
             (isPwr
               ? '4x5'
+              : isOhp
+              ? '4x6'
               : isCardio
               ? '20min'
               : isMob
@@ -2088,17 +2245,24 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                 ? '3x30s'
                 : '3x10'
               : '3x12'),
-          p: customConfig ? customConfig.p : isPwr ? w.p : 0,
-          k: customConfig ? customConfig.k : isPwr || isCardio || isMob ? 0 : 20,
+          p: customConfig ? (usesPercent ? customConfig.p || w.p : 0) : isPctCapable ? w.p : 0,
+          k: customConfig
+            ? usesPercent
+              ? 0
+              : customConfig.k
+            : isPctCapable || isCardio || isMob
+            ? 0
+            : 20,
           r: customConfig?.r ?? (isCardio || isMob ? Math.min(8, w.r || 7) : w.r || 8.5),
-          wu: customConfig ? customConfig.wu : isPwr ? 1 : 0,
+          wu: customConfig ? customConfig.wu : isPctCapable ? 1 : 0,
           ...(isMob ? { mobilityMode: mobMode, stretchType: mobStretch } : {}),
           ...(chosenRestSec && chosenRestSec > 0 ? { restSec: chosenRestSec } : {}),
           ...(chosenEquip ? { equip: chosenEquip } : {}),
           method: chosenMethod,
           ...(chosenDetail ? { methodDetail: chosenDetail } : {}),
           ...(customConfig?.methodPair ? { methodPair: customConfig.methodPair } : {}),
-          ...(shouldPersistVariationFactor && variation ? { rmFactor: variation.defaultFactor } : {}),
+          ...(customConfig?.rmRef ? { rmRef: customConfig.rmRef } : {}),
+          ...(customConfig?.rmFactor !== undefined ? { rmFactor: customConfig.rmFactor } : {}),
         });
         if (customConfig && customConfig.techniqueNote !== undefined) {
           st.techniqueNotes = st.techniqueNotes || {};
@@ -2139,12 +2303,12 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
         if (!w.pub) w.pub = new Date().toISOString();
         names.forEach((exerciseName) => {
           const isPwr = isPowerliftingExercise(exerciseName);
+          const isOhp = isOhpExercise(exerciseName);
           const isCardio = isCardioExercise(exerciseName, store.lib);
           const libItem = getLibItem(exerciseName);
           const isMob = libItem?.g === 'Mobilidade' || isMobilityExercise(exerciseName, store.lib);
           const mobMode = libItem?.mobilityMode || 'reps';
           const mobStretch = libItem?.stretchType || 'dinamico';
-          const variation = POWERLIFTING_VARIATIONS[exerciseName];
           const libDefaultMethod = libItem?.defaultMethod || 'Tradicional';
           const chosenMethod: TrainingMethodology =
             batchMethod === 'lib_default' ? libDefaultMethod : batchMethod;
@@ -2157,6 +2321,8 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
             batchSrPreset ||
             (isPwr
               ? '4x5'
+              : isOhp
+              ? '4x6'
               : isCardio
               ? '20min'
               : isMob
@@ -2168,28 +2334,24 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
             exerciseName,
             w.division || st.division
           );
-          const shouldPersistVariationFactor =
-            Boolean(variation) &&
-            variation.defaultFactor < 1.0 &&
-            (!chosenEquip || chosenEquip === 'raw_joelheira' || chosenEquip === 'sem_acessorios');
+          const useBatchPercent =
+            !isCardio && !isMob && (isPwr || isOhp || Boolean(batchRmRef));
 
           newGlobalIndices.push(w.ex.length);
           w.ex.push({
             d: activeTab,
             n: exerciseName,
             sr: chosenSr,
-            p: isPwr ? w.p : 0,
-            k: isPwr || isCardio || isMob ? 0 : 20,
+            p: useBatchPercent ? w.p || 75 : 0,
+            k: useBatchPercent || isCardio || isMob ? 0 : 20,
             r: isCardio || isMob ? Math.min(8, w.r || 7) : w.r || 8.5,
-            wu: isPwr ? 1 : 0,
+            wu: isPwr || isOhp || Boolean(batchRmRef) ? 1 : 0,
             ...(isMob ? { mobilityMode: mobMode, stretchType: mobStretch } : {}),
             ...(libItem?.defaultRestSec ? { restSec: libItem.defaultRestSec } : {}),
             ...(chosenEquip ? { equip: chosenEquip } : {}),
+            ...(batchRmRef && !isCardio && !isMob ? { rmRef: batchRmRef } : {}),
             method: chosenMethod,
             ...(chosenDetail ? { methodDetail: chosenDetail } : {}),
-            ...(shouldPersistVariationFactor && variation
-              ? { rmFactor: variation.defaultFactor }
-              : {}),
           });
         });
       },
@@ -2211,6 +2373,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
 
     setCurrentExIndex(firstNewTabIdx);
     setBatchSelectedEx([]);
+    setBatchRmRef('');
     setPendingPickerEx(null);
     setShowPicker(false);
     appToast(`${names.length} exercício(s) entregues no Treino ${activeTab}!`, 'success');
@@ -2261,6 +2424,8 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
 
   const handleSelectExerciseInPicker = (exerciseName: string) => {
     const isPwr = isPowerliftingExercise(exerciseName);
+    const isOhp = isOhpExercise(exerciseName);
+    const isPctCapable = isPwr || isOhp;
     const isCardio = isCardioExercise(exerciseName, store.lib);
     const activeWk = activeWeekIndex !== null ? student.weeks[activeWeekIndex] : null;
     const libItem = getLibItem(exerciseName);
@@ -2278,6 +2443,8 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
       name: exerciseName,
       sr: isPwr
         ? '4x5'
+        : isOhp
+        ? '4x6'
         : isCardio
         ? '20min'
         : isRpg
@@ -2287,10 +2454,11 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
           ? '3x30s'
           : '3x10'
         : '3x12',
-      p: isPwr ? activeWk?.p || 75 : 0,
-      k: isPwr || isCardio || isMob || isRpg ? 0 : 20,
+      p: isPctCapable ? activeWk?.p || 75 : 0,
+      k: isPctCapable || isCardio || isMob || isRpg ? 0 : 20,
       r: isCardio || isMob || isRpg ? Math.min(8, activeWk?.r || 7) : activeWk?.r || 8.5,
-      wu: isPwr ? 1 : 0,
+      wu: isPctCapable ? 1 : 0,
+      usePercent: isPctCapable,
       ...(isMob ? { mobilityMode: mobMode, stretchType: mobStretch } : {}),
       ...(isRpg && libItem?.rpgChain ? { rpgChain: libItem.rpgChain, mobilityMode: 'isometria' } : {}),
       ...(libItem?.defaultRestSec ? { restSec: libItem.defaultRestSec } : {}),
@@ -2461,60 +2629,84 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                   })}
                 </div>
 
-                {/* 1RM Reference Inputs (Raw + Faixa/Equipado) */}
+                    {/* 1RM Reference Inputs (3 Lifts Raw + OHP + Faixa/Equipado) */}
                 <div className="pt-2 border-t border-[#3b1b18]/80 space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-[11px] font-semibold text-[#ab9a86]">
-                      1RM Base (Raw) & Cargas da Divisão (kg):
+                      1RM Base (3 Lifts + OHP) & Cargas da Divisão (kg):
                     </span>
-                    {activeDivMeta.id === 'raw_faixa' && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const est = round25((student.rm.Agachamento || 0) * 1.08);
-                          if (est > 0) {
+                    <div className="flex flex-wrap items-center gap-3">
+                      {!student.rm.OHP && (student.rm.Supino || 0) > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const estOhp = Math.max(
+                              studentRoundingStep,
+                              roundToStep((student.rm.Supino || 0) * OHP_DEFAULT_BENCH_RATIO, studentRoundingStep)
+                            );
                             updateStudent((st) => {
-                              st.rm['Agachamento (Faixa)'] = est;
+                              st.rm[OHP_BASE_KEY] = estOhp;
                             });
-                          }
-                        }}
-                        className="text-[10px] font-bold text-[#d9ac3c] hover:underline cursor-pointer"
-                      >
-                        Estimar Agachamento Faixa (+8%)
-                      </button>
-                    )}
-                    {activeDivMeta.id === 'equipado' && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          updateStudent((st) => {
-                            if (st.rm.Agachamento) {
-                              st.rm['Agachamento (Equipado)'] = round25(st.rm.Agachamento * 1.25);
+                          }}
+                          className="text-[10px] font-bold text-[#d9ac3c] hover:underline cursor-pointer"
+                        >
+                          Estimar OHP (65% Supino)
+                        </button>
+                      )}
+                      {activeDivMeta.id === 'raw_faixa' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const est = round25((student.rm.Agachamento || 0) * 1.08);
+                            if (est > 0) {
+                              updateStudent((st) => {
+                                st.rm['Agachamento (Faixa)'] = est;
+                              });
                             }
-                            if (st.rm.Supino) {
-                              st.rm['Supino (Equipado)'] = round25(st.rm.Supino * 1.22);
-                            }
-                            if (st.rm.Terra) {
-                              st.rm['Terra (Equipado)'] = round25(st.rm.Terra * 1.08);
-                            }
-                          });
-                        }}
-                        className="text-[10px] font-bold text-[#d9ac3c] hover:underline cursor-pointer"
-                      >
-                        Estimar 1RMs Equipado (+25% / +22% / +8%)
-                      </button>
-                    )}
+                          }}
+                          className="text-[10px] font-bold text-[#d9ac3c] hover:underline cursor-pointer"
+                        >
+                          Estimar Agachamento Faixa (+8%)
+                        </button>
+                      )}
+                      {activeDivMeta.id === 'equipado' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            updateStudent((st) => {
+                              if (st.rm.Agachamento) {
+                                st.rm['Agachamento (Equipado)'] = round25(st.rm.Agachamento * 1.25);
+                              }
+                              if (st.rm.Supino) {
+                                st.rm['Supino (Equipado)'] = round25(st.rm.Supino * 1.22);
+                              }
+                              if (st.rm.Terra) {
+                                st.rm['Terra (Equipado)'] = round25(st.rm.Terra * 1.08);
+                              }
+                            });
+                          }}
+                          className="text-[10px] font-bold text-[#d9ac3c] hover:underline cursor-pointer"
+                        >
+                          Estimar 1RMs Equipado (+25% / +22% / +8%)
+                        </button>
+                      )}
+                    </div>
                   </div>
 
-                  <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 text-xs">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-2 text-xs">
                     {LIFTS.map((lift) => (
                       <div key={lift} className="bg-[#150c0c] border border-[#3b1b18] rounded-lg p-2">
                         <label className="block text-[10px] text-[#ab9a86] mb-1 truncate">
-                          {lift} (Raw)
+                          {lift === 'Agachamento'
+                            ? 'Agach. Livre'
+                            : lift === 'Terra'
+                            ? 'Lev. Terra'
+                            : lift}{' '}
+                          (Raw)
                         </label>
                         <input
                           type="number"
-                          step="2.5"
+                          step={studentRoundingStep}
                           min="0"
                           value={student.rm[lift] || ''}
                           onChange={(e) => {
@@ -2528,8 +2720,32 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                       </div>
                     ))}
 
+                    <div className="bg-[#150c0c] border border-[#d9ac3c]/35 rounded-lg p-2">
+                      <label className="block text-[10px] text-[#d9ac3c] font-semibold mb-1 truncate">
+                        OHP / Press
+                        {!student.rm[OHP_BASE_KEY] && ohpBaseInfo.isEstimated
+                          ? ` (Est. ${ohpBaseInfo.rm})`
+                          : ''}
+                      </label>
+                      <input
+                        type="number"
+                        step={studentRoundingStep}
+                        min="0"
+                        placeholder={ohpBaseInfo.isEstimated ? String(ohpBaseInfo.rm) : '0'}
+                        value={student.rm[OHP_BASE_KEY] || student.rm['Desenvolvimento Militar'] || ''}
+                        onChange={(e) => {
+                          const val = parseFloat(e.target.value) || 0;
+                          updateStudent((st) => {
+                            if (val > 0) st.rm[OHP_BASE_KEY] = val;
+                            else delete st.rm[OHP_BASE_KEY];
+                          });
+                        }}
+                        className="w-full bg-[#211312] border border-[#3b1b18] focus:border-[#d9ac3c] rounded px-2 py-1 text-xs font-bold text-[#d9ac3c] tabular-nums focus:outline-none"
+                      />
+                    </div>
+
                     {activeDivMeta.id === 'raw_faixa' && (
-                      <div className="col-span-3 sm:col-span-3 bg-[#150c0c] border border-[#d9ac3c]/45 rounded-lg p-2">
+                      <div className="col-span-2 bg-[#150c0c] border border-[#d9ac3c]/45 rounded-lg p-2">
                         <label className="block text-[10px] text-[#d9ac3c] font-bold mb-1">
                           Agachamento (Faixa de Joelho)
                           {!student.rm['Agachamento (Faixa)'] && student.rm.Agachamento
@@ -2599,6 +2815,40 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                       </>
                     )}
                   </div>
+
+                  {/* Plate Increment / Load Rounding Option (Chain Gyms vs Powerlifting) */}
+                  <div className="pt-2.5 border-t border-[#3b1b18]/70 space-y-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold text-[#ab9a86]">
+                        Arredondamento de Cargas (Anilhas da Academia):
+                      </span>
+                      <span className="text-[10px] text-[#d9ac3c] font-semibold">
+                        {LOAD_ROUNDING_OPTIONS.find((o) => o.step === studentRoundingStep)?.description}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {LOAD_ROUNDING_OPTIONS.map((opt) => {
+                        const active = studentRoundingStep === opt.step;
+                        return (
+                          <button
+                            key={opt.step}
+                            type="button"
+                            onClick={() => handleSetStudentRoundingStep(opt.step)}
+                            className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer transition-colors tabular-nums ${
+                              active
+                                ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
+                                : 'bg-[#150c0c] text-[#f2e8d2] border-[#3b1b18] hover:border-[#d9ac3c]/60'
+                            }`}
+                            title={opt.description}
+                          >
+                            {opt.step === 5 || opt.step === 10
+                              ? `${opt.shortLabel} (Rede)`
+                              : opt.shortLabel}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
                 </div>
               </>
             ) : (
@@ -2613,6 +2863,14 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                       {lift} Raw: <b className="text-[#d9ac3c]">{student.rm[lift] || 0} kg</b>
                     </span>
                   ))}
+                  {ohpBaseInfo.rm > 0 && (
+                    <span className="px-2.5 py-1 rounded-lg bg-[#150c0c] border border-[#d9ac3c]/35 text-[#f2e8d2] tabular-nums">
+                      OHP / Press:{' '}
+                      <b className="text-[#d9ac3c]">
+                        {ohpBaseInfo.rm} kg{ohpBaseInfo.isEstimated ? ' (est.)' : ''}
+                      </b>
+                    </span>
+                  )}
                   {activeDivMeta.id === 'raw_faixa' && (
                     <span className="px-2.5 py-1 rounded-lg bg-[#150c0c] border border-[#d9ac3c]/45 text-[#d9ac3c] tabular-nums font-semibold">
                       Agach. Faixa:{' '}
@@ -2657,6 +2915,104 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
           </div>
         );
       })()}
+
+      {/* 1RM Reference Card for Non-Powerlifting Modalities (so % of 3 Lifts + OHP & rounding also work) */}
+      {student.mod !== 'Powerlifting' && !readOnly && (
+        <div className="card-viking p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="font-cinzel text-sm md:text-base font-bold text-[#d9ac3c]">
+                1RM Base para %1RM (3 Lifts + OHP) & Anilhas
+              </h3>
+              <p className="text-[11px] text-[#ab9a86]">
+                Defina os 1RMs de referência para prescrever qualquer exercício como % de Agachamento Livre, Supino, Terra ou OHP.
+              </p>
+            </div>
+            {!student.rm[OHP_BASE_KEY] && (student.rm.Supino || 0) > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  const estOhp = Math.max(
+                    studentRoundingStep,
+                    roundToStep((student.rm.Supino || 0) * OHP_DEFAULT_BENCH_RATIO, studentRoundingStep)
+                  );
+                  updateStudent((st) => {
+                    st.rm[OHP_BASE_KEY] = estOhp;
+                  });
+                }}
+                className="text-[10px] font-bold text-[#d9ac3c] hover:underline cursor-pointer"
+              >
+                Estimar OHP (65% Supino)
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+            {PERCENT_BASE_LIFT_OPTIONS.map((opt) => {
+              const curVal =
+                opt.id === 'OHP'
+                  ? student.rm[OHP_BASE_KEY] || student.rm['Desenvolvimento Militar'] || 0
+                  : student.rm[opt.id] || 0;
+              return (
+                <div
+                  key={opt.id}
+                  className={`bg-[#150c0c] border rounded-lg p-2 ${
+                    opt.id === 'OHP' ? 'border-[#d9ac3c]/35' : 'border-[#3b1b18]'
+                  }`}
+                >
+                  <label className="block text-[10px] text-[#ab9a86] mb-1 truncate">
+                    {opt.label}
+                    {opt.id === 'OHP' && !curVal && ohpBaseInfo.isEstimated
+                      ? ` (Est. ${ohpBaseInfo.rm})`
+                      : ''}
+                  </label>
+                  <input
+                    type="number"
+                    step={studentRoundingStep}
+                    min="0"
+                    placeholder={opt.id === 'OHP' && ohpBaseInfo.isEstimated ? String(ohpBaseInfo.rm) : '0'}
+                    value={curVal || ''}
+                    onChange={(e) => {
+                      const val = parseFloat(e.target.value) || 0;
+                      updateStudent((st) => {
+                        if (val > 0) st.rm[opt.id] = val;
+                        else delete st.rm[opt.id];
+                      });
+                    }}
+                    className="w-full bg-[#211312] border border-[#3b1b18] focus:border-[#d9ac3c] rounded px-2 py-1 text-xs font-bold text-[#f2e8d2] tabular-nums focus:outline-none"
+                  />
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="pt-2 border-t border-[#3b1b18]/70 flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] font-semibold text-[#ab9a86] mr-1">
+              Arredondamento:
+            </span>
+            {LOAD_ROUNDING_OPTIONS.map((opt) => {
+              const active = studentRoundingStep === opt.step;
+              return (
+                <button
+                  key={opt.step}
+                  type="button"
+                  onClick={() => handleSetStudentRoundingStep(opt.step)}
+                  className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer transition-colors tabular-nums ${
+                    active
+                      ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
+                      : 'bg-[#150c0c] text-[#f2e8d2] border-[#3b1b18] hover:border-[#d9ac3c]/60'
+                  }`}
+                  title={opt.description}
+                >
+                  {opt.step === 5 || opt.step === 10
+                    ? `${opt.shortLabel} (Rede)`
+                    : opt.shortLabel}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Periodization Timeline Map */}
       <div className="card-viking p-5">
@@ -4140,6 +4496,8 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                 pendingPickerEx ? (() => {
                   const isPendingCardio = isCardioExercise(pendingPickerEx.name, store.lib);
                   const isPendingPwr = isPowerliftingExercise(pendingPickerEx.name);
+                  const isPendingOhp = isOhpExercise(pendingPickerEx.name);
+                  const pendingVarInfo = getPercentVariationInfo(pendingPickerEx.name);
                   const pendingLibItem = getLibItem(pendingPickerEx.name);
                   const isPendingMob =
                     pendingLibItem?.g === 'Mobilidade' ||
@@ -4155,6 +4513,32 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                   const pendingStretch: StretchType =
                     pendingPickerEx.stretchType || pendingLibItem?.stretchType || 'dinamico';
                   const isPendingIso = pendingMobMode === 'isometria';
+                  const isPendingPercentMode =
+                    !isPendingCardio &&
+                    !isPendingMob &&
+                    Boolean(pendingPickerEx.usePercent ?? pendingPickerEx.p > 0);
+                  const pendingResolvedRm = getResolvedExerciseRM(student, {
+                    d: activeTab,
+                    n: pendingPickerEx.name,
+                    sr: pendingPickerEx.sr,
+                    p: pendingPickerEx.p,
+                    k: pendingPickerEx.k,
+                    r: pendingPickerEx.r,
+                    rmRef: pendingPickerEx.rmRef,
+                    rmFactor: pendingPickerEx.rmFactor,
+                    equip: pendingPickerEx.equip,
+                  });
+                  const pendingTargetLoad = getExerciseLoad(student, {
+                    d: activeTab,
+                    n: pendingPickerEx.name,
+                    sr: pendingPickerEx.sr,
+                    p: isPendingPercentMode ? pendingPickerEx.p : 0,
+                    k: pendingPickerEx.k,
+                    r: pendingPickerEx.r,
+                    rmRef: pendingPickerEx.rmRef,
+                    rmFactor: pendingPickerEx.rmFactor,
+                    equip: pendingPickerEx.equip,
+                  });
 
                   const adjustPendingCardioMinutes = (delta: number) => {
                     const currentMins = parseExercisePrescription(pendingPickerEx.sr, true).repsOrMinutes || 20;
@@ -4173,6 +4557,8 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                           <span className="px-2 py-0.5 rounded text-[10px] font-sans font-semibold bg-[#211312] border border-[#3b1b18] text-[#ab9a86]">
                             {isPendingPwr
                               ? 'Powerlifting'
+                              : isPendingOhp
+                              ? `OHP / Press${pendingVarInfo ? ` · ${pendingVarInfo.label}` : ''}`
                               : isPendingCardio
                               ? 'Cardio · Minutos'
                               : isPendingMob
@@ -4390,31 +4776,166 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                           </div>
                         )}
 
-                        {isPendingPwr ? (
-                          <div>
-                            <label className="block text-[#ab9a86] mb-1 font-medium">
-                              % 1RM
-                            </label>
-                            <PctInput
-                              value={pendingPickerEx.p}
-                              onChange={(val) =>
-                                setPendingPickerEx({ ...pendingPickerEx, p: val })
-                              }
-                            />
+                        {!isPendingCardio && !isPendingMob && (
+                          <div className="col-span-2 sm:col-span-2 space-y-1.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <label className="text-[#ab9a86] font-medium">
+                                {isPendingPercentMode ? '% 1RM' : 'Carga Inicial (kg)'}
+                              </label>
+                              <div className="inline-flex rounded-lg bg-[#150c0c] border border-[#3b1b18] p-0.5">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setPendingPickerEx({
+                                      ...pendingPickerEx,
+                                      usePercent: true,
+                                      p: pendingPickerEx.p || activeWeek.p || 75,
+                                    })
+                                  }
+                                  className={`px-2 py-0.5 rounded-md text-[10px] font-bold cursor-pointer transition-colors ${
+                                    isPendingPercentMode
+                                      ? 'bg-[#d9ac3c] text-black'
+                                      : 'text-[#ab9a86] hover:text-[#f2e8d2]'
+                                  }`}
+                                >
+                                  % 1RM
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setPendingPickerEx({
+                                      ...pendingPickerEx,
+                                      usePercent: false,
+                                      k: pendingTargetLoad || pendingPickerEx.k || 20,
+                                      p: 0,
+                                    })
+                                  }
+                                  className={`px-2 py-0.5 rounded-md text-[10px] font-bold cursor-pointer transition-colors ${
+                                    !isPendingPercentMode
+                                      ? 'bg-[#d9ac3c] text-black'
+                                      : 'text-[#ab9a86] hover:text-[#f2e8d2]'
+                                  }`}
+                                >
+                                  Kg Fixo
+                                </button>
+                              </div>
+                            </div>
+
+                            {isPendingPercentMode ? (
+                              <div className="space-y-2">
+                                <PctInput
+                                  value={pendingPickerEx.p || 0}
+                                  onChange={(val) =>
+                                    setPendingPickerEx({ ...pendingPickerEx, p: val, usePercent: true })
+                                  }
+                                />
+                                <div className="p-2 rounded-lg bg-[#150c0c] border border-[#3b1b18] space-y-1.5">
+                                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                    <span className="text-[10px] font-semibold text-[#ab9a86]">
+                                      Base do %1RM (3 Lifts / OHP):
+                                    </span>
+                                    <span className="text-[11px] font-bold text-[#d9ac3c] tabular-nums">
+                                      {pendingResolvedRm.rm > 0
+                                        ? `= ${pendingTargetLoad} kg (${pendingResolvedRm.sourceLift} × ${Math.round(pendingResolvedRm.factor * 100)}%)`
+                                        : 'Escolha a base abaixo'}
+                                    </span>
+                                  </div>
+                                  <div className="flex flex-wrap gap-1">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setPendingPickerEx({
+                                          ...pendingPickerEx,
+                                          rmRef: undefined,
+                                        })
+                                      }
+                                      className={`px-2 py-0.5 rounded text-[10px] font-semibold border cursor-pointer ${
+                                        !pendingPickerEx.rmRef
+                                          ? 'bg-[#d9ac3c]/20 border-[#d9ac3c] text-[#d9ac3c]'
+                                          : 'bg-[#211312] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2]'
+                                      }`}
+                                    >
+                                      Auto
+                                    </button>
+                                    {PERCENT_BASE_LIFT_OPTIONS.map((opt) => {
+                                      const optRm =
+                                        opt.id === 'OHP'
+                                          ? ohpBaseInfo.rm
+                                          : student.rm[opt.id] || 0;
+                                      const active = pendingPickerEx.rmRef === opt.id;
+                                      return (
+                                        <button
+                                          key={opt.id}
+                                          type="button"
+                                          onClick={() =>
+                                            setPendingPickerEx({
+                                              ...pendingPickerEx,
+                                              rmRef: opt.id,
+                                              usePercent: true,
+                                            })
+                                          }
+                                          className={`px-2 py-0.5 rounded text-[10px] font-semibold border cursor-pointer tabular-nums ${
+                                            active
+                                              ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
+                                              : 'bg-[#211312] border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c]/60'
+                                          }`}
+                                        >
+                                          {opt.shortLabel} ({optRm} kg)
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                  {pendingResolvedRm.rm > 0 && (
+                                    <div className="flex items-center justify-between gap-2 pt-0.5 text-[10px] text-[#ab9a86]">
+                                      <span>Fator sobre a base:</span>
+                                      <div className="flex items-center gap-1">
+                                        {[0.65, 0.75, 0.85, 1.0].map((f) => {
+                                          const curF = Math.round(
+                                            (pendingPickerEx.rmFactor ?? pendingResolvedRm.factor) *
+                                              100
+                                          );
+                                          const isF = curF === Math.round(f * 100);
+                                          return (
+                                            <button
+                                              key={f}
+                                              type="button"
+                                              onClick={() =>
+                                                setPendingPickerEx({
+                                                  ...pendingPickerEx,
+                                                  rmFactor: f,
+                                                })
+                                              }
+                                              className={`px-1.5 py-0.5 rounded border cursor-pointer tabular-nums ${
+                                                isF
+                                                  ? 'bg-[#d9ac3c]/20 border-[#d9ac3c] text-[#d9ac3c] font-bold'
+                                                  : 'bg-[#211312] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2]'
+                                              }`}
+                                            >
+                                              {Math.round(f * 100)}%
+                                            </button>
+                                          );
+                                        })}
+                                      </div>
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+                            ) : (
+                              <KgInput
+                                value={pendingPickerEx.k}
+                                step={studentRoundingStep}
+                                onChange={(val) =>
+                                  setPendingPickerEx({
+                                    ...pendingPickerEx,
+                                    k: val,
+                                    p: 0,
+                                    usePercent: false,
+                                  })
+                                }
+                              />
+                            )}
                           </div>
-                        ) : !isPendingMob ? (
-                          <div>
-                            <label className="block text-[#ab9a86] mb-1 font-medium">
-                              {isPendingCardio ? 'Carga / Nível (opc.)' : 'Carga Inicial (kg)'}
-                            </label>
-                            <KgInput
-                              value={pendingPickerEx.k}
-                              onChange={(val) =>
-                                setPendingPickerEx({ ...pendingPickerEx, k: val, p: 0 })
-                              }
-                            />
-                          </div>
-                        ) : null}
+                        )}
 
                         <div>
                           <label className="block text-[#ab9a86] mb-1 font-medium">
@@ -5049,7 +5570,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
 
                       <div className="space-y-2 max-h-[48dvh] overflow-y-auto pr-1">
                         {visibleLib.map((e) => {
-                          const pwrInfo = POWERLIFTING_VARIATIONS[e.n];
+                          const pwrInfo = getPercentVariationInfo(e.n);
                           const isBatchSelected = batchSelectedEx.includes(e.n);
                           return (
                             <div
@@ -5090,8 +5611,9 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                     <span className="font-semibold block truncate">{e.n}</span>
                                     {pwrInfo ? (
                                       <span className="text-[11px] text-[#d9ac3c] block">
-                                        Base Powerlifting: {pwrInfo.baseLift} (
-                                        {Math.round(pwrInfo.defaultFactor * 100)}%)
+                                        {pwrInfo.baseLift === 'OHP'
+                                          ? `Base %1RM: OHP / Press (${Math.round(pwrInfo.defaultFactor * 100)}%)`
+                                          : `Base Powerlifting: ${pwrInfo.baseLift} (${Math.round(pwrInfo.defaultFactor * 100)}%)`}
                                       </span>
                                     ) : (
                                       <span className="text-[11px] text-[#ab9a86] block">
@@ -5188,7 +5710,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                             ))}
                           </div>
 
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
                             <div>
                               <label className="block text-[10px] text-[#ab9a86] mb-1">
                                 Séries × Reps, Isometria ou Minutos para o lote
@@ -5237,6 +5759,23 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                 {METHODOLOGIES.map((m) => (
                                   <option key={m.id} value={m.id}>
                                     {m.name}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                            <div>
+                              <label className="block text-[10px] text-[#ab9a86] mb-1">
+                                Base %1RM para o lote (opcional)
+                              </label>
+                              <select
+                                value={batchRmRef}
+                                onChange={(e) => setBatchRmRef(e.target.value)}
+                                className="w-full bg-[#150c0c] border border-[#3b1b18] rounded-lg px-2.5 py-1.5 text-xs text-[#f2e8d2]"
+                              >
+                                <option value="">Automático (Powerlifting/OHP em %)</option>
+                                {PERCENT_BASE_LIFT_OPTIONS.map((opt) => (
+                                  <option key={opt.id} value={opt.id}>
+                                    Usar % de {opt.label}
                                   </option>
                                 ))}
                               </select>
@@ -5818,8 +6357,11 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                       const effectiveStretchType: StretchType =
                         x.stretchType || libItem?.stretchType || 'dinamico';
                       const isIsoMobility = effectiveMobilityMode === 'isometria';
+                      const hasExplicitRmBase = Boolean(x.rmRef && x.rmRef !== 'manual');
                       const isLockedPercentLift =
-                        isPowerliftingExercise(x.n) && x.p > 0 && resolvedRm.rm > 0;
+                        (isPercentCapableExercise(x.n) || hasExplicitRmBase) &&
+                        x.p > 0 &&
+                        resolvedRm.rm > 0;
                       const isAccessory = !isLockedPercentLift;
                       const progressionText = getDefaultProgressionInstruction(
                         x,
@@ -5852,7 +6394,12 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                       );
 
                       // Warm-up routine calculation based on day's work sets (skipped for duration cardio & mobility)
-                      const warmupRoutine = generateWarmupRoutine(targetLoad, x.n, repsCount);
+                      const warmupRoutine = generateWarmupRoutine(
+                        targetLoad,
+                        x.n,
+                        repsCount,
+                        studentRoundingStep
+                      );
                       const warmupSuggestions: WarmupSetSuggestion[] =
                         x.wl && x.wl.length > 0
                           ? x.wl.map(([wKg, wReps], idx) => {
@@ -5865,7 +6412,10 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                     ? Math.round((wKg / targetLoad) * 100)
                                     : matched?.pct || 50,
                                 restSec: matched?.restSec || (idx === (x.wl?.length || 1) - 1 ? 60 : 45),
-                                cue: matched?.cue || 'Série preparatória',
+                                cue:
+                                  x.wlCustom
+                                    ? 'Aquecimento definido pelo treinador'
+                                    : matched?.cue || 'Série preparatória',
                               };
                             })
                           : warmupRoutine.sets;
@@ -6353,7 +6903,11 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                               {/* Coach set inputs (Mobile-First Ergonomic Edit Mode) */}
                               {!readOnly && (() => {
                                 const isAdvOpen = !!openAdvancedPanels[j];
-                                const usePercentMode = isPowerliftingExercise(x.n) || x.p > 0;
+                                const usePercentMode =
+                                  x.p > 0 ||
+                                  (isPercentCapableExercise(x.n) &&
+                                    x.rmRef !== 'manual' &&
+                                    !(x.k > 0 && x.p === 0));
                                 const hasAdvDetails =
                                   Boolean(x.equip) ||
                                   Boolean(x.rmRef) ||
@@ -6626,18 +7180,38 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                           {/* Carga: %1RM (Powerlifting) or KgInput (Acessório/Manual) */}
                                           {!isMobility && (
                                             <div className="sm:col-span-5 space-y-1.5">
-                                              <div className="flex items-center justify-between gap-2">
+                                              <div className="flex flex-wrap items-center justify-between gap-2">
                                                 <label className="text-[#ab9a86] font-semibold">
                                                   {usePercentMode ? '% 1RM' : 'Carga Alvo (kg)'}
                                                 </label>
-                                                <div className="flex items-center gap-2">
+                                                <div className="flex flex-wrap items-center gap-2">
                                                   <span className="text-[11px] font-bold text-[#d9ac3c] tabular-nums">
                                                     {usePercentMode
                                                       ? resolvedRm.rm > 0
-                                                        ? `= ${targetLoad} kg`
+                                                        ? `= ${targetLoad} kg (arred. ${String(studentRoundingStep).replace('.', ',')}kg)`
                                                         : 'Sem 1RM base'
                                                       : 'Carga livre'}
                                                   </span>
+                                                  {!usePercentMode &&
+                                                    x.k > 0 &&
+                                                    roundToStep(x.k, studentRoundingStep) !== x.k && (
+                                                      <button
+                                                        type="button"
+                                                        onClick={() =>
+                                                          updateStudent((st) => {
+                                                            const ex = st.weeks[activeWeekIndex].ex[j];
+                                                            ex.k = Math.max(
+                                                              studentRoundingStep,
+                                                              roundToStep(ex.k, studentRoundingStep)
+                                                            );
+                                                            if (!ex.wlCustom) delete ex.wl;
+                                                          })
+                                                        }
+                                                        className="px-1.5 py-0.5 rounded bg-[#150c0c] border border-[#d9ac3c]/50 text-[10px] font-bold text-[#d9ac3c] hover:bg-[#d9ac3c] hover:text-black cursor-pointer transition-colors tabular-nums"
+                                                      >
+                                                        Arred. → {roundToStep(x.k, studentRoundingStep)} kg
+                                                      </button>
+                                                    )}
                                                   <button
                                                     type="button"
                                                     onClick={() =>
@@ -6649,7 +7223,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                                         } else {
                                                           ex.p = activeWeek.p || 75;
                                                         }
-                                                        delete ex.wl;
+                                                        if (!ex.wlCustom) delete ex.wl;
                                                       })
                                                     }
                                                     className="text-[10px] font-bold text-[#d9ac3c] underline cursor-pointer"
@@ -6660,25 +7234,99 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                               </div>
 
                                               {usePercentMode ? (
-                                                <PctInput
-                                                  value={x.p || 0}
-                                                  onChange={(val) =>
-                                                    updateStudent((st) => {
-                                                      const ex = st.weeks[activeWeekIndex].ex[j];
-                                                      ex.p = val;
-                                                      delete ex.wl;
-                                                    })
-                                                  }
-                                                />
+                                                <div className="space-y-2">
+                                                  <PctInput
+                                                    value={x.p || 0}
+                                                    onChange={(val) =>
+                                                      updateStudent((st) => {
+                                                        const ex = st.weeks[activeWeekIndex].ex[j];
+                                                        ex.p = val;
+                                                        if (!ex.wlCustom) delete ex.wl;
+                                                      })
+                                                    }
+                                                  />
+                                                  {/* Quick %1RM Reference Selector (3 Lifts + OHP) */}
+                                                  <div className="p-2 rounded-lg bg-[#150c0c] border border-[#3b1b18] space-y-1.5">
+                                                    <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10px]">
+                                                      <span className="text-[#ab9a86] font-semibold">
+                                                        Base do %1RM:
+                                                      </span>
+                                                      <span className="text-[#d9ac3c] font-bold tabular-nums">
+                                                        {resolvedRm.rm > 0
+                                                          ? `${resolvedRm.sourceLift} (${resolvedRm.rm} kg × ${Math.round(resolvedRm.factor * 100)}%)`
+                                                          : 'Selecione um lift base'}
+                                                      </span>
+                                                    </div>
+                                                    <div className="flex flex-wrap gap-1">
+                                                      <button
+                                                        type="button"
+                                                        onClick={() =>
+                                                          updateStudent((st) => {
+                                                            const ex = st.weeks[activeWeekIndex].ex[j];
+                                                            delete ex.rmRef;
+                                                            if (!ex.wlCustom) delete ex.wl;
+                                                          })
+                                                        }
+                                                        className={`px-2 py-0.5 rounded text-[10px] font-semibold border cursor-pointer ${
+                                                          !x.rmRef
+                                                            ? 'bg-[#d9ac3c]/20 border-[#d9ac3c] text-[#d9ac3c]'
+                                                            : 'bg-[#211312] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2]'
+                                                        }`}
+                                                      >
+                                                        Auto
+                                                      </button>
+                                                      {PERCENT_BASE_LIFT_OPTIONS.map((opt) => {
+                                                        const optRm =
+                                                          opt.id === 'OHP'
+                                                            ? ohpBaseInfo.rm
+                                                            : student.rm[opt.id] || 0;
+                                                        const active = x.rmRef === opt.id;
+                                                        return (
+                                                          <button
+                                                            key={opt.id}
+                                                            type="button"
+                                                            onClick={() =>
+                                                              updateStudent((st) => {
+                                                                const ex =
+                                                                  st.weeks[activeWeekIndex].ex[j];
+                                                                ex.rmRef = opt.id;
+                                                                if (ex.p <= 0) {
+                                                                  ex.p = activeWeek.p || 75;
+                                                                }
+                                                                if (!ex.wlCustom) delete ex.wl;
+                                                              })
+                                                            }
+                                                            className={`px-2 py-0.5 rounded text-[10px] font-semibold border cursor-pointer tabular-nums ${
+                                                              active
+                                                                ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
+                                                                : 'bg-[#211312] border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c]/60'
+                                                            }`}
+                                                            title={`Calcular como % de ${opt.label} (${optRm} kg)`}
+                                                          >
+                                                            {opt.id === 'Agachamento'
+                                                              ? 'Agach. Livre'
+                                                              : opt.id === 'Terra'
+                                                              ? 'Lev. Terra'
+                                                              : opt.id === 'OHP'
+                                                              ? 'OHP'
+                                                              : opt.id}{' '}
+                                                            ({optRm}kg)
+                                                          </button>
+                                                        );
+                                                      })}
+                                                    </div>
+                                                  </div>
+                                                </div>
                                               ) : (
                                                 <KgInput
                                                   value={x.k || 0}
+                                                  step={studentRoundingStep}
                                                   onChange={(val) =>
                                                     updateStudent((st) => {
                                                       const ex = st.weeks[activeWeekIndex].ex[j];
                                                       ex.k = val;
                                                       ex.p = 0;
-                                                      delete ex.wl;
+                                                      if (!ex.wlCustom) delete ex.wl;
                                                     })
                                                   }
                                                 />
@@ -6896,7 +7544,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                                       delete ex.equip;
                                                     }
                                                     delete ex.rmFactor;
-                                                    delete ex.wl;
+                                                    if (!ex.wlCustom) delete ex.wl;
                                                   });
                                                 }}
                                                 className="flex-1 sm:flex-none min-h-[38px] bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-2.5 py-1 text-[11px] text-[#f2e8d2] focus:outline-none"
@@ -6925,13 +7573,15 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                           </div>
                                         )}
 
-                                        {/* Powerlifting Base 1RM Controls */}
+                                        {/* Base 1RM Controls (3 Lifts + OHP & Variations) */}
                                         <div>
                                           <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
                                             <label className="text-[#ab9a86] font-medium">
                                               {isPowerliftingExercise(x.n)
                                                 ? 'Base 1RM (Powerlifting)'
-                                                : 'Base 1RM (Opcional — para cálculo por %1RM)'}
+                                                : isOhpExercise(x.n)
+                                                ? 'Base 1RM (OHP / Press)'
+                                                : 'Base 1RM (% de Agachamento, Supino, Terra ou OHP)'}
                                             </label>
                                             {resolvedRm.rm > 0 && (
                                               <span className="text-[10px] text-[#d9ac3c] tabular-nums">
@@ -6939,7 +7589,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                               </span>
                                             )}
                                           </div>
-                                          <div className="flex items-center gap-1.5">
+                                          <div className="flex flex-wrap items-center gap-1.5">
                                             <select
                                               value={x.rmRef || ''}
                                               onChange={(e) => {
@@ -6950,48 +7600,89 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                                     delete ex.rmRef;
                                                   } else {
                                                     ex.rmRef = val;
+                                                    if (val !== 'manual' && ex.p <= 0) {
+                                                      ex.p = activeWeek.p || 75;
+                                                    }
                                                   }
+                                                  if (!ex.wlCustom) delete ex.wl;
                                                 });
                                               }}
-                                              className="flex-1 min-h-[38px] bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-2.5 py-1.5 text-[#f2e8d2] focus:outline-none"
+                                              className="flex-1 min-w-[180px] min-h-[38px] bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-2.5 py-1.5 text-[#f2e8d2] focus:outline-none"
                                             >
                                               <option value="">
                                                 Auto (
-                                                {POWERLIFTING_VARIATIONS[x.n]?.baseLift ||
+                                                {getPercentVariationInfo(x.n)?.baseLift ||
                                                   (student.rm[x.n] ? x.n : 'Manual')}
                                                 )
                                               </option>
-                                              {LIFTS.map((lift) => (
-                                                <option key={lift} value={lift}>
-                                                  {lift} ({student.rm[lift] || 0} kg)
-                                                </option>
-                                              ))}
+                                              {PERCENT_BASE_LIFT_OPTIONS.map((opt) => {
+                                                const optRm =
+                                                  opt.id === 'OHP'
+                                                    ? ohpBaseInfo.rm
+                                                    : student.rm[opt.id] || 0;
+                                                return (
+                                                  <option key={opt.id} value={opt.id}>
+                                                    {opt.label} ({optRm} kg
+                                                    {opt.id === 'OHP' && ohpBaseInfo.isEstimated
+                                                      ? ' est.'
+                                                      : ''}
+                                                    )
+                                                  </option>
+                                                );
+                                              })}
                                               <option value="manual">Manual (usar Kg fixo)</option>
                                             </select>
 
-                                            {resolvedRm.suggestedFactor !== 1 && x.rmRef !== 'manual' && (
-                                              <button
-                                                type="button"
-                                                onClick={() =>
-                                                  updateStudent((st) => {
-                                                    const ex = st.weeks[activeWeekIndex].ex[j];
-                                                    const curFactor =
-                                                      ex.rmFactor ?? resolvedRm.suggestedFactor;
-                                                    ex.rmFactor =
-                                                      curFactor === 1 ? resolvedRm.suggestedFactor : 1;
-                                                  })
-                                                }
-                                                className={`min-h-[38px] px-2.5 py-1.5 rounded-lg border text-[10px] font-bold whitespace-nowrap cursor-pointer transition-colors ${
-                                                  resolvedRm.factor !== 1
-                                                    ? 'bg-[#d9ac3c]/15 border-[#d9ac3c] text-[#d9ac3c]'
-                                                    : 'bg-[#150c0c] border-[#3b1b18] text-[#ab9a86] hover:border-[#d9ac3c]'
-                                                }`}
-                                                title="Alternar entre 100% da RM base ou fator biomecânico da variação"
-                                              >
-                                                {resolvedRm.factor !== 1
-                                                  ? `Variação ${Math.round(resolvedRm.factor * 100)}%`
-                                                  : 'Base 100%'}
-                                              </button>
+                                            {x.rmRef !== 'manual' && (
+                                              <div className="flex items-center gap-1">
+                                                {resolvedRm.suggestedFactor !== 1 && (
+                                                  <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                      updateStudent((st) => {
+                                                        const ex = st.weeks[activeWeekIndex].ex[j];
+                                                        const curFactor =
+                                                          ex.rmFactor ?? resolvedRm.suggestedFactor;
+                                                        ex.rmFactor =
+                                                          curFactor === 1 ? resolvedRm.suggestedFactor : 1;
+                                                        if (!ex.wlCustom) delete ex.wl;
+                                                      })
+                                                    }
+                                                    className={`min-h-[38px] px-2.5 py-1.5 rounded-lg border text-[10px] font-bold whitespace-nowrap cursor-pointer transition-colors ${
+                                                      resolvedRm.factor !== 1
+                                                        ? 'bg-[#d9ac3c]/15 border-[#d9ac3c] text-[#d9ac3c]'
+                                                        : 'bg-[#150c0c] border-[#3b1b18] text-[#ab9a86] hover:border-[#d9ac3c]'
+                                                    }`}
+                                                    title="Alternar entre 100% da RM base ou fator biomecânico da variação"
+                                                  >
+                                                    {resolvedRm.factor !== 1
+                                                      ? `Variação ${Math.round(resolvedRm.factor * 100)}%`
+                                                      : 'Base 100%'}
+                                                  </button>
+                                                )}
+                                                <div className="flex items-center gap-1 bg-[#150c0c] border border-[#3b1b18] rounded-lg px-2 min-h-[38px]">
+                                                  <span className="text-[10px] text-[#ab9a86]">Fator:</span>
+                                                  <input
+                                                    type="number"
+                                                    min="20"
+                                                    max="150"
+                                                    step="5"
+                                                    value={Math.round(resolvedRm.factor * 100)}
+                                                    onChange={(e) => {
+                                                      const pct = parseFloat(e.target.value);
+                                                      if (!Number.isFinite(pct) || pct <= 0) return;
+                                                      updateStudent((st) => {
+                                                        const ex = st.weeks[activeWeekIndex].ex[j];
+                                                        ex.rmFactor = Math.round(pct) / 100;
+                                                        if (!ex.wlCustom) delete ex.wl;
+                                                      });
+                                                    }}
+                                                    className="w-11 bg-transparent text-xs font-bold text-[#d9ac3c] text-center tabular-nums focus:outline-none"
+                                                    title="Fator percentual aplicado sobre o 1RM base"
+                                                  />
+                                                  <span className="text-[10px] text-[#ab9a86]">%</span>
+                                                </div>
+                                              </div>
                                             )}
                                           </div>
                                         </div>
@@ -7223,7 +7914,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                       </label>
                                       <KgInput
                                         value={x.k || 0}
-                                        step={2.5}
+                                        step={studentRoundingStep}
                                         placeholder="Carga utilizada"
                                         onChange={(val) =>
                                           handleAdjustAccessoryLoad(activeWeekIndex, j, val)
@@ -7276,23 +7967,6 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                         />
                                       </div>
                                     </div>
-                                  </div>
-
-                                  <div className="space-y-1">
-                                    <label className="block text-xs font-bold uppercase tracking-wider text-[#c2b29d]">
-                                      Observações da sessão
-                                    </label>
-                                    <input
-                                      type="text"
-                                      value={x.studentNotes || ''}
-                                      placeholder='Ex: "drop-set", "falhou na última série"'
-                                      onChange={(e) =>
-                                        handleUpdateAccessoryDetails(activeWeekIndex, j, {
-                                          studentNotes: e.target.value,
-                                        })
-                                      }
-                                      className="w-full min-h-[48px] sm:min-h-[40px] bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-xl px-3.5 py-2 text-base text-[#f2e8d2] focus:outline-none placeholder:text-sm placeholder:text-[#ab9a86]/70"
-                                    />
                                   </div>
                                 </div>
                               )}
@@ -7601,28 +8275,54 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
 
                               {/* Set execution rows */}
                               <div className="space-y-1.5 pt-1">
-                                {/* Automatic Warm-Up Routine Suggestion / Header */}
+                                {/* Automatic / Coach-Customized Warm-Up Routine */}
                                 {x.wu && !isCardio && !isMobility ? (
                                   <div className="space-y-1.5 p-2.5 rounded-xl bg-[#18100d] border border-[#3b1b18]">
                                     <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
-                                      <div className="flex items-center gap-1.5 text-[11px]">
+                                      <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
                                         <Flame className="w-3.5 h-3.5 text-[#d9ac3c]" />
                                         <strong className="text-[#d9ac3c]">
-                                          {warmupRoutine.protocolName}
+                                          {x.wlCustom ? 'Aquecimento Personalizado' : warmupRoutine.protocolName}
                                         </strong>
-                                        <span className="text-[#ab9a86]">
+                                        <span className="text-[#ab9a86] tabular-nums">
                                           · Base: {targetLoad > 0 ? `${targetLoad} kg` : 'Carga livre'}
                                         </span>
                                       </div>
                                       {!readOnly && (
-                                        <div className="flex items-center gap-2 text-[11px]">
+                                        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                                          <select
+                                            aria-label="Arredondamento de cargas"
+                                            title="Adaptar arredondamento para anilhas da academia (ex: academias de rede sem 1,25kg ou 2,5kg)"
+                                            value={studentRoundingStep}
+                                            onChange={(e) =>
+                                              handleSetStudentRoundingStep(
+                                                Number(e.target.value) as LoadRoundingStep
+                                              )
+                                            }
+                                            className="min-h-[28px] bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-md px-2 py-0.5 text-[10px] font-bold text-[#d9ac3c] focus:outline-none cursor-pointer"
+                                          >
+                                            {LOAD_ROUNDING_OPTIONS.map((opt) => (
+                                              <option key={opt.step} value={opt.step}>
+                                                Arred: {opt.label}
+                                              </option>
+                                            ))}
+                                          </select>
+                                          <button
+                                            type="button"
+                                            onClick={() => handleAddWarmupSet(activeWeekIndex, j)}
+                                            className="min-h-[28px] px-2 py-0.5 rounded-md bg-[#211312] border border-[#d9ac3c]/50 hover:bg-[#d9ac3c] hover:text-black text-[#d9ac3c] font-bold flex items-center gap-1 cursor-pointer transition-colors"
+                                            title="Adicionar série manual de aquecimento (carga e repetições)"
+                                          >
+                                            <Plus className="w-3 h-3" />
+                                            <span>Série</span>
+                                          </button>
                                           <button
                                             type="button"
                                             onClick={() =>
                                               handleGenerateExerciseWarmup(activeWeekIndex, j, true)
                                             }
-                                            className="text-[#d9ac3c] hover:underline font-semibold flex items-center gap-1 cursor-pointer"
-                                            title="Recalcular rampa de aquecimento com base na carga de trabalho atual"
+                                            className="min-h-[28px] px-1.5 text-[#d9ac3c] hover:underline font-semibold flex items-center gap-1 cursor-pointer"
+                                            title="Recalcular rampa automática com o arredondamento selecionado"
                                           >
                                             <RotateCcw className="w-3 h-3" />
                                             <span>Recalcular</span>
@@ -7632,7 +8332,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                             onClick={() =>
                                               handleGenerateExerciseWarmup(activeWeekIndex, j, false)
                                             }
-                                            className="text-[#ab9a86] hover:text-[#f2e8d2] cursor-pointer"
+                                            className="min-h-[28px] px-1 text-[#ab9a86] hover:text-[#f2e8d2] cursor-pointer"
                                           >
                                             Ocultar
                                           </button>
@@ -7661,14 +8361,76 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                               {ws.pct}%
                                             </span>
                                           </div>
-                                          <div className="flex-1 min-w-[140px]">
-                                            <b className="text-[#efe6d2] block tabular-nums">
-                                              {ws.kg ? `${ws.kg} kg` : 'Leve'} × {ws.reps} reps
-                                            </b>
-                                            <span className="text-[10px] text-[#ab9a86] block">
-                                              {ws.cue} · Descanso {ws.restSec}s
-                                            </span>
-                                          </div>
+                                          {readOnly ? (
+                                            <div className="flex-1 min-w-[140px]">
+                                              <b className="text-[#efe6d2] block tabular-nums">
+                                                {ws.kg ? `${ws.kg} kg` : 'Leve'} × {ws.reps} reps
+                                              </b>
+                                              <span className="text-[10px] text-[#ab9a86] block">
+                                                {ws.cue} · Descanso {ws.restSec}s
+                                              </span>
+                                            </div>
+                                          ) : (
+                                            <div className="flex-1 min-w-[180px] space-y-1">
+                                              <div className="flex flex-wrap items-center gap-1.5">
+                                                <div className="flex items-center gap-1 bg-[#150c0c] border border-[#3b1b18] focus-within:border-[#d9ac3c] rounded-lg px-2 py-1">
+                                                  <input
+                                                    type="number"
+                                                    inputMode="decimal"
+                                                    min="0"
+                                                    step={studentRoundingStep}
+                                                    aria-label={`Carga aquecimento ${wIdx + 1} (kg)`}
+                                                    value={ws.kg || ''}
+                                                    placeholder="Leve"
+                                                    onFocus={(e) => e.target.select()}
+                                                    onChange={(e) => {
+                                                      const val = parseFloat(e.target.value);
+                                                      handleUpdateWarmupSet(
+                                                        activeWeekIndex,
+                                                        j,
+                                                        wIdx,
+                                                        Number.isFinite(val) ? val : 0,
+                                                        ws.reps
+                                                      );
+                                                    }}
+                                                    className="w-14 bg-transparent text-xs font-bold text-[#d9ac3c] text-center tabular-nums focus:outline-none"
+                                                  />
+                                                  <span className="text-[10px] text-[#ab9a86] font-semibold">
+                                                    kg
+                                                  </span>
+                                                </div>
+                                                <span className="text-[#ab9a86] font-bold">×</span>
+                                                <div className="flex items-center gap-1 bg-[#150c0c] border border-[#3b1b18] focus-within:border-[#d9ac3c] rounded-lg px-2 py-1">
+                                                  <input
+                                                    type="number"
+                                                    inputMode="numeric"
+                                                    min="1"
+                                                    max="99"
+                                                    aria-label={`Repetições aquecimento ${wIdx + 1}`}
+                                                    value={ws.reps || ''}
+                                                    onFocus={(e) => e.target.select()}
+                                                    onChange={(e) => {
+                                                      const val = parseInt(e.target.value, 10);
+                                                      handleUpdateWarmupSet(
+                                                        activeWeekIndex,
+                                                        j,
+                                                        wIdx,
+                                                        ws.kg,
+                                                        Number.isFinite(val) && val > 0 ? val : 1
+                                                      );
+                                                    }}
+                                                    className="w-10 bg-transparent text-xs font-bold text-[#f2e8d2] text-center tabular-nums focus:outline-none"
+                                                  />
+                                                  <span className="text-[10px] text-[#ab9a86] font-semibold">
+                                                    reps
+                                                  </span>
+                                                </div>
+                                              </div>
+                                              <span className="text-[10px] text-[#ab9a86] block">
+                                                {ws.cue} · Descanso {ws.restSec}s
+                                              </span>
+                                            </div>
+                                          )}
                                           {readOnly ? (
                                             <div className="flex items-center gap-2 ml-auto">
                                               <div
@@ -7711,7 +8473,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                               />
                                             </div>
                                           ) : (
-                                            <div className="flex items-center gap-2 ml-auto">
+                                            <div className="flex items-center gap-1.5 ml-auto">
                                               {setRpe !== undefined && (
                                                 <span className="px-2 py-0.5 rounded-md bg-[#150c0c] border border-[#3b1b18] text-[10px] font-bold text-[#d9ac3c] tabular-nums">
                                                   RPE {setRpe}
@@ -7726,6 +8488,17 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                               >
                                                 {isDone ? '✔ Feito' : 'Aguardando aluno'}
                                               </span>
+                                              <button
+                                                type="button"
+                                                onClick={() =>
+                                                  handleRemoveWarmupSet(activeWeekIndex, j, wIdx)
+                                                }
+                                                aria-label={`Remover série de aquecimento ${wIdx + 1}`}
+                                                title="Remover série de aquecimento"
+                                                className="min-w-[30px] min-h-[30px] rounded-lg bg-[#150c0c] border border-[#3b1b18] hover:border-[#c0261c] text-[#ab9a86] hover:text-[#f87171] flex items-center justify-center cursor-pointer transition-colors"
+                                              >
+                                                <Trash2 className="w-3.5 h-3.5" />
+                                              </button>
                                             </div>
                                           )}
                                         </div>
@@ -7745,15 +8518,24 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                           {targetLoad > 0 ? ` (${warmupRoutine.sets.map((s) => `${s.kg}kg`).join(' → ')})` : ''}
                                         </span>
                                       </span>
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          handleGenerateExerciseWarmup(activeWeekIndex, j, true)
-                                        }
-                                        className="px-2.5 py-1 rounded-lg bg-[#211312] border border-[#d9ac3c]/50 text-[#d9ac3c] font-bold text-[11px] hover:bg-[#d9ac3c] hover:text-black transition-colors cursor-pointer whitespace-nowrap"
-                                      >
-                                        + Calcular Aquecimento
-                                      </button>
+                                      <div className="flex flex-wrap items-center gap-1.5">
+                                        <button
+                                          type="button"
+                                          onClick={() => handleAddWarmupSet(activeWeekIndex, j)}
+                                          className="px-2.5 py-1 rounded-lg bg-[#150c0c] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#f2e8d2] font-semibold text-[11px] transition-colors cursor-pointer whitespace-nowrap"
+                                        >
+                                          + Manual
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            handleGenerateExerciseWarmup(activeWeekIndex, j, true)
+                                          }
+                                          className="px-2.5 py-1 rounded-lg bg-[#211312] border border-[#d9ac3c]/50 text-[#d9ac3c] font-bold text-[11px] hover:bg-[#d9ac3c] hover:text-black transition-colors cursor-pointer whitespace-nowrap"
+                                        >
+                                          + Calcular Aquecimento
+                                        </button>
+                                      </div>
                                     </div>
                                   )
                                 )}
@@ -8190,6 +8972,83 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                   </div>
                                 </div>
                               )}
+
+                              {/* Notas de Treino (Universal per-exercise student perception / fatigue / adjustments) */}
+                              {readOnly ? (
+                                <div className="p-3 rounded-xl bg-[#160e0d] border border-[#3b1b18] focus-within:border-[#d9ac3c]/60 space-y-2 text-xs transition-colors">
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <label
+                                      htmlFor={`training-notes-${activeWeekIndex}-${j}`}
+                                      className="font-bold text-[#d9ac3c] flex items-center gap-1.5"
+                                    >
+                                      <PenLine className="w-3.5 h-3.5 flex-none" />
+                                      <span>Notas de Treino</span>
+                                    </label>
+                                    <span className="text-[11px] text-[#ab9a86]">
+                                      {x.studentNotes?.trim() ? 'Salvo automaticamente' : 'Execução, fadiga ou ajustes'}
+                                    </span>
+                                  </div>
+
+                                  <div className="flex flex-wrap gap-1.5">
+                                    {[
+                                      'Execução sólida',
+                                      'Fadiga alta',
+                                      'Carga pesada',
+                                      'Subir carga próxima',
+                                      'Ajuste técnico',
+                                    ].map((tag) => {
+                                      const cur = x.studentNotes || '';
+                                      const isAdded = cur.toLowerCase().includes(tag.toLowerCase());
+                                      return (
+                                        <button
+                                          key={tag}
+                                          type="button"
+                                          onClick={() => {
+                                            if (isAdded) return;
+                                            const nextText = cur.trim() ? `${cur.trim()} · ${tag}` : tag;
+                                            handleUpdateExerciseTrainingNotes(activeWeekIndex, j, nextText);
+                                          }}
+                                          className={`px-2 py-1 rounded-lg border text-[11px] font-semibold transition-colors cursor-pointer ${
+                                            isAdded
+                                              ? 'bg-[#d9ac3c]/20 border-[#d9ac3c]/60 text-[#d9ac3c]'
+                                              : 'bg-[#211312] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2] hover:border-[#d9ac3c]/50'
+                                          }`}
+                                        >
+                                          + {tag}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+
+                                  <textarea
+                                    id={`training-notes-${activeWeekIndex}-${j}`}
+                                    rows={2}
+                                    value={x.studentNotes || ''}
+                                    placeholder="Registre percepções sobre execução, fadiga, pegada, amplitude ou ajustes necessários..."
+                                    onChange={(e) =>
+                                      handleUpdateExerciseTrainingNotes(activeWeekIndex, j, e.target.value)
+                                    }
+                                    className="w-full min-h-[68px] bg-[#100908] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-xl px-3 py-2 text-base sm:text-xs text-[#f2e8d2] placeholder:text-[#ab9a86]/60 focus:outline-none resize-y leading-relaxed"
+                                  />
+                                </div>
+                              ) : x.studentNotes?.trim() ? (
+                                <div className="p-3 rounded-xl bg-[#18100d] border border-[#d9ac3c]/35 space-y-1 text-xs">
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <span className="font-bold text-[#d9ac3c] flex items-center gap-1.5">
+                                      <PenLine className="w-3.5 h-3.5 flex-none" />
+                                      <span>Notas de Treino do Aluno</span>
+                                    </span>
+                                    {x.ku && (
+                                      <span className="text-[10px] text-[#ab9a86] tabular-nums">
+                                        Atualizado em {formatDateBR(x.ku.slice(0, 10))}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <p className="text-[#f2e8d2] leading-relaxed whitespace-pre-line">
+                                    {x.studentNotes}
+                                  </p>
+                                </div>
+                              ) : null}
                             </>
                           )}
                         </div>

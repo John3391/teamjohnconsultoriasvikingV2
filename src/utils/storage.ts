@@ -109,8 +109,10 @@ const baseExercises: { n: string; g: MuscleGroup }[] = [
   { n: 'Puxada Pegada Aberta', g: 'Costas' }, { n: 'Barra Fixa Pronada', g: 'Costas' }, { n: 'Barra Fixa Supinada', g: 'Costas' },
   { n: 'Pulldown na Polia', g: 'Costas' }, { n: 'Remada Alta na Polia', g: 'Costas' }, { n: 'Extensão Lombar', g: 'Costas' },
   // Ombros
-  { n: 'Desenvolvimento Militar', g: 'Ombros' }, { n: 'Desenvolvimento Halteres', g: 'Ombros' }, { n: 'Desenvolvimento Arnold', g: 'Ombros' },
-  { n: 'Desenvolvimento Máquina', g: 'Ombros' }, { n: 'Elevação Lateral Halteres', g: 'Ombros' }, { n: 'Elevação Lateral Polia', g: 'Ombros' },
+  { n: 'OHP / Press Militar', g: 'Ombros' }, { n: 'Desenvolvimento Militar', g: 'Ombros' }, { n: 'Push Press', g: 'Ombros' },
+  { n: 'Desenvolvimento Sentado Barra', g: 'Ombros' }, { n: 'Z-Press', g: 'Ombros' }, { n: 'Pin Press (OHP)', g: 'Ombros' },
+  { n: 'Desenvolvimento Halteres', g: 'Ombros' }, { n: 'Desenvolvimento Arnold', g: 'Ombros' }, { n: 'Desenvolvimento Máquina', g: 'Ombros' },
+  { n: 'Elevação Lateral Halteres', g: 'Ombros' }, { n: 'Elevação Lateral Polia', g: 'Ombros' },
   { n: 'Elevação Lateral Inclinada', g: 'Ombros' }, { n: 'Elevação Frontal Barra', g: 'Ombros' }, { n: 'Elevação Frontal Halteres', g: 'Ombros' },
   { n: 'Crucifixo Inverso Halteres', g: 'Ombros' }, { n: 'Crucifixo Inverso Peck Deck', g: 'Ombros' }, { n: 'Face Pull', g: 'Ombros' },
   { n: 'Remada Alta Barra', g: 'Ombros' }, { n: 'Encolhimento com Barra', g: 'Ombros' }, { n: 'Encolhimento com Halteres', g: 'Ombros' },
