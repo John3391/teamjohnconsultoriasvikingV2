@@ -7647,7 +7647,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                       return (
                                         <div
                                           key={setKey}
-                                          className={`flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 p-2 rounded-lg text-xs transition-colors ${
+                                          className={`flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 p-2 rounded-lg text-xs transition-all duration-300 ${
                                             isDone
                                               ? 'bg-[#2a2008] border border-[#d9ac3c]/50 text-[#f2e8d2]/70'
                                               : 'bg-[#211312] border border-[#3b1b18] text-[#f2e8d2]'

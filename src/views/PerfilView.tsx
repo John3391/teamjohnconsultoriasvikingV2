@@ -521,7 +521,6 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
           <MealNotificationsPanel
             student={student}
             onUpdateStore={onUpdateStore}
-            readOnly={readOnly}
             onOpenMeals={() => setActiveProfileTab('refeicoes')}
           />
 
@@ -1037,12 +1036,10 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
             student={student}
             onUpdateStore={onUpdateStore}
             onOpenCalculator={() => setActiveProfileTab('macros')}
-            readOnly={readOnly}
           />
           <MealNotificationsPanel
             student={student}
             onUpdateStore={onUpdateStore}
-            readOnly={readOnly}
           />
         </div>
       ) : (

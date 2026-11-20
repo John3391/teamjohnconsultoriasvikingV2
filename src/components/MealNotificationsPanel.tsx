@@ -13,6 +13,7 @@ import {
   MEAL_PERIOD_ORDER,
   buildMealReminderNotificationPayload,
   createDefaultMealReminders,
+  getCoachPlannedMealTimes,
   getLocalDateISO,
   getStudentMealNotificationSettings,
   isMealSlotLoggedOnDate,
@@ -71,12 +72,117 @@ export const MealNotificationsPanel: React.FC<MealNotificationsPanelProps> = ({
     setSettings(getStudentMealNotificationSettings(student));
   }, [student]);
 
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof Notification === 'undefined') {
+      setPushPermission('unsupported');
+      return;
+    }
+    setPushPermission(Notification.permission);
+
+    let active = true;
+    let statusRef: PermissionStatus | null = null;
+    const handlePermChange = () => {
+      if (!active || typeof Notification === 'undefined') return;
+      setPushPermission(Notification.permission);
+    };
+
+    if (navigator.permissions && typeof navigator.permissions.query === 'function') {
+      navigator.permissions
+        .query({ name: 'notifications' })
+        .then((status) => {
+          if (!active) return;
+          statusRef = status;
+          status.onchange = handlePermChange;
+        })
+        .catch(() => {
+          // Ignore unsupported Permissions API queries
+        });
+    }
+
+    return () => {
+      active = false;
+      if (statusRef) {
+        statusRef.onchange = null;
+      }
+    };
+  }, []);
+
   const todayISO = useMemo(() => getLocalDateISO(), []);
+  const coachPlannedTimes = useMemo(() => getCoachPlannedMealTimes(student), [student]);
+  const hasExplicitCoachSchedule = Boolean(student.macroGoal?.plannedMealTimes?.length);
+  const [nowTick, setNowTick] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    if (!settings.enabled) return;
+    setNowTick(Date.now());
+    const id = window.setInterval(() => setNowTick(Date.now()), 15000);
+    return () => window.clearInterval(id);
+  }, [settings.enabled]);
 
   const activeSlotsCount = useMemo(
     () => settings.reminders.filter((r) => r.enabled).length,
     [settings.reminders]
   );
+
+  const nextReminderInfo = useMemo(() => {
+    if (!settings.enabled) return null;
+    const enabledSlots = settings.reminders.filter((r) => r.enabled && isValidHHmm(r.time));
+    if (enabledSlots.length === 0) return null;
+
+    const now = new Date(nowTick);
+    const nowDateISO = getLocalDateISO(now);
+    const nowMinutes = now.getHours() * 60 + now.getMinutes();
+
+    let bestToday: { slot: MealReminderSlot; diffMin: number } | null = null;
+    let earliestAny: { slot: MealReminderSlot; slotMin: number } | null = null;
+
+    for (const slot of enabledSlots) {
+      const [hh, mm] = slot.time.split(':').map(Number);
+      const slotMin = hh * 60 + mm;
+      if (!earliestAny || slotMin < earliestAny.slotMin) {
+        earliestAny = { slot, slotMin };
+      }
+      if (
+        settings.onlyIfUnlogged !== false &&
+        isMealSlotLoggedOnDate(student.mealLogs, nowDateISO, slot)
+      ) {
+        continue;
+      }
+      if (slotMin >= nowMinutes) {
+        const diffMin = slotMin - nowMinutes;
+        if (!bestToday || diffMin < bestToday.diffMin) {
+          bestToday = { slot, diffMin };
+        }
+      }
+    }
+
+    if (bestToday) {
+      return {
+        slot: bestToday.slot,
+        diffMin: bestToday.diffMin,
+        tomorrow: false,
+      };
+    }
+
+    if (earliestAny) {
+      return {
+        slot: earliestAny.slot,
+        diffMin: 24 * 60 - nowMinutes + earliestAny.slotMin,
+        tomorrow: true,
+      };
+    }
+
+    return null;
+  }, [settings.enabled, settings.reminders, settings.onlyIfUnlogged, student.mealLogs, nowTick]);
+
+  const formatCountdown = (mins: number): string => {
+    if (mins <= 0) return 'agora';
+    const h = Math.floor(mins / 60);
+    const m = mins % 60;
+    if (h > 0 && m > 0) return `em ${h}h ${m}min`;
+    if (h > 0) return `em ${h}h`;
+    return `em ${m}min`;
+  };
 
   const persistSettings = (
     next: StudentMealNotificationSettings,
@@ -251,9 +357,26 @@ export const MealNotificationsPanel: React.FC<MealNotificationsPanelProps> = ({
     persistSettings(
       {
         ...settings,
-        reminders: createDefaultMealReminders(),
+        reminders: coachPlannedTimes.map((slot) => ({ ...slot })),
       },
-      'Horários padrão restaurados (07:30, 12:30, 16:00 e 20:00).'
+      hasExplicitCoachSchedule
+        ? 'Horários sincronizados com o plano definido pelo treinador!'
+        : 'Horários padrão restaurados (07:30, 12:30, 16:00 e 20:00).'
+    );
+  };
+
+  const handleSyncCoachSchedule = async () => {
+    if (readOnly) return;
+    if (pushPermission === 'default') {
+      await requestPushPermission();
+    }
+    persistSettings(
+      {
+        ...settings,
+        enabled: true,
+        reminders: coachPlannedTimes.map((slot) => ({ ...slot, enabled: true })),
+      },
+      'Lembretes ativados nos horários planejados pelo treinador!'
     );
   };
 
@@ -306,7 +429,7 @@ export const MealNotificationsPanel: React.FC<MealNotificationsPanelProps> = ({
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <h3 className="font-cinzel text-sm md:text-base font-bold text-[#d9ac3c]">
-                Notificações de Refeições
+                Notificações Push · Lembretes de Refeições
               </h3>
               <span
                 className={`px-2 py-0.5 rounded-lg border text-[11px] font-bold tabular-nums ${
@@ -321,8 +444,18 @@ export const MealNotificationsPanel: React.FC<MealNotificationsPanelProps> = ({
               </span>
             </div>
             <p className="text-xs text-[#ab9a86] mt-0.5">
-              Defina os horários diários para receber um push de lembrete e registrar suas refeições conforme o plano do treinador.
+              Ative lembretes diários via navegador para cada refeição e dispare alertas automáticos nos horários planejados pelo treinador.
             </p>
+            {settings.enabled && nextReminderInfo && (
+              <div className="mt-2 inline-flex flex-wrap items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#13261d]/70 border border-[#34d399]/35 text-[11px] text-[#34d399] tabular-nums">
+                <Clock className="w-3 h-3 shrink-0" />
+                <span>
+                  Próximo alerta: <strong>{nextReminderInfo.slot.label}</strong> às{' '}
+                  <strong>{nextReminderInfo.slot.time}</strong>{' '}
+                  ({nextReminderInfo.tomorrow ? `amanhã, ${formatCountdown(nextReminderInfo.diffMin)}` : formatCountdown(nextReminderInfo.diffMin)})
+                </span>
+              </div>
+            )}
           </div>
         </div>
 
@@ -351,61 +484,90 @@ export const MealNotificationsPanel: React.FC<MealNotificationsPanelProps> = ({
       </div>
 
       {/* Coach Nutrition Plan Alignment Box */}
-      <div className="p-3.5 rounded-xl bg-[#160d0d] border border-[#3b1b18] flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-start gap-2.5 min-w-0 flex-1">
-          <span className="p-2 rounded-lg bg-[#211312] border border-[#3b1b18] text-[#d9ac3c] flex-none">
-            <Utensils className="w-4 h-4" />
-          </span>
-          <div className="min-w-0 space-y-0.5">
-            {macroGoal ? (
-              <>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <strong className="text-xs font-bold text-[#f2e8d2]">
-                    {macroGoal.updatedBy === 'coach'
-                      ? 'Plano Alimentar Definido pelo Treinador'
-                      : 'Sua Meta Nutricional Diária'}
-                  </strong>
-                  {macroGoal.updatedBy === 'coach' && (
-                    <span className="px-1.5 py-0.5 rounded bg-[#d9ac3c]/15 border border-[#d9ac3c]/40 text-[10px] font-bold text-[#d9ac3c]">
-                      Treinador
-                    </span>
-                  )}
-                </div>
-                <p className="text-xs text-[#ab9a86] tabular-nums">
-                  <strong className="text-[#f2e8d2]">{macroGoal.calories} kcal</strong> ·{' '}
-                  <strong className="text-[#d9ac3c]">{macroGoal.proteinG}g P</strong> ·{' '}
-                  <strong className="text-[#6fa8bf]">{macroGoal.carbsG}g C</strong> ·{' '}
-                  <strong className="text-[#e67e22]">{macroGoal.fatG}g G</strong>
-                  {macroGoal.fiberG ? ` · ${macroGoal.fiberG}g Fibras` : ''}
-                </p>
-                {macroGoal.coachNote && (
-                  <p className="text-[11px] text-[#d9ac3c]/90 italic pt-0.5">
-                    “{macroGoal.coachNote}”
+      <div className="p-3.5 rounded-xl bg-[#160d0d] border border-[#3b1b18] space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5 min-w-0 flex-1">
+            <span className="p-2 rounded-lg bg-[#211312] border border-[#3b1b18] text-[#d9ac3c] flex-none">
+              <Utensils className="w-4 h-4" />
+            </span>
+            <div className="min-w-0 space-y-0.5">
+              {macroGoal ? (
+                <>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <strong className="text-xs font-bold text-[#f2e8d2]">
+                      {macroGoal.updatedBy === 'coach'
+                        ? 'Plano Alimentar Definido pelo Treinador'
+                        : 'Sua Meta Nutricional Diária'}
+                    </strong>
+                    {macroGoal.updatedBy === 'coach' && (
+                      <span className="px-1.5 py-0.5 rounded bg-[#d9ac3c]/15 border border-[#d9ac3c]/40 text-[10px] font-bold text-[#d9ac3c]">
+                        Treinador
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-[#ab9a86] tabular-nums">
+                    <strong className="text-[#f2e8d2]">{macroGoal.calories} kcal</strong> ·{' '}
+                    <strong className="text-[#d9ac3c]">{macroGoal.proteinG}g P</strong> ·{' '}
+                    <strong className="text-[#6fa8bf]">{macroGoal.carbsG}g C</strong> ·{' '}
+                    <strong className="text-[#e67e22]">{macroGoal.fatG}g G</strong>
+                    {macroGoal.fiberG ? ` · ${macroGoal.fiberG}g Fibras` : ''}
                   </p>
-                )}
-              </>
-            ) : (
-              <>
-                <strong className="text-xs font-bold text-[#f2e8d2] block">
-                  Nenhuma meta calórica definida ainda
-                </strong>
-                <p className="text-[11px] text-[#ab9a86]">
-                  Os lembretes continuam funcionando normalmente para manter sua rotina de registro em dia.
-                </p>
-              </>
-            )}
+                  {macroGoal.coachNote && (
+                    <p className="text-[11px] text-[#d9ac3c]/90 italic pt-0.5">
+                      “{macroGoal.coachNote}”
+                    </p>
+                  )}
+                </>
+              ) : (
+                <>
+                  <strong className="text-xs font-bold text-[#f2e8d2] block">
+                    Horários Planejados para Refeições
+                  </strong>
+                  <p className="text-[11px] text-[#ab9a86]">
+                    Os lembretes push mantêm sua rotina de registro em dia conforme os horários definidos.
+                  </p>
+                </>
+              )}
+            </div>
           </div>
+
+          {onOpenMeals && (
+            <button
+              type="button"
+              onClick={onOpenMeals}
+              className="min-h-[40px] px-3 py-1.5 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-xs font-semibold text-[#d9ac3c] cursor-pointer whitespace-nowrap transition-colors"
+            >
+              Abrir Refeições →
+            </button>
+          )}
         </div>
 
-        {onOpenMeals && (
-          <button
-            type="button"
-            onClick={onOpenMeals}
-            className="min-h-[40px] px-3 py-1.5 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-xs font-semibold text-[#d9ac3c] cursor-pointer whitespace-nowrap transition-colors"
-          >
-            Abrir Refeições →
-          </button>
-        )}
+        {/* Planned meal slots overview & quick sync */}
+        <div className="pt-2.5 border-t border-[#3b1b18]/70 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] font-semibold text-[#ab9a86]">
+              {hasExplicitCoachSchedule ? 'Horários do treinador:' : 'Grade sugerida:'}
+            </span>
+            {coachPlannedTimes.map((slot) => (
+              <span
+                key={`coach-${slot.id}-${slot.time}`}
+                className="px-2 py-0.5 rounded-md bg-[#211312] border border-[#3b1b18] text-[11px] text-[#f2e8d2] tabular-nums"
+              >
+                {slot.label} <strong className="text-[#d9ac3c]">{slot.time}</strong>
+              </span>
+            ))}
+          </div>
+
+          {!readOnly && (
+            <button
+              type="button"
+              onClick={() => void handleSyncCoachSchedule()}
+              className="min-h-[36px] px-3 py-1.5 rounded-lg bg-[#d9ac3c]/15 border border-[#d9ac3c]/50 hover:bg-[#d9ac3c] hover:text-[#17130a] text-[11px] font-bold text-[#d9ac3c] cursor-pointer whitespace-nowrap transition-colors"
+            >
+              {hasExplicitCoachSchedule ? 'Sincronizar com Treinador' : 'Usar Grade Sugerida'}
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Browser Push Permission + Test Push Action */}
@@ -722,7 +884,7 @@ export const MealNotificationsPanel: React.FC<MealNotificationsPanelProps> = ({
             className="min-h-[38px] px-3 py-1.5 rounded-lg bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[11px] font-semibold text-[#ab9a86] hover:text-[#f2e8d2] flex items-center gap-1.5 cursor-pointer transition-colors"
           >
             <RotateCcw className="w-3 h-3" />
-            <span>Restaurar padrão</span>
+            <span>{hasExplicitCoachSchedule ? 'Restaurar do plano' : 'Restaurar padrão'}</span>
           </button>
         )}
       </div>

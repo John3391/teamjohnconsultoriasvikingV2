@@ -637,7 +637,7 @@ export default function App() {
         if (!Number.isFinite(hh) || !Number.isFinite(mm)) return;
 
         const slotMinutes = hh * 60 + mm;
-        if (nowMinutes < slotMinutes || nowMinutes > slotMinutes + 2) return;
+        if (nowMinutes < slotMinutes || nowMinutes > slotMinutes + 3) return;
 
         if (
           settings.onlyIfUnlogged !== false &&
@@ -666,16 +666,34 @@ export default function App() {
 
         const payload = buildMealReminderNotificationPayload(currentStudent, slot, todayISO);
         if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
-          void sendBrowserPushNotification(payload.title, payload.body, payload.tag);
+          void sendBrowserPushNotification(payload.title, payload.body, payload.tag).then(
+            (sent) => {
+              if (!sent) {
+                appToast(`${payload.title} — ${payload.body}`, 'info');
+              }
+            }
+          );
         } else {
           appToast(`${payload.title} — ${payload.body}`, 'info');
         }
       });
     };
 
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        checkAndDispatchMealReminders();
+      }
+    };
+
     checkAndDispatchMealReminders();
     const timerId = window.setInterval(checkAndDispatchMealReminders, 20000);
-    return () => window.clearInterval(timerId);
+    window.addEventListener('focus', checkAndDispatchMealReminders);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+    return () => {
+      window.clearInterval(timerId);
+      window.removeEventListener('focus', checkAndDispatchMealReminders);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+    };
   }, [session?.r, currentStudent]);
 
   // Page titles map

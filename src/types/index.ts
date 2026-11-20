@@ -233,6 +233,7 @@ export interface StudentMacroGoal {
   coachNote?: string; // Coach nutrition comment / adjustment guidance
   updatedBy?: 'coach' | 'student'; // Who updated the target last
   coachUpdatedAt?: string; // ISO timestamp of coach adjustment
+  plannedMealTimes?: MealReminderSlot[]; // Coach-planned meal schedule times
   updatedAt: string; // YYYY-MM-DD
 }
 

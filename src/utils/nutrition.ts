@@ -1181,6 +1181,28 @@ export const createDefaultMealReminders = (): MealReminderSlot[] =>
 
 export const isValidHHmm = (value: string): boolean => /^([01]\d|2[0-3]):[0-5]\d$/.test(value.trim());
 
+export const getCoachPlannedMealTimes = (
+  student: Student
+): MealReminderSlot[] => {
+  const coachTimes = student.macroGoal?.plannedMealTimes;
+  const source =
+    coachTimes && coachTimes.length > 0
+      ? coachTimes
+      : createDefaultMealReminders();
+
+  return source
+    .map((slot) => ({
+      id: slot.id || `meal_${slot.period || uid()}`,
+      period: slot.period || 'lanches',
+      label: (slot.label || MEAL_PERIOD_META[slot.period || 'lanches'].label).trim(),
+      time: isValidHHmm(slot.time || '')
+        ? slot.time.trim()
+        : MEAL_PERIOD_META[slot.period || 'lanches'].defaultTime,
+      enabled: slot.enabled !== false,
+    }))
+    .sort((a, b) => a.time.localeCompare(b.time));
+};
+
 export const getStudentMealNotificationSettings = (
   student: Student
 ): StudentMealNotificationSettings => {
@@ -1188,7 +1210,7 @@ export const getStudentMealNotificationSettings = (
   const rawList =
     saved?.reminders && saved.reminders.length > 0
       ? saved.reminders
-      : createDefaultMealReminders();
+      : getCoachPlannedMealTimes(student);
 
   const reminders = rawList
     .map((slot) => ({
