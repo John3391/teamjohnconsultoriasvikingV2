@@ -82,6 +82,12 @@
         "mealLogs": {
           "type": "array"
         },
+        "dietPlan": {
+          "type": "object"
+        },
+        "dietPlanSeenAt": {
+          "type": "string"
+        },
         "favoriteFoodIds": {
           "type": "array"
         },

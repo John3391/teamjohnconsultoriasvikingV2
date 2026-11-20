@@ -4,7 +4,9 @@ import {
   MealFoodItem,
   MealPeriod,
   MealReminderSlot,
+  PrescribedMealSlot,
   Student,
+  StudentDietPlan,
   StudentMealNotificationSettings,
 } from '../types';
 import { uid } from './calc';
@@ -1321,4 +1323,117 @@ export const sendBrowserPushNotification = async (
     return false;
   }
 };
+
+export const FOOD_CATEGORY_LIST = [
+  'all',
+  'Proteínas',
+  'Carboidratos',
+  'Frutas',
+  'Vegetais',
+  'Gorduras',
+  'Laticínios',
+  'Suplementos',
+  'Bebidas',
+] as const;
+
+export const createDefaultPrescribedMeals = (): PrescribedMealSlot[] => [
+  {
+    id: `diet_${uid()}`,
+    period: 'cafe',
+    title: MEAL_PERIOD_META.cafe.label,
+    time: MEAL_PERIOD_META.cafe.defaultTime,
+    items: [],
+  },
+  {
+    id: `diet_${uid()}`,
+    period: 'almoco',
+    title: MEAL_PERIOD_META.almoco.label,
+    time: MEAL_PERIOD_META.almoco.defaultTime,
+    items: [],
+  },
+  {
+    id: `diet_${uid()}`,
+    period: 'lanches',
+    title: MEAL_PERIOD_META.lanches.label,
+    time: MEAL_PERIOD_META.lanches.defaultTime,
+    items: [],
+  },
+  {
+    id: `diet_${uid()}`,
+    period: 'jantar',
+    title: MEAL_PERIOD_META.jantar.label,
+    time: MEAL_PERIOD_META.jantar.defaultTime,
+    items: [],
+  },
+];
+
+export const summarizeDietPlan = (dietPlan?: StudentDietPlan | null) => {
+  const meals = dietPlan?.meals || [];
+  const allItems = meals.flatMap((m) => m.items || []);
+  const totals = sumMealItems(allItems);
+  const activeMealsCount = meals.filter((m) => (m.items || []).length > 0).length;
+  return {
+    totals,
+    mealsCount: meals.length,
+    activeMealsCount,
+  };
+};
+
+export const cloneMealFoodItems = (items: MealFoodItem[]): MealFoodItem[] =>
+  items.map((item) => ({
+    ...item,
+    id: uid(),
+  }));
+
+export const buildPlannedMealTimesFromDietPlan = (
+  meals: PrescribedMealSlot[]
+): MealReminderSlot[] =>
+  meals
+    .map((slot) => ({
+      id: slot.id || `meal_${uid()}`,
+      period: slot.period || 'extra',
+      label: (slot.title || MEAL_PERIOD_META[slot.period || 'extra'].label).trim(),
+      time: isValidHHmm(slot.time || '')
+        ? slot.time.trim()
+        : MEAL_PERIOD_META[slot.period || 'extra'].defaultTime,
+      enabled: true,
+    }))
+    .sort((a, b) => a.time.localeCompare(b.time));
+
+export const findMatchingLoggedMealForSlot = (
+  mealLogs: MealEntry[] | undefined,
+  dateISO: string,
+  slot: PrescribedMealSlot
+): MealEntry | undefined => {
+  const dayMeals = (mealLogs || []).filter((m) => m.date === dateISO);
+  if (dayMeals.length === 0) return undefined;
+
+  if (slot.period !== 'extra') {
+    return dayMeals.find((m) => m.period === slot.period);
+  }
+
+  const normalizedTitle = (slot.title || '').trim().toLowerCase();
+  return dayMeals.find(
+    (m) =>
+      m.period === 'extra' &&
+      ((m.title || '').trim().toLowerCase() === normalizedTitle ||
+        (Boolean(slot.time) && m.time === slot.time))
+  );
+};
+
+export const isPrescribedSlotLoggedOnDate = (
+  mealLogs: MealEntry[] | undefined,
+  dateISO: string,
+  slot: PrescribedMealSlot
+): boolean => {
+  const match = findMatchingLoggedMealForSlot(mealLogs, dateISO, slot);
+  if (!match || (match.items || []).length === 0) return false;
+  if (!slot.items || slot.items.length === 0) return true;
+
+  // Considers slot followed when at least one prescribed food is logged in that meal
+  // or when all prescribed foods are matched
+  const loggedFoodIds = new Set(match.items.map((it) => it.foodId));
+  return slot.items.some((si) => loggedFoodIds.has(si.foodId));
+};
+
 

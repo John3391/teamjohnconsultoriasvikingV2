@@ -4,6 +4,7 @@ import {
   MealEntry,
   MealFoodItem,
   MealPeriod,
+  PrescribedMealSlot,
   Student,
   TeamStore,
 } from '../types';
@@ -14,13 +15,17 @@ import {
   MEAL_PERIOD_META,
   MEAL_PERIOD_ORDER,
   calculateFoodNutrition,
+  cloneMealFoodItems,
   findFoodById,
+  findMatchingLoggedMealForSlot,
   getLocalDateISO,
+  isPrescribedSlotLoggedOnDate,
   searchFoodsLocal,
   shiftLocalDateISO,
   suggestDefaultFiberGoal,
   sumMealItems,
   summarizeDayMeals,
+  summarizeDietPlan,
   summarizeNutritionRange,
 } from '../utils/nutrition';
 import { appConfirm, appToast } from './AppDialogHost';
@@ -29,8 +34,10 @@ import {
   Calculator,
   Calendar,
   Check,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  ClipboardList,
   Clock,
   Edit3,
   History,
@@ -96,7 +103,7 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
       setInternalDate(next);
     }
   };
-  const [monitorTab, setMonitorTab] = useState<'dia' | 'historico'>('dia');
+  const [monitorTab, setMonitorTab] = useState<'dia' | 'dieta' | 'historico'>('dia');
   const [historyDays, setHistoryDays] = useState<7 | 14>(7);
 
   // Food search & edit modal state
@@ -131,6 +138,20 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
     macroGoal?.updatedBy === 'coach' &&
       macroGoal?.coachUpdatedAt &&
       macroGoal.coachUpdatedAt !== student.nutritionGoalSeenAt
+  );
+
+  const publishedDietPlan =
+    student.dietPlan && student.dietPlan.published && (student.dietPlan.meals || []).length > 0
+      ? student.dietPlan
+      : null;
+
+  const hasUnseenDietPlan = Boolean(
+    publishedDietPlan?.publishedAt && publishedDietPlan.publishedAt !== student.dietPlanSeenAt
+  );
+
+  const publishedDietSummary = useMemo(
+    () => (publishedDietPlan ? summarizeDietPlan(publishedDietPlan) : null),
+    [publishedDietPlan]
   );
 
   const daySummary = useMemo(
@@ -197,6 +218,158 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
     if (committed) onUpdateStore(committed);
   };
 
+  const handleMarkDietPlanSeen = (openTab: boolean) => {
+    if (openTab) {
+      setMonitorTab('dieta');
+    }
+    if (!publishedDietPlan?.publishedAt) return;
+    const committed = updateStudentInStore(
+      student.id,
+      (s) => {
+        s.dietPlanSeenAt = publishedDietPlan.publishedAt;
+      },
+      { immediate: true }
+    );
+    if (committed) onUpdateStore(committed);
+  };
+
+  const handleFollowPrescribedMeal = (slot: PrescribedMealSlot) => {
+    if (readOnly) return;
+    if (!slot.items || slot.items.length === 0) {
+      appToast('Esta refeição prescrita não possui alimentos cadastrados.', 'info');
+      return;
+    }
+
+    const clonedItems = cloneMealFoodItems(slot.items);
+    let syncedMeal: MealEntry | null = null;
+    let syncMethod: 'POST' | 'PUT' = 'POST';
+
+    const committed = updateStudentInStore(
+      student.id,
+      (s) => {
+        const logs = [...(s.mealLogs || [])];
+        const nowIso = new Date().toISOString();
+        if (publishedDietPlan?.publishedAt) {
+          s.dietPlanSeenAt = publishedDietPlan.publishedAt;
+        }
+
+        const existingMatch = findMatchingLoggedMealForSlot(logs, selectedDate, slot);
+        const existingIdx = existingMatch
+          ? logs.findIndex((m) => m.id === existingMatch.id)
+          : -1;
+
+        if (existingIdx >= 0) {
+          const target = {
+            ...logs[existingIdx],
+            items: [...(logs[existingIdx].items || []), ...clonedItems],
+            updatedAt: nowIso,
+          };
+          logs[existingIdx] = target;
+          syncedMeal = target;
+          syncMethod = 'PUT';
+        } else {
+          const newMeal: MealEntry = {
+            id: `meal_${uid()}`,
+            date: selectedDate,
+            period: slot.period || 'extra',
+            title: slot.title || MEAL_PERIOD_META[slot.period || 'extra'].label,
+            time: slot.time || MEAL_PERIOD_META[slot.period || 'extra'].defaultTime,
+            items: clonedItems,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          };
+          logs.push(newMeal);
+          syncedMeal = newMeal;
+          syncMethod = 'POST';
+        }
+
+        s.mealLogs = logs;
+      },
+      { immediate: true }
+    );
+
+    if (committed) {
+      onUpdateStore(committed);
+      if (syncedMeal) syncMealEndpointBestEffort(syncMethod, syncedMeal);
+      const slotTotals = sumMealItems(slot.items);
+      appToast(
+        `${slot.title} registrada em ${
+          selectedDate === todayISO ? 'Hoje' : formatDateBR(selectedDate)
+        } (+${slotTotals.kcal} kcal)!`,
+        'success'
+      );
+    }
+  };
+
+  const handleFollowAllRemainingMeals = () => {
+    if (readOnly || !publishedDietPlan) return;
+    const pendingSlots = publishedDietPlan.meals.filter(
+      (slot) =>
+        (slot.items || []).length > 0 &&
+        !isPrescribedSlotLoggedOnDate(student.mealLogs, selectedDate, slot)
+    );
+    if (pendingSlots.length === 0) {
+      appToast('Todas as refeições da dieta já foram registradas nesta data!', 'info');
+      return;
+    }
+
+    const syncedMeals: { method: 'POST' | 'PUT'; meal: MealEntry }[] = [];
+
+    const committed = updateStudentInStore(
+      student.id,
+      (s) => {
+        const logs = [...(s.mealLogs || [])];
+        const nowIso = new Date().toISOString();
+        if (publishedDietPlan.publishedAt) {
+          s.dietPlanSeenAt = publishedDietPlan.publishedAt;
+        }
+
+        pendingSlots.forEach((slot) => {
+          const clonedItems = cloneMealFoodItems(slot.items);
+          const existingMatch = findMatchingLoggedMealForSlot(logs, selectedDate, slot);
+          const existingIdx = existingMatch
+            ? logs.findIndex((m) => m.id === existingMatch.id)
+            : -1;
+
+          if (existingIdx >= 0) {
+            const target = {
+              ...logs[existingIdx],
+              items: [...(logs[existingIdx].items || []), ...clonedItems],
+              updatedAt: nowIso,
+            };
+            logs[existingIdx] = target;
+            syncedMeals.push({ method: 'PUT', meal: target });
+          } else {
+            const newMeal: MealEntry = {
+              id: `meal_${uid()}`,
+              date: selectedDate,
+              period: slot.period || 'extra',
+              title: slot.title || MEAL_PERIOD_META[slot.period || 'extra'].label,
+              time: slot.time || MEAL_PERIOD_META[slot.period || 'extra'].defaultTime,
+              items: clonedItems,
+              createdAt: nowIso,
+              updatedAt: nowIso,
+            };
+            logs.push(newMeal);
+            syncedMeals.push({ method: 'POST', meal: newMeal });
+          }
+        });
+
+        s.mealLogs = logs;
+      },
+      { immediate: true }
+    );
+
+    if (committed) {
+      onUpdateStore(committed);
+      syncedMeals.forEach((entry) => syncMealEndpointBestEffort(entry.method, entry.meal));
+      appToast(
+        `${pendingSlots.length} refeição(ões) da dieta registrada(s) no seu diário!`,
+        'success'
+      );
+    }
+  };
+
   const handleToggleFavoriteFood = (foodId: string) => {
     const committed = updateStudentInStore(
       student.id,
@@ -233,10 +406,22 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
   };
 
   const openEditFoodModal = (meal: MealEntry, item: MealFoodItem) => {
-    const food = findFoodById(item.foodId);
+    let food = findFoodById(item.foodId);
     if (!food) {
-      appToast('Alimento não encontrado na tabela para edição.', 'error');
-      return;
+      // Synthesize a temporary FoodItem for coach-created custom foods so quantity can still be adjusted
+      const eq = Math.max(1, item.gramsEquivalent || 100);
+      const scale = 100 / eq;
+      food = {
+        id: item.foodId,
+        name: item.foodName,
+        category: 'Suplementos',
+        kcal: Math.round(item.kcal * scale),
+        protein: Math.round(item.protein * scale * 10) / 10,
+        carbs: Math.round(item.carbs * scale * 10) / 10,
+        fat: Math.round(item.fat * scale * 10) / 10,
+        fiber: Math.round(item.fiber * scale * 10) / 10,
+        units: [{ label: item.unitLabel || 'porção', grams: item.unitGrams || eq }],
+      };
     }
     const unitIdx = Math.max(
       0,
@@ -539,31 +724,94 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
         </div>
       )}
 
-      {/* Sub-navigation: Day vs History */}
-      <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-[#110909] border border-[#3b1b18]">
+      {/* Coach Posted Diet Plan Banner */}
+      {hasUnseenDietPlan && publishedDietPlan && publishedDietSummary && (
+        <div className="p-4 rounded-2xl bg-gradient-to-r from-[#241b0f] to-[#150c0c] border border-[#d9ac3c] flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-lg animate-fade-in">
+          <div className="flex items-start gap-3">
+            <span className="p-2 rounded-xl bg-[#d9ac3c]/20 text-[#d9ac3c] border border-[#d9ac3c]/40 shrink-0">
+              <ClipboardList className="w-5 h-5" />
+            </span>
+            <div className="space-y-1">
+              <strong className="text-sm font-bold text-[#d9ac3c] block">
+                Seu treinador postou uma dieta para você seguir!
+              </strong>
+              <p className="text-xs text-[#f2e8d2] tabular-nums">
+                <strong>{publishedDietPlan.title || 'Plano Alimentar'}</strong> ·{' '}
+                {publishedDietSummary.mealsCount} refeições ·{' '}
+                <strong>{publishedDietSummary.totals.kcal} kcal/dia</strong> (P{' '}
+                {publishedDietSummary.totals.protein}g · C {publishedDietSummary.totals.carbs}g · G{' '}
+                {publishedDietSummary.totals.fat}g)
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => handleMarkDietPlanSeen(true)}
+              className="min-h-[44px] px-4 py-2 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-xs hover:brightness-110 cursor-pointer flex items-center gap-1.5"
+            >
+              <ClipboardList className="w-4 h-4" />
+              <span>Ver Dieta</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleMarkDietPlanSeen(false)}
+              className="min-h-[44px] px-3 py-2 rounded-xl bg-[#211312] border border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2] text-xs font-semibold cursor-pointer"
+            >
+              Fechar
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Sub-navigation: Day vs Posted Diet vs History */}
+      <div className="grid grid-cols-3 gap-1.5 sm:gap-2 p-1 rounded-xl bg-[#110909] border border-[#3b1b18]">
         <button
           type="button"
           onClick={() => setMonitorTab('dia')}
-          className={`min-h-[48px] px-3 rounded-lg text-sm font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
+          className={`min-h-[46px] px-2 sm:px-3 rounded-lg text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
             monitorTab === 'dia'
               ? 'bg-[#211512] text-[#d9ac3c] border border-[#d9ac3c]/60 shadow-sm'
               : 'text-[#ab9a86] hover:text-[#f2e8d2]'
           }`}
         >
-          <Utensils className="w-4 h-4" />
-          <span>Diário de Hoje</span>
+          <Utensils className="w-4 h-4 shrink-0" />
+          <span className="truncate">Diário</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => handleMarkDietPlanSeen(true)}
+          className={`min-h-[46px] px-2 sm:px-3 rounded-lg text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer relative ${
+            monitorTab === 'dieta'
+              ? 'bg-[#211512] text-[#d9ac3c] border border-[#d9ac3c]/60 shadow-sm'
+              : 'text-[#ab9a86] hover:text-[#f2e8d2]'
+          }`}
+        >
+          <ClipboardList className="w-4 h-4 shrink-0" />
+          <span className="truncate">Dieta Postada</span>
+          {publishedDietPlan && (
+            <span
+              className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+                hasUnseenDietPlan
+                  ? 'bg-emerald-500 text-[#0c1a10]'
+                  : 'bg-[#d9ac3c]/20 text-[#d9ac3c]'
+              }`}
+            >
+              {hasUnseenDietPlan ? 'Nova' : publishedDietPlan.meals.length}
+            </span>
+          )}
         </button>
         <button
           type="button"
           onClick={() => setMonitorTab('historico')}
-          className={`min-h-[48px] px-3 rounded-lg text-sm font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
+          className={`min-h-[46px] px-2 sm:px-3 rounded-lg text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
             monitorTab === 'historico'
               ? 'bg-[#211512] text-[#d9ac3c] border border-[#d9ac3c]/60 shadow-sm'
               : 'text-[#ab9a86] hover:text-[#f2e8d2]'
           }`}
         >
-          <History className="w-4 h-4" />
-          <span>Histórico ({rangeSummary.loggedDaysCount}d)</span>
+          <History className="w-4 h-4 shrink-0" />
+          <span className="truncate">Histórico ({rangeSummary.loggedDaysCount}d)</span>
         </button>
       </div>
 
@@ -613,6 +861,77 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
               <ChevronRight className="w-5 h-5" />
             </button>
           </div>
+
+          {/* Quick Follow Strip for Coach's Posted Diet inside Daily View */}
+          {publishedDietPlan && (
+            <div className="p-3.5 rounded-2xl bg-[#160d0d] border border-[#d9ac3c]/50 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <strong className="text-xs font-bold text-[#d9ac3c] flex items-center gap-1.5">
+                    <ClipboardList className="w-4 h-4 shrink-0" />
+                    <span className="truncate">
+                      {publishedDietPlan.title || 'Dieta Postada pelo Treinador'}
+                    </span>
+                  </strong>
+                  <span className="text-[11px] text-[#ab9a86] block tabular-nums">
+                    {
+                      publishedDietPlan.meals.filter((m) =>
+                        isPrescribedSlotLoggedOnDate(student.mealLogs, selectedDate, m)
+                      ).length
+                    }{' '}
+                    de {publishedDietPlan.meals.length} refeições registradas neste dia
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMonitorTab('dieta')}
+                  className="min-h-[36px] px-3 rounded-lg bg-[#211510] border border-[#d9ac3c]/50 hover:border-[#d9ac3c] text-xs font-bold text-[#d9ac3c] cursor-pointer"
+                >
+                  Ver dieta completa
+                </button>
+              </div>
+
+              {!readOnly && (
+                <div className="flex flex-wrap gap-1.5">
+                  {publishedDietPlan.meals
+                    .filter((slot) => (slot.items || []).length > 0)
+                    .map((slot) => {
+                      const logged = isPrescribedSlotLoggedOnDate(
+                        student.mealLogs,
+                        selectedDate,
+                        slot
+                      );
+                      const slotTotals = sumMealItems(slot.items);
+                      return (
+                        <button
+                          key={slot.id}
+                          type="button"
+                          onClick={() => handleFollowPrescribedMeal(slot)}
+                          className={`min-h-[38px] px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors tabular-nums ${
+                            logged
+                              ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-300'
+                              : 'bg-[#211312] border-[#3b1b18] hover:border-[#d9ac3c] text-[#f2e8d2]'
+                          }`}
+                          title={
+                            logged
+                              ? 'Já registrada hoje (clique para adicionar novamente)'
+                              : 'Registrar os alimentos desta refeição no dia'
+                          }
+                        >
+                          {logged ? (
+                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                          ) : (
+                            <Plus className="w-3.5 h-3.5 text-[#d9ac3c] shrink-0" />
+                          )}
+                          <span>{slot.title}</span>
+                          <span className="text-[10px] opacity-75">({slotTotals.kcal} kcal)</span>
+                        </button>
+                      );
+                    })}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Daily Nutrition Summary Card */}
           <div className="card-viking p-4 sm:p-5 border-[#d9ac3c]/60 space-y-4">
@@ -988,6 +1307,308 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
             </div>
           )}
         </>
+      ) : monitorTab === 'dieta' ? (
+        /* Coach Posted Diet Tab */
+        <div className="space-y-4 animate-fade-in">
+          {/* Date Selector Bar synced with Diário */}
+          <div className="flex items-center justify-between gap-2 p-2 rounded-2xl bg-[#150c0c] border border-[#3b1b18]">
+            <button
+              type="button"
+              onClick={() => setSelectedDate((prev) => shiftLocalDateISO(prev, -1))}
+              className="min-w-[48px] min-h-[48px] rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#f2e8d2] flex items-center justify-center cursor-pointer"
+              aria-label="Dia anterior"
+            >
+              <ChevronLeft className="w-5 h-5" />
+            </button>
+
+            <div className="flex flex-wrap items-center justify-center gap-2 flex-1 min-w-0">
+              <div className="flex items-center gap-1.5 px-2">
+                <Calendar className="w-4 h-4 text-[#d9ac3c] shrink-0" />
+                <span className="text-xs sm:text-sm font-bold text-[#f2e8d2] tabular-nums">
+                  Seguindo para: {selectedDate === todayISO ? 'Hoje' : formatDateBR(selectedDate)}
+                </span>
+              </div>
+              {selectedDate !== todayISO && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedDate(todayISO)}
+                  className="px-3 py-1.5 min-h-[36px] rounded-lg bg-[#d9ac3c]/15 border border-[#d9ac3c]/50 text-[#d9ac3c] text-xs font-bold cursor-pointer hover:bg-[#d9ac3c]/25"
+                >
+                  Ir para Hoje
+                </button>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setSelectedDate((prev) => shiftLocalDateISO(prev, 1))}
+              className="min-w-[48px] min-h-[48px] rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#f2e8d2] flex items-center justify-center cursor-pointer"
+              aria-label="Próximo dia"
+            >
+              <ChevronRight className="w-5 h-5" />
+            </button>
+          </div>
+
+          {publishedDietPlan && publishedDietSummary ? (
+            <>
+              {/* Plan Overview Card */}
+              <div className="card-viking p-4 sm:p-5 border-[#d9ac3c]/60 space-y-3">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="space-y-1 min-w-0">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-400 block">
+                      Dieta Postada pelo Treinador
+                    </span>
+                    <h3 className="font-cinzel text-lg font-bold text-[#f2e8d2]">
+                      {publishedDietPlan.title || 'Plano Alimentar Personalizado'}
+                    </h3>
+                    {publishedDietPlan.publishedAt && (
+                      <span className="text-xs text-[#ab9a86] block">
+                        Atualizada em{' '}
+                        {new Date(publishedDietPlan.publishedAt).toLocaleString('pt-BR', {
+                          dateStyle: 'short',
+                          timeStyle: 'short',
+                        })}
+                      </span>
+                    )}
+                  </div>
+
+                  {!readOnly && (
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={handleFollowAllRemainingMeals}
+                        className="min-h-[44px] px-4 py-2 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-xs hover:brightness-110 flex items-center gap-1.5 cursor-pointer shadow-md"
+                      >
+                        <Check className="w-4 h-4" />
+                        <span>Registrar Todas Restantes</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setMonitorTab('dia')}
+                        className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[#211312] border border-[#d9ac3c]/50 hover:border-[#d9ac3c] text-[#d9ac3c] font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Plus className="w-4 h-4" />
+                        <span>Adicionar Alimento Livre</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {publishedDietPlan.generalNotes && (
+                  <div className="p-3 rounded-xl bg-[#160d0d] border border-[#34d399]/40 text-xs text-emerald-200">
+                    <strong>Orientações do treinador:</strong> {publishedDietPlan.generalNotes}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 tabular-nums">
+                  <div className="p-2.5 rounded-xl bg-[#160d0d] border border-[#3b1b18]">
+                    <span className="text-[10px] text-[#ab9a86] block">Total do Plano</span>
+                    <strong className="text-sm font-bold text-[#d9ac3c]">
+                      {publishedDietSummary.totals.kcal} kcal
+                    </strong>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-[#160d0d] border border-[#3b1b18]">
+                    <span className="text-[10px] text-[#d9ac3c] block">Proteína</span>
+                    <strong className="text-sm font-bold text-[#f2e8d2]">
+                      {publishedDietSummary.totals.protein}g
+                    </strong>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-[#160d0d] border border-[#3b1b18]">
+                    <span className="text-[10px] text-[#6fa8bf] block">Carboidrato</span>
+                    <strong className="text-sm font-bold text-[#f2e8d2]">
+                      {publishedDietSummary.totals.carbs}g
+                    </strong>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-[#160d0d] border border-[#3b1b18]">
+                    <span className="text-[10px] text-[#e67e22] block">Gordura</span>
+                    <strong className="text-sm font-bold text-[#f2e8d2]">
+                      {publishedDietSummary.totals.fat}g
+                    </strong>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-[#160d0d] border border-[#3b1b18]">
+                    <span className="text-[10px] text-emerald-400 block">Fibras</span>
+                    <strong className="text-sm font-bold text-[#f2e8d2]">
+                      {publishedDietSummary.totals.fiber}g
+                    </strong>
+                  </div>
+                </div>
+              </div>
+
+              {/* Prescribed Meal Slots */}
+              <div className="space-y-3">
+                {publishedDietPlan.meals.map((slot) => {
+                  const slotTotals = sumMealItems(slot.items || []);
+                  const meta = MEAL_PERIOD_META[slot.period] || MEAL_PERIOD_META.extra;
+                  const alreadyLogged = isPrescribedSlotLoggedOnDate(
+                    student.mealLogs,
+                    selectedDate,
+                    slot
+                  );
+                  const matchedMeal = findMatchingLoggedMealForSlot(
+                    student.mealLogs,
+                    selectedDate,
+                    slot
+                  );
+
+                  return (
+                    <div
+                      key={slot.id}
+                      className={`card-viking p-4 space-y-3 ${
+                        alreadyLogged ? 'border-emerald-500/60' : 'border-[#3b1b18]'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-[#3b1b18]">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span
+                            className="w-3 h-3 rounded-full shrink-0"
+                            style={{ backgroundColor: meta.color }}
+                          />
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <h4 className="font-cinzel text-base font-bold text-[#f2e8d2]">
+                                {slot.title}
+                              </h4>
+                              {slot.time && (
+                                <span className="text-xs text-[#ab9a86] flex items-center gap-1 tabular-nums">
+                                  <Clock className="w-3 h-3" />
+                                  {slot.time}
+                                </span>
+                              )}
+                              {alreadyLogged && (
+                                <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-500/50 text-emerald-300 text-[10px] font-bold flex items-center gap-1">
+                                  <CheckCircle2 className="w-3 h-3" />
+                                  Seguida neste dia
+                                </span>
+                              )}
+                            </div>
+                            <span className="text-xs text-[#ab9a86] tabular-nums block">
+                              {slotTotals.kcal} kcal · P {slotTotals.protein}g · C{' '}
+                              {slotTotals.carbs}g · G {slotTotals.fat}g · Fib {slotTotals.fiber}g
+                            </span>
+                          </div>
+                        </div>
+
+                        {!readOnly && (
+                          <div className="flex flex-wrap items-center gap-2">
+                            {(slot.items || []).length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => handleFollowPrescribedMeal(slot)}
+                                className={`min-h-[42px] px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all ${
+                                  alreadyLogged
+                                    ? 'bg-[#211312] border border-emerald-500/50 text-emerald-300 hover:border-emerald-400'
+                                    : 'bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] hover:brightness-110 shadow-sm'
+                                }`}
+                              >
+                                {alreadyLogged ? (
+                                  <>
+                                    <Plus className="w-4 h-4" />
+                                    <span>Registrar novamente</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Check className="w-4 h-4" />
+                                    <span>Seguir / Registrar no Dia</span>
+                                  </>
+                                )}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openAddFoodModal(
+                                  slot.period || 'extra',
+                                  matchedMeal?.id,
+                                  slot.title
+                                )
+                              }
+                              className="min-h-[42px] px-3 py-2 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-xs font-semibold text-[#f2e8d2] flex items-center gap-1 cursor-pointer"
+                            >
+                              <Plus className="w-3.5 h-3.5 text-[#d9ac3c]" />
+                              <span>Outro alimento</span>
+                            </button>
+                          </div>
+                        )}
+                      </div>
+
+                      {(slot.items || []).length > 0 ? (
+                        <div className="space-y-1.5">
+                          {slot.items.map((item) => (
+                            <div
+                              key={item.id}
+                              className="p-2.5 rounded-xl bg-[#160d0d] border border-[#3b1b18] flex flex-wrap items-center justify-between gap-2"
+                            >
+                              <div className="min-w-0 flex-1">
+                                <strong className="text-sm font-bold text-[#f2e8d2] block truncate">
+                                  {item.foodName}
+                                </strong>
+                                <span className="text-xs text-[#ab9a86] tabular-nums block">
+                                  {item.quantity} {item.unitLabel}
+                                  {item.unitLabel !== 'g' && item.unitLabel !== 'ml'
+                                    ? ` (${item.gramsEquivalent}g)`
+                                    : ''}
+                                </span>
+                              </div>
+                              <div className="text-right tabular-nums">
+                                <strong className="text-xs font-bold text-[#d9ac3c] block">
+                                  {item.kcal} kcal
+                                </strong>
+                                <span className="text-[11px] text-[#ab9a86]">
+                                  P {item.protein}g · C {item.carbs}g · G {item.fat}g
+                                </span>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="text-xs text-[#ab9a86] italic">
+                          Sem alimentos fixos — siga as observações do treinador ou adicione seus
+                          alimentos.
+                        </p>
+                      )}
+
+                      {(slot.substitutions || slot.notes) && (
+                        <div className="space-y-1.5 pt-1 text-xs">
+                          {slot.substitutions && (
+                            <div className="p-2.5 rounded-lg bg-[#211510] border border-[#d9ac3c]/35 text-[#f2e8d2]">
+                              <strong className="text-[#d9ac3c]">Opções de troca:</strong>{' '}
+                              {slot.substitutions}
+                            </div>
+                          )}
+                          {slot.notes && (
+                            <div className="p-2.5 rounded-lg bg-[#160d0d] border border-[#3b1b18] text-[#ab9a86]">
+                              <strong className="text-[#f2e8d2]">Observação:</strong> {slot.notes}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          ) : (
+            <div className="card-viking p-6 text-center space-y-3 border-[#3b1b18]">
+              <ClipboardList className="w-10 h-10 text-[#d9ac3c]/60 mx-auto" />
+              <div className="space-y-1">
+                <strong className="text-sm font-bold text-[#f2e8d2] block">
+                  Nenhuma dieta postada pelo treinador ainda
+                </strong>
+                <p className="text-xs text-[#ab9a86] max-w-md mx-auto">
+                  Assim que seu treinador montar e postar seu plano alimentar, ele aparecerá aqui
+                  para você seguir ou registrar suas refeições com um clique.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMonitorTab('dia')}
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-[#211312] border border-[#d9ac3c]/60 text-xs font-bold text-[#d9ac3c] cursor-pointer"
+              >
+                Adicionar alimentos manualmente no Diário
+              </button>
+            </div>
+          )}
+        </div>
       ) : (
         /* History Tab */
         <div className="space-y-4 animate-fade-in">

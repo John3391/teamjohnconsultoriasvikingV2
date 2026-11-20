@@ -291,6 +291,26 @@ export interface MealEntry {
   updatedAt: string;
 }
 
+export interface PrescribedMealSlot {
+  id: string;
+  period: MealPeriod;
+  title: string;
+  time: string; // HH:mm
+  items: MealFoodItem[];
+  notes?: string;
+  substitutions?: string;
+}
+
+export interface StudentDietPlan {
+  title?: string;
+  generalNotes?: string;
+  meals: PrescribedMealSlot[];
+  published: boolean;
+  publishedAt?: string;
+  updatedAt: string;
+  updatedBy: 'coach';
+}
+
 export type HabitCategory = 'sono' | 'hidratacao' | 'nutricao' | 'movimento' | 'recuperacao';
 
 export interface HabitPillar {
@@ -371,6 +391,8 @@ export interface Student {
   badges?: StudentBadgeRecord[]; // Persisted unlock timestamps for automatic medals
   macroGoal?: StudentMacroGoal; // Saved daily macro targets from macro calculator
   mealLogs?: MealEntry[]; // Daily meal entries with food items & calculated nutrition
+  dietPlan?: StudentDietPlan; // Coach-prescribed meal plan for the athlete to view & follow
+  dietPlanSeenAt?: string; // Timestamp when student viewed the latest published diet plan
   favoriteFoodIds?: string[]; // Student favorite food IDs for quick logging
   recentFoodIds?: string[]; // Recently logged food IDs
   nutritionAlertEnabled?: boolean; // Optional coach alert if student has 2+ days without meal logs

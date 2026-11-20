@@ -305,6 +305,19 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
         >
           <Utensils className="w-4 h-4 flex-none" />
           <span className="truncate">Minhas Refeições</span>
+          {student.dietPlan?.published &&
+            student.dietPlan.publishedAt &&
+            student.dietPlan.publishedAt !== student.dietPlanSeenAt && (
+              <span
+                className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+                  activeProfileTab === 'refeicoes'
+                    ? 'bg-[#17130a]/20 text-[#17130a]'
+                    : 'bg-emerald-500 text-[#0c1a10]'
+                }`}
+              >
+                Dieta
+              </span>
+            )}
         </button>
         <button
           type="button"
