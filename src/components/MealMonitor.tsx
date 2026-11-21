@@ -122,6 +122,7 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
   };
   const [monitorTab, setMonitorTab] = useState<'dia' | 'dieta' | 'historico'>(initialMonitorTab);
   const [historyDays, setHistoryDays] = useState<7 | 14>(7);
+  const [selectedOptionBySlot, setSelectedOptionBySlot] = useState<Record<string, string>>({});
 
   useEffect(() => {
     setMonitorTab(initialMonitorTab);
@@ -378,14 +379,41 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
     setDailyNoteText(next);
   };
 
-  const handleFollowPrescribedMeal = (slot: PrescribedMealSlot) => {
+  const getSelectedSlotChoice = (slot: PrescribedMealSlot) => {
+    const selectedKey = selectedOptionBySlot[slot.id] || 'main';
+    if (selectedKey !== 'main') {
+      const matchedOpt = (slot.options || []).find((o) => o.id === selectedKey);
+      if (matchedOpt) {
+        return {
+          key: matchedOpt.id,
+          label: matchedOpt.label,
+          items: matchedOpt.items || [],
+          notes: matchedOpt.notes,
+        };
+      }
+    }
+    return {
+      key: 'main',
+      label: 'Opção 1 (Principal)',
+      items: slot.items || [],
+      notes: undefined as string | undefined,
+    };
+  };
+
+  const handleFollowPrescribedMeal = (
+    slot: PrescribedMealSlot,
+    overrideItems?: MealFoodItem[],
+    overrideLabel?: string
+  ) => {
     if (readOnly) return;
-    if (!slot.items || slot.items.length === 0) {
-      appToast('Esta refeição prescrita não possui alimentos cadastrados.', 'info');
+    const choice = getSelectedSlotChoice(slot);
+    const itemsToLog = overrideItems ?? choice.items;
+    if (!itemsToLog || itemsToLog.length === 0) {
+      appToast('Esta opção não possui alimentos cadastrados.', 'info');
       return;
     }
 
-    const clonedItems = cloneMealFoodItems(slot.items);
+    const clonedItems = cloneMealFoodItems(itemsToLog);
     let syncedMeal: MealEntry | null = null;
     let syncMethod: 'POST' | 'PUT' = 'POST';
 
@@ -436,9 +464,13 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
     if (committed) {
       onUpdateStore(committed);
       if (syncedMeal) syncMealEndpointBestEffort(syncMethod, syncedMeal);
-      const slotTotals = sumMealItems(slot.items);
+      const slotTotals = sumMealItems(itemsToLog);
+      const optionSuffix =
+        (slot.options || []).length > 0
+          ? ` (${overrideLabel || choice.label})`
+          : '';
       appToast(
-        `${slot.title} registrada em ${
+        `${slot.title}${optionSuffix} registrada em ${
           selectedDate === todayISO ? 'Hoje' : formatDateBR(selectedDate)
         } (+${slotTotals.kcal} kcal)!`,
         'success'
@@ -448,11 +480,13 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
 
   const handleFollowAllRemainingMeals = () => {
     if (readOnly || !publishedDietPlan) return;
-    const pendingSlots = activePrescribedMeals.filter(
-      (slot) =>
-        (slot.items || []).length > 0 &&
+    const pendingSlots = activePrescribedMeals.filter((slot) => {
+      const choice = getSelectedSlotChoice(slot);
+      return (
+        choice.items.length > 0 &&
         !isPrescribedSlotLoggedOnDate(student.mealLogs, selectedDate, slot)
-    );
+      );
+    });
     if (pendingSlots.length === 0) {
       appToast('Todas as refeições deste dia já foram registradas!', 'info');
       return;
@@ -470,7 +504,8 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
         }
 
         pendingSlots.forEach((slot) => {
-          const clonedItems = cloneMealFoodItems(slot.items);
+          const choice = getSelectedSlotChoice(slot);
+          const clonedItems = cloneMealFoodItems(choice.items);
           const existingMatch = findMatchingLoggedMealForSlot(logs, selectedDate, slot);
           const existingIdx = existingMatch
             ? logs.findIndex((m) => m.id === existingMatch.id)
@@ -1060,14 +1095,22 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
               {!readOnly && (
                 <div className="flex flex-wrap gap-1.5">
                   {activePrescribedMeals
-                    .filter((slot) => (slot.items || []).length > 0)
+                    .filter(
+                      (slot) =>
+                        (slot.items || []).length > 0 ||
+                        (slot.options || []).some((opt) => (opt.items || []).length > 0)
+                    )
                     .map((slot) => {
                       const logged = isPrescribedSlotLoggedOnDate(
                         student.mealLogs,
                         selectedDate,
                         slot
                       );
-                      const slotTotals = sumMealItems(slot.items);
+                      const choice = getSelectedSlotChoice(slot);
+                      const slotTotals = sumMealItems(choice.items);
+                      const optionsCount = (slot.options || []).filter(
+                        (opt) => (opt.items || []).length > 0
+                      ).length;
                       return (
                         <button
                           key={slot.id}
@@ -1090,7 +1133,10 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
                             <Plus className="w-3.5 h-3.5 text-[#d9ac3c] shrink-0" />
                           )}
                           <span>{slot.title}</span>
-                          <span className="text-[10px] opacity-75">({slotTotals.kcal} kcal)</span>
+                          <span className="text-[10px] opacity-75">
+                            ({slotTotals.kcal} kcal
+                            {optionsCount > 0 ? ` · ${optionsCount + 1} opções` : ''})
+                          </span>
                         </button>
                       );
                     })}
@@ -1834,7 +1880,12 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
               {/* Prescribed Meal Slots for Active Day */}
               <div className="space-y-3">
                 {activePrescribedMeals.map((slot) => {
-                  const slotTotals = sumMealItems(slot.items || []);
+                  const choice = getSelectedSlotChoice(slot);
+                  const slotTotals = sumMealItems(choice.items);
+                  const validOptions = (slot.options || []).filter(
+                    (opt) => (opt.items || []).length > 0 || Boolean(opt.notes)
+                  );
+                  const hasMultipleOptions = validOptions.length > 0;
                   const meta = MEAL_PERIOD_META[slot.period] || MEAL_PERIOD_META.extra;
                   const alreadyLogged = isPrescribedSlotLoggedOnDate(
                     student.mealLogs,
@@ -1871,6 +1922,11 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
                                   {slot.time}
                                 </span>
                               )}
+                              {hasMultipleOptions && (
+                                <span className="px-2 py-0.5 rounded-full bg-[#d9ac3c]/15 border border-[#d9ac3c]/45 text-[#d9ac3c] text-[10px] font-bold">
+                                  {validOptions.length + 1} opções
+                                </span>
+                              )}
                               {alreadyLogged && (
                                 <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-500/50 text-emerald-300 text-[10px] font-bold flex items-center gap-1">
                                   <CheckCircle2 className="w-3 h-3" />
@@ -1887,10 +1943,12 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
 
                         {!readOnly && (
                           <div className="flex flex-wrap items-center gap-2">
-                            {(slot.items || []).length > 0 && (
+                            {choice.items.length > 0 && (
                               <button
                                 type="button"
-                                onClick={() => handleFollowPrescribedMeal(slot)}
+                                onClick={() =>
+                                  handleFollowPrescribedMeal(slot, choice.items, choice.label)
+                                }
                                 className={`min-h-[42px] px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all ${
                                   alreadyLogged
                                     ? 'bg-[#211312] border border-emerald-500/50 text-emerald-300 hover:border-emerald-400'
@@ -1905,7 +1963,11 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
                                 ) : (
                                   <>
                                     <Check className="w-4 h-4" />
-                                    <span>Seguir / Registrar no Dia</span>
+                                    <span>
+                                      {hasMultipleOptions
+                                        ? `Seguir ${choice.key === 'main' ? 'Opção 1' : choice.label.split(' · ')[0]}`
+                                        : 'Seguir / Registrar no Dia'}
+                                    </span>
                                   </>
                                 )}
                               </button>
@@ -1928,9 +1990,61 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
                         )}
                       </div>
 
-                      {(slot.items || []).length > 0 ? (
+                      {/* Meal Option Selector Tabs for the Student */}
+                      {hasMultipleOptions && (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {(() => {
+                            const mainTotals = sumMealItems(slot.items || []);
+                            const isMainActive = choice.key === 'main';
+                            return (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setSelectedOptionBySlot((prev) => ({
+                                    ...prev,
+                                    [slot.id]: 'main',
+                                  }))
+                                }
+                                className={`min-h-[34px] px-3 py-1 rounded-lg border text-xs font-bold cursor-pointer transition-all tabular-nums ${
+                                  isMainActive
+                                    ? 'bg-[#d9ac3c] text-[#17130a] border-[#d9ac3c] shadow-sm'
+                                    : 'bg-[#160d0d] border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c]/60'
+                                }`}
+                              >
+                                Opção 1 (Principal) · {mainTotals.kcal} kcal
+                              </button>
+                            );
+                          })()}
+
+                          {validOptions.map((opt, idx) => {
+                            const optTotals = sumMealItems(opt.items || []);
+                            const isOptActive = choice.key === opt.id;
+                            return (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                onClick={() =>
+                                  setSelectedOptionBySlot((prev) => ({
+                                    ...prev,
+                                    [slot.id]: opt.id,
+                                  }))
+                                }
+                                className={`min-h-[34px] px-3 py-1 rounded-lg border text-xs font-bold cursor-pointer transition-all tabular-nums ${
+                                  isOptActive
+                                    ? 'bg-emerald-500 text-[#0c1a10] border-emerald-400 shadow-sm'
+                                    : 'bg-[#160d0d] border-emerald-500/35 text-emerald-200 hover:border-emerald-400'
+                                }`}
+                              >
+                                {opt.label || `Opção ${idx + 2}`} · {optTotals.kcal} kcal
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {choice.items.length > 0 ? (
                         <div className="space-y-1.5">
-                          {slot.items.map((item) => (
+                          {choice.items.map((item) => (
                             <div
                               key={item.id}
                               className="p-2.5 rounded-xl bg-[#160d0d] border border-[#3b1b18] flex flex-wrap items-center justify-between gap-2"
@@ -1962,6 +2076,12 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
                           Sem alimentos fixos — siga as observações do treinador ou adicione seus
                           alimentos.
                         </p>
+                      )}
+
+                      {choice.notes && (
+                        <div className="p-2.5 rounded-lg bg-[#0f1c15] border border-emerald-500/35 text-xs text-emerald-200">
+                          <strong>Nota da opção:</strong> {choice.notes}
+                        </div>
                       )}
 
                       {(slot.substitutions || slot.notes) && (

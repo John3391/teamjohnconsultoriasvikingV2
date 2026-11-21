@@ -7,7 +7,10 @@ import {
   MealFoodItem,
   MealPeriod,
   MealReminderSlot,
+  PrescribedMealOption,
   PrescribedMealSlot,
+  PresetMealCategory,
+  PresetMealTemplate,
   Student,
   StudentDietPlan,
   StudentMealNotificationSettings,
@@ -1431,12 +1434,16 @@ export const isPrescribedSlotLoggedOnDate = (
 ): boolean => {
   const match = findMatchingLoggedMealForSlot(mealLogs, dateISO, slot);
   if (!match || (match.items || []).length === 0) return false;
-  if (!slot.items || slot.items.length === 0) return true;
 
-  // Considers slot followed when at least one prescribed food is logged in that meal
-  // or when all prescribed foods are matched
+  const allPrescribedItems = [
+    ...(slot.items || []),
+    ...(slot.options || []).flatMap((opt) => opt.items || []),
+  ];
+  if (allPrescribedItems.length === 0) return true;
+
+  // Considers slot followed when at least one food from main menu or any alternative option is logged
   const loggedFoodIds = new Set(match.items.map((it) => it.foodId));
-  return slot.items.some((si) => loggedFoodIds.has(si.foodId));
+  return allPrescribedItems.some((si) => loggedFoodIds.has(si.foodId));
 };
 
 export const DIET_DAY_ORDER: DietDayKey[] = ['seg', 'ter', 'qua', 'qui', 'sex', 'sab', 'dom'];
@@ -1480,11 +1487,23 @@ export const getDateISOForDietDayInWeek = (
   return shiftLocalDateISO(referenceDateISO, targetIdx - currentIdx);
 };
 
+export const clonePrescribedMealOptions = (
+  options?: PrescribedMealOption[]
+): PrescribedMealOption[] | undefined => {
+  if (!options || options.length === 0) return undefined;
+  return options.map((opt) => ({
+    ...opt,
+    id: `opt_${uid()}`,
+    items: cloneMealFoodItems(opt.items || []),
+  }));
+};
+
 export const clonePrescribedMeals = (meals: PrescribedMealSlot[]): PrescribedMealSlot[] =>
   meals.map((m) => ({
     ...m,
     id: `diet_${uid()}`,
     items: cloneMealFoodItems(m.items || []),
+    options: clonePrescribedMealOptions(m.options),
   }));
 
 export const getDietMealsForDay = (
@@ -1737,6 +1756,302 @@ export const summarizeWeeklyDietPlan = (
     },
   };
 };
+
+export const PRESET_MEAL_CATEGORY_ORDER: PresetMealCategory[] = [
+  'cafe',
+  'almoco_jantar',
+  'lanches_pre',
+  'ceia_proteico',
+];
+
+export const PRESET_MEAL_CATEGORY_META: Record<
+  PresetMealCategory,
+  { label: string; shortLabel: string }
+> = {
+  cafe: { label: 'Café da Manhã', shortLabel: 'Café' },
+  almoco_jantar: { label: 'Almoço & Jantar', shortLabel: 'Almoço / Jantar' },
+  lanches_pre: { label: 'Lanches & Pré-treino', shortLabel: 'Lanches / Pré' },
+  ceia_proteico: { label: 'Ceia & Alta Proteína', shortLabel: 'Ceia / Proteico' },
+};
+
+const buildPresetItems = (
+  specs: Array<{ foodId: string; quantity: number; unitIndex?: number }>
+): MealFoodItem[] => {
+  const items: MealFoodItem[] = [];
+  specs.forEach((spec, idx) => {
+    const food = findFoodById(spec.foodId);
+    if (!food) return;
+    const unit = food.units[spec.unitIndex ?? 0] || food.units[0];
+    if (!unit) return;
+    const computed = calculateFoodNutrition(
+      food,
+      spec.quantity,
+      unit.grams,
+      unit.label,
+      `preset_${spec.foodId}_${idx}`
+    );
+    if (computed) items.push(computed);
+  });
+  return items;
+};
+
+export const PRESET_MEAL_TEMPLATES: PresetMealTemplate[] = [
+  // Café da Manhã
+  {
+    id: 'preset_cafe_classico_pao_ovos',
+    title: 'Pão Francês + Ovos Mexidos + Banana',
+    category: 'cafe',
+    period: 'cafe',
+    defaultTime: '07:30',
+    goalTag: 'Equilibrado',
+    description: 'Café clássico brasileiro com carboidrato rápido, proteína e fruta.',
+    substitutions: '1 pão francês = 2 fatias de pão integral ou 60g de tapioca',
+    items: buildPresetItems([
+      { foodId: 'pao_frances', quantity: 1, unitIndex: 0 },
+      { foodId: 'ovo_inteiro_cozido', quantity: 3, unitIndex: 0 },
+      { foodId: 'banana_prata', quantity: 1, unitIndex: 0 },
+      { foodId: 'cafe_preto_sem_acucar', quantity: 1, unitIndex: 2 },
+    ]),
+  },
+  {
+    id: 'preset_cafe_mingau_aveia_whey',
+    title: 'Mingau Proteico de Aveia c/ Whey e Morango',
+    category: 'cafe',
+    period: 'cafe',
+    defaultTime: '07:30',
+    goalTag: 'Rápido · Alta Proteína',
+    description: 'Digestão fácil e alta densidade proteica para manhãs corridas.',
+    substitutions: '100g morango = 1 banana prata média',
+    items: buildPresetItems([
+      { foodId: 'aveia_flocos', quantity: 40, unitIndex: 0 },
+      { foodId: 'whey_protein_concentrado', quantity: 1, unitIndex: 0 },
+      { foodId: 'morango', quantity: 100, unitIndex: 0 },
+      { foodId: 'pasta_amendoim', quantity: 15, unitIndex: 0 },
+    ]),
+  },
+  {
+    id: 'preset_cafe_tapioca_ovos_queijo',
+    title: 'Tapioca c/ Ovos, Queijo Minas + Mamão',
+    category: 'cafe',
+    period: 'cafe',
+    defaultTime: '07:30',
+    goalTag: 'Sem Glúten · Leve',
+    description: 'Ótima opção sem glúten com bom aporte de cálcio e fibras.',
+    substitutions: '60g goma de tapioca = 2 fatias de pão de forma integral',
+    items: buildPresetItems([
+      { foodId: 'tapioca_goma', quantity: 60, unitIndex: 0 },
+      { foodId: 'ovo_inteiro_cozido', quantity: 2, unitIndex: 0 },
+      { foodId: 'queijo_minas_frescal', quantity: 30, unitIndex: 0 },
+      { foodId: 'mamao_papaya', quantity: 150, unitIndex: 0 },
+    ]),
+  },
+  {
+    id: 'preset_cafe_cutting_integral_cottage',
+    title: 'Pão Integral + Cottage + Ovos & Claras',
+    category: 'cafe',
+    period: 'cafe',
+    defaultTime: '07:30',
+    goalTag: 'Cutting · Saciedade',
+    description: 'Baixa caloria, rico em fibras e proteína magra para controle de apetite.',
+    items: buildPresetItems([
+      { foodId: 'pao_forma_integral', quantity: 2, unitIndex: 0 },
+      { foodId: 'cottage', quantity: 60, unitIndex: 0 },
+      { foodId: 'ovo_inteiro_cozido', quantity: 2, unitIndex: 0 },
+      { foodId: 'clara_ovo', quantity: 2, unitIndex: 0 },
+      { foodId: 'cafe_preto_sem_acucar', quantity: 1, unitIndex: 2 },
+    ]),
+  },
+
+  // Almoço & Jantar
+  {
+    id: 'preset_almoco_frango_arroz_feijao',
+    title: 'Frango Grelhado + Arroz + Feijão + Brócolis',
+    category: 'almoco_jantar',
+    period: 'almoco',
+    defaultTime: '12:30',
+    goalTag: 'Hipertrofia Clássico',
+    description: 'Prato base de musculação com aminoácidos completos e micronutrientes.',
+    substitutions: '150g frango = 150g tilápia ou 130g patinho moído',
+    items: buildPresetItems([
+      { foodId: 'frango_peito_grelhado', quantity: 150, unitIndex: 0 },
+      { foodId: 'arroz_branco_cozido', quantity: 180, unitIndex: 0 },
+      { foodId: 'feijao_carioca_cozido', quantity: 100, unitIndex: 0 },
+      { foodId: 'brocolis_cozido', quantity: 100, unitIndex: 0 },
+      { foodId: 'azeite_oliva', quantity: 1, unitIndex: 2 },
+    ]),
+  },
+  {
+    id: 'preset_almoco_patinho_arroz_salada',
+    title: 'Patinho Moído + Arroz Branco + Feijão + Salada',
+    category: 'almoco_jantar',
+    period: 'almoco',
+    defaultTime: '12:30',
+    goalTag: 'Força & Ferro',
+    description: 'Carne vermelha magra rica em creatina natural, ferro e zinco.',
+    substitutions: '150g arroz branco = 200g batata-doce ou 130g mandioca',
+    items: buildPresetItems([
+      { foodId: 'patinho_moido_cozido', quantity: 150, unitIndex: 0 },
+      { foodId: 'arroz_branco_cozido', quantity: 160, unitIndex: 0 },
+      { foodId: 'feijao_preto_cozido', quantity: 90, unitIndex: 0 },
+      { foodId: 'alface_americana', quantity: 60, unitIndex: 0 },
+      { foodId: 'tomate_cru', quantity: 100, unitIndex: 0 },
+      { foodId: 'azeite_oliva', quantity: 1, unitIndex: 2 },
+    ]),
+  },
+  {
+    id: 'preset_jantar_tilapia_batata_doce',
+    title: 'Tilápia Grelhada + Batata-Doce + Brócolis',
+    category: 'almoco_jantar',
+    period: 'jantar',
+    defaultTime: '20:30',
+    goalTag: 'Cutting · Digestão Leve',
+    description: 'Refeição noturna enxuta, proteica e com carboidrato de baixo índice glicêmico.',
+    substitutions: '150g batata-doce = 220g batata inglesa ou 120g arroz cozido',
+    items: buildPresetItems([
+      { foodId: 'tilapia_grelhada', quantity: 160, unitIndex: 0 },
+      { foodId: 'batata_doce_cozida', quantity: 150, unitIndex: 0 },
+      { foodId: 'brocolis_cozido', quantity: 120, unitIndex: 0 },
+      { foodId: 'azeite_oliva', quantity: 1, unitIndex: 2 },
+    ]),
+  },
+  {
+    id: 'preset_almoco_bulking_alcatra_mandioca',
+    title: 'Alcatra Grelhada + Mandioca + Arroz',
+    category: 'almoco_jantar',
+    period: 'almoco',
+    defaultTime: '12:30',
+    goalTag: 'Bulking · Superávit',
+    description: 'Alta densidade energética para ganho de massa e treinos pesados.',
+    items: buildPresetItems([
+      { foodId: 'alcatra_grelhada', quantity: 160, unitIndex: 0 },
+      { foodId: 'arroz_branco_cozido', quantity: 220, unitIndex: 0 },
+      { foodId: 'mandioca_cozida', quantity: 150, unitIndex: 0 },
+      { foodId: 'tomate_cru', quantity: 100, unitIndex: 0 },
+    ]),
+  },
+  {
+    id: 'preset_jantar_macarrao_frango',
+    title: 'Macarrão + Peito de Frango Desfiado + Azeite',
+    category: 'almoco_jantar',
+    period: 'jantar',
+    defaultTime: '20:30',
+    goalTag: 'Pós-Treino Sólido',
+    description: 'Reposição rápida de glicogênio muscular pós-treino com ótima palatabilidade.',
+    items: buildPresetItems([
+      { foodId: 'macarrao_cozido', quantity: 220, unitIndex: 0 },
+      { foodId: 'frango_peito_grelhado', quantity: 150, unitIndex: 0 },
+      { foodId: 'abobrinha_cozida', quantity: 100, unitIndex: 0 },
+      { foodId: 'azeite_oliva', quantity: 1, unitIndex: 2 },
+    ]),
+  },
+  {
+    id: 'preset_jantar_salmao_arroz_integral',
+    title: 'Salmão Grelhado + Arroz Integral + Abobrinha',
+    category: 'almoco_jantar',
+    period: 'jantar',
+    defaultTime: '20:30',
+    goalTag: 'Ômega-3 · Recuperação',
+    description: 'Rico em ácidos graxos essenciais para recuperação articular e muscular.',
+    items: buildPresetItems([
+      { foodId: 'salmao_grelhado', quantity: 140, unitIndex: 0 },
+      { foodId: 'arroz_integral_cozido', quantity: 150, unitIndex: 0 },
+      { foodId: 'abobrinha_cozida', quantity: 120, unitIndex: 0 },
+    ]),
+  },
+
+  // Lanches & Pré-treino
+  {
+    id: 'preset_pre_banana_aveia_pasta_whey',
+    title: 'Banana + Aveia + Pasta de Amendoim + Whey',
+    category: 'lanches_pre',
+    period: 'extra',
+    defaultTime: '17:30',
+    goalTag: 'Pré-Treino Energia',
+    description: 'Energia sustentada para treinos intensos sem desconforto gástrico.',
+    items: buildPresetItems([
+      { foodId: 'banana_prata', quantity: 2, unitIndex: 0 },
+      { foodId: 'aveia_flocos', quantity: 30, unitIndex: 0 },
+      { foodId: 'pasta_amendoim', quantity: 15, unitIndex: 0 },
+      { foodId: 'whey_protein_concentrado', quantity: 1, unitIndex: 0 },
+    ]),
+  },
+  {
+    id: 'preset_lanche_sanduiche_frango',
+    title: 'Sanduíche Integral de Frango c/ Requeijão Light',
+    category: 'lanches_pre',
+    period: 'lanches',
+    defaultTime: '16:00',
+    goalTag: 'Prático · Trabalho',
+    description: 'Fácil de transportar na marmita ou mochila durante o dia.',
+    substitutions: '100g frango desfiado = 1 lata (120g) de atum em água',
+    items: buildPresetItems([
+      { foodId: 'pao_forma_integral', quantity: 2, unitIndex: 0 },
+      { foodId: 'frango_peito_grelhado', quantity: 100, unitIndex: 0 },
+      { foodId: 'requeijao_light', quantity: 20, unitIndex: 0 },
+      { foodId: 'alface_americana', quantity: 30, unitIndex: 0 },
+    ]),
+  },
+  {
+    id: 'preset_lanche_iogurte_whey_morango',
+    title: 'Iogurte Natural + Whey + Morango + Granola',
+    category: 'lanches_pre',
+    period: 'lanches',
+    defaultTime: '16:00',
+    goalTag: 'Refrescante · Proteico',
+    description: 'Lanche doce controlado, excelente alternativa para vontade de doce.',
+    items: buildPresetItems([
+      { foodId: 'iogurte_natural_desnatado', quantity: 1, unitIndex: 1 },
+      { foodId: 'whey_protein_concentrado', quantity: 1, unitIndex: 0 },
+      { foodId: 'morango', quantity: 100, unitIndex: 0 },
+      { foodId: 'granola_tradicional', quantity: 20, unitIndex: 0 },
+    ]),
+  },
+  {
+    id: 'preset_pre_cuscuz_ovos_minas',
+    title: 'Cuscuz c/ Ovos Mexidos & Queijo Minas',
+    category: 'lanches_pre',
+    period: 'extra',
+    defaultTime: '17:30',
+    goalTag: 'Pré-Treino Regional',
+    description: 'Carboidrato limpo de rápida absorção com proteína de alta qualidade.',
+    items: buildPresetItems([
+      { foodId: 'cuscuz_milho', quantity: 150, unitIndex: 0 },
+      { foodId: 'ovo_inteiro_cozido', quantity: 3, unitIndex: 0 },
+      { foodId: 'queijo_minas_frescal', quantity: 30, unitIndex: 0 },
+    ]),
+  },
+
+  // Ceia & Alta Proteína
+  {
+    id: 'preset_ceia_abacate_whey_castanha',
+    title: 'Creme de Abacate c/ Whey & Castanha',
+    category: 'ceia_proteico',
+    period: 'extra',
+    defaultTime: '22:30',
+    goalTag: 'Ceia Low Carb',
+    description: 'Gorduras boas e proteína de absorção gradual para a noite.',
+    items: buildPresetItems([
+      { foodId: 'abacate', quantity: 100, unitIndex: 0 },
+      { foodId: 'whey_protein_isolado', quantity: 1, unitIndex: 0 },
+      { foodId: 'castanha_para', quantity: 3, unitIndex: 0 },
+    ]),
+  },
+  {
+    id: 'preset_ceia_ovos_cottage_maca',
+    title: 'Ovos Cozidos + Cottage + Maçã',
+    category: 'ceia_proteico',
+    period: 'extra',
+    defaultTime: '22:30',
+    goalTag: 'Prático · Saciedade',
+    description: 'Combinação simples com digestão lenta e ótima saciedade noturna.',
+    items: buildPresetItems([
+      { foodId: 'ovo_inteiro_cozido', quantity: 2, unitIndex: 0 },
+      { foodId: 'cottage', quantity: 60, unitIndex: 0 },
+      { foodId: 'maca_fuji', quantity: 1, unitIndex: 0 },
+    ]),
+  },
+];
+
 
 
 

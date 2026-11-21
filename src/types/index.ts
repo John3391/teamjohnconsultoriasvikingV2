@@ -306,14 +306,41 @@ export interface DietWeekPlan {
   dayNotes?: Partial<Record<DietDayKey, string>>;
 }
 
+export interface PrescribedMealOption {
+  id: string;
+  label: string;
+  items: MealFoodItem[];
+  notes?: string;
+}
+
 export interface PrescribedMealSlot {
   id: string;
   period: MealPeriod;
   title: string;
   time: string; // HH:mm
   items: MealFoodItem[];
+  options?: PrescribedMealOption[];
   notes?: string;
   substitutions?: string;
+}
+
+export type PresetMealCategory =
+  | 'cafe'
+  | 'almoco_jantar'
+  | 'lanches_pre'
+  | 'ceia_proteico';
+
+export interface PresetMealTemplate {
+  id: string;
+  title: string;
+  category: PresetMealCategory;
+  period: MealPeriod;
+  defaultTime: string;
+  goalTag: string;
+  description: string;
+  notes?: string;
+  substitutions?: string;
+  items: MealFoodItem[];
 }
 
 export interface StudentDietPlan {

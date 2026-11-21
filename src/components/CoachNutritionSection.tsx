@@ -6,7 +6,10 @@ import {
   MealFoodItem,
   MealPeriod,
   MealReminderSlot,
+  PrescribedMealOption,
   PrescribedMealSlot,
+  PresetMealCategory,
+  PresetMealTemplate,
   Student,
   StudentDietPlan,
   TeamStore,
@@ -23,6 +26,7 @@ import {
   buildMultiWeekPlansFromPlan,
   buildPlannedMealTimesFromDietPlan,
   buildWeeklyMealsFromPlan,
+  cloneMealFoodItems,
   clonePrescribedMeals,
   computeDefaultEndDateForScope,
   getCoachPlannedMealTimes,
@@ -41,12 +45,14 @@ import { exportNutritionReportPDF } from '../utils/pdf';
 import { appConfirm, appToast } from './AppDialogHost';
 import { FoodPickerModal } from './FoodPickerModal';
 import { MealMonitor } from './MealMonitor';
+import { PresetMealCatalogModal } from './PresetMealCatalogModal';
 import {
   AlertTriangle,
   ArrowDown,
   ArrowUp,
   Bell,
   BellOff,
+  BookOpen,
   Calendar,
   Check,
   ChevronDown,
@@ -60,6 +66,7 @@ import {
   EyeOff,
   FileDown,
   FileText,
+  Layers,
   Loader2,
   Plus,
   Send,
@@ -137,13 +144,27 @@ export const CoachNutritionSection: React.FC<CoachNutritionSectionProps> = ({
   const [foodPickerState, setFoodPickerState] = useState<{
     open: boolean;
     mealId: string;
+    optionId?: string | null;
     mealTitle: string;
     editingItem?: MealFoodItem | null;
   }>({
     open: false,
     mealId: '',
+    optionId: null,
     mealTitle: '',
     editingItem: null,
+  });
+
+  const [presetCatalogState, setPresetCatalogState] = useState<{
+    open: boolean;
+    mealId?: string;
+    optionId?: string | null;
+    mealTitle?: string;
+    optionLabel?: string;
+    defaultCategory: PresetMealCategory | 'all';
+  }>({
+    open: false,
+    defaultCategory: 'all',
   });
 
   useEffect(() => {
@@ -464,10 +485,27 @@ export const CoachNutritionSection: React.FC<CoachNutritionSectionProps> = ({
     updateActiveDayMeals((prev) => prev.filter((m) => m.id !== meal.id));
   };
 
+  const mapPeriodToPresetCategory = (period: MealPeriod): PresetMealCategory => {
+    if (period === 'cafe') return 'cafe';
+    if (period === 'almoco' || period === 'jantar') return 'almoco_jantar';
+    return 'lanches_pre';
+  };
+
   const handleConfirmFoodForDiet = (item: MealFoodItem) => {
     updateActiveDayMeals((prev) =>
       prev.map((meal) => {
         if (meal.id !== foodPickerState.mealId) return meal;
+        if (foodPickerState.optionId) {
+          const nextOptions = (meal.options || []).map((opt) => {
+            if (opt.id !== foodPickerState.optionId) return opt;
+            const existingIdx = (opt.items || []).findIndex((it) => it.id === item.id);
+            const nextItems = [...(opt.items || [])];
+            if (existingIdx >= 0) nextItems[existingIdx] = item;
+            else nextItems.push(item);
+            return { ...opt, items: nextItems };
+          });
+          return { ...meal, options: nextOptions };
+        }
         const existingIdx = (meal.items || []).findIndex((it) => it.id === item.id);
         const nextItems = [...(meal.items || [])];
         if (existingIdx >= 0) {
@@ -478,16 +516,143 @@ export const CoachNutritionSection: React.FC<CoachNutritionSectionProps> = ({
         return { ...meal, items: nextItems };
       })
     );
-    setFoodPickerState({ open: false, mealId: '', mealTitle: '', editingItem: null });
+    setFoodPickerState({
+      open: false,
+      mealId: '',
+      optionId: null,
+      mealTitle: '',
+      editingItem: null,
+    });
   };
 
-  const handleRemoveFoodFromDietMeal = (mealId: string, itemId: string) => {
+  const handleRemoveFoodFromDietMeal = (
+    mealId: string,
+    itemId: string,
+    optionId?: string
+  ) => {
     updateActiveDayMeals((prev) =>
-      prev.map((meal) =>
-        meal.id === mealId
-          ? { ...meal, items: (meal.items || []).filter((it) => it.id !== itemId) }
-          : meal
-      )
+      prev.map((meal) => {
+        if (meal.id !== mealId) return meal;
+        if (optionId) {
+          return {
+            ...meal,
+            options: (meal.options || []).map((opt) =>
+              opt.id === optionId
+                ? { ...opt, items: (opt.items || []).filter((it) => it.id !== itemId) }
+                : opt
+            ),
+          };
+        }
+        return { ...meal, items: (meal.items || []).filter((it) => it.id !== itemId) };
+      })
+    );
+  };
+
+  const handleAddMealOption = (mealId: string) => {
+    updateActiveDayMeals((prev) =>
+      prev.map((meal) => {
+        if (meal.id !== mealId) return meal;
+        const currentOptions = meal.options || [];
+        const nextNum = currentOptions.length + 2;
+        const newOpt: PrescribedMealOption = {
+          id: `opt_${uid()}`,
+          label: `Opção ${nextNum}`,
+          items: [],
+        };
+        return { ...meal, options: [...currentOptions, newOpt] };
+      })
+    );
+  };
+
+  const handleRemoveMealOption = (mealId: string, optionId: string) => {
+    updateActiveDayMeals((prev) =>
+      prev.map((meal) => {
+        if (meal.id !== mealId) return meal;
+        return {
+          ...meal,
+          options: (meal.options || []).filter((opt) => opt.id !== optionId),
+        };
+      })
+    );
+  };
+
+  const handleApplyPresetTemplate = (
+    template: PresetMealTemplate,
+    mode: 'replace' | 'new_option' | 'new_meal'
+  ) => {
+    const clonedItems = cloneMealFoodItems(template.items);
+
+    if (mode === 'new_meal' || !presetCatalogState.mealId) {
+      updateActiveDayMeals((prev) => [
+        ...prev,
+        {
+          id: `diet_${uid()}`,
+          period: template.period,
+          title: template.title,
+          time: template.defaultTime,
+          items: clonedItems,
+          substitutions: template.substitutions,
+          notes: template.notes,
+        },
+      ]);
+      setPresetCatalogState((prev) => ({ ...prev, open: false }));
+      appToast(`Refeição "${template.title}" adicionada ao cardápio!`, 'success');
+      return;
+    }
+
+    const targetMealId = presetCatalogState.mealId;
+    const targetOptionId = presetCatalogState.optionId;
+
+    updateActiveDayMeals((prev) =>
+      prev.map((meal) => {
+        if (meal.id !== targetMealId) return meal;
+
+        if (mode === 'new_option') {
+          const currentOptions = meal.options || [];
+          const nextNum = currentOptions.length + 2;
+          const newOption: PrescribedMealOption = {
+            id: `opt_${uid()}`,
+            label: `Opção ${nextNum} · ${template.title}`,
+            items: clonedItems,
+            notes: template.notes,
+          };
+          return { ...meal, options: [...currentOptions, newOption] };
+        }
+
+        if (targetOptionId) {
+          return {
+            ...meal,
+            options: (meal.options || []).map((opt, idx) =>
+              opt.id === targetOptionId
+                ? {
+                    ...opt,
+                    label:
+                      /^Opção \d+$/i.test(opt.label.trim()) || !opt.label.trim()
+                        ? `Opção ${idx + 2} · ${template.title}`
+                        : opt.label,
+                    items: clonedItems,
+                    notes: opt.notes || template.notes,
+                  }
+                : opt
+            ),
+          };
+        }
+
+        return {
+          ...meal,
+          items: clonedItems,
+          substitutions: meal.substitutions || template.substitutions,
+          notes: meal.notes || template.notes,
+        };
+      })
+    );
+
+    setPresetCatalogState((prev) => ({ ...prev, open: false }));
+    appToast(
+      mode === 'new_option'
+        ? `"${template.title}" adicionada como nova opção para o aluno!`
+        : `Cardápio "${template.title}" aplicado na refeição!`,
+      'success'
     );
   };
 
@@ -643,17 +808,31 @@ export const CoachNutritionSection: React.FC<CoachNutritionSectionProps> = ({
       const clean = {} as Record<DietDayKey, PrescribedMealSlot[]>;
       DIET_DAY_ORDER.forEach((dayKey) => {
         const daySlots = rawWeekMeals[dayKey] || [];
-        clean[dayKey] = daySlots.map((m) => ({
-          id: m.id || `diet_${uid()}`,
-          period: m.period || 'extra',
-          title: (m.title || MEAL_PERIOD_META[m.period || 'extra'].label).trim(),
-          time: isValidHHmm(m.time || '')
-            ? m.time.trim()
-            : MEAL_PERIOD_META[m.period || 'extra'].defaultTime,
-          items: (m.items || []).map((it) => ({ ...it })),
-          notes: m.notes?.trim() || undefined,
-          substitutions: m.substitutions?.trim() || undefined,
-        }));
+        clean[dayKey] = daySlots.map((m) => {
+          const cleanOptions = (m.options || [])
+            .map((opt, idx) => ({
+              id: opt.id || `opt_${uid()}`,
+              label: (opt.label || `Opção ${idx + 2}`).trim(),
+              items: (opt.items || []).map((it) => ({ ...it })),
+              notes: opt.notes?.trim() || undefined,
+            }))
+            .filter(
+              (opt) => opt.items.length > 0 || Boolean(opt.notes) || opt.label.trim() !== ''
+            );
+
+          return {
+            id: m.id || `diet_${uid()}`,
+            period: m.period || 'extra',
+            title: (m.title || MEAL_PERIOD_META[m.period || 'extra'].label).trim(),
+            time: isValidHHmm(m.time || '')
+              ? m.time.trim()
+              : MEAL_PERIOD_META[m.period || 'extra'].defaultTime,
+            items: (m.items || []).map((it) => ({ ...it })),
+            options: cleanOptions.length > 0 ? cleanOptions : undefined,
+            notes: m.notes?.trim() || undefined,
+            substitutions: m.substitutions?.trim() || undefined,
+          };
+        });
       });
       return clean;
     };
@@ -701,7 +880,12 @@ export const CoachNutritionSection: React.FC<CoachNutritionSectionProps> = ({
     const cleanDayNotes = cleanMultiWeekPlans[0].dayNotes || {};
 
     const hasAnyFoodInCycle = Object.values(cleanMultiWeekPlans).some((wk) =>
-      DIET_DAY_ORDER.some((d) => (wk.weeklyMeals[d] || []).some((m) => m.items.length > 0))
+      DIET_DAY_ORDER.some((d) =>
+        (wk.weeklyMeals[d] || []).some(
+          (m) =>
+            m.items.length > 0 || (m.options || []).some((opt) => (opt.items || []).length > 0)
+        )
+      )
     );
     if (publishMode === 'publish' && !hasAnyFoodInCycle) {
       appToast(
@@ -1421,6 +1605,19 @@ export const CoachNutritionSection: React.FC<CoachNutritionSectionProps> = ({
                 <span>{preset.title}</span>
               </button>
             ))}
+            <button
+              type="button"
+              onClick={() =>
+                setPresetCatalogState({
+                  open: true,
+                  defaultCategory: 'all',
+                })
+              }
+              className="min-h-[36px] px-3 py-1 rounded-lg bg-[#d9ac3c]/15 border border-[#d9ac3c]/60 hover:bg-[#d9ac3c]/25 text-xs font-bold text-[#d9ac3c] flex items-center gap-1.5 cursor-pointer"
+            >
+              <BookOpen className="w-3.5 h-3.5" />
+              <span>Cardápio Pré-Montado</span>
+            </button>
           </div>
 
           {/* Meal Cards List */}
@@ -1519,32 +1716,71 @@ export const CoachNutritionSection: React.FC<CoachNutritionSectionProps> = ({
                     </div>
                   </div>
 
-                  {/* Meal Macro Summary */}
+                  {/* Opção Principal Summary & Action Buttons */}
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs text-[#ab9a86] tabular-nums">
-                      {(meal.items || []).length > 0
-                        ? `${mealTotals.kcal} kcal · P ${mealTotals.protein}g · C ${mealTotals.carbs}g · G ${mealTotals.fat}g · Fib ${mealTotals.fiber}g`
-                        : 'Nenhum alimento adicionado nesta refeição'}
-                    </span>
+                    <div className="flex flex-wrap items-center gap-2 min-w-0">
+                      {(meal.options || []).length > 0 && (
+                        <span className="px-2 py-0.5 rounded-full bg-[#d9ac3c]/15 border border-[#d9ac3c]/45 text-[10px] font-bold uppercase tracking-wider text-[#d9ac3c]">
+                          Opção 1 (Principal)
+                        </span>
+                      )}
+                      <span className="text-xs text-[#ab9a86] tabular-nums">
+                        {(meal.items || []).length > 0
+                          ? `${mealTotals.kcal} kcal · P ${mealTotals.protein}g · C ${mealTotals.carbs}g · G ${mealTotals.fat}g · Fib ${mealTotals.fiber}g`
+                          : 'Nenhum alimento adicionado nesta opção'}
+                      </span>
+                    </div>
 
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setFoodPickerState({
-                          open: true,
-                          mealId: meal.id,
-                          mealTitle: meal.title || periodMeta.label,
-                          editingItem: null,
-                        })
-                      }
-                      className="min-h-[38px] px-3 py-1.5 rounded-lg bg-[#211312] border border-[#d9ac3c]/60 hover:border-[#d9ac3c] text-xs font-bold text-[#d9ac3c] flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      <span>Adicionar Alimento</span>
-                    </button>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPresetCatalogState({
+                            open: true,
+                            mealId: meal.id,
+                            optionId: null,
+                            mealTitle: meal.title || periodMeta.label,
+                            optionLabel: 'Opção 1 (Principal)',
+                            defaultCategory: mapPeriodToPresetCategory(meal.period),
+                          })
+                        }
+                        className="min-h-[36px] px-2.5 py-1.5 rounded-lg bg-[#211510] border border-[#d9ac3c]/50 hover:border-[#d9ac3c] text-xs font-bold text-[#d9ac3c] flex items-center gap-1.5 cursor-pointer"
+                        title="Escolher um combo pronto do cardápio pré-montado"
+                      >
+                        <BookOpen className="w-3.5 h-3.5" />
+                        <span>Cardápio Pré-Montado</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleAddMealOption(meal.id)}
+                        className="min-h-[36px] px-2.5 py-1.5 rounded-lg bg-[#1c2420] border border-emerald-500/45 hover:border-emerald-400 text-xs font-bold text-emerald-300 flex items-center gap-1.5 cursor-pointer"
+                        title="Adicionar uma nova opção alternativa para o aluno escolher nesta refeição"
+                      >
+                        <Layers className="w-3.5 h-3.5" />
+                        <span>+ Opção p/ Aluno</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setFoodPickerState({
+                            open: true,
+                            mealId: meal.id,
+                            optionId: null,
+                            mealTitle: meal.title || periodMeta.label,
+                            editingItem: null,
+                          })
+                        }
+                        className="min-h-[36px] px-3 py-1.5 rounded-lg bg-[#211312] border border-[#d9ac3c]/60 hover:border-[#d9ac3c] text-xs font-bold text-[#d9ac3c] flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Adicionar Alimento</span>
+                      </button>
+                    </div>
                   </div>
 
-                  {/* Food Items inside Meal */}
+                  {/* Food Items inside Main Meal Option */}
                   {(meal.items || []).length > 0 && (
                     <div className="space-y-1.5">
                       {meal.items.map((item) => (
@@ -1572,6 +1808,7 @@ export const CoachNutritionSection: React.FC<CoachNutritionSectionProps> = ({
                                 setFoodPickerState({
                                   open: true,
                                   mealId: meal.id,
+                                  optionId: null,
                                   mealTitle: meal.title || periodMeta.label,
                                   editingItem: item,
                                 })
@@ -1592,6 +1829,182 @@ export const CoachNutritionSection: React.FC<CoachNutritionSectionProps> = ({
                           </div>
                         </div>
                       ))}
+                    </div>
+                  )}
+
+                  {/* Additional Student Meal Options (Opção 2, Opção 3, ...) */}
+                  {(meal.options || []).length > 0 && (
+                    <div className="space-y-2.5 pt-2 border-t border-[#3b1b18]/80">
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-300 flex items-center gap-1.5">
+                        <Layers className="w-3.5 h-3.5" />
+                        <span>
+                          Opções Alternativas para o Aluno ({(meal.options || []).length})
+                        </span>
+                      </span>
+
+                      {(meal.options || []).map((opt, optIdx) => {
+                        const optTotals = sumMealItems(opt.items || []);
+                        return (
+                          <div
+                            key={opt.id}
+                            className="p-3 rounded-xl bg-[#120b0b] border border-emerald-500/35 space-y-2.5"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
+                                <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/40 text-[10px] font-bold text-emerald-300 shrink-0">
+                                  Opção {optIdx + 2}
+                                </span>
+                                <input
+                                  type="text"
+                                  value={opt.label}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    updateActiveDayMeals((prev) =>
+                                      prev.map((m) =>
+                                        m.id === meal.id
+                                          ? {
+                                              ...m,
+                                              options: (m.options || []).map((o) =>
+                                                o.id === opt.id ? { ...o, label: val } : o
+                                              ),
+                                            }
+                                          : m
+                                      )
+                                    );
+                                  }}
+                                  placeholder={`Ex: Opção ${optIdx + 2} · Troca prática`}
+                                  className="min-h-[34px] flex-1 min-w-[150px] px-2.5 py-1 rounded-lg bg-[#160d0d] border border-[#3b1b18] focus:border-emerald-400 text-xs font-bold text-[#f2e8d2] focus:outline-none"
+                                />
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setPresetCatalogState({
+                                      open: true,
+                                      mealId: meal.id,
+                                      optionId: opt.id,
+                                      mealTitle: meal.title || periodMeta.label,
+                                      optionLabel: opt.label || `Opção ${optIdx + 2}`,
+                                      defaultCategory: mapPeriodToPresetCategory(meal.period),
+                                    })
+                                  }
+                                  className="min-h-[34px] px-2.5 py-1 rounded-lg bg-[#211510] border border-[#d9ac3c]/45 hover:border-[#d9ac3c] text-[11px] font-bold text-[#d9ac3c] flex items-center gap-1 cursor-pointer"
+                                >
+                                  <BookOpen className="w-3 h-3" />
+                                  <span>Pré-Montado</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setFoodPickerState({
+                                      open: true,
+                                      mealId: meal.id,
+                                      optionId: opt.id,
+                                      mealTitle: `${meal.title || periodMeta.label} · ${opt.label || `Opção ${optIdx + 2}`}`,
+                                      editingItem: null,
+                                    })
+                                  }
+                                  className="min-h-[34px] px-2.5 py-1 rounded-lg bg-[#211312] border border-emerald-500/45 hover:border-emerald-400 text-[11px] font-bold text-emerald-300 flex items-center gap-1 cursor-pointer"
+                                >
+                                  <Plus className="w-3 h-3" />
+                                  <span>Alimento</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveMealOption(meal.id, opt.id)}
+                                  className="min-w-[34px] min-h-[34px] rounded-lg bg-[#211312] border border-[#3b1b18] hover:border-[#c0261c] text-[#f87171] flex items-center justify-center cursor-pointer"
+                                  title="Remover opção"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </div>
+
+                            <span className="text-[11px] text-[#ab9a86] tabular-nums block">
+                              {(opt.items || []).length > 0
+                                ? `${optTotals.kcal} kcal · P ${optTotals.protein}g · C ${optTotals.carbs}g · G ${optTotals.fat}g · Fib ${optTotals.fiber}g`
+                                : 'Adicione alimentos ou escolha um combo do Cardápio Pré-Montado'}
+                            </span>
+
+                            {(opt.items || []).length > 0 && (
+                              <div className="space-y-1.5">
+                                {opt.items.map((item) => (
+                                  <div
+                                    key={item.id}
+                                    className="p-2 rounded-lg bg-[#160d0d] border border-[#3b1b18] flex items-center justify-between gap-2"
+                                  >
+                                    <div className="min-w-0 flex-1">
+                                      <strong className="text-xs font-bold text-[#f2e8d2] block truncate">
+                                        {item.foodName}
+                                      </strong>
+                                      <span className="text-[11px] text-[#ab9a86] tabular-nums block">
+                                        {item.quantity} {item.unitLabel}
+                                        {item.unitLabel !== 'g' && item.unitLabel !== 'ml'
+                                          ? ` (${item.gramsEquivalent}g)`
+                                          : ''}{' '}
+                                        · <strong className="text-[#d9ac3c]">{item.kcal} kcal</strong> · P{' '}
+                                        {item.protein}g · C {item.carbs}g · G {item.fat}g
+                                      </span>
+                                    </div>
+                                    <div className="flex items-center gap-1 shrink-0">
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setFoodPickerState({
+                                            open: true,
+                                            mealId: meal.id,
+                                            optionId: opt.id,
+                                            mealTitle: `${meal.title || periodMeta.label} · ${opt.label || `Opção ${optIdx + 2}`}`,
+                                            editingItem: item,
+                                          })
+                                        }
+                                        className="min-w-[32px] min-h-[32px] rounded-lg bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#d9ac3c] flex items-center justify-center cursor-pointer"
+                                        title="Editar alimento"
+                                      >
+                                        <Edit3 className="w-3 h-3" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          handleRemoveFoodFromDietMeal(meal.id, item.id, opt.id)
+                                        }
+                                        className="min-w-[32px] min-h-[32px] rounded-lg bg-[#211312] border border-[#3b1b18] hover:border-[#c0261c] text-[#f87171] flex items-center justify-center cursor-pointer"
+                                        title="Remover alimento"
+                                      >
+                                        <Trash2 className="w-3 h-3" />
+                                      </button>
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+
+                            <input
+                              type="text"
+                              value={opt.notes || ''}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                updateActiveDayMeals((prev) =>
+                                  prev.map((m) =>
+                                    m.id === meal.id
+                                      ? {
+                                          ...m,
+                                          options: (m.options || []).map((o) =>
+                                            o.id === opt.id ? { ...o, notes: val } : o
+                                          ),
+                                        }
+                                      : m
+                                  )
+                                );
+                              }}
+                              placeholder="Observação desta opção (opcional)"
+                              className="w-full min-h-[34px] px-2.5 py-1 rounded-lg bg-[#160d0d] border border-[#3b1b18] focus:border-emerald-400 text-xs text-[#f2e8d2] placeholder:text-[#ab9a86]/60 focus:outline-none"
+                            />
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
 
@@ -2150,7 +2563,28 @@ export const CoachNutritionSection: React.FC<CoachNutritionSectionProps> = ({
         editingItem={foodPickerState.editingItem}
         onConfirm={handleConfirmFoodForDiet}
         onClose={() =>
-          setFoodPickerState({ open: false, mealId: '', mealTitle: '', editingItem: null })
+          setFoodPickerState({
+            open: false,
+            mealId: '',
+            optionId: null,
+            mealTitle: '',
+            editingItem: null,
+          })
+        }
+      />
+
+      <PresetMealCatalogModal
+        isOpen={presetCatalogState.open}
+        targetMealTitle={presetCatalogState.mealTitle}
+        targetOptionLabel={presetCatalogState.optionLabel}
+        hasTargetMeal={Boolean(presetCatalogState.mealId)}
+        defaultCategory={presetCatalogState.defaultCategory}
+        onSelectTemplate={handleApplyPresetTemplate}
+        onClose={() =>
+          setPresetCatalogState((prev) => ({
+            ...prev,
+            open: false,
+          }))
         }
       />
     </section>
