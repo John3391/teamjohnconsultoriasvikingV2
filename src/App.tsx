@@ -48,12 +48,14 @@ import { AIConsultantModal } from './components/AIConsultantModal';
 import { MediaModal } from './components/MediaModal';
 import { Powerlifting1RMCalculatorModal, CalculatorTab } from './components/Powerlifting1RMCalculatorModal';
 import { MacroDietModal } from './components/MacroDietModal';
+import { CoachNutritionSection } from './components/CoachNutritionSection';
+import { MealMonitor } from './components/MealMonitor';
 import { AppDialogHost, appConfirm, appToast } from './components/AppDialogHost';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { Utensils, Calculator, Disc } from 'lucide-react';
 
 import { LoginView } from './views/LoginView';
-import { PainelView } from './views/PainelView';
+import { PainelView, PainelTab } from './views/PainelView';
 import { AlunosView } from './views/AlunosView';
 import { PeriodizacaoView } from './views/PeriodizacaoView';
 import { EvolucaoView } from './views/EvolucaoView';
@@ -81,12 +83,14 @@ export default function App() {
   ]);
   const [historyIndex, setHistoryIndex] = useState<number>(0);
 
-  // Modals state
+  // Modals & Painel tab state
+  const [painelTab, setPainelTab] = useState<PainelTab>('geral');
   const [restTargetTime, setRestTargetTime] = useState<number | null>(null);
   const [showAICoach, setShowAICoach] = useState<boolean>(false);
   const [show1RMCalculator, setShow1RMCalculator] = useState<boolean>(false);
   const [calculatorTab, setCalculatorTab] = useState<CalculatorTab>('1rm');
   const [showMacroDietModal, setShowMacroDietModal] = useState<boolean>(false);
+  const [macroDietInitialTab, setMacroDietInitialTab] = useState<'dia' | 'dieta' | 'historico'>('dia');
 
   // Media Modal state
   const [mediaType, setMediaType] = useState<'zoom' | 'video_player' | 'video_edit' | null>(null);
@@ -259,6 +263,7 @@ export default function App() {
           'painel',
           'alunos',
           'per',
+          'dieta',
           'evol',
           'lib',
           'chat',
@@ -702,6 +707,7 @@ export default function App() {
     painel: 'Painel do Treinador',
     alunos: 'Alunos',
     per: session?.r === 'a' ? 'Meus Treinos' : 'Periodização',
+    dieta: isStudentViewer ? 'Minha Dieta (Visão do Aluno)' : 'Prescrição de Dieta',
     evol: 'Evolução de Força',
     lib: 'Biblioteca de Exercícios',
     fin: 'Financeiro',
@@ -785,7 +791,14 @@ export default function App() {
             setCalculatorTab('1rm');
             setShow1RMCalculator(true);
           }}
-          onOpenMacroDiet={() => setShowMacroDietModal(true)}
+          onOpenMacroDiet={() => {
+            setMacroDietInitialTab(currentStudent.dietPlan?.published ? 'dieta' : 'dia');
+            setShowMacroDietModal(true);
+          }}
+          onOpenCoachDiet={() => {
+            setPainelTab('dieta');
+            navigateTo('dieta');
+          }}
           onRefreshSync={handleRefreshSync}
           onAcceptPending={handleAcceptPendingStudent}
           onRejectPending={handleRejectPendingStudent}
@@ -805,7 +818,10 @@ export default function App() {
             setWorkoutSheetConfig({ weekIndex: weekIdx, tab });
             navigateTo('per', studentId);
           }}
-          onGoToPanel={() => navigateTo('painel')}
+          onGoToPanel={() => {
+            setPainelTab('geral');
+            navigateTo('painel');
+          }}
         />
 
         {/* View Main Wrapper */}
@@ -818,16 +834,29 @@ export default function App() {
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <button
                   type="button"
-                  onClick={() => setShowMacroDietModal(true)}
+                  onClick={() => {
+                    setMacroDietInitialTab(currentStudent.dietPlan?.published ? 'dieta' : 'dia');
+                    setShowMacroDietModal(true);
+                  }}
                   className="flex items-center gap-3 px-3.5 py-2.5 min-h-[46px] rounded-xl bg-[#1c1110] border border-[#34d399]/50 hover:border-[#34d399] hover:bg-[#211513] text-left transition-colors cursor-pointer"
                 >
                   <span className="w-9 h-9 rounded-lg bg-[#34d399]/15 border border-[#34d399]/40 flex items-center justify-center shrink-0">
                     <Utensils className="w-4 h-4 text-[#34d399]" />
                   </span>
                   <div className="min-w-0 flex-1">
-                    <strong className="text-xs font-bold text-[#f2e8d2] block truncate">
-                      Minhas Refeições & Macros
-                    </strong>
+                    <div className="flex items-center gap-1.5">
+                      <strong className="text-xs font-bold text-[#f2e8d2] block truncate">
+                        Minha Dieta & Refeições
+                      </strong>
+                      {currentStudent.dietPlan?.published && (
+                        <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/50 text-[9px] font-bold text-emerald-300 shrink-0">
+                          {currentStudent.dietPlan.publishedAt &&
+                          currentStudent.dietPlan.publishedAt !== currentStudent.dietPlanSeenAt
+                            ? 'Nova'
+                            : 'Prescrita'}
+                        </span>
+                      )}
+                    </div>
                     <span className="text-[11px] text-[#ab9a86] block truncate tabular-nums">
                       {(() => {
                         const todayStr = new Date().toLocaleDateString('en-CA');
@@ -841,7 +870,7 @@ export default function App() {
                         if (todayKcal > 0) {
                           return `Hoje: ${todayKcal} kcal registradas · Definir meta`;
                         }
-                        return 'Registrar refeições, calorias, P/C/G e fibras';
+                        return 'Ver dieta da semana e registrar refeições';
                       })()}
                     </span>
                   </div>
@@ -895,6 +924,8 @@ export default function App() {
           {currentView === 'painel' && (
             <PainelView
               store={store}
+              activeTab={painelTab}
+              onChangeTab={setPainelTab}
               onSelectStudent={(id, view) => navigateTo(view, id)}
               onOpenWorkoutSheet={(studentId, weekIdx, tab) => {
                 setWorkoutSheetConfig({
@@ -938,6 +969,51 @@ export default function App() {
               onNavigateToFinancial={() => navigateTo('fin')}
               onUpdateStore={applyStoreCommit}
             />
+          )}
+
+          {currentView === 'dieta' && (
+            isStudentViewer ? (
+              <div className="space-y-4 animate-fade-in">
+                <div className="p-4 rounded-2xl bg-gradient-to-r from-[#0e2117] to-[#150c0c] border border-[#34d399]/60 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-300 block">
+                      Modo Aluno · Visualização da Dieta
+                    </span>
+                    <strong className="text-sm font-bold text-[#f2e8d2] block">
+                      Visualizando como {currentStudent.name}
+                    </strong>
+                  </div>
+                  {session?.r === 'c' && (
+                    <button
+                      type="button"
+                      onClick={() => setReadOnlyMode(false)}
+                      className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#211312] border border-[#d9ac3c]/60 text-xs font-bold text-[#d9ac3c] cursor-pointer hover:border-[#d9ac3c]"
+                    >
+                      Voltar para Prescrição do Treinador
+                    </button>
+                  )}
+                </div>
+                <MealMonitor
+                  store={store}
+                  student={currentStudent}
+                  onUpdateStore={applyStoreCommit}
+                  onOpenCalculator={() => {
+                    setMacroDietInitialTab('dia');
+                    setShowMacroDietModal(true);
+                  }}
+                  readOnly={session?.r === 'c' && readOnlyMode}
+                  previewMode={session?.r === 'c' && readOnlyMode}
+                  initialMonitorTab="dieta"
+                />
+              </div>
+            ) : (
+              <div className="space-y-4 animate-fade-in">
+                <CoachNutritionSection
+                  store={store}
+                  onUpdateStore={applyStoreCommit}
+                />
+              </div>
+            )
           )}
 
           {currentView === 'alunos' && (
@@ -1121,7 +1197,8 @@ export default function App() {
         student={currentStudent}
         onUpdateStore={applyStoreCommit}
         onClose={() => setShowMacroDietModal(false)}
-        readOnly={readOnlyMode}
+        readOnly={session?.r === 'c' && readOnlyMode}
+        initialMonitorTab={macroDietInitialTab}
       />
 
       {/* Exercise Media Modal */}

@@ -82,6 +82,9 @@
         "mealLogs": {
           "type": "array"
         },
+        "mealNotes": {
+          "type": "object"
+        },
         "dietPlan": {
           "type": "object"
         },

@@ -1,5 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  DietDayKey,
+  DietPlanScope,
+  DietWeekPlan,
   MealFoodItem,
   MealPeriod,
   MealReminderSlot,
@@ -11,29 +14,40 @@ import {
 import { formatDateBR, iso, uid } from '../utils/calc';
 import { updateStudentInStore } from '../utils/storage';
 import {
+  DIET_DAY_META,
+  DIET_DAY_ORDER,
+  DIET_PLAN_SCOPE_META,
+  DIET_PLAN_SCOPE_ORDER,
   MEAL_PERIOD_META,
   MEAL_PERIOD_ORDER,
+  buildMultiWeekPlansFromPlan,
   buildPlannedMealTimesFromDietPlan,
-  cloneMealFoodItems,
-  createDefaultPrescribedMeals,
+  buildWeeklyMealsFromPlan,
+  clonePrescribedMeals,
+  computeDefaultEndDateForScope,
   getCoachPlannedMealTimes,
+  getDietDayKeyFromDateISO,
+  getDietScopeBadgeLabel,
+  getEffectiveCycleWeeksCount,
   getLocalDateISO,
   isValidHHmm,
   suggestDefaultFiberGoal,
   sumMealItems,
   summarizeDayMeals,
-  summarizeDietPlan,
   summarizeNutritionRange,
+  summarizeWeeklyDietPlan,
 } from '../utils/nutrition';
 import { exportNutritionReportPDF } from '../utils/pdf';
 import { appConfirm, appToast } from './AppDialogHost';
 import { FoodPickerModal } from './FoodPickerModal';
+import { MealMonitor } from './MealMonitor';
 import {
   AlertTriangle,
   ArrowDown,
   ArrowUp,
   Bell,
   BellOff,
+  Calendar,
   Check,
   ChevronDown,
   ChevronUp,
@@ -42,8 +56,10 @@ import {
   Copy,
   Download,
   Edit3,
+  Eye,
   EyeOff,
   FileDown,
+  FileText,
   Loader2,
   Plus,
   Send,
@@ -68,9 +84,9 @@ export const CoachNutritionSection: React.FC<CoachNutritionSectionProps> = ({
   const [expandedMealIds, setExpandedMealIds] = useState<Record<string, boolean>>({});
   const [editingGoal, setEditingGoal] = useState(false);
   const [isExportingPDF, setIsExportingPDF] = useState(false);
-  const [coachSectionTab, setCoachSectionTab] = useState<'acompanhamento' | 'montar_dieta'>(
-    'montar_dieta'
-  );
+  const [coachSectionTab, setCoachSectionTab] = useState<
+    'montar_dieta' | 'preview_aluno' | 'acompanhamento'
+  >('montar_dieta');
 
   const selectedStudent = useMemo(
     () => students.find((s) => s.id === selectedStudentId) || students[0] || null,
@@ -92,13 +108,32 @@ export const CoachNutritionSection: React.FC<CoachNutritionSectionProps> = ({
   const [draftCoachNote, setDraftCoachNote] = useState<string>('');
   const [draftPlannedMeals, setDraftPlannedMeals] = useState<MealReminderSlot[]>([]);
 
-  // Draft prescribed diet builder state
-  const [draftDietTitle, setDraftDietTitle] = useState<string>('Plano Alimentar Personalizado');
+  // Draft prescribed diet builder state (diário, semanal, quinzenal, mensal, personalizado)
+  const [activeDietDay, setActiveDietDay] = useState<DietDayKey>(() =>
+    getDietDayKeyFromDateISO(getLocalDateISO())
+  );
+  const [draftDietScope, setDraftDietScope] = useState<DietPlanScope>('semanal');
+  const [draftCustomScopeLabel, setDraftCustomScopeLabel] = useState<string>('');
+  const [draftCycleWeeks, setDraftCycleWeeks] = useState<number>(1);
+  const [draftStartDate, setDraftStartDate] = useState<string>('');
+  const [draftEndDate, setDraftEndDate] = useState<string>('');
+  const [activeCycleWeek, setActiveCycleWeek] = useState<number>(0);
+  const [draftDietTitle, setDraftDietTitle] = useState<string>('Plano Alimentar Semanal');
   const [draftDietNotes, setDraftDietNotes] = useState<string>('');
-  const [draftDietMeals, setDraftDietMeals] = useState<PrescribedMealSlot[]>([]);
+  const [draftMultiWeekPlans, setDraftMultiWeekPlans] = useState<
+    Record<
+      number,
+      {
+        label?: string;
+        weeklyMeals: Record<DietDayKey, PrescribedMealSlot[]>;
+        dayNotes: Partial<Record<DietDayKey, string>>;
+      }
+    >
+  >(() => buildMultiWeekPlansFromPlan(null, 1));
   const [syncScheduleOnPublish, setSyncScheduleOnPublish] = useState<boolean>(true);
   const [syncMacrosOnPublish, setSyncMacrosOnPublish] = useState<boolean>(false);
   const [copySourceStudentId, setCopySourceStudentId] = useState<string>('');
+  const [copySourceDay, setCopySourceDay] = useState<string>('');
   const [foodPickerState, setFoodPickerState] = useState<{
     open: boolean;
     mealId: string;
@@ -128,18 +163,20 @@ export const CoachNutritionSection: React.FC<CoachNutritionSectionProps> = ({
   useEffect(() => {
     if (!selectedStudent) return;
     const dp = selectedStudent.dietPlan;
-    setDraftDietTitle(dp?.title || 'Plano Alimentar Personalizado');
+    const scope: DietPlanScope = dp?.scope || 'semanal';
+    const weeksCount = getEffectiveCycleWeeksCount(scope, dp?.cycleWeeks);
+    setDraftDietScope(scope);
+    setDraftCustomScopeLabel(dp?.customScopeLabel || '');
+    setDraftCycleWeeks(weeksCount);
+    setDraftStartDate(dp?.startDate || '');
+    setDraftEndDate(dp?.endDate || '');
+    setActiveCycleWeek(0);
+    setDraftDietTitle(dp?.title || DIET_PLAN_SCOPE_META[scope].defaultTitle);
     setDraftDietNotes(dp?.generalNotes || '');
-    setDraftDietMeals(
-      dp?.meals && dp.meals.length > 0
-        ? dp.meals.map((m) => ({
-            ...m,
-            items: (m.items || []).map((it) => ({ ...it })),
-          }))
-        : createDefaultPrescribedMeals()
-    );
+    setDraftMultiWeekPlans(buildMultiWeekPlansFromPlan(dp, weeksCount));
     setSyncMacrosOnPublish(!selectedStudent.macroGoal);
     setCopySourceStudentId('');
+    setCopySourceDay('');
   }, [selectedStudent?.id, selectedStudent?.dietPlan?.updatedAt]);
 
   // Configurable 2-day inactivity alert across team
@@ -306,26 +343,85 @@ export const CoachNutritionSection: React.FC<CoachNutritionSectionProps> = ({
     ? currentGoal.fiberG ?? suggestDefaultFiberGoal(currentGoal.calories)
     : null;
 
-  const draftDietSummary = useMemo(
+  const effectiveWeeksCount = getEffectiveCycleWeeksCount(draftDietScope, draftCycleWeeks);
+  const safeActiveCycleWeek = Math.min(activeCycleWeek, effectiveWeeksCount - 1);
+  const currentCyclePlan = draftMultiWeekPlans[safeActiveCycleWeek] || {
+    label: `Semana ${safeActiveCycleWeek + 1}`,
+    weeklyMeals: buildWeeklyMealsFromPlan(null),
+    dayNotes: {},
+  };
+  const draftWeeklyMeals = currentCyclePlan.weeklyMeals;
+  const draftDayNotes = currentCyclePlan.dayNotes;
+  const draftDietMeals = draftWeeklyMeals[activeDietDay] || [];
+
+  const setDraftWeeklyMeals = (
+    updater: (
+      prev: Record<DietDayKey, PrescribedMealSlot[]>
+    ) => Record<DietDayKey, PrescribedMealSlot[]>
+  ) => {
+    setDraftMultiWeekPlans((prev) => {
+      const curr = prev[safeActiveCycleWeek] || {
+        label: `Semana ${safeActiveCycleWeek + 1}`,
+        weeklyMeals: buildWeeklyMealsFromPlan(null),
+        dayNotes: {},
+      };
+      return {
+        ...prev,
+        [safeActiveCycleWeek]: {
+          ...curr,
+          weeklyMeals: updater(curr.weeklyMeals),
+        },
+      };
+    });
+  };
+
+  const setDraftDayNotes = (
+    updater: (prev: Partial<Record<DietDayKey, string>>) => Partial<Record<DietDayKey, string>>
+  ) => {
+    setDraftMultiWeekPlans((prev) => {
+      const curr = prev[safeActiveCycleWeek] || {
+        label: `Semana ${safeActiveCycleWeek + 1}`,
+        weeklyMeals: buildWeeklyMealsFromPlan(null),
+        dayNotes: {},
+      };
+      return {
+        ...prev,
+        [safeActiveCycleWeek]: {
+          ...curr,
+          dayNotes: updater(curr.dayNotes),
+        },
+      };
+    });
+  };
+
+  const updateActiveDayMeals = (
+    updater: (prevDayMeals: PrescribedMealSlot[]) => PrescribedMealSlot[]
+  ) => {
+    setDraftWeeklyMeals((prev) => ({
+      ...prev,
+      [activeDietDay]: updater(prev[activeDietDay] || []),
+    }));
+  };
+
+  const weeklyDietSummary = useMemo(
     () =>
-      summarizeDietPlan({
-        title: draftDietTitle,
-        generalNotes: draftDietNotes,
-        meals: draftDietMeals,
-        published: Boolean(selectedStudent.dietPlan?.published),
-        updatedAt: '',
-        updatedBy: 'coach',
-      }),
-    [draftDietTitle, draftDietNotes, draftDietMeals, selectedStudent.dietPlan?.published]
+      summarizeWeeklyDietPlan(
+        selectedStudent.dietPlan,
+        draftWeeklyMeals,
+        safeActiveCycleWeek
+      ),
+    [selectedStudent.dietPlan, draftWeeklyMeals, safeActiveCycleWeek]
   );
+
+  const activeDayTotals = weeklyDietSummary.perDay[activeDietDay];
 
   const otherStudentsWithDiet = useMemo(
     () =>
-      students.filter(
-        (s) =>
-          s.id !== selectedStudent.id &&
-          (s.dietPlan?.meals || []).some((m) => (m.items || []).length > 0)
-      ),
+      students.filter((s) => {
+        if (s.id === selectedStudent.id || !s.dietPlan) return false;
+        const summary = summarizeWeeklyDietPlan(s.dietPlan);
+        return summary.configuredDaysCount > 0;
+      }),
     [students, selectedStudent.id]
   );
 
@@ -334,7 +430,7 @@ export const CoachNutritionSection: React.FC<CoachNutritionSectionProps> = ({
     title: string,
     defaultTime: string
   ) => {
-    setDraftDietMeals((prev) => [
+    updateActiveDayMeals((prev) => [
       ...prev,
       {
         id: `diet_${uid()}`,
@@ -349,7 +445,7 @@ export const CoachNutritionSection: React.FC<CoachNutritionSectionProps> = ({
   const handleMovePrescribedMeal = (index: number, direction: -1 | 1) => {
     const nextIdx = index + direction;
     if (nextIdx < 0 || nextIdx >= draftDietMeals.length) return;
-    setDraftDietMeals((prev) => {
+    updateActiveDayMeals((prev) => {
       const copy = [...prev];
       const [moved] = copy.splice(index, 1);
       copy.splice(nextIdx, 0, moved);
@@ -360,16 +456,16 @@ export const CoachNutritionSection: React.FC<CoachNutritionSectionProps> = ({
   const handleRemovePrescribedMeal = async (meal: PrescribedMealSlot) => {
     if ((meal.items || []).length > 0) {
       const ok = await appConfirm(
-        `Remover a refeição "${meal.title}" com ${meal.items.length} alimento(s) da dieta montada?`,
+        `Remover a refeição "${meal.title}" com ${meal.items.length} alimento(s) de ${DIET_DAY_META[activeDietDay].label}?`,
         { title: 'Remover Refeição', confirmLabel: 'Remover', danger: true }
       );
       if (!ok) return;
     }
-    setDraftDietMeals((prev) => prev.filter((m) => m.id !== meal.id));
+    updateActiveDayMeals((prev) => prev.filter((m) => m.id !== meal.id));
   };
 
   const handleConfirmFoodForDiet = (item: MealFoodItem) => {
-    setDraftDietMeals((prev) =>
+    updateActiveDayMeals((prev) =>
       prev.map((meal) => {
         if (meal.id !== foodPickerState.mealId) return meal;
         const existingIdx = (meal.items || []).findIndex((it) => it.id === item.id);
@@ -386,7 +482,7 @@ export const CoachNutritionSection: React.FC<CoachNutritionSectionProps> = ({
   };
 
   const handleRemoveFoodFromDietMeal = (mealId: string, itemId: string) => {
-    setDraftDietMeals((prev) =>
+    updateActiveDayMeals((prev) =>
       prev.map((meal) =>
         meal.id === mealId
           ? { ...meal, items: (meal.items || []).filter((it) => it.id !== itemId) }
@@ -395,50 +491,230 @@ export const CoachNutritionSection: React.FC<CoachNutritionSectionProps> = ({
     );
   };
 
+  const handleReplicateActiveDayTo = (targetDays: DietDayKey[], label: string) => {
+    const sourceMeals = draftWeeklyMeals[activeDietDay] || [];
+    const sourceNote = draftDayNotes[activeDietDay] || '';
+    setDraftWeeklyMeals((prev) => {
+      const next = { ...prev };
+      targetDays.forEach((d) => {
+        if (d !== activeDietDay) {
+          next[d] = clonePrescribedMeals(sourceMeals);
+        }
+      });
+      return next;
+    });
+    if (sourceNote) {
+      setDraftDayNotes((prev) => {
+        const next = { ...prev };
+        targetDays.forEach((d) => {
+          if (d !== activeDietDay && !next[d]) {
+            next[d] = sourceNote;
+          }
+        });
+        return next;
+      });
+    }
+    appToast(
+      `Cardápio de ${DIET_DAY_META[activeDietDay].shortLabel} replicado para ${label}!`,
+      'success'
+    );
+  };
+
+  const handleCopyDayIntoActive = (sourceDayKey: DietDayKey) => {
+    if (!sourceDayKey || sourceDayKey === activeDietDay) return;
+    const sourceMeals = draftWeeklyMeals[sourceDayKey] || [];
+    updateActiveDayMeals(() => clonePrescribedMeals(sourceMeals));
+    if (draftDayNotes[sourceDayKey]) {
+      setDraftDayNotes((prev) => ({
+        ...prev,
+        [activeDietDay]: draftDayNotes[sourceDayKey],
+      }));
+    }
+    setCopySourceDay('');
+    appToast(
+      `Refeições de ${DIET_DAY_META[sourceDayKey].label} copiadas para ${DIET_DAY_META[activeDietDay].label}.`,
+      'info'
+    );
+  };
+
   const handleCopyDietFromStudent = async () => {
     if (!copySourceStudentId) return;
     const sourceStudent = students.find((s) => s.id === copySourceStudentId);
     if (!sourceStudent?.dietPlan) return;
 
-    const hasExistingFoods = draftDietMeals.some((m) => (m.items || []).length > 0);
+    const hasExistingFoods = DIET_DAY_ORDER.some((d) =>
+      (draftWeeklyMeals[d] || []).some((m) => (m.items || []).length > 0)
+    );
     if (hasExistingFoods) {
       const ok = await appConfirm(
-        `Substituir a dieta atual em edição pela dieta de ${sourceStudent.name}?`,
-        { title: 'Copiar Dieta', confirmLabel: 'Substituir' }
+        `Substituir a dieta semanal atual em edição pela dieta de ${sourceStudent.name}?`,
+        { title: 'Copiar Dieta Semanal', confirmLabel: 'Substituir' }
       );
       if (!ok) return;
     }
 
+    const nextScope: DietPlanScope = sourceStudent.dietPlan.scope || 'semanal';
+    const nextWeeks = getEffectiveCycleWeeksCount(nextScope, sourceStudent.dietPlan.cycleWeeks);
+    setDraftDietScope(nextScope);
+    setDraftCustomScopeLabel(sourceStudent.dietPlan.customScopeLabel || '');
+    setDraftCycleWeeks(nextWeeks);
+    setDraftStartDate(sourceStudent.dietPlan.startDate || '');
+    setDraftEndDate(sourceStudent.dietPlan.endDate || '');
+    setActiveCycleWeek(0);
     setDraftDietTitle(sourceStudent.dietPlan.title || `Plano baseado em ${sourceStudent.name}`);
     setDraftDietNotes(sourceStudent.dietPlan.generalNotes || '');
-    setDraftDietMeals(
-      (sourceStudent.dietPlan.meals || []).map((m) => ({
-        ...m,
-        id: `diet_${uid()}`,
-        items: cloneMealFoodItems(m.items || []),
-      }))
+    setDraftMultiWeekPlans(buildMultiWeekPlansFromPlan(sourceStudent.dietPlan, nextWeeks));
+    appToast(`Dieta copiada de ${sourceStudent.name}. Revise e poste!`, 'info');
+  };
+
+  const handleChangeScope = (nextScope: DietPlanScope, customWeeksOverride?: number) => {
+    const nextWeeks = getEffectiveCycleWeeksCount(
+      nextScope,
+      customWeeksOverride ?? draftCycleWeeks
     );
-    appToast(`Refeições copiadas de ${sourceStudent.name}. Revise e clique em Postar Dieta!`, 'info');
+    const defaultTitles = new Set(
+      DIET_PLAN_SCOPE_ORDER.map((k) => DIET_PLAN_SCOPE_META[k].defaultTitle)
+    );
+    if (!draftDietTitle.trim() || defaultTitles.has(draftDietTitle.trim())) {
+      setDraftDietTitle(DIET_PLAN_SCOPE_META[nextScope].defaultTitle);
+    }
+
+    setDraftDietScope(nextScope);
+    setDraftCycleWeeks(nextWeeks);
+    setActiveCycleWeek((prev) => Math.min(prev, nextWeeks - 1));
+
+    if (draftStartDate) {
+      setDraftEndDate(computeDefaultEndDateForScope(draftStartDate, nextScope, nextWeeks));
+    }
+
+    setDraftMultiWeekPlans((prev) => {
+      const next = { ...prev };
+      const week0 = next[0] || {
+        label: 'Semana 1',
+        weeklyMeals: buildWeeklyMealsFromPlan(null),
+        dayNotes: {},
+      };
+      for (let w = 0; w < nextWeeks; w += 1) {
+        if (!next[w]) {
+          const clonedMeals = {} as Record<DietDayKey, PrescribedMealSlot[]>;
+          DIET_DAY_ORDER.forEach((d) => {
+            clonedMeals[d] = clonePrescribedMeals(week0.weeklyMeals[d] || []);
+          });
+          next[w] = {
+            label: `Semana ${w + 1}`,
+            weeklyMeals: clonedMeals,
+            dayNotes: {},
+          };
+        }
+      }
+      return next;
+    });
+  };
+
+  const handleReplicateActiveCycleWeekToAll = () => {
+    const sourceWeek = draftMultiWeekPlans[safeActiveCycleWeek];
+    if (!sourceWeek) return;
+    setDraftMultiWeekPlans((prev) => {
+      const next = { ...prev };
+      for (let w = 0; w < effectiveWeeksCount; w += 1) {
+        if (w === safeActiveCycleWeek) continue;
+        const clonedMeals = {} as Record<DietDayKey, PrescribedMealSlot[]>;
+        DIET_DAY_ORDER.forEach((d) => {
+          clonedMeals[d] = clonePrescribedMeals(sourceWeek.weeklyMeals[d] || []);
+        });
+        next[w] = {
+          label: prev[w]?.label || `Semana ${w + 1}`,
+          weeklyMeals: clonedMeals,
+          dayNotes: { ...sourceWeek.dayNotes },
+        };
+      }
+      return next;
+    });
+    appToast(
+      `Semana ${safeActiveCycleWeek + 1} replicada para todas as ${effectiveWeeksCount} semanas do ciclo!`,
+      'success'
+    );
   };
 
   const handleSaveDietPlan = (publishMode: 'publish' | 'draft' | 'unpublish') => {
-    const cleanMeals: PrescribedMealSlot[] = draftDietMeals.map((m) => ({
-      id: m.id || `diet_${uid()}`,
-      period: m.period || 'extra',
-      title: (m.title || MEAL_PERIOD_META[m.period || 'extra'].label).trim(),
-      time: isValidHHmm(m.time || '')
-        ? m.time.trim()
-        : MEAL_PERIOD_META[m.period || 'extra'].defaultTime,
-      items: (m.items || []).map((it) => ({ ...it })),
-      notes: m.notes?.trim() || undefined,
-      substitutions: m.substitutions?.trim() || undefined,
-    }));
+    const sanitizeWeekMeals = (
+      rawWeekMeals: Partial<Record<DietDayKey, PrescribedMealSlot[]>>
+    ) => {
+      const clean = {} as Record<DietDayKey, PrescribedMealSlot[]>;
+      DIET_DAY_ORDER.forEach((dayKey) => {
+        const daySlots = rawWeekMeals[dayKey] || [];
+        clean[dayKey] = daySlots.map((m) => ({
+          id: m.id || `diet_${uid()}`,
+          period: m.period || 'extra',
+          title: (m.title || MEAL_PERIOD_META[m.period || 'extra'].label).trim(),
+          time: isValidHHmm(m.time || '')
+            ? m.time.trim()
+            : MEAL_PERIOD_META[m.period || 'extra'].defaultTime,
+          items: (m.items || []).map((it) => ({ ...it })),
+          notes: m.notes?.trim() || undefined,
+          substitutions: m.substitutions?.trim() || undefined,
+        }));
+      });
+      return clean;
+    };
 
-    const hasAnyFood = cleanMeals.some((m) => m.items.length > 0);
-    if (publishMode === 'publish' && !hasAnyFood) {
-      appToast('Adicione pelo menos 1 alimento antes de postar a dieta para o atleta.', 'error');
+    const sanitizeDayNotes = (rawNotes: Partial<Record<DietDayKey, string>>) => {
+      const clean: Partial<Record<DietDayKey, string>> = {};
+      DIET_DAY_ORDER.forEach((dayKey) => {
+        const txt = rawNotes[dayKey]?.trim();
+        if (txt) clean[dayKey] = txt;
+      });
+      return clean;
+    };
+
+    const cleanMultiWeekPlans: Record<number, DietWeekPlan> = {};
+    for (let w = 0; w < effectiveWeeksCount; w += 1) {
+      const weekDraft = draftMultiWeekPlans[w] || draftMultiWeekPlans[0];
+      let weekMeals = sanitizeWeekMeals(weekDraft?.weeklyMeals || {});
+      let weekNotes = sanitizeDayNotes(weekDraft?.dayNotes || {});
+
+      // In 'diario' mode, keep all 7 days synced to activeDietDay so every day matches the daily protocol
+      if (draftDietScope === 'diario' && w === 0) {
+        const dailySlots = weekMeals[activeDietDay] || [];
+        const dailyNote = weekNotes[activeDietDay];
+        const syncedMeals = {} as Record<DietDayKey, PrescribedMealSlot[]>;
+        const syncedNotes: Partial<Record<DietDayKey, string>> = {};
+        DIET_DAY_ORDER.forEach((d) => {
+          syncedMeals[d] = clonePrescribedMeals(dailySlots);
+          if (dailyNote) syncedNotes[d] = dailyNote;
+        });
+        weekMeals = syncedMeals;
+        weekNotes = syncedNotes;
+      }
+
+      cleanMultiWeekPlans[w] = {
+        label: weekDraft?.label?.trim() || `Semana ${w + 1}`,
+        weeklyMeals: weekMeals,
+        dayNotes: Object.keys(weekNotes).length > 0 ? weekNotes : undefined,
+      };
+    }
+
+    const cleanWeeklyMeals = cleanMultiWeekPlans[0].weeklyMeals as Record<
+      DietDayKey,
+      PrescribedMealSlot[]
+    >;
+    const cleanDayNotes = cleanMultiWeekPlans[0].dayNotes || {};
+
+    const hasAnyFoodInCycle = Object.values(cleanMultiWeekPlans).some((wk) =>
+      DIET_DAY_ORDER.some((d) => (wk.weeklyMeals[d] || []).some((m) => m.items.length > 0))
+    );
+    if (publishMode === 'publish' && !hasAnyFoodInCycle) {
+      appToast(
+        'Adicione pelo menos 1 alimento antes de postar a dieta.',
+        'error'
+      );
       return;
     }
+
+    const fallbackDay =
+      DIET_DAY_ORDER.find((d) => (cleanWeeklyMeals[d] || []).some((m) => m.items.length > 0)) ||
+      activeDietDay;
+    const baseMeals = clonePrescribedMeals(cleanWeeklyMeals[fallbackDay] || []);
 
     const nowIso = new Date().toISOString();
     const todayStr = iso(new Date());
@@ -450,9 +726,20 @@ export const CoachNutritionSection: React.FC<CoachNutritionSectionProps> = ({
         : Boolean(selectedStudent.dietPlan?.published);
 
     const nextDietPlan: StudentDietPlan = {
-      title: draftDietTitle.trim() || 'Plano Alimentar Personalizado',
+      title: draftDietTitle.trim() || DIET_PLAN_SCOPE_META[draftDietScope].defaultTitle,
+      scope: draftDietScope,
+      customScopeLabel:
+        draftDietScope === 'personalizado'
+          ? draftCustomScopeLabel.trim() || undefined
+          : undefined,
+      startDate: draftStartDate || undefined,
+      endDate: draftEndDate || undefined,
+      cycleWeeks: effectiveWeeksCount,
       generalNotes: draftDietNotes.trim() || undefined,
-      meals: cleanMeals,
+      meals: baseMeals,
+      weeklyMeals: cleanWeeklyMeals,
+      dayNotes: Object.keys(cleanDayNotes).length > 0 ? cleanDayNotes : undefined,
+      multiWeekPlans: effectiveWeeksCount > 1 ? cleanMultiWeekPlans : undefined,
       published: nextPublished,
       publishedAt:
         publishMode === 'publish'
@@ -464,7 +751,7 @@ export const CoachNutritionSection: React.FC<CoachNutritionSectionProps> = ({
       updatedBy: 'coach',
     };
 
-    const planSummary = summarizeDietPlan(nextDietPlan);
+    const planWeeklySummary = summarizeWeeklyDietPlan(nextDietPlan, cleanWeeklyMeals, 0);
 
     const committed = updateStudentInStore(
       selectedStudent.id,
@@ -474,19 +761,19 @@ export const CoachNutritionSection: React.FC<CoachNutritionSectionProps> = ({
         if (publishMode === 'publish' && (syncScheduleOnPublish || syncMacrosOnPublish)) {
           const prev = s.macroGoal;
           const nextCalories = syncMacrosOnPublish
-            ? Math.max(800, planSummary.totals.kcal || prev?.calories || 2200)
-            : prev?.calories ?? Math.max(800, planSummary.totals.kcal || 2200);
+            ? Math.max(800, planWeeklySummary.averages.kcal || prev?.calories || 2200)
+            : prev?.calories ?? Math.max(800, planWeeklySummary.averages.kcal || 2200);
           const nextProtein = syncMacrosOnPublish
-            ? Math.round(planSummary.totals.protein)
-            : prev?.proteinG ?? Math.round(planSummary.totals.protein);
+            ? Math.round(planWeeklySummary.averages.protein)
+            : prev?.proteinG ?? Math.round(planWeeklySummary.averages.protein);
           const nextCarbs = syncMacrosOnPublish
-            ? Math.round(planSummary.totals.carbs)
-            : prev?.carbsG ?? Math.round(planSummary.totals.carbs);
+            ? Math.round(planWeeklySummary.averages.carbs)
+            : prev?.carbsG ?? Math.round(planWeeklySummary.averages.carbs);
           const nextFat = syncMacrosOnPublish
-            ? Math.round(planSummary.totals.fat)
-            : prev?.fatG ?? Math.round(planSummary.totals.fat);
+            ? Math.round(planWeeklySummary.averages.fat)
+            : prev?.fatG ?? Math.round(planWeeklySummary.averages.fat);
           const nextFiber = syncMacrosOnPublish
-            ? Math.round(planSummary.totals.fiber) || suggestDefaultFiberGoal(nextCalories)
+            ? Math.round(planWeeklySummary.averages.fiber) || suggestDefaultFiberGoal(nextCalories)
             : prev?.fiberG ?? suggestDefaultFiberGoal(nextCalories);
 
           s.macroGoal = {
@@ -500,7 +787,7 @@ export const CoachNutritionSection: React.FC<CoachNutritionSectionProps> = ({
             fiberG: nextFiber,
             coachNote: prev?.coachNote,
             plannedMealTimes: syncScheduleOnPublish
-              ? buildPlannedMealTimesFromDietPlan(cleanMeals)
+              ? buildPlannedMealTimesFromDietPlan(cleanWeeklyMeals[activeDietDay] || baseMeals)
               : prev?.plannedMealTimes,
             updatedBy: 'coach',
             coachUpdatedAt: nowIso,
@@ -513,32 +800,46 @@ export const CoachNutritionSection: React.FC<CoachNutritionSectionProps> = ({
 
     if (committed) onUpdateStore?.(committed);
 
+    const scopeLabel = getDietScopeBadgeLabel(nextDietPlan);
     if (publishMode === 'publish') {
       appToast(
-        `Dieta postada para ${selectedStudent.name}! O atleta já pode visualizar e seguir.`,
+        `Dieta (${scopeLabel}) postada para ${selectedStudent.name}!`,
         'success'
       );
     } else if (publishMode === 'unpublish') {
       appToast(`Dieta de ${selectedStudent.name} movida para rascunho (oculta do atleta).`, 'info');
     } else {
-      appToast(`Rascunho da dieta de ${selectedStudent.name} salvo.`, 'success');
+      appToast(`Rascunho (${scopeLabel}) de ${selectedStudent.name} salvo.`, 'success');
     }
   };
+
+  const publishedDietStudentsCount = useMemo(
+    () => students.filter((s) => Boolean(s.dietPlan?.published)).length,
+    [students]
+  );
 
   return (
     <section className="card-viking p-5 space-y-5 border-[#d9ac3c]/50">
       {/* Section Header */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-3 border-b border-[#3b1b18]">
         <div className="flex items-center gap-2.5">
-          <span className="p-2 rounded-xl bg-[#34d399]/15 text-[#34d399] border border-[#34d399]/40">
-            <Utensils className="w-5 h-5" />
+          <span className="p-2.5 rounded-xl bg-[#d9ac3c]/15 text-[#d9ac3c] border border-[#d9ac3c]/40">
+            <ClipboardList className="w-5 h-5" />
           </span>
           <div>
-            <h3 className="font-cinzel text-base md:text-lg font-bold text-[#d9ac3c]">
-              Acompanhamento Nutricional dos Alunos
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="px-2 py-0.5 rounded-full bg-[#4f120e] border border-[#d9ac3c]/60 text-[10px] font-bold uppercase tracking-wider text-[#d9ac3c]">
+                Painel do Treinador · Prescrição
+              </span>
+              <span className="px-2 py-0.5 rounded-full bg-[#211312] border border-[#3b1b18] text-[10px] font-semibold text-[#ab9a86] tabular-nums">
+                {publishedDietStudentsCount}/{students.length} com dieta postada
+              </span>
+            </div>
+            <h3 className="font-cinzel text-base md:text-lg font-bold text-[#d9ac3c] mt-0.5">
+              Prescrição de Dieta & Acompanhamento Nutricional
             </h3>
             <p className="text-xs text-[#ab9a86]">
-              Totais diários e semanais, adesão à meta, refeições lançadas e ajustes de dieta
+              Monte o cardápio semanal do atleta, visualize exatamente como o aluno vê e acompanhe os registros diários
             </p>
           </div>
         </div>
@@ -604,11 +905,19 @@ export const CoachNutritionSection: React.FC<CoachNutritionSectionProps> = ({
             onChange={(e) => setSelectedStudentId(e.target.value)}
             className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-[#160d0d] border border-[#3b1b18] focus:border-[#d9ac3c] text-sm font-bold text-[#f2e8d2] focus:outline-none cursor-pointer"
           >
-            {students.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name} ({s.macroGoal ? `${s.macroGoal.calories} kcal/dia` : 'Sem meta definida'})
-              </option>
-            ))}
+            {students.map((s) => {
+              const dietStatus = s.dietPlan?.published
+                ? 'Dieta Postada'
+                : s.dietPlan
+                ? 'Rascunho'
+                : 'Sem dieta';
+              return (
+                <option key={s.id} value={s.id}>
+                  {s.name} · [{dietStatus}]{' '}
+                  {s.macroGoal ? `(${s.macroGoal.calories} kcal/dia)` : '(Sem meta)'}
+                </option>
+              );
+            })}
           </select>
         </div>
 
@@ -636,8 +945,8 @@ export const CoachNutritionSection: React.FC<CoachNutritionSectionProps> = ({
         </button>
       </div>
 
-      {/* Mode Tabs: Montar Dieta vs Acompanhamento */}
-      <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-[#110909] border border-[#3b1b18]">
+      {/* Mode Tabs: Coach Prescription vs Student Preview vs Tracking */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 p-1.5 rounded-xl bg-[#110909] border border-[#3b1b18]">
         <button
           type="button"
           onClick={() => setCoachSectionTab('montar_dieta')}
@@ -648,7 +957,7 @@ export const CoachNutritionSection: React.FC<CoachNutritionSectionProps> = ({
           }`}
         >
           <ClipboardList className="w-4 h-4 shrink-0" />
-          <span className="truncate">Montar Dieta</span>
+          <span className="truncate">Prescrever Dieta</span>
           <span
             className={`px-2 py-0.5 rounded-full text-[10px] font-bold border shrink-0 ${
               selectedStudent.dietPlan?.published
@@ -662,6 +971,19 @@ export const CoachNutritionSection: React.FC<CoachNutritionSectionProps> = ({
 
         <button
           type="button"
+          onClick={() => setCoachSectionTab('preview_aluno')}
+          className={`min-h-[44px] px-3 rounded-lg text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
+            coachSectionTab === 'preview_aluno'
+              ? 'bg-[#0e2017] text-[#34d399] border border-[#34d399]/60 shadow-sm'
+              : 'text-[#ab9a86] hover:text-[#f2e8d2]'
+          }`}
+        >
+          <Eye className="w-4 h-4 shrink-0" />
+          <span className="truncate">Visão do Aluno</span>
+        </button>
+
+        <button
+          type="button"
           onClick={() => setCoachSectionTab('acompanhamento')}
           className={`min-h-[44px] px-3 rounded-lg text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
             coachSectionTab === 'acompanhamento'
@@ -670,7 +992,7 @@ export const CoachNutritionSection: React.FC<CoachNutritionSectionProps> = ({
           }`}
         >
           <Utensils className="w-4 h-4 shrink-0" />
-          <span className="truncate">Acompanhamento & Metas</span>
+          <span className="truncate">Acompanhamento & Diário</span>
         </button>
       </div>
 
@@ -712,7 +1034,7 @@ export const CoachNutritionSection: React.FC<CoachNutritionSectionProps> = ({
                     <option value="">Copiar dieta de outro atleta...</option>
                     {otherStudentsWithDiet.map((s) => (
                       <option key={s.id} value={s.id}>
-                        {s.name} ({summarizeDietPlan(s.dietPlan).totals.kcal} kcal)
+                        {s.name} ({summarizeWeeklyDietPlan(s.dietPlan).averages.kcal} kcal/dia)
                       </option>
                     ))}
                   </select>
@@ -729,16 +1051,116 @@ export const CoachNutritionSection: React.FC<CoachNutritionSectionProps> = ({
               )}
             </div>
 
+            {/* Periodicity / Scope Options: Diário, Semanal, Quinzenal, Mensal, Personalizado */}
+            <div className="p-3 rounded-xl bg-[#120a0a] border border-[#3b1b18] space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-[#d9ac3c]">
+                  Duração / Periodicidade da Dieta
+                </span>
+                <span className="text-[11px] text-[#ab9a86]">
+                  {DIET_PLAN_SCOPE_META[draftDietScope].description}
+                </span>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5">
+                {DIET_PLAN_SCOPE_ORDER.map((scopeKey) => {
+                  const meta = DIET_PLAN_SCOPE_META[scopeKey];
+                  const active = draftDietScope === scopeKey;
+                  return (
+                    <button
+                      key={scopeKey}
+                      type="button"
+                      onClick={() => handleChangeScope(scopeKey)}
+                      className={`min-h-[36px] px-3 py-1.5 rounded-lg border text-xs font-bold transition-all cursor-pointer ${
+                        active
+                          ? 'bg-[#d9ac3c] text-[#17130a] border-[#d9ac3c] shadow-sm'
+                          : 'bg-[#1a1010] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2] hover:border-[#d9ac3c]/60'
+                      }`}
+                    >
+                      {meta.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 pt-1">
+                {draftDietScope === 'personalizado' && (
+                  <>
+                    <div>
+                      <label className="text-[10px] text-[#ab9a86] block mb-1">
+                        Nome do Ciclo (ex: Peak Week)
+                      </label>
+                      <input
+                        type="text"
+                        value={draftCustomScopeLabel}
+                        onChange={(e) => setDraftCustomScopeLabel(e.target.value)}
+                        placeholder="Ex: Peak Week, Prep..."
+                        className="w-full min-h-[38px] px-2.5 py-1.5 rounded-lg bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] text-xs font-semibold text-[#f2e8d2] focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] text-[#ab9a86] block mb-1">
+                        Semanas no Ciclo (1–12)
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={12}
+                        value={draftCycleWeeks}
+                        onChange={(e) => {
+                          const val = Math.min(12, Math.max(1, Number(e.target.value) || 1));
+                          handleChangeScope('personalizado', val);
+                        }}
+                        className="w-full min-h-[38px] px-2.5 py-1.5 rounded-lg bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] text-xs font-bold text-[#d9ac3c] tabular-nums focus:outline-none"
+                      />
+                    </div>
+                  </>
+                )}
+
+                <div>
+                  <label className="text-[10px] text-[#ab9a86] block mb-1">
+                    Início da Vigência (opcional)
+                  </label>
+                  <input
+                    type="date"
+                    value={draftStartDate}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setDraftStartDate(val);
+                      if (val) {
+                        setDraftEndDate(
+                          computeDefaultEndDateForScope(val, draftDietScope, effectiveWeeksCount)
+                        );
+                      }
+                    }}
+                    className="w-full min-h-[38px] px-2.5 py-1.5 rounded-lg bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] text-xs font-semibold text-[#f2e8d2] tabular-nums focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="text-[10px] text-[#ab9a86] block mb-1">
+                    Término Previsto (opcional)
+                  </label>
+                  <input
+                    type="date"
+                    value={draftEndDate}
+                    onChange={(e) => setDraftEndDate(e.target.value)}
+                    className="w-full min-h-[38px] px-2.5 py-1.5 rounded-lg bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] text-xs font-semibold text-[#f2e8d2] tabular-nums focus:outline-none"
+                  />
+                </div>
+              </div>
+            </div>
+
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               <div>
                 <label className="text-[11px] text-[#ab9a86] block mb-1">
-                  Título do Plano Alimentar
+                  Título do Plano ({DIET_PLAN_SCOPE_META[draftDietScope].label})
                 </label>
                 <input
                   type="text"
                   value={draftDietTitle}
                   onChange={(e) => setDraftDietTitle(e.target.value)}
-                  placeholder="Ex: Dieta Cutting Fase 1, Plano Ganho de Massa..."
+                  placeholder={`Ex: ${DIET_PLAN_SCOPE_META[draftDietScope].defaultTitle}...`}
                   className="w-full min-h-[42px] px-3 py-2 rounded-lg bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] text-sm font-semibold text-[#f2e8d2] focus:outline-none"
                 />
               </div>
@@ -757,11 +1179,169 @@ export const CoachNutritionSection: React.FC<CoachNutritionSectionProps> = ({
             </div>
           </div>
 
-          {/* Live Totals of Assembled Diet vs Student Goal */}
+          {/* Multi-Week Selector when Quinzenal / Mensal / Personalizado (>1 semana) */}
+          {effectiveWeeksCount > 1 && (
+            <div className="p-3.5 rounded-xl bg-[#160d0d] border border-[#d9ac3c]/40 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-bold text-[#d9ac3c] flex items-center gap-1.5">
+                  <Calendar className="w-4 h-4" />
+                  <span>
+                    Semanas do Ciclo ({DIET_PLAN_SCOPE_META[draftDietScope].label} ·{' '}
+                    {effectiveWeeksCount} semanas)
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={handleReplicateActiveCycleWeekToAll}
+                  className="min-h-[34px] px-2.5 py-1 rounded-lg bg-[#211312] border border-[#d9ac3c]/50 hover:border-[#d9ac3c] text-[11px] font-bold text-[#d9ac3c] flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Copy className="w-3 h-3" />
+                  <span>Replicar Semana {safeActiveCycleWeek + 1} p/ todas</span>
+                </button>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5">
+                {Array.from({ length: effectiveWeeksCount }, (_, idx) => {
+                  const wk = draftMultiWeekPlans[idx];
+                  const wkSummary = summarizeWeeklyDietPlan(
+                    selectedStudent.dietPlan,
+                    wk?.weeklyMeals,
+                    idx
+                  );
+                  const isActive = safeActiveCycleWeek === idx;
+                  return (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={() => setActiveCycleWeek(idx)}
+                      className={`min-h-[42px] px-3 py-1.5 rounded-xl border text-left transition-all cursor-pointer tabular-nums ${
+                        isActive
+                          ? 'bg-[#d9ac3c] text-[#17130a] border-[#d9ac3c] shadow-sm'
+                          : 'bg-[#150c0c] border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c]/60'
+                      }`}
+                    >
+                      <strong className="text-xs font-bold block">
+                        {wk?.label || `Semana ${idx + 1}`}
+                      </strong>
+                      <span className="text-[10px] opacity-85 block">
+                        Média {wkSummary.averages.kcal} kcal
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* 7-Day Weekly Strip + Day Replication Tools */}
+          <div className="p-3.5 rounded-xl bg-[#160d0d] border border-[#d9ac3c]/40 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-bold text-[#d9ac3c] flex items-center gap-1.5">
+                <Calendar className="w-4 h-4" />
+                <span>
+                  {draftDietScope === 'diario'
+                    ? `Protocolo Diário Base (Média ${weeklyDietSummary.averages.kcal} kcal/dia)`
+                    : `${effectiveWeeksCount > 1 ? `Semana ${safeActiveCycleWeek + 1} · ` : ''}Cardápio da Semana (${weeklyDietSummary.configuredDaysCount}/7 dias preenchidos · Média ${weeklyDietSummary.averages.kcal} kcal/dia)`}
+                </span>
+              </span>
+              {draftDietScope === 'diario' && (
+                <span className="text-[11px] text-emerald-300 font-semibold">
+                  Aplicado automaticamente para todos os dias
+                </span>
+              )}
+            </div>
+
+            <div className="grid grid-cols-4 sm:grid-cols-7 gap-1.5">
+              {DIET_DAY_ORDER.map((dayKey) => {
+                const dayTotals = weeklyDietSummary.perDay[dayKey];
+                const isSelected = activeDietDay === dayKey;
+                const hasFood = dayTotals.itemsCount > 0;
+                return (
+                  <button
+                    key={dayKey}
+                    type="button"
+                    onClick={() => setActiveDietDay(dayKey)}
+                    className={`min-h-[52px] px-2 py-1.5 rounded-xl border text-center transition-all cursor-pointer tabular-nums ${
+                      isSelected
+                        ? 'bg-[#d9ac3c] text-[#17130a] border-[#d9ac3c] shadow-md'
+                        : hasFood
+                        ? 'bg-[#211512] border-[#d9ac3c]/45 text-[#f2e8d2] hover:border-[#d9ac3c]'
+                        : 'bg-[#150c0c] border-[#3b1b18] text-[#ab9a86] hover:border-[#d9ac3c]/60'
+                    }`}
+                  >
+                    <strong className="text-xs font-bold block">
+                      {DIET_DAY_META[dayKey].shortLabel}
+                    </strong>
+                    <span className="text-[10px] font-semibold block opacity-85">
+                      {hasFood ? `${dayTotals.kcal} kcal` : 'Vazio'}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-[#3b1b18]/80">
+              <button
+                type="button"
+                onClick={() =>
+                  handleReplicateActiveDayTo(DIET_DAY_ORDER, 'toda a semana (Seg–Dom)')
+                }
+                className="min-h-[36px] px-3 py-1 rounded-lg bg-[#211312] border border-[#d9ac3c]/50 hover:border-[#d9ac3c] text-xs font-bold text-[#d9ac3c] flex items-center gap-1.5 cursor-pointer"
+              >
+                <Copy className="w-3.5 h-3.5" />
+                <span>Replicar {DIET_DAY_META[activeDietDay].shortLabel} p/ toda a semana</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  handleReplicateActiveDayTo(
+                    ['seg', 'ter', 'qua', 'qui', 'sex'],
+                    'dias úteis (Seg–Sex)'
+                  )
+                }
+                className="min-h-[36px] px-3 py-1 rounded-lg bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-xs font-semibold text-[#f2e8d2] flex items-center gap-1.5 cursor-pointer"
+              >
+                <Copy className="w-3.5 h-3.5 text-[#d9ac3c]" />
+                <span>Aplicar em Seg–Sex</span>
+              </button>
+
+              <select
+                value={copySourceDay}
+                onChange={(e) => handleCopyDayIntoActive(e.target.value as DietDayKey)}
+                className="min-h-[36px] px-2.5 py-1 rounded-lg bg-[#150c0c] border border-[#3b1b18] text-xs text-[#ab9a86] focus:border-[#d9ac3c] focus:outline-none cursor-pointer"
+              >
+                <option value="">Copiar de outro dia p/ {DIET_DAY_META[activeDietDay].shortLabel}...</option>
+                {DIET_DAY_ORDER.filter((d) => d !== activeDietDay).map((d) => (
+                  <option key={d} value={d}>
+                    {DIET_DAY_META[d].label} ({weeklyDietSummary.perDay[d].kcal} kcal)
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="text-[11px] text-[#ab9a86] block mb-1">
+                Foco / Observação de {DIET_DAY_META[activeDietDay].label} (opcional)
+              </label>
+              <input
+                type="text"
+                value={draftDayNotes[activeDietDay] || ''}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setDraftDayNotes((prev) => ({ ...prev, [activeDietDay]: val }));
+                }}
+                placeholder={`Ex: Dia de treino pesado (carbo mais alto), ou Dia de descanso...`}
+                className="w-full min-h-[38px] px-3 py-1.5 rounded-lg bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] text-xs text-[#f2e8d2] focus:outline-none"
+              />
+            </div>
+          </div>
+
+          {/* Live Totals of Active Day vs Student Goal */}
           <div className="p-4 rounded-xl bg-[#1a1010] border border-[#d9ac3c]/50 space-y-2.5 tabular-nums">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-bold text-[#d9ac3c]">
-                Resumo Nutricional da Dieta Montada ({draftDietMeals.length} refeição(ões))
+                Resumo de {DIET_DAY_META[activeDietDay].label} ({draftDietMeals.length} refeição(ões))
               </span>
               {currentGoal && (
                 <span className="text-[11px] text-[#ab9a86]">
@@ -775,31 +1355,31 @@ export const CoachNutritionSection: React.FC<CoachNutritionSectionProps> = ({
               {[
                 {
                   label: 'Calorias',
-                  val: `${draftDietSummary.totals.kcal} kcal`,
+                  val: `${activeDayTotals.kcal} kcal`,
                   target: currentGoal ? `${currentGoal.calories} kcal` : null,
                   cls: 'text-[#d9ac3c]',
                 },
                 {
                   label: 'Proteína',
-                  val: `${draftDietSummary.totals.protein}g`,
+                  val: `${activeDayTotals.protein}g`,
                   target: currentGoal ? `${currentGoal.proteinG}g` : null,
                   cls: 'text-[#d9ac3c]',
                 },
                 {
                   label: 'Carboidrato',
-                  val: `${draftDietSummary.totals.carbs}g`,
+                  val: `${activeDayTotals.carbs}g`,
                   target: currentGoal ? `${currentGoal.carbsG}g` : null,
                   cls: 'text-[#6fa8bf]',
                 },
                 {
                   label: 'Gordura',
-                  val: `${draftDietSummary.totals.fat}g`,
+                  val: `${activeDayTotals.fat}g`,
                   target: currentGoal ? `${currentGoal.fatG}g` : null,
                   cls: 'text-[#e67e22]',
                 },
                 {
                   label: 'Fibras',
-                  val: `${draftDietSummary.totals.fiber}g`,
+                  val: `${activeDayTotals.fiber}g`,
                   target: fiberTarget ? `${fiberTarget}g` : null,
                   cls: 'text-emerald-400',
                 },
@@ -865,7 +1445,7 @@ export const CoachNutritionSection: React.FC<CoachNutritionSectionProps> = ({
                         value={meal.period}
                         onChange={(e) => {
                           const nextPeriod = e.target.value as MealPeriod;
-                          setDraftDietMeals((prev) =>
+                          updateActiveDayMeals((prev) =>
                             prev.map((m) =>
                               m.id === meal.id ? { ...m, period: nextPeriod } : m
                             )
@@ -885,7 +1465,7 @@ export const CoachNutritionSection: React.FC<CoachNutritionSectionProps> = ({
                         value={meal.title}
                         onChange={(e) => {
                           const val = e.target.value;
-                          setDraftDietMeals((prev) =>
+                          updateActiveDayMeals((prev) =>
                             prev.map((m) => (m.id === meal.id ? { ...m, title: val } : m))
                           );
                         }}
@@ -900,7 +1480,7 @@ export const CoachNutritionSection: React.FC<CoachNutritionSectionProps> = ({
                           value={meal.time}
                           onChange={(e) => {
                             const val = e.target.value;
-                            setDraftDietMeals((prev) =>
+                            updateActiveDayMeals((prev) =>
                               prev.map((m) => (m.id === meal.id ? { ...m, time: val } : m))
                             );
                           }}
@@ -1022,7 +1602,7 @@ export const CoachNutritionSection: React.FC<CoachNutritionSectionProps> = ({
                       value={meal.substitutions || ''}
                       onChange={(e) => {
                         const val = e.target.value;
-                        setDraftDietMeals((prev) =>
+                        updateActiveDayMeals((prev) =>
                           prev.map((m) =>
                             m.id === meal.id ? { ...m, substitutions: val } : m
                           )
@@ -1036,7 +1616,7 @@ export const CoachNutritionSection: React.FC<CoachNutritionSectionProps> = ({
                       value={meal.notes || ''}
                       onChange={(e) => {
                         const val = e.target.value;
-                        setDraftDietMeals((prev) =>
+                        updateActiveDayMeals((prev) =>
                           prev.map((m) => (m.id === meal.id ? { ...m, notes: val } : m))
                         );
                       }}
@@ -1070,8 +1650,8 @@ export const CoachNutritionSection: React.FC<CoachNutritionSectionProps> = ({
                   className="accent-[#d9ac3c] w-4 h-4 rounded"
                 />
                 <span>
-                  Atualizar meta diária com os totais desta dieta ({draftDietSummary.totals.kcal}{' '}
-                  kcal)
+                  Atualizar meta diária com a média semanal ({weeklyDietSummary.averages.kcal}{' '}
+                  kcal/dia)
                 </span>
               </label>
             </div>
@@ -1105,11 +1685,78 @@ export const CoachNutritionSection: React.FC<CoachNutritionSectionProps> = ({
                 <Send className="w-4 h-4" />
                 <span>
                   {selectedStudent.dietPlan?.published
-                    ? 'Atualizar Dieta Postada'
-                    : 'Postar Dieta para o Atleta'}
+                    ? `Atualizar Dieta (${draftDietScope === 'personalizado' && draftCustomScopeLabel.trim() ? draftCustomScopeLabel.trim() : DIET_PLAN_SCOPE_META[draftDietScope].label})`
+                    : `Postar Dieta (${draftDietScope === 'personalizado' && draftCustomScopeLabel.trim() ? draftCustomScopeLabel.trim() : DIET_PLAN_SCOPE_META[draftDietScope].label}) para o Atleta`}
                 </span>
               </button>
             </div>
+          </div>
+        </div>
+      ) : coachSectionTab === 'preview_aluno' ? (
+        <div className="space-y-4 animate-fade-in">
+          {/* Student View Preview Banner */}
+          <div className="p-4 rounded-xl bg-gradient-to-r from-[#0e2117] to-[#150c0c] border border-[#34d399]/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <span className="p-2 rounded-xl bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 shrink-0">
+                <Eye className="w-5 h-5" />
+              </span>
+              <div className="space-y-0.5">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-300 block">
+                  Pré-visualização da Visão do Aluno
+                </span>
+                <strong className="text-sm font-bold text-[#f2e8d2] block">
+                  Assim é como {selectedStudent.name} vê a dieta no Portal do Atleta
+                </strong>
+                <p className="text-xs text-[#ab9a86]">
+                  O aluno vê apenas a dieta postada, suas metas e o botão de registrar refeições no dia. Ferramentas de edição e cópia do treinador não aparecem para ele.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {!selectedStudent.dietPlan?.published && (
+                <button
+                  type="button"
+                  onClick={() => handleSaveDietPlan('publish')}
+                  className="min-h-[40px] px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-xs flex items-center gap-1.5 cursor-pointer hover:brightness-110"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>Postar Dieta Agora</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setCoachSectionTab('montar_dieta')}
+                className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[#211312] border border-[#d9ac3c]/60 text-[#d9ac3c] font-bold text-xs flex items-center gap-1.5 cursor-pointer hover:border-[#d9ac3c]"
+              >
+                <Edit3 className="w-3.5 h-3.5" />
+                <span>Editar Prescrição</span>
+              </button>
+            </div>
+          </div>
+
+          {!selectedStudent.dietPlan?.published && (
+            <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/50 text-xs text-amber-200 flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+              <span>
+                <strong>Rascunho não publicado:</strong> o aluno ainda vê a tela vazia de dieta postada abaixo até você clicar em <strong>Postar Dieta Agora</strong>.
+              </span>
+            </div>
+          )}
+
+          {/* Embedded Read-Only Athlete Portal View */}
+          <div className="rounded-2xl border border-[#34d399]/50 bg-[#0d1410] p-3 sm:p-4">
+            <MealMonitor
+              store={store}
+              student={selectedStudent}
+              onUpdateStore={(next) => onUpdateStore?.(next)}
+              onOpenCalculator={() => {}}
+              readOnly={true}
+              previewMode={true}
+              initialMonitorTab="dieta"
+              selectedDate={selectedDate}
+              onChangeDate={setSelectedDate}
+            />
           </div>
         </div>
       ) : (
@@ -1459,6 +2106,38 @@ export const CoachNutritionSection: React.FC<CoachNutritionSectionProps> = ({
         ) : (
           <div className="p-5 rounded-xl bg-[#160d0d] border border-[#3b1b18] text-center text-xs text-[#ab9a86]">
             Nenhuma refeição registrada por {selectedStudent.name} em {formatDateBR(selectedDate)}.
+          </div>
+        )}
+
+        {/* Athlete Daily Nutrition Note for Coach Inspection */}
+        {selectedStudent.mealNotes?.[selectedDate]?.note && (
+          <div className="p-3.5 rounded-xl bg-[#160d0d] border border-[#d9ac3c]/40 space-y-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <strong className="text-xs font-bold text-[#d9ac3c] flex items-center gap-1.5">
+                <FileText className="w-3.5 h-3.5" />
+                <span>Anotação diária do atleta ({formatDateBR(selectedDate)})</span>
+              </strong>
+              {selectedStudent.mealNotes[selectedDate]?.adherenceMood && (
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                    selectedStudent.mealNotes[selectedDate].adherenceMood === 'no_foco'
+                      ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/50'
+                      : selectedStudent.mealNotes[selectedDate].adherenceMood === 'atencao'
+                      ? 'bg-amber-500/20 text-amber-300 border-amber-500/50'
+                      : 'bg-[#c0261c]/20 text-[#f87171] border-[#c0261c]/50'
+                  }`}
+                >
+                  {selectedStudent.mealNotes[selectedDate].adherenceMood === 'no_foco'
+                    ? 'No foco'
+                    : selectedStudent.mealNotes[selectedDate].adherenceMood === 'atencao'
+                    ? 'Atenção'
+                    : 'Saiu do plano'}
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-[#f2e8d2] whitespace-pre-wrap">
+              {selectedStudent.mealNotes[selectedDate].note}
+            </p>
           </div>
         )}
       </div>

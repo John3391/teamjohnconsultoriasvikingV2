@@ -40,6 +40,7 @@ interface HeaderProps {
   onOpenChat: () => void;
   onOpen1RMCalculator: () => void;
   onOpenMacroDiet?: () => void;
+  onOpenCoachDiet?: () => void;
   onRefreshSync?: () => void;
   onAcceptPending: (id: string) => void;
   onRejectPending: (id: string) => void;
@@ -67,6 +68,7 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenChat,
   onOpen1RMCalculator,
   onOpenMacroDiet,
+  onOpenCoachDiet,
   onRefreshSync,
   onAcceptPending,
   onRejectPending,
@@ -346,17 +348,27 @@ export const Header: React.FC<HeaderProps> = ({
           </button>
         )}
 
-        {onOpenMacroDiet && (
+        {!isStudent && !readOnlyMode && onOpenCoachDiet ? (
+          <button
+            type="button"
+            onClick={onOpenCoachDiet}
+            className="flex items-center gap-1.5 px-3 min-h-[40px] rounded-xl bg-[#211510] border border-[#d9ac3c]/70 text-[#d9ac3c] hover:border-[#d9ac3c] hover:bg-[#d9ac3c]/15 transition-all text-xs font-bold cursor-pointer whitespace-nowrap"
+            title="Abrir aba de Prescrição de Dieta para os alunos (Visão do Treinador)"
+          >
+            <Utensils className="w-4 h-4 text-[#d9ac3c]" />
+            <span>Prescrever Dieta</span>
+          </button>
+        ) : onOpenMacroDiet ? (
           <button
             type="button"
             onClick={onOpenMacroDiet}
             className="flex items-center gap-1.5 px-3 min-h-[40px] rounded-xl bg-[#211312] border border-[#34d399]/60 text-[#34d399] hover:border-[#34d399] hover:bg-[#34d399]/10 transition-all text-xs font-semibold cursor-pointer whitespace-nowrap"
-            title="Dieta & Calculadora de Macros"
+            title="Minha Dieta & Monitor de Refeições (Visão do Aluno)"
           >
             <Utensils className="w-4 h-4 text-[#34d399]" />
-            <span>Dieta</span>
+            <span>Minha Dieta</span>
           </button>
-        )}
+        ) : null}
 
         <button
           type="button"
@@ -452,7 +464,19 @@ export const Header: React.FC<HeaderProps> = ({
               </button>
             )}
 
-            {onOpenMacroDiet && (
+            {!isStudent && !readOnlyMode && onOpenCoachDiet ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowToolsMenu(false);
+                  onOpenCoachDiet();
+                }}
+                className="w-full flex items-center gap-2.5 px-3 py-2.5 min-h-[44px] rounded-xl bg-[#211510] border border-[#d9ac3c]/60 text-[#d9ac3c] hover:border-[#d9ac3c] text-xs font-bold cursor-pointer text-left"
+              >
+                <Utensils className="w-4 h-4 shrink-0" />
+                <span>Prescrever Dieta (Treinador)</span>
+              </button>
+            ) : onOpenMacroDiet ? (
               <button
                 type="button"
                 onClick={() => {
@@ -462,9 +486,9 @@ export const Header: React.FC<HeaderProps> = ({
                 className="w-full flex items-center gap-2.5 px-3 py-2.5 min-h-[44px] rounded-xl bg-[#211312] border border-[#34d399]/50 text-[#34d399] hover:border-[#34d399] text-xs font-semibold cursor-pointer text-left"
               >
                 <Utensils className="w-4 h-4 shrink-0" />
-                <span>Dieta & Macros</span>
+                <span>Minha Dieta (Visão do Aluno)</span>
               </button>
-            )}
+            ) : null}
 
             <button
               type="button"

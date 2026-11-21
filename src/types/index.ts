@@ -291,6 +291,21 @@ export interface MealEntry {
   updatedAt: string;
 }
 
+export type DietDayKey = 'seg' | 'ter' | 'qua' | 'qui' | 'sex' | 'sab' | 'dom';
+
+export type DietPlanScope =
+  | 'diario'
+  | 'semanal'
+  | 'quinzenal'
+  | 'mensal'
+  | 'personalizado';
+
+export interface DietWeekPlan {
+  label?: string;
+  weeklyMeals: Partial<Record<DietDayKey, PrescribedMealSlot[]>>;
+  dayNotes?: Partial<Record<DietDayKey, string>>;
+}
+
 export interface PrescribedMealSlot {
   id: string;
   period: MealPeriod;
@@ -303,12 +318,29 @@ export interface PrescribedMealSlot {
 
 export interface StudentDietPlan {
   title?: string;
+  scope?: DietPlanScope;
+  customScopeLabel?: string;
+  startDate?: string; // YYYY-MM-DD
+  endDate?: string; // YYYY-MM-DD
+  cycleWeeks?: number;
   generalNotes?: string;
   meals: PrescribedMealSlot[];
+  weeklyMeals?: Partial<Record<DietDayKey, PrescribedMealSlot[]>>;
+  dayNotes?: Partial<Record<DietDayKey, string>>;
+  multiWeekPlans?: Record<number, DietWeekPlan>;
   published: boolean;
   publishedAt?: string;
   updatedAt: string;
   updatedBy: 'coach';
+}
+
+export type DailyNutritionMood = 'no_foco' | 'atencao' | 'saiu_do_plano';
+
+export interface DailyNutritionNote {
+  date: string; // YYYY-MM-DD
+  note: string;
+  adherenceMood?: DailyNutritionMood;
+  updatedAt: string;
 }
 
 export type HabitCategory = 'sono' | 'hidratacao' | 'nutricao' | 'movimento' | 'recuperacao';
@@ -391,6 +423,7 @@ export interface Student {
   badges?: StudentBadgeRecord[]; // Persisted unlock timestamps for automatic medals
   macroGoal?: StudentMacroGoal; // Saved daily macro targets from macro calculator
   mealLogs?: MealEntry[]; // Daily meal entries with food items & calculated nutrition
+  mealNotes?: Record<string, DailyNutritionNote>; // YYYY-MM-DD -> athlete daily nutrition notes
   dietPlan?: StudentDietPlan; // Coach-prescribed meal plan for the athlete to view & follow
   dietPlanSeenAt?: string; // Timestamp when student viewed the latest published diet plan
   favoriteFoodIds?: string[]; // Student favorite food IDs for quick logging

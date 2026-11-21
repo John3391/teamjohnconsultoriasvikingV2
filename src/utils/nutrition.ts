@@ -1,4 +1,7 @@
 import {
+  DietDayKey,
+  DietPlanScope,
+  DietWeekPlan,
   FoodItem,
   MealEntry,
   MealFoodItem,
@@ -1435,5 +1438,305 @@ export const isPrescribedSlotLoggedOnDate = (
   const loggedFoodIds = new Set(match.items.map((it) => it.foodId));
   return slot.items.some((si) => loggedFoodIds.has(si.foodId));
 };
+
+export const DIET_DAY_ORDER: DietDayKey[] = ['seg', 'ter', 'qua', 'qui', 'sex', 'sab', 'dom'];
+
+export const DIET_DAY_META: Record<
+  DietDayKey,
+  { label: string; shortLabel: string; jsDay: number }
+> = {
+  seg: { label: 'Segunda-feira', shortLabel: 'Seg', jsDay: 1 },
+  ter: { label: 'Terça-feira', shortLabel: 'Ter', jsDay: 2 },
+  qua: { label: 'Quarta-feira', shortLabel: 'Qua', jsDay: 3 },
+  qui: { label: 'Quinta-feira', shortLabel: 'Qui', jsDay: 4 },
+  sex: { label: 'Sexta-feira', shortLabel: 'Sex', jsDay: 5 },
+  sab: { label: 'Sábado', shortLabel: 'Sáb', jsDay: 6 },
+  dom: { label: 'Domingo', shortLabel: 'Dom', jsDay: 0 },
+};
+
+const JS_DAY_TO_DIET_KEY: Record<number, DietDayKey> = {
+  0: 'dom',
+  1: 'seg',
+  2: 'ter',
+  3: 'qua',
+  4: 'qui',
+  5: 'sex',
+  6: 'sab',
+};
+
+export const getDietDayKeyFromDateISO = (dateISO: string): DietDayKey => {
+  const [y, m, d] = dateISO.split('-').map(Number);
+  const dt = new Date(y || 2026, (m || 1) - 1, d || 1, 12, 0, 0);
+  return JS_DAY_TO_DIET_KEY[dt.getDay()] || 'seg';
+};
+
+export const getDateISOForDietDayInWeek = (
+  referenceDateISO: string,
+  targetDayKey: DietDayKey
+): string => {
+  const currentKey = getDietDayKeyFromDateISO(referenceDateISO);
+  const currentIdx = DIET_DAY_ORDER.indexOf(currentKey);
+  const targetIdx = DIET_DAY_ORDER.indexOf(targetDayKey);
+  return shiftLocalDateISO(referenceDateISO, targetIdx - currentIdx);
+};
+
+export const clonePrescribedMeals = (meals: PrescribedMealSlot[]): PrescribedMealSlot[] =>
+  meals.map((m) => ({
+    ...m,
+    id: `diet_${uid()}`,
+    items: cloneMealFoodItems(m.items || []),
+  }));
+
+export const getDietMealsForDay = (
+  dietPlan: StudentDietPlan | undefined | null,
+  dayKey: DietDayKey,
+  weekIndex = 0
+): PrescribedMealSlot[] => {
+  if (!dietPlan) return [];
+  const weekEntry = dietPlan.multiWeekPlans?.[weekIndex];
+  if (weekEntry?.weeklyMeals && Array.isArray(weekEntry.weeklyMeals[dayKey])) {
+    return weekEntry.weeklyMeals[dayKey] || [];
+  }
+  const weekly = dietPlan.weeklyMeals;
+  if (weekly && Array.isArray(weekly[dayKey])) {
+    return weekly[dayKey] || [];
+  }
+  return dietPlan.meals || [];
+};
+
+export const getDietDayNote = (
+  dietPlan: StudentDietPlan | undefined | null,
+  dayKey: DietDayKey,
+  weekIndex = 0
+): string | undefined => {
+  if (!dietPlan) return undefined;
+  const weekEntry = dietPlan.multiWeekPlans?.[weekIndex];
+  if (weekEntry?.dayNotes && weekEntry.dayNotes[dayKey]) {
+    return weekEntry.dayNotes[dayKey];
+  }
+  return dietPlan.dayNotes?.[dayKey];
+};
+
+export const buildWeeklyMealsFromPlan = (
+  dietPlan?: StudentDietPlan | null
+): Record<DietDayKey, PrescribedMealSlot[]> => {
+  const baseMeals =
+    dietPlan?.meals && dietPlan.meals.length > 0
+      ? dietPlan.meals
+      : createDefaultPrescribedMeals();
+
+  const result = {} as Record<DietDayKey, PrescribedMealSlot[]>;
+  DIET_DAY_ORDER.forEach((dayKey) => {
+    const existingDay = dietPlan?.weeklyMeals?.[dayKey];
+    const source = existingDay && existingDay.length > 0 ? existingDay : baseMeals;
+    result[dayKey] = clonePrescribedMeals(source);
+  });
+  return result;
+};
+
+export const DIET_PLAN_SCOPE_ORDER: DietPlanScope[] = [
+  'diario',
+  'semanal',
+  'quinzenal',
+  'mensal',
+  'personalizado',
+];
+
+export const DIET_PLAN_SCOPE_META: Record<
+  DietPlanScope,
+  {
+    label: string;
+    shortLabel: string;
+    defaultTitle: string;
+    description: string;
+    defaultWeeks: number;
+    defaultDays: number;
+  }
+> = {
+  diario: {
+    label: 'Diário',
+    shortLabel: 'Diário',
+    defaultTitle: 'Plano Alimentar Diário',
+    description: 'Cardápio base único para seguir todos os dias',
+    defaultWeeks: 1,
+    defaultDays: 1,
+  },
+  semanal: {
+    label: 'Semanal',
+    shortLabel: 'Semanal',
+    defaultTitle: 'Plano Alimentar Semanal',
+    description: 'Cardápio de 7 dias (Seg–Dom)',
+    defaultWeeks: 1,
+    defaultDays: 7,
+  },
+  quinzenal: {
+    label: 'Quinzenal',
+    shortLabel: 'Quinzenal',
+    defaultTitle: 'Plano Alimentar Quinzenal',
+    description: 'Ciclo de 15 dias (2 semanas)',
+    defaultWeeks: 2,
+    defaultDays: 15,
+  },
+  mensal: {
+    label: 'Mensal',
+    shortLabel: 'Mensal',
+    defaultTitle: 'Plano Alimentar Mensal',
+    description: 'Periodização de 30 dias (4 semanas)',
+    defaultWeeks: 4,
+    defaultDays: 30,
+  },
+  personalizado: {
+    label: 'Personalizado',
+    shortLabel: 'Personalizado',
+    defaultTitle: 'Protocolo Nutricional Personalizado',
+    description: 'Duração e fases sob medida (ex: Prep / Peak Week)',
+    defaultWeeks: 4,
+    defaultDays: 28,
+  },
+};
+
+export const getEffectiveCycleWeeksCount = (
+  scope?: DietPlanScope,
+  customWeeks?: number
+): number => {
+  const s = scope || 'semanal';
+  if (s === 'diario' || s === 'semanal') return 1;
+  if (s === 'quinzenal') return 2;
+  if (s === 'mensal') return 4;
+  return Math.min(12, Math.max(1, Math.round(Number(customWeeks) || 4)));
+};
+
+export const computeDefaultEndDateForScope = (
+  startDateISO: string,
+  scope: DietPlanScope,
+  customWeeks?: number
+): string => {
+  if (!startDateISO) return '';
+  if (scope === 'diario') return startDateISO;
+  if (scope === 'semanal') return shiftLocalDateISO(startDateISO, 6);
+  if (scope === 'quinzenal') return shiftLocalDateISO(startDateISO, 14);
+  if (scope === 'mensal') return shiftLocalDateISO(startDateISO, 29);
+  const wks = getEffectiveCycleWeeksCount(scope, customWeeks);
+  return shiftLocalDateISO(startDateISO, wks * 7 - 1);
+};
+
+export const getDietScopeBadgeLabel = (dietPlan?: StudentDietPlan | null): string => {
+  if (!dietPlan) return 'Semanal';
+  const scope = dietPlan.scope || 'semanal';
+  if (scope === 'personalizado') {
+    return dietPlan.customScopeLabel?.trim() || 'Personalizado';
+  }
+  return DIET_PLAN_SCOPE_META[scope]?.label || 'Semanal';
+};
+
+export const getWeekIndexForDate = (
+  dietPlan: StudentDietPlan | undefined | null,
+  dateISO: string
+): number => {
+  if (!dietPlan) return 0;
+  const totalWeeks = getEffectiveCycleWeeksCount(dietPlan.scope, dietPlan.cycleWeeks);
+  if (totalWeeks <= 1) return 0;
+  if (!dietPlan.startDate) return 0;
+
+  const [sy, sm, sd] = dietPlan.startDate.split('-').map(Number);
+  const [dy, dm, dd] = dateISO.split('-').map(Number);
+  if (!sy || !sm || !sd || !dy || !dm || !dd) return 0;
+  const startMs = new Date(sy, sm - 1, sd, 12, 0, 0).getTime();
+  const targetMs = new Date(dy, dm - 1, dd, 12, 0, 0).getTime();
+  const diffDays = Math.floor((targetMs - startMs) / 86_400_000);
+  if (diffDays <= 0) return 0;
+  return Math.min(totalWeeks - 1, Math.floor(diffDays / 7));
+};
+
+export const buildMultiWeekPlansFromPlan = (
+  dietPlan?: StudentDietPlan | null,
+  overrideWeeksCount?: number
+): Record<number, { label?: string; weeklyMeals: Record<DietDayKey, PrescribedMealSlot[]>; dayNotes: Partial<Record<DietDayKey, string>> }> => {
+  const totalWeeks = overrideWeeksCount ?? getEffectiveCycleWeeksCount(dietPlan?.scope, dietPlan?.cycleWeeks);
+  const week0Meals = buildWeeklyMealsFromPlan(dietPlan);
+  const week0Notes: Partial<Record<DietDayKey, string>> = { ...(dietPlan?.dayNotes || {}) };
+
+  const result: Record<
+    number,
+    {
+      label?: string;
+      weeklyMeals: Record<DietDayKey, PrescribedMealSlot[]>;
+      dayNotes: Partial<Record<DietDayKey, string>>;
+    }
+  > = {};
+
+  for (let w = 0; w < totalWeeks; w += 1) {
+    const existingWeek: DietWeekPlan | undefined = dietPlan?.multiWeekPlans?.[w];
+    if (existingWeek) {
+      const clonedMeals = {} as Record<DietDayKey, PrescribedMealSlot[]>;
+      DIET_DAY_ORDER.forEach((dayKey) => {
+        const src = existingWeek.weeklyMeals?.[dayKey];
+        clonedMeals[dayKey] = clonePrescribedMeals(
+          src && src.length > 0 ? src : week0Meals[dayKey]
+        );
+      });
+      result[w] = {
+        label: existingWeek.label || `Semana ${w + 1}`,
+        weeklyMeals: clonedMeals,
+        dayNotes: { ...(existingWeek.dayNotes || {}) },
+      };
+    } else {
+      const clonedMeals = {} as Record<DietDayKey, PrescribedMealSlot[]>;
+      DIET_DAY_ORDER.forEach((dayKey) => {
+        clonedMeals[dayKey] = clonePrescribedMeals(week0Meals[dayKey]);
+      });
+      result[w] = {
+        label: `Semana ${w + 1}`,
+        weeklyMeals: clonedMeals,
+        dayNotes: w === 0 ? { ...week0Notes } : {},
+      };
+    }
+  }
+
+  return result;
+};
+
+export const summarizeWeeklyDietPlan = (
+  dietPlan?: StudentDietPlan | null,
+  overrideWeeklyMeals?: Partial<Record<DietDayKey, PrescribedMealSlot[]>>,
+  weekIndex = 0
+) => {
+  const perDay = {} as Record<DietDayKey, NutritionTotals>;
+  let configuredDaysCount = 0;
+  let sumKcal = 0;
+  let sumProtein = 0;
+  let sumCarbs = 0;
+  let sumFat = 0;
+  let sumFiber = 0;
+
+  DIET_DAY_ORDER.forEach((dayKey) => {
+    const dayMeals =
+      overrideWeeklyMeals?.[dayKey] ?? getDietMealsForDay(dietPlan, dayKey, weekIndex);
+    const totals = sumMealItems(dayMeals.flatMap((m) => m.items || []));
+    perDay[dayKey] = totals;
+    if (totals.itemsCount > 0) {
+      configuredDaysCount += 1;
+      sumKcal += totals.kcal;
+      sumProtein += totals.protein;
+      sumCarbs += totals.carbs;
+      sumFat += totals.fat;
+      sumFiber += totals.fiber;
+    }
+  });
+
+  const divisor = Math.max(1, configuredDaysCount);
+  return {
+    perDay,
+    configuredDaysCount,
+    averages: {
+      kcal: configuredDaysCount > 0 ? Math.round(sumKcal / divisor) : 0,
+      protein: configuredDaysCount > 0 ? round1(sumProtein / divisor) : 0,
+      carbs: configuredDaysCount > 0 ? round1(sumCarbs / divisor) : 0,
+      fat: configuredDaysCount > 0 ? round1(sumFat / divisor) : 0,
+      fiber: configuredDaysCount > 0 ? round1(sumFiber / divisor) : 0,
+    },
+  };
+};
+
 
 

@@ -29,6 +29,8 @@ import {
   Send,
   Filter,
   RotateCcw,
+  LayoutDashboard,
+  Utensils,
 } from 'lucide-react';
 import { MonthlyPerformanceReportModal } from '../components/MonthlyPerformanceReportModal';
 import { TrainingCalendar } from '../components/TrainingCalendar';
@@ -39,8 +41,12 @@ import { ProgressionTrackerSection } from '../components/ProgressionTrackerSecti
 import { CoachNutritionSection } from '../components/CoachNutritionSection';
 import { WeeklyPerformanceSummaryCard } from '../components/WeeklyPerformanceSummaryCard';
 
+export type PainelTab = 'geral' | 'dieta';
+
 interface PainelViewProps {
   store: TeamStore;
+  activeTab?: PainelTab;
+  onChangeTab?: (tab: PainelTab) => void;
   onSelectStudent: (id: string, view: 'per' | 'evol') => void;
   onOpenWorkoutSheet?: (studentId: string, weekIndex: number, tab: string) => void;
   onAcceptPending: (id: string) => void;
@@ -54,6 +60,8 @@ interface PainelViewProps {
 
 export const PainelView: React.FC<PainelViewProps> = ({
   store,
+  activeTab: controlledTab,
+  onChangeTab,
   onSelectStudent,
   onOpenWorkoutSheet,
   onAcceptPending,
@@ -65,6 +73,15 @@ export const PainelView: React.FC<PainelViewProps> = ({
   onUpdateStore,
 }) => {
   const { students: allStudents, pending } = store;
+  const [internalTab, setInternalTab] = useState<PainelTab>('geral');
+  const currentPainelTab = controlledTab ?? internalTab;
+  const setPainelTab = (tab: PainelTab) => {
+    if (onChangeTab) {
+      onChangeTab(tab);
+    } else {
+      setInternalTab(tab);
+    }
+  };
   const [isGeneratingPDF, setIsGeneratingPDF] = useState(false);
   const [isMonthlyReportModalOpen, setIsMonthlyReportModalOpen] = useState(false);
   const [goalStudentFilter, setGoalStudentFilter] = useState<string>('all');
@@ -401,8 +418,57 @@ export const PainelView: React.FC<PainelViewProps> = ({
   });
   upcomingComps.sort((a, b) => (a.date > b.date ? 1 : -1));
 
+  const publishedDietCount = allStudents.filter((s) => Boolean(s.dietPlan?.published)).length;
+
   return (
     <div className="space-y-6 animate-fade-in">
+      {/* Coach Panel Top Tab Switcher */}
+      <div className="p-1.5 rounded-2xl bg-[#110909] border border-[#3b1b18] grid grid-cols-2 gap-2">
+        <button
+          type="button"
+          onClick={() => setPainelTab('geral')}
+          className={`min-h-[46px] px-4 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
+            currentPainelTab === 'geral'
+              ? 'bg-[#211512] text-[#d9ac3c] border border-[#d9ac3c]/60 shadow-sm'
+              : 'text-[#ab9a86] hover:text-[#f2e8d2]'
+          }`}
+        >
+          <LayoutDashboard className="w-4 h-4 shrink-0" />
+          <span className="truncate">Visão Geral & Treinos</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setPainelTab('dieta')}
+          className={`min-h-[46px] px-4 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
+            currentPainelTab === 'dieta'
+              ? 'bg-[#211512] text-[#d9ac3c] border border-[#d9ac3c]/60 shadow-sm'
+              : 'text-[#ab9a86] hover:text-[#f2e8d2]'
+          }`}
+        >
+          <Utensils className="w-4 h-4 text-[#34d399] shrink-0" />
+          <span className="truncate">Prescrição de Dieta</span>
+          <span
+            className={`px-2 py-0.5 rounded-full text-[10px] font-bold border shrink-0 tabular-nums ${
+              publishedDietCount > 0
+                ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+                : 'bg-[#1a1010] text-[#ab9a86] border-[#3b1b18]'
+            }`}
+          >
+            {publishedDietCount}/{allStudents.length}
+          </span>
+        </button>
+      </div>
+
+      {currentPainelTab === 'dieta' ? (
+        <div className="space-y-4 animate-fade-in">
+          <CoachNutritionSection
+            store={store}
+            onUpdateStore={(nextStore) => onUpdateStore?.(nextStore)}
+          />
+        </div>
+      ) : (
+        <>
       {/* 0. Executive Performance & Business Summary Widgets */}
       <section className="space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -1061,11 +1127,30 @@ export const PainelView: React.FC<PainelViewProps> = ({
         }}
       />
 
-      {/* 7.6 Acompanhamento Nutricional dos Alunos */}
-      <CoachNutritionSection
-        store={filteredStore}
-        onUpdateStore={(nextStore) => onUpdateStore?.(nextStore)}
-      />
+      {/* 7.6 Quick shortcut to Prescrição de Dieta Tab */}
+      <div className="card-viking p-4 border-[#d9ac3c]/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <span className="p-2.5 rounded-xl bg-[#34d399]/15 text-[#34d399] border border-[#34d399]/40 shrink-0">
+            <Utensils className="w-5 h-5" />
+          </span>
+          <div>
+            <strong className="font-cinzel text-sm sm:text-base font-bold text-[#d9ac3c] block">
+              Prescrição de Dieta dos Alunos ({publishedDietCount}/{allStudents.length} postadas)
+            </strong>
+            <span className="text-xs text-[#ab9a86]">
+              Monte o cardápio semanal, pré-visualize a tela do aluno e acompanhe os registros na aba exclusiva de Dieta.
+            </span>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => setPainelTab('dieta')}
+          className="min-h-[42px] px-4 py-2 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-xs hover:brightness-110 flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+        >
+          <Utensils className="w-4 h-4" />
+          <span>Abrir Prescrição de Dieta</span>
+        </button>
+      </div>
 
       {/* 8. Load Updates & Upcoming Competitions */}
       {(loadUpdates.length > 0 || upcomingComps.length > 0) && (
@@ -1271,6 +1356,9 @@ export const PainelView: React.FC<PainelViewProps> = ({
           )}
         </div>
       </div>
+
+        </>
+      )}
 
       {/* Monthly Performance & RPE Evolution Report Modal */}
       <MonthlyPerformanceReportModal

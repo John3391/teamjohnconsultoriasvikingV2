@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  DailyNutritionMood,
+  DietDayKey,
   FoodItem,
   MealEntry,
   MealFoodItem,
@@ -11,6 +13,9 @@ import {
 import { formatDateBR, uid } from '../utils/calc';
 import { updateStudentInStore } from '../utils/storage';
 import {
+  DIET_DAY_META,
+  DIET_DAY_ORDER,
+  DIET_PLAN_SCOPE_META,
   FOOD_DATABASE,
   MEAL_PERIOD_META,
   MEAL_PERIOD_ORDER,
@@ -18,15 +23,22 @@ import {
   cloneMealFoodItems,
   findFoodById,
   findMatchingLoggedMealForSlot,
+  getDateISOForDietDayInWeek,
+  getDietDayKeyFromDateISO,
+  getDietDayNote,
+  getDietMealsForDay,
+  getDietScopeBadgeLabel,
+  getEffectiveCycleWeeksCount,
   getLocalDateISO,
+  getWeekIndexForDate,
   isPrescribedSlotLoggedOnDate,
   searchFoodsLocal,
   shiftLocalDateISO,
   suggestDefaultFiberGoal,
   sumMealItems,
   summarizeDayMeals,
-  summarizeDietPlan,
   summarizeNutritionRange,
+  summarizeWeeklyDietPlan,
 } from '../utils/nutrition';
 import { appConfirm, appToast } from './AppDialogHost';
 import {
@@ -40,6 +52,7 @@ import {
   ClipboardList,
   Clock,
   Edit3,
+  FileText,
   History,
   Plus,
   Search,
@@ -55,6 +68,8 @@ interface MealMonitorProps {
   onUpdateStore: (newStore: TeamStore) => void;
   onOpenCalculator: () => void;
   readOnly?: boolean;
+  previewMode?: boolean;
+  initialMonitorTab?: 'dia' | 'dieta' | 'historico';
   selectedDate?: string;
   onChangeDate?: (date: string) => void;
   quickFoodRequest?: { food: FoodItem; nonce: number } | null;
@@ -87,6 +102,8 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
   onUpdateStore,
   onOpenCalculator,
   readOnly = false,
+  previewMode = false,
+  initialMonitorTab = 'dia',
   selectedDate: controlledDate,
   onChangeDate,
   quickFoodRequest,
@@ -103,8 +120,12 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
       setInternalDate(next);
     }
   };
-  const [monitorTab, setMonitorTab] = useState<'dia' | 'dieta' | 'historico'>('dia');
+  const [monitorTab, setMonitorTab] = useState<'dia' | 'dieta' | 'historico'>(initialMonitorTab);
   const [historyDays, setHistoryDays] = useState<7 | 14>(7);
+
+  useEffect(() => {
+    setMonitorTab(initialMonitorTab);
+  }, [initialMonitorTab]);
 
   // Food search & edit modal state
   const [foodModalState, setFoodModalState] = useState<{
@@ -140,19 +161,93 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
       macroGoal.coachUpdatedAt !== student.nutritionGoalSeenAt
   );
 
+  const totalCycleWeeks = useMemo(
+    () =>
+      student.dietPlan?.published
+        ? getEffectiveCycleWeeksCount(student.dietPlan.scope, student.dietPlan.cycleWeeks)
+        : 1,
+    [student.dietPlan]
+  );
+
+  const autoWeekForDate = useMemo(
+    () => getWeekIndexForDate(student.dietPlan, selectedDate),
+    [student.dietPlan, selectedDate]
+  );
+
+  const [selectedCycleWeek, setSelectedCycleWeek] = useState<number>(autoWeekForDate);
+
+  useEffect(() => {
+    setSelectedCycleWeek(autoWeekForDate);
+  }, [autoWeekForDate, student.id]);
+
+  const activeCycleWeek = Math.min(
+    Math.max(0, selectedCycleWeek),
+    Math.max(0, totalCycleWeeks - 1)
+  );
+
+  const publishedWeeklySummary = useMemo(
+    () =>
+      student.dietPlan && student.dietPlan.published
+        ? summarizeWeeklyDietPlan(student.dietPlan, undefined, activeCycleWeek)
+        : null,
+    [student.dietPlan, activeCycleWeek]
+  );
+
   const publishedDietPlan =
-    student.dietPlan && student.dietPlan.published && (student.dietPlan.meals || []).length > 0
+    student.dietPlan &&
+    student.dietPlan.published &&
+    ((student.dietPlan.meals || []).length > 0 ||
+      (publishedWeeklySummary?.configuredDaysCount || 0) > 0 ||
+      Boolean(student.dietPlan.multiWeekPlans))
       ? student.dietPlan
       : null;
+
+  const dietScopeBadge = useMemo(
+    () => getDietScopeBadgeLabel(publishedDietPlan),
+    [publishedDietPlan]
+  );
 
   const hasUnseenDietPlan = Boolean(
     publishedDietPlan?.publishedAt && publishedDietPlan.publishedAt !== student.dietPlanSeenAt
   );
 
-  const publishedDietSummary = useMemo(
-    () => (publishedDietPlan ? summarizeDietPlan(publishedDietPlan) : null),
-    [publishedDietPlan]
+  const activeDietDayKey: DietDayKey = useMemo(
+    () => getDietDayKeyFromDateISO(selectedDate),
+    [selectedDate]
   );
+
+  const todayDietDayKey: DietDayKey = useMemo(
+    () => getDietDayKeyFromDateISO(todayISO),
+    [todayISO]
+  );
+
+  const activePrescribedMeals = useMemo(
+    () => getDietMealsForDay(publishedDietPlan, activeDietDayKey, activeCycleWeek),
+    [publishedDietPlan, activeDietDayKey, activeCycleWeek]
+  );
+
+  const activePrescribedDayNote = useMemo(
+    () => getDietDayNote(publishedDietPlan, activeDietDayKey, activeCycleWeek),
+    [publishedDietPlan, activeDietDayKey, activeCycleWeek]
+  );
+
+  const activePrescribedTotals = useMemo(
+    () => sumMealItems(activePrescribedMeals.flatMap((m) => m.items || [])),
+    [activePrescribedMeals]
+  );
+
+  // Daily athlete nutrition notes state synced to selectedDate
+  const savedDailyNote = student.mealNotes?.[selectedDate];
+  const [dailyNoteText, setDailyNoteText] = useState<string>(savedDailyNote?.note || '');
+  const [dailyNoteMood, setDailyNoteMood] = useState<DailyNutritionMood>(
+    savedDailyNote?.adherenceMood || 'no_foco'
+  );
+
+  useEffect(() => {
+    const entry = student.mealNotes?.[selectedDate];
+    setDailyNoteText(entry?.note || '');
+    setDailyNoteMood(entry?.adherenceMood || 'no_foco');
+  }, [selectedDate, student.id, savedDailyNote?.updatedAt]);
 
   const daySummary = useMemo(
     () => summarizeDayMeals(student.mealLogs, selectedDate),
@@ -207,7 +302,7 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
   };
 
   const handleDismissCoachBanner = () => {
-    if (!macroGoal?.coachUpdatedAt) return;
+    if (previewMode || readOnly || !macroGoal?.coachUpdatedAt) return;
     const committed = updateStudentInStore(
       student.id,
       (s) => {
@@ -222,7 +317,7 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
     if (openTab) {
       setMonitorTab('dieta');
     }
-    if (!publishedDietPlan?.publishedAt) return;
+    if (previewMode || readOnly || !publishedDietPlan?.publishedAt) return;
     const committed = updateStudentInStore(
       student.id,
       (s) => {
@@ -231,6 +326,56 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
       { immediate: true }
     );
     if (committed) onUpdateStore(committed);
+  };
+
+  const handleSaveDailyNote = (
+    overrideText?: string,
+    overrideMood?: DailyNutritionMood,
+    silent?: boolean
+  ) => {
+    if (readOnly) return;
+    const nextText = (overrideText !== undefined ? overrideText : dailyNoteText).trim();
+    const nextMood = overrideMood || dailyNoteMood;
+    const nowIso = new Date().toISOString();
+
+    const committed = updateStudentInStore(
+      student.id,
+      (s) => {
+        const notes = { ...(s.mealNotes || {}) };
+        if (!nextText && nextMood === 'no_foco') {
+          delete notes[selectedDate];
+        } else {
+          notes[selectedDate] = {
+            date: selectedDate,
+            note: nextText,
+            adherenceMood: nextMood,
+            updatedAt: nowIso,
+          };
+        }
+        s.mealNotes = notes;
+      },
+      { immediate: true }
+    );
+
+    if (committed) {
+      onUpdateStore(committed);
+      if (!silent) {
+        appToast(
+          nextText || nextMood !== 'no_foco'
+            ? `Anotação de ${selectedDate === todayISO ? 'Hoje' : formatDateBR(selectedDate)} salva!`
+            : 'Anotação do dia limpa.',
+          'success'
+        );
+      }
+    }
+  };
+
+  const handleQuickTagDailyNote = (tag: string) => {
+    if (readOnly) return;
+    const trimmed = dailyNoteText.trim();
+    if (trimmed.toLowerCase().includes(tag.toLowerCase())) return;
+    const next = trimmed ? `${trimmed}\n• ${tag}` : `• ${tag}`;
+    setDailyNoteText(next);
   };
 
   const handleFollowPrescribedMeal = (slot: PrescribedMealSlot) => {
@@ -303,13 +448,13 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
 
   const handleFollowAllRemainingMeals = () => {
     if (readOnly || !publishedDietPlan) return;
-    const pendingSlots = publishedDietPlan.meals.filter(
+    const pendingSlots = activePrescribedMeals.filter(
       (slot) =>
         (slot.items || []).length > 0 &&
         !isPrescribedSlotLoggedOnDate(student.mealLogs, selectedDate, slot)
     );
     if (pendingSlots.length === 0) {
-      appToast('Todas as refeições da dieta já foram registradas nesta data!', 'info');
+      appToast('Todas as refeições deste dia já foram registradas!', 'info');
       return;
     }
 
@@ -691,7 +836,7 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
   return (
     <div className="space-y-4 pb-20 sm:pb-6 relative">
       {/* Coach Goal Update Banner */}
-      {hasUnseenCoachUpdate && macroGoal && (
+      {!previewMode && hasUnseenCoachUpdate && macroGoal && (
         <div className="p-4 rounded-2xl bg-gradient-to-r from-[#1c281f] to-[#150c0c] border border-emerald-500/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-lg animate-fade-in">
           <div className="flex items-start gap-3">
             <span className="p-2 rounded-xl bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 shrink-0">
@@ -725,7 +870,7 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
       )}
 
       {/* Coach Posted Diet Plan Banner */}
-      {hasUnseenDietPlan && publishedDietPlan && publishedDietSummary && (
+      {!previewMode && hasUnseenDietPlan && publishedDietPlan && publishedWeeklySummary && (
         <div className="p-4 rounded-2xl bg-gradient-to-r from-[#241b0f] to-[#150c0c] border border-[#d9ac3c] flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-lg animate-fade-in">
           <div className="flex items-start gap-3">
             <span className="p-2 rounded-xl bg-[#d9ac3c]/20 text-[#d9ac3c] border border-[#d9ac3c]/40 shrink-0">
@@ -733,14 +878,22 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
             </span>
             <div className="space-y-1">
               <strong className="text-sm font-bold text-[#d9ac3c] block">
-                Seu treinador postou uma dieta para você seguir!
+                Seu treinador postou sua dieta ({dietScopeBadge}) para você seguir!
               </strong>
               <p className="text-xs text-[#f2e8d2] tabular-nums">
-                <strong>{publishedDietPlan.title || 'Plano Alimentar'}</strong> ·{' '}
-                {publishedDietSummary.mealsCount} refeições ·{' '}
-                <strong>{publishedDietSummary.totals.kcal} kcal/dia</strong> (P{' '}
-                {publishedDietSummary.totals.protein}g · C {publishedDietSummary.totals.carbs}g · G{' '}
-                {publishedDietSummary.totals.fat}g)
+                <strong>
+                  {publishedDietPlan.title ||
+                    DIET_PLAN_SCOPE_META[publishedDietPlan.scope || 'semanal'].defaultTitle}
+                </strong>{' '}
+                ·{' '}
+                {totalCycleWeeks > 1
+                  ? `${totalCycleWeeks} semanas · `
+                  : publishedDietPlan.scope === 'diario'
+                  ? 'Protocolo diário · '
+                  : `${publishedWeeklySummary.configuredDaysCount}/7 dias · `}
+                Média <strong>{publishedWeeklySummary.averages.kcal} kcal/dia</strong> (P{' '}
+                {publishedWeeklySummary.averages.protein}g · C{' '}
+                {publishedWeeklySummary.averages.carbs}g · G {publishedWeeklySummary.averages.fat}g)
               </p>
             </div>
           </div>
@@ -797,7 +950,13 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
                   : 'bg-[#d9ac3c]/20 text-[#d9ac3c]'
               }`}
             >
-              {hasUnseenDietPlan ? 'Nova' : publishedDietPlan.meals.length}
+              {hasUnseenDietPlan
+                ? 'Nova'
+                : publishedDietPlan.scope === 'diario'
+                ? 'Diário'
+                : totalCycleWeeks > 1
+                ? `${totalCycleWeeks}sem`
+                : `${publishedWeeklySummary?.configuredDaysCount || 7}d`}
             </span>
           )}
         </button>
@@ -867,19 +1026,26 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
             <div className="p-3.5 rounded-2xl bg-[#160d0d] border border-[#d9ac3c]/50 space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="min-w-0">
-                  <strong className="text-xs font-bold text-[#d9ac3c] flex items-center gap-1.5">
+                  <strong className="text-xs font-bold text-[#d9ac3c] flex flex-wrap items-center gap-1.5">
                     <ClipboardList className="w-4 h-4 shrink-0" />
                     <span className="truncate">
-                      {publishedDietPlan.title || 'Dieta Postada pelo Treinador'}
+                      {publishedDietPlan.title || 'Dieta Postada'} (
+                      {publishedDietPlan.scope === 'diario'
+                        ? 'Diário'
+                        : `${totalCycleWeeks > 1 ? `Sem ${activeCycleWeek + 1} · ` : ''}${DIET_DAY_META[activeDietDayKey].label}`}
+                      )
+                    </span>
+                    <span className="px-1.5 py-0.5 rounded-full bg-[#d9ac3c]/15 border border-[#d9ac3c]/40 text-[10px] font-bold text-[#d9ac3c]">
+                      {dietScopeBadge}
                     </span>
                   </strong>
                   <span className="text-[11px] text-[#ab9a86] block tabular-nums">
                     {
-                      publishedDietPlan.meals.filter((m) =>
+                      activePrescribedMeals.filter((m) =>
                         isPrescribedSlotLoggedOnDate(student.mealLogs, selectedDate, m)
                       ).length
                     }{' '}
-                    de {publishedDietPlan.meals.length} refeições registradas neste dia
+                    de {activePrescribedMeals.length} refeições registradas neste dia
                   </span>
                 </div>
                 <button
@@ -887,13 +1053,13 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
                   onClick={() => setMonitorTab('dieta')}
                   className="min-h-[36px] px-3 rounded-lg bg-[#211510] border border-[#d9ac3c]/50 hover:border-[#d9ac3c] text-xs font-bold text-[#d9ac3c] cursor-pointer"
                 >
-                  Ver dieta completa
+                  Ver dieta ({dietScopeBadge})
                 </button>
               </div>
 
               {!readOnly && (
                 <div className="flex flex-wrap gap-1.5">
-                  {publishedDietPlan.meals
+                  {activePrescribedMeals
                     .filter((slot) => (slot.items || []).length > 0)
                     .map((slot) => {
                       const logged = isPrescribedSlotLoggedOnDate(
@@ -1289,6 +1455,123 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
             })}
           </div>
 
+          {/* Daily Athlete Nutrition Notes Card */}
+          <div className="card-viking p-4 space-y-3 border-[#d9ac3c]/40">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <strong className="text-xs sm:text-sm font-bold text-[#d9ac3c] flex items-center gap-1.5">
+                <FileText className="w-4 h-4 shrink-0" />
+                <span>
+                  Anotações Diárias ({selectedDate === todayISO ? 'Hoje' : formatDateBR(selectedDate)})
+                </span>
+              </strong>
+              {savedDailyNote?.note === dailyNoteText.trim() &&
+                (savedDailyNote?.adherenceMood || 'no_foco') === dailyNoteMood &&
+                (dailyNoteText.trim() !== '' || dailyNoteMood !== 'no_foco') && (
+                  <span className="text-[11px] font-bold text-emerald-400 flex items-center gap-1">
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    Salva
+                  </span>
+                )}
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {(
+                [
+                  {
+                    key: 'no_foco' as DailyNutritionMood,
+                    label: 'No foco',
+                    activeCls: 'bg-emerald-500/20 border-emerald-400 text-emerald-300',
+                  },
+                  {
+                    key: 'atencao' as DailyNutritionMood,
+                    label: 'Atenção / Fome',
+                    activeCls: 'bg-amber-500/20 border-amber-400 text-amber-300',
+                  },
+                  {
+                    key: 'saiu_do_plano' as DailyNutritionMood,
+                    label: 'Saiu do plano',
+                    activeCls: 'bg-[#c0261c]/20 border-[#f87171] text-[#f87171]',
+                  },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.key}
+                  type="button"
+                  disabled={readOnly}
+                  onClick={() => {
+                    setDailyNoteMood(opt.key);
+                    if (!readOnly) {
+                      handleSaveDailyNote(dailyNoteText, opt.key, true);
+                    }
+                  }}
+                  className={`min-h-[36px] px-3 py-1 rounded-xl border text-xs font-bold cursor-pointer transition-colors disabled:opacity-60 ${
+                    dailyNoteMood === opt.key
+                      ? opt.activeCls
+                      : 'bg-[#160d0d] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2]'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
+            {!readOnly && (
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  'Bati a meta de água',
+                  'Senti fome à noite',
+                  'Fiz troca equivalente',
+                  'Refeição fora do plano controlada',
+                  'Digestão / energia OK',
+                ].map((tag) => (
+                  <button
+                    key={tag}
+                    type="button"
+                    onClick={() => handleQuickTagDailyNote(tag)}
+                    className="min-h-[32px] px-2.5 py-1 rounded-lg bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[11px] text-[#f2e8d2] cursor-pointer"
+                  >
+                    + {tag}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <textarea
+              rows={3}
+              readOnly={readOnly}
+              value={dailyNoteText}
+              onChange={(e) => setDailyNoteText(e.target.value)}
+              placeholder="Anote aqui o que comeu fora do planejado, horários, saciedade, água ou qualquer detalhe para manter sua rotina sob controle..."
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#160d0d] border border-[#3b1b18] focus:border-[#d9ac3c] text-sm text-[#f2e8d2] placeholder:text-[#ab9a86]/65 focus:outline-none"
+            />
+
+            {!readOnly && (
+              <div className="flex justify-end gap-2">
+                {(dailyNoteText.trim() !== '' || savedDailyNote) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDailyNoteText('');
+                      setDailyNoteMood('no_foco');
+                      handleSaveDailyNote('', 'no_foco');
+                    }}
+                    className="min-h-[40px] px-3 py-1.5 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#c0261c] text-xs font-semibold text-[#ab9a86] hover:text-[#f87171] cursor-pointer"
+                  >
+                    Limpar
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => handleSaveDailyNote()}
+                  className="min-h-[40px] px-4 py-1.5 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-xs flex items-center gap-1.5 cursor-pointer hover:brightness-110"
+                >
+                  <Check className="w-4 h-4" />
+                  <span>Salvar Anotação</span>
+                </button>
+              </div>
+            )}
+          </div>
+
           {/* Floating "+ Refeição" Action Button */}
           {!readOnly && (
             <div className="sticky bottom-3 z-20 flex justify-end pointer-events-none pt-2">
@@ -1308,7 +1591,7 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
           )}
         </>
       ) : monitorTab === 'dieta' ? (
-        /* Coach Posted Diet Tab */
+        /* Coach Posted Weekly Diet Tab */
         <div className="space-y-4 animate-fade-in">
           {/* Date Selector Bar synced with Diário */}
           <div className="flex items-center justify-between gap-2 p-2 rounded-2xl bg-[#150c0c] border border-[#3b1b18]">
@@ -1325,7 +1608,8 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
               <div className="flex items-center gap-1.5 px-2">
                 <Calendar className="w-4 h-4 text-[#d9ac3c] shrink-0" />
                 <span className="text-xs sm:text-sm font-bold text-[#f2e8d2] tabular-nums">
-                  Seguindo para: {selectedDate === todayISO ? 'Hoje' : formatDateBR(selectedDate)}
+                  {DIET_DAY_META[activeDietDayKey].label} ·{' '}
+                  {selectedDate === todayISO ? 'Hoje' : formatDateBR(selectedDate)}
                 </span>
               </div>
               {selectedDate !== todayISO && (
@@ -1349,18 +1633,122 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
             </button>
           </div>
 
-          {publishedDietPlan && publishedDietSummary ? (
+          {publishedDietPlan && publishedWeeklySummary ? (
             <>
-              {/* Plan Overview Card */}
-              <div className="card-viking p-4 sm:p-5 border-[#d9ac3c]/60 space-y-3">
+              {/* Multi-week + 7-Day Diet Selector Strip */}
+              <div className="card-viking p-3.5 border-[#d9ac3c]/50 space-y-2.5">
+                {totalCycleWeeks > 1 && (
+                  <div className="flex flex-wrap items-center gap-1.5 pb-2.5 border-b border-[#3b1b18]">
+                    <span className="text-[11px] font-bold text-[#ab9a86] mr-1">
+                      Ciclo ({dietScopeBadge}):
+                    </span>
+                    {Array.from({ length: totalCycleWeeks }, (_, idx) => {
+                      const wkLabel =
+                        publishedDietPlan.multiWeekPlans?.[idx]?.label || `Semana ${idx + 1}`;
+                      const isActiveWeek = activeCycleWeek === idx;
+                      return (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={() => setSelectedCycleWeek(idx)}
+                          className={`min-h-[34px] px-3 py-1 rounded-lg border text-xs font-bold transition-all cursor-pointer ${
+                            isActiveWeek
+                              ? 'bg-[#d9ac3c] text-[#17130a] border-[#d9ac3c] shadow-sm'
+                              : 'bg-[#150c0c] border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c]/60'
+                          }`}
+                        >
+                          {wkLabel}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <strong className="text-[#d9ac3c] flex items-center gap-1.5">
+                    <Calendar className="w-4 h-4" />
+                    <span>
+                      {publishedDietPlan.scope === 'diario'
+                        ? 'Protocolo Diário (igual todos os dias)'
+                        : totalCycleWeeks > 1
+                        ? `Semana ${activeCycleWeek + 1} de ${totalCycleWeeks} (${publishedWeeklySummary.configuredDaysCount}/7 dias)`
+                        : `Dieta da Semana (${publishedWeeklySummary.configuredDaysCount}/7 dias)`}
+                    </span>
+                  </strong>
+                  <span className="text-[#ab9a86] tabular-nums">
+                    Média: {publishedWeeklySummary.averages.kcal} kcal/dia
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-4 sm:grid-cols-7 gap-1.5">
+                  {DIET_DAY_ORDER.map((dayKey) => {
+                    const dayTotals = publishedWeeklySummary.perDay[dayKey];
+                    const isSelected = activeDietDayKey === dayKey;
+                    const isTodayDay = todayDietDayKey === dayKey;
+                    const hasFood = dayTotals.itemsCount > 0;
+                    return (
+                      <button
+                        key={dayKey}
+                        type="button"
+                        onClick={() =>
+                          setSelectedDate(getDateISOForDietDayInWeek(selectedDate, dayKey))
+                        }
+                        className={`min-h-[52px] px-1.5 py-1.5 rounded-xl border text-center transition-all cursor-pointer tabular-nums relative ${
+                          isSelected
+                            ? 'bg-[#d9ac3c] text-[#17130a] border-[#d9ac3c] shadow-md'
+                            : hasFood
+                            ? 'bg-[#211512] border-[#d9ac3c]/45 text-[#f2e8d2] hover:border-[#d9ac3c]'
+                            : 'bg-[#150c0c] border-[#3b1b18] text-[#ab9a86]'
+                        }`}
+                      >
+                        <strong className="text-xs font-bold block">
+                          {DIET_DAY_META[dayKey].shortLabel}
+                          {isTodayDay && !isSelected ? ' •' : ''}
+                        </strong>
+                        <span className="text-[10px] font-semibold block opacity-85">
+                          {hasFood ? `${dayTotals.kcal}` : '—'}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Plan Overview Card for Selected Day */}
+              <div className="card-viking p-4 sm:p-5 border-[#34d399]/50 space-y-3">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="space-y-1 min-w-0">
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-400 block">
-                      Dieta Postada pelo Treinador
-                    </span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/50 text-[10px] font-bold uppercase tracking-wider text-emerald-300">
+                        {previewMode
+                          ? 'Prévia · Visão do Aluno'
+                          : 'Visão do Atleta · Prescrição do Treinador'}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full bg-[#d9ac3c]/15 border border-[#d9ac3c]/45 text-[10px] font-bold uppercase tracking-wider text-[#d9ac3c]">
+                        {publishedDietPlan.scope === 'personalizado'
+                          ? dietScopeBadge
+                          : `Plano ${dietScopeBadge}`}
+                      </span>
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-400">
+                        {totalCycleWeeks > 1 ? `Sem ${activeCycleWeek + 1} · ` : ''}
+                        {DIET_DAY_META[activeDietDayKey].label}
+                      </span>
+                    </div>
                     <h3 className="font-cinzel text-lg font-bold text-[#f2e8d2]">
-                      {publishedDietPlan.title || 'Plano Alimentar Personalizado'}
+                      {publishedDietPlan.title ||
+                        DIET_PLAN_SCOPE_META[publishedDietPlan.scope || 'semanal'].defaultTitle}
                     </h3>
+                    {(publishedDietPlan.startDate || publishedDietPlan.endDate) && (
+                      <span className="text-xs text-[#d9ac3c]/90 font-semibold block tabular-nums">
+                        Vigência:{' '}
+                        {publishedDietPlan.startDate
+                          ? formatDateBR(publishedDietPlan.startDate)
+                          : 'Início imediato'}
+                        {publishedDietPlan.endDate
+                          ? ` até ${formatDateBR(publishedDietPlan.endDate)}`
+                          : ''}
+                      </span>
+                    )}
                     {publishedDietPlan.publishedAt && (
                       <span className="text-xs text-[#ab9a86] block">
                         Atualizada em{' '}
@@ -1394,49 +1782,58 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
                   )}
                 </div>
 
+                {activePrescribedDayNote && (
+                  <div className="p-3 rounded-xl bg-[#211510] border border-[#d9ac3c]/45 text-xs text-[#f2e8d2]">
+                    <strong className="text-[#d9ac3c]">
+                      Foco de {DIET_DAY_META[activeDietDayKey].label}:
+                    </strong>{' '}
+                    {activePrescribedDayNote}
+                  </div>
+                )}
+
                 {publishedDietPlan.generalNotes && (
                   <div className="p-3 rounded-xl bg-[#160d0d] border border-[#34d399]/40 text-xs text-emerald-200">
-                    <strong>Orientações do treinador:</strong> {publishedDietPlan.generalNotes}
+                    <strong>Orientações gerais do treinador:</strong> {publishedDietPlan.generalNotes}
                   </div>
                 )}
 
                 <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 tabular-nums">
                   <div className="p-2.5 rounded-xl bg-[#160d0d] border border-[#3b1b18]">
-                    <span className="text-[10px] text-[#ab9a86] block">Total do Plano</span>
+                    <span className="text-[10px] text-[#ab9a86] block">Total do Dia</span>
                     <strong className="text-sm font-bold text-[#d9ac3c]">
-                      {publishedDietSummary.totals.kcal} kcal
+                      {activePrescribedTotals.kcal} kcal
                     </strong>
                   </div>
                   <div className="p-2.5 rounded-xl bg-[#160d0d] border border-[#3b1b18]">
                     <span className="text-[10px] text-[#d9ac3c] block">Proteína</span>
                     <strong className="text-sm font-bold text-[#f2e8d2]">
-                      {publishedDietSummary.totals.protein}g
+                      {activePrescribedTotals.protein}g
                     </strong>
                   </div>
                   <div className="p-2.5 rounded-xl bg-[#160d0d] border border-[#3b1b18]">
                     <span className="text-[10px] text-[#6fa8bf] block">Carboidrato</span>
                     <strong className="text-sm font-bold text-[#f2e8d2]">
-                      {publishedDietSummary.totals.carbs}g
+                      {activePrescribedTotals.carbs}g
                     </strong>
                   </div>
                   <div className="p-2.5 rounded-xl bg-[#160d0d] border border-[#3b1b18]">
                     <span className="text-[10px] text-[#e67e22] block">Gordura</span>
                     <strong className="text-sm font-bold text-[#f2e8d2]">
-                      {publishedDietSummary.totals.fat}g
+                      {activePrescribedTotals.fat}g
                     </strong>
                   </div>
                   <div className="p-2.5 rounded-xl bg-[#160d0d] border border-[#3b1b18]">
                     <span className="text-[10px] text-emerald-400 block">Fibras</span>
                     <strong className="text-sm font-bold text-[#f2e8d2]">
-                      {publishedDietSummary.totals.fiber}g
+                      {activePrescribedTotals.fiber}g
                     </strong>
                   </div>
                 </div>
               </div>
 
-              {/* Prescribed Meal Slots */}
+              {/* Prescribed Meal Slots for Active Day */}
               <div className="space-y-3">
-                {publishedDietPlan.meals.map((slot) => {
+                {activePrescribedMeals.map((slot) => {
                   const slotTotals = sumMealItems(slot.items || []);
                   const meta = MEAL_PERIOD_META[slot.period] || MEAL_PERIOD_META.extra;
                   const alreadyLogged = isPrescribedSlotLoggedOnDate(
@@ -1586,6 +1983,123 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
                   );
                 })}
               </div>
+
+              {/* Daily Athlete Nutrition Notes Card inside Posted Diet Tab */}
+              <div className="card-viking p-4 space-y-3 border-[#d9ac3c]/40">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <strong className="text-xs sm:text-sm font-bold text-[#d9ac3c] flex items-center gap-1.5">
+                    <FileText className="w-4 h-4 shrink-0" />
+                    <span>
+                      Anotações Diárias ({selectedDate === todayISO ? 'Hoje' : formatDateBR(selectedDate)})
+                    </span>
+                  </strong>
+                  {savedDailyNote?.note === dailyNoteText.trim() &&
+                    (savedDailyNote?.adherenceMood || 'no_foco') === dailyNoteMood &&
+                    (dailyNoteText.trim() !== '' || dailyNoteMood !== 'no_foco') && (
+                      <span className="text-[11px] font-bold text-emerald-400 flex items-center gap-1">
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        Salva
+                      </span>
+                    )}
+                </div>
+
+                <div className="flex flex-wrap gap-1.5">
+                  {(
+                    [
+                      {
+                        key: 'no_foco' as DailyNutritionMood,
+                        label: 'No foco',
+                        activeCls: 'bg-emerald-500/20 border-emerald-400 text-emerald-300',
+                      },
+                      {
+                        key: 'atencao' as DailyNutritionMood,
+                        label: 'Atenção / Fome',
+                        activeCls: 'bg-amber-500/20 border-amber-400 text-amber-300',
+                      },
+                      {
+                        key: 'saiu_do_plano' as DailyNutritionMood,
+                        label: 'Saiu do plano',
+                        activeCls: 'bg-[#c0261c]/20 border-[#f87171] text-[#f87171]',
+                      },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      disabled={readOnly}
+                      onClick={() => {
+                        setDailyNoteMood(opt.key);
+                        if (!readOnly) {
+                          handleSaveDailyNote(dailyNoteText, opt.key, true);
+                        }
+                      }}
+                      className={`min-h-[36px] px-3 py-1 rounded-xl border text-xs font-bold cursor-pointer transition-colors disabled:opacity-60 ${
+                        dailyNoteMood === opt.key
+                          ? opt.activeCls
+                          : 'bg-[#160d0d] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+
+                {!readOnly && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {[
+                      'Bati a meta de água',
+                      'Senti fome à noite',
+                      'Fiz troca equivalente',
+                      'Refeição fora do plano controlada',
+                      'Digestão / energia OK',
+                    ].map((tag) => (
+                      <button
+                        key={tag}
+                        type="button"
+                        onClick={() => handleQuickTagDailyNote(tag)}
+                        className="min-h-[32px] px-2.5 py-1 rounded-lg bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[11px] text-[#f2e8d2] cursor-pointer"
+                      >
+                        + {tag}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                <textarea
+                  rows={3}
+                  readOnly={readOnly}
+                  value={dailyNoteText}
+                  onChange={(e) => setDailyNoteText(e.target.value)}
+                  placeholder="Anote aqui o que comeu fora do planejado, horários, saciedade, água ou qualquer detalhe para manter sua rotina sob controle..."
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#160d0d] border border-[#3b1b18] focus:border-[#d9ac3c] text-sm text-[#f2e8d2] placeholder:text-[#ab9a86]/65 focus:outline-none"
+                />
+
+                {!readOnly && (
+                  <div className="flex justify-end gap-2">
+                    {(dailyNoteText.trim() !== '' || savedDailyNote) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDailyNoteText('');
+                          setDailyNoteMood('no_foco');
+                          handleSaveDailyNote('', 'no_foco');
+                        }}
+                        className="min-h-[40px] px-3 py-1.5 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#c0261c] text-xs font-semibold text-[#ab9a86] hover:text-[#f87171] cursor-pointer"
+                      >
+                        Limpar
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleSaveDailyNote()}
+                      className="min-h-[40px] px-4 py-1.5 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-xs flex items-center gap-1.5 cursor-pointer hover:brightness-110"
+                    >
+                      <Check className="w-4 h-4" />
+                      <span>Salvar Anotação</span>
+                    </button>
+                  </div>
+                )}
+              </div>
             </>
           ) : (
             <div className="card-viking p-6 text-center space-y-3 border-[#3b1b18]">
@@ -1595,8 +2109,8 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
                   Nenhuma dieta postada pelo treinador ainda
                 </strong>
                 <p className="text-xs text-[#ab9a86] max-w-md mx-auto">
-                  Assim que seu treinador montar e postar seu plano alimentar, ele aparecerá aqui
-                  para você seguir ou registrar suas refeições com um clique.
+                  Assim que seu treinador montar e postar seu plano alimentar semanal, ele aparecerá
+                  aqui dia a dia para você seguir ou registrar suas refeições com um clique.
                 </p>
               </div>
               <button

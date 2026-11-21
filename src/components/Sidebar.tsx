@@ -12,6 +12,7 @@ import {
   LogOut,
   X,
   MessageSquare,
+  Utensils,
 } from 'lucide-react';
 import { UserSession } from '../types';
 import { appConfirm } from './AppDialogHost';
@@ -21,6 +22,7 @@ export type ViewType =
   | 'painel'
   | 'alunos'
   | 'per'
+  | 'dieta'
   | 'evol'
   | 'lib'
   | 'chat'
@@ -68,6 +70,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'painel', rune: 'ᚠ', label: 'Painel', icon: <LayoutDashboard className="w-5 h-5 text-[#d9ac3c]" /> },
     { id: 'alunos', rune: 'ᛉ', label: 'Alunos', icon: <Users className="w-5 h-5 text-[#d9ac3c]" /> },
     { id: 'per', rune: 'ᛏ', label: 'Periodização', icon: <CalendarRange className="w-5 h-5 text-[#d9ac3c]" /> },
+    { id: 'dieta', rune: 'ᛖ', label: 'Prescrever Dieta', icon: <Utensils className="w-5 h-5 text-[#34d399]" /> },
     { id: 'evol', rune: 'ᛊ', label: 'Evolução', icon: <TrendingUp className="w-5 h-5 text-[#d9ac3c]" /> },
     { id: 'lib', rune: 'ᚹ', label: 'Biblioteca', icon: <Dumbbell className="w-5 h-5 text-[#d9ac3c]" /> },
     { id: 'chat', rune: 'ᚲ', label: 'Chat Alunos', icon: <MessageSquare className="w-5 h-5 text-[#d9ac3c]" /> },

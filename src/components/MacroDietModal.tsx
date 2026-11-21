@@ -14,6 +14,7 @@ interface MacroDietModalProps {
   onUpdateStore: (newStore: TeamStore) => void;
   onClose: () => void;
   readOnly?: boolean;
+  initialMonitorTab?: 'dia' | 'dieta' | 'historico';
 }
 
 export const MacroDietModal: React.FC<MacroDietModalProps> = ({
@@ -23,6 +24,7 @@ export const MacroDietModal: React.FC<MacroDietModalProps> = ({
   onUpdateStore,
   onClose,
   readOnly = false,
+  initialMonitorTab,
 }) => {
   const [activeTab, setActiveTab] = useState<'refeicoes' | 'calculadora'>('refeicoes');
   const [selectedDate, setSelectedDate] = useState<string>(() => getLocalDateISO());
@@ -34,6 +36,7 @@ export const MacroDietModal: React.FC<MacroDietModalProps> = ({
   useEffect(() => {
     if (isOpen) {
       setSelectedDate(getLocalDateISO());
+      setActiveTab('refeicoes');
     }
   }, [isOpen]);
 
@@ -54,17 +57,22 @@ export const MacroDietModal: React.FC<MacroDietModalProps> = ({
       }}
       className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 animate-fade-in"
     >
-      <div className="bg-[#150c0c] border border-[#d9ac3c] rounded-t-2xl sm:rounded-2xl w-full max-w-2xl h-[94dvh] sm:h-auto sm:max-h-[92dvh] flex flex-col shadow-2xl overflow-hidden">
+      <div className="bg-[#150c0c] border border-[#34d399]/70 rounded-t-2xl sm:rounded-2xl w-full max-w-2xl h-[94dvh] sm:h-auto sm:max-h-[92dvh] flex flex-col shadow-2xl overflow-hidden">
         {/* Header */}
-        <div className="flex items-center justify-between px-4 sm:px-5 py-3.5 border-b border-[#3b1b18] bg-[#211312] shrink-0">
+        <div className="flex items-center justify-between px-4 sm:px-5 py-3.5 border-b border-[#3b1b18] bg-[#16221b] shrink-0">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-full border border-[#d9ac3c] bg-[#4f120e] flex items-center justify-center shrink-0">
-              <Utensils className="w-5 h-5 text-[#d9ac3c]" />
+            <div className="w-10 h-10 rounded-full border border-[#34d399] bg-[#0e1e16] flex items-center justify-center shrink-0">
+              <Utensils className="w-5 h-5 text-[#34d399]" />
             </div>
             <div className="min-w-0">
-              <h2 className="font-cinzel text-base sm:text-lg font-bold text-[#d9ac3c] truncate">
-                Dieta & Monitor de Refeições
-              </h2>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="font-cinzel text-base sm:text-lg font-bold text-[#34d399] truncate">
+                  Minha Dieta & Refeições
+                </h2>
+                <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/40 text-[10px] font-bold text-emerald-300 uppercase">
+                  {readOnly ? 'Prévia · Modo Aluno' : 'Portal do Atleta'}
+                </span>
+              </div>
               <p className="text-xs text-[#ab9a86] truncate tabular-nums">
                 {student.name} · {selectedDate === getLocalDateISO() ? 'Hoje' : selectedDate}:{' '}
                 {todayTotals.kcal}
@@ -90,19 +98,19 @@ export const MacroDietModal: React.FC<MacroDietModalProps> = ({
               onClick={() => setActiveTab('refeicoes')}
               className={`min-h-[48px] px-3 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
                 activeTab === 'refeicoes'
-                  ? 'bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] shadow-md'
+                  ? 'bg-gradient-to-r from-[#34d399] to-[#059669] text-[#071810] shadow-md'
                   : 'text-[#ab9a86] hover:text-[#f2e8d2] hover:bg-[#211312]'
               }`}
             >
               <Utensils className="w-4 h-4 shrink-0" />
-              <span className="truncate">Minhas Refeições</span>
+              <span className="truncate">Minhas Refeições & Dieta</span>
             </button>
             <button
               type="button"
               onClick={() => setActiveTab('calculadora')}
               className={`min-h-[48px] px-3 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
                 activeTab === 'calculadora'
-                  ? 'bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] shadow-md'
+                  ? 'bg-gradient-to-r from-[#34d399] to-[#059669] text-[#071810] shadow-md'
                   : 'text-[#ab9a86] hover:text-[#f2e8d2] hover:bg-[#211312]'
               }`}
             >
@@ -135,6 +143,7 @@ export const MacroDietModal: React.FC<MacroDietModalProps> = ({
               onUpdateStore={onUpdateStore}
               onOpenCalculator={() => setActiveTab('calculadora')}
               readOnly={readOnly}
+              initialMonitorTab={initialMonitorTab}
               selectedDate={selectedDate}
               onChangeDate={setSelectedDate}
               quickFoodRequest={quickFoodRequest}
