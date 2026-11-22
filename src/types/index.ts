@@ -154,6 +154,37 @@ export interface WorkoutCompletionNotification {
   readByCoach?: boolean;
 }
 
+export type WorkoutDeliveryStatus =
+  | 'pending_cloud'
+  | 'delivered_cloud'
+  | 'received_student'
+  | 'seen_student';
+
+export interface WorkoutDeliveryNotice {
+  id: string;
+  studentId: string;
+  studentName: string;
+  weekIndices: number[]; // 0-based indices of delivered weeks
+  summary: string;
+  deliveredAt: string; // ISO timestamp when coach saved & delivered
+  cloudConfirmedAt?: string; // ISO timestamp when Firestore write was verified
+  studentReceivedAt?: string; // ISO timestamp when student's device synced/received
+  studentSeenAt?: string; // ISO timestamp when student opened/acknowledged
+  readByStudent?: boolean;
+  readByCoach?: boolean;
+}
+
+export interface StudentLastWorkoutDelivery {
+  id: string;
+  deliveredAt: string;
+  cloudConfirmedAt?: string;
+  studentReceivedAt?: string;
+  studentSeenAt?: string;
+  weekIndices: number[];
+  summary: string;
+  status: WorkoutDeliveryStatus;
+}
+
 export interface PaymentItem {
   id: string;
   d: string; // YYYY-MM-DD
@@ -639,6 +670,9 @@ export interface Student {
   lastWorkoutDate?: string; // YYYY-MM-DD date of last recorded workout set
   lastWorkoutTime?: string; // ISO string with precise time (e.g. 2026-11-12T03:30:00Z) of last recorded activity
   workoutNotifications?: WorkoutCompletionNotification[]; // Coach notifications when athlete completes a workout
+  workoutDeliveryNotifications?: WorkoutDeliveryNotice[]; // Delivery log & notifications when coach saves/delivers workout
+  lastWorkoutDelivery?: StudentLastWorkoutDelivery; // Latest workout delivery state for coach/student tracking
+  lastWorkoutEditedAt?: string; // ISO timestamp of last coach prescription edit on workout/weeks
   accessToken?: string; // Coach-generated direct access token for 1-tap student login links
   anamnesis?: StudentAnamnesis; // Coach-scheduled initial health anamnesis & responses
   updatedAt?: string; // ISO timestamp of last update to this student document

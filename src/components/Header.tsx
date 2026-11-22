@@ -16,8 +16,16 @@ import {
   RefreshCw,
   Utensils,
   SlidersHorizontal,
+  Send,
+  CloudCheck,
+  Clock,
 } from 'lucide-react';
-import { UserSession, PendingStudent, WorkoutCompletionNotification } from '../types';
+import {
+  UserSession,
+  PendingStudent,
+  WorkoutCompletionNotification,
+  WorkoutDeliveryNotice,
+} from '../types';
 import { appConfirm } from './AppDialogHost';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -29,8 +37,12 @@ interface HeaderProps {
   canNavigateForward: boolean;
   pendingStudents: PendingStudent[];
   workoutNotifications?: WorkoutCompletionNotification[];
+  deliveryNotifications?: WorkoutDeliveryNotice[];
+  studentDeliveryNotifications?: WorkoutDeliveryNotice[];
+  studentOverdueMessage?: string;
   unreadChatCount?: number;
   isSyncing?: boolean;
+  hasPendingSync?: boolean;
   onToggleSidebar: () => void;
   onNavigateBack: () => void;
   onNavigateForward: () => void;
@@ -45,9 +57,22 @@ interface HeaderProps {
   onAcceptPending: (id: string) => void;
   onRejectPending: (id: string) => void;
   onMarkWorkoutNotificationRead?: (studentId: string, notifId: string) => void;
+  onMarkDeliveryNotificationRead?: (studentId: string, noticeId: string) => void;
   onOpenStudentWorkout?: (studentId: string, weekIndex: number, tab: string) => void;
   onGoToPanel: () => void;
 }
+
+const formatShortDateTime = (iso?: string): string => {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleString('pt-BR', {
+    day: '2-digit',
+    month: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+};
 
 export const Header: React.FC<HeaderProps> = ({
   title,
@@ -57,8 +82,12 @@ export const Header: React.FC<HeaderProps> = ({
   canNavigateForward,
   pendingStudents,
   workoutNotifications = [],
+  deliveryNotifications = [],
+  studentDeliveryNotifications = [],
+  studentOverdueMessage,
   unreadChatCount = 0,
   isSyncing = false,
+  hasPendingSync = false,
   onToggleSidebar,
   onNavigateBack,
   onNavigateForward,
@@ -73,6 +102,7 @@ export const Header: React.FC<HeaderProps> = ({
   onAcceptPending,
   onRejectPending,
   onMarkWorkoutNotificationRead,
+  onMarkDeliveryNotificationRead,
   onOpenStudentWorkout,
   onGoToPanel,
 }) => {
@@ -98,7 +128,11 @@ export const Header: React.FC<HeaderProps> = ({
 
   const pendingCount = pendingStudents.length;
   const unreadWorkoutCount = workoutNotifications.length;
-  const totalBellCount = pendingCount + unreadWorkoutCount;
+  const unreadDeliveryCount = deliveryNotifications.filter((n) => !n.readByCoach).length;
+  const unreadStudentDeliveryCount = studentDeliveryNotifications.filter((n) => !n.readByStudent).length;
+  const totalBellCount = isStudent
+    ? unreadStudentDeliveryCount + (studentOverdueMessage ? 1 : 0)
+    : pendingCount + unreadWorkoutCount + unreadDeliveryCount;
 
   const handleConfirmLogout = async () => {
     setShowToolsMenu(false);
@@ -153,156 +187,346 @@ export const Header: React.FC<HeaderProps> = ({
         {title}
       </h1>
 
-      {/* Notification Bell Dropdown (For Coach) */}
-      {!isStudent && (
-        <div className="sm:relative shrink-0" ref={popoverRef}>
-          <button
-            type="button"
-            onClick={() => {
-              setShowToolsMenu(false);
-              setShowNotifications(!showNotifications);
-            }}
-            className={`relative flex items-center justify-center w-10 h-10 rounded-xl bg-[#211312] border transition-all cursor-pointer ${
-              totalBellCount > 0
-                ? 'border-[#c0261c] text-[#d9ac3c]'
-                : 'border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2] hover:border-[#d9ac3c]'
-            }`}
-            title="Notificações"
-            aria-label="Notificações"
-          >
-            <Bell className={`w-5 h-5 ${totalBellCount > 0 ? 'text-[#d9ac3c]' : ''}`} />
-            {totalBellCount > 0 && (
-              <span className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-[#c0261c] text-white font-bold text-[10px] flex items-center justify-center border border-[#d9ac3c] shadow-md">
-                {totalBellCount > 99 ? '99+' : totalBellCount}
-              </span>
-            )}
-          </button>
+      {/* Notification Bell Dropdown (For both Coach & Student) */}
+      <div className="sm:relative shrink-0" ref={popoverRef}>
+        <button
+          type="button"
+          onClick={() => {
+            setShowToolsMenu(false);
+            setShowNotifications(!showNotifications);
+          }}
+          className={`relative flex items-center justify-center w-10 h-10 rounded-xl bg-[#211312] border transition-all cursor-pointer ${
+            totalBellCount > 0
+              ? 'border-[#c0261c] text-[#d9ac3c]'
+              : 'border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2] hover:border-[#d9ac3c]'
+          }`}
+          title="Notificações"
+          aria-label="Notificações"
+        >
+          <Bell className={`w-5 h-5 ${totalBellCount > 0 ? 'text-[#d9ac3c]' : ''}`} />
+          {totalBellCount > 0 && (
+            <span className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-[#c0261c] text-white font-bold text-[10px] flex items-center justify-center border border-[#d9ac3c] shadow-md">
+              {totalBellCount > 99 ? '99+' : totalBellCount}
+            </span>
+          )}
+        </button>
 
-          {/* Dropdown Popover */}
-          {showNotifications && (
-            <div className="absolute left-3 right-3 mx-auto top-full mt-2 max-w-sm sm:left-auto sm:right-0 sm:w-80 bg-[#150c0c] border border-[#d9ac3c] rounded-2xl shadow-2xl p-4 z-50 space-y-3 animate-fade-in">
-              <div className="flex items-center justify-between pb-2 border-b border-[#3b1b18]">
-                <h3 className="font-cinzel text-sm font-bold text-[#d9ac3c] flex items-center gap-2">
+        {/* Dropdown Popover */}
+        {showNotifications && (
+          <div className="absolute left-3 right-3 mx-auto top-full mt-2 max-w-sm sm:left-auto sm:right-0 sm:w-88 bg-[#150c0c] border border-[#d9ac3c] rounded-2xl shadow-2xl p-4 z-50 space-y-3 animate-fade-in">
+            <div className="flex items-center justify-between pb-2 border-b border-[#3b1b18]">
+              <h3 className="font-cinzel text-sm font-bold text-[#d9ac3c] flex items-center gap-2">
+                {isStudent ? (
+                  <Bell className="w-4 h-4 text-[#d9ac3c]" />
+                ) : (
                   <UserPlus className="w-4 h-4 text-[#d9ac3c]" />
-                  <span>Notificações</span>
-                </h3>
-                <span className="px-2 py-0.5 rounded-full bg-[#c0261c] text-white font-bold text-xs">
-                  {totalBellCount}
-                </span>
-              </div>
+                )}
+                <span>Notificações</span>
+              </h3>
+              <span className="px-2 py-0.5 rounded-full bg-[#c0261c] text-white font-bold text-xs">
+                {totalBellCount}
+              </span>
+            </div>
 
-              {unreadWorkoutCount > 0 && (
-                <div className="space-y-2 max-h-48 overflow-y-auto pr-1 no-scrollbar">
-                  <span className="text-[11px] uppercase tracking-wider font-bold text-[#d9ac3c] block">
-                    Treinos Finalizados ({unreadWorkoutCount})
-                  </span>
-                  {workoutNotifications.slice(0, 5).map((wn) => (
-                    <div
-                      key={wn.id}
-                      className="p-2.5 rounded-xl bg-[#211312] border border-[#d9ac3c]/40 space-y-1.5"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <strong className="text-xs text-[#f2e8d2] font-bold block truncate">
-                            {wn.studentName} · Treino {wn.tab}
-                          </strong>
-                          <span className="text-[11px] text-[#ab9a86] block">
-                            Semana {wn.weekIndex + 1} concluída
-                          </span>
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setShowNotifications(false);
-                            onMarkWorkoutNotificationRead?.(wn.studentId, wn.id);
-                            onOpenStudentWorkout?.(wn.studentId, wn.weekIndex, wn.tab);
-                          }}
-                          className="flex-1 min-h-[36px] py-1 rounded-lg bg-[#d9ac3c] text-black font-bold text-xs cursor-pointer"
-                        >
-                          Abrir Treino
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onMarkWorkoutNotificationRead?.(wn.studentId, wn.id)}
-                          className="min-h-[36px] px-2.5 py-1 rounded-lg bg-[#150c0c] border border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2] text-xs cursor-pointer"
-                          title="Marcar como lida"
-                        >
-                          <Check className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
+            {isStudent ? (
+              <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1 no-scrollbar">
+                {studentOverdueMessage && (
+                  <div className="p-2.5 rounded-xl bg-[#2a1210] border border-[#c0261c] space-y-1">
+                    <span className="text-[11px] font-bold text-[#f87171] block">
+                      Aviso Financeiro
+                    </span>
+                    <p className="text-xs text-[#f2e8d2]">{studentOverdueMessage}</p>
+                  </div>
+                )}
 
-              {pendingCount > 0 ? (
-                <div className="space-y-2.5 max-h-56 overflow-y-auto pr-1 no-scrollbar">
-                  {pendingStudents.map((p) => (
-                    <div
-                      key={p.id}
-                      className="p-3 rounded-xl bg-[#211312] border border-[#3b1b18] space-y-2"
-                    >
-                      <div className="flex items-center gap-3">
-                        <div className="w-10 h-10 rounded-full border border-[#d9ac3c] bg-[#150c0c] overflow-hidden flex items-center justify-center font-cinzel text-sm font-bold text-[#d9ac3c] flex-none">
-                          {p.photo ? (
-                            <img src={p.photo} alt={p.name} className="w-full h-full object-cover" />
-                          ) : (
-                            p.name[0] || '?'
+                {studentDeliveryNotifications.length > 0 ? (
+                  <div className="space-y-2">
+                    <span className="text-[11px] uppercase tracking-wider font-bold text-[#d9ac3c] block">
+                      Treinos Entregues ({studentDeliveryNotifications.length})
+                    </span>
+                    {studentDeliveryNotifications.slice(0, 6).map((dn) => (
+                      <div
+                        key={dn.id}
+                        className={`p-2.5 rounded-xl border space-y-1.5 ${
+                          dn.readByStudent
+                            ? 'bg-[#19100f] border-[#3b1b18]/80 opacity-80'
+                            : 'bg-[#211312] border-[#d9ac3c]/60'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <strong className="text-xs text-[#f2e8d2] font-bold block">
+                              {dn.readByStudent ? 'Treino Entregue' : 'Novo Treino Entregue!'}
+                            </strong>
+                            <span className="text-[11px] text-[#d9ac3c] block">
+                              {dn.summary}
+                            </span>
+                            <span className="text-[10px] text-[#ab9a86] block">
+                              Enviado em {formatShortDateTime(dn.deliveredAt)}
+                            </span>
+                          </div>
+                          {!dn.readByStudent && (
+                            <span className="px-1.5 py-0.5 rounded bg-[#d9ac3c] text-black text-[9px] font-black uppercase shrink-0">
+                              Novo
+                            </span>
                           )}
                         </div>
-                        <div className="flex-1 min-w-0">
-                          <strong className="text-xs text-[#f2e8d2] font-bold block truncate">
-                            {p.name}
-                          </strong>
-                          <span className="text-[10px] text-[#ab9a86] block truncate">
-                            {p.mod} · @{p.user}
-                          </span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowNotifications(false);
+                              onMarkDeliveryNotificationRead?.(dn.studentId, dn.id);
+                              onOpenStudentWorkout?.(
+                                dn.studentId,
+                                dn.weekIndices?.[0] ?? 0,
+                                'A'
+                              );
+                            }}
+                            className="flex-1 min-h-[36px] py-1 rounded-lg bg-[#d9ac3c] text-black font-bold text-xs cursor-pointer"
+                          >
+                            Abrir Treino
+                          </button>
+                          {!dn.readByStudent && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onMarkDeliveryNotificationRead?.(dn.studentId, dn.id)
+                              }
+                              className="min-h-[36px] px-2.5 py-1 rounded-lg bg-[#150c0c] border border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2] text-xs cursor-pointer"
+                              title="Marcar como lida"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                         </div>
                       </div>
+                    ))}
+                  </div>
+                ) : !studentOverdueMessage ? (
+                  <div className="py-5 text-center text-xs text-[#ab9a86] italic">
+                    Nenhuma notificação nova no momento.
+                  </div>
+                ) : null}
 
-                      <div className="flex gap-2 pt-1 border-t border-[#3b1b18]/60">
-                        <button
-                          type="button"
-                          onClick={() => onAcceptPending(p.id)}
-                          className="flex-1 min-h-[38px] py-1.5 rounded-lg bg-[#d9ac3c] text-black font-bold text-xs flex items-center justify-center gap-1 hover:brightness-110 cursor-pointer"
+                {onRefreshSync && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowNotifications(false);
+                      onRefreshSync();
+                    }}
+                    disabled={isSyncing}
+                    className="w-full min-h-[40px] py-2 rounded-xl bg-[#211312] border border-[#3b1b18] text-[#d9ac3c] hover:border-[#d9ac3c] text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
+                    <span>{isSyncing ? 'Atualizando...' : 'Atualizar Treinos Agora'}</span>
+                  </button>
+                )}
+              </div>
+            ) : (
+              <>
+                {deliveryNotifications.length > 0 && (
+                  <div className="space-y-2 max-h-48 overflow-y-auto pr-1 no-scrollbar">
+                    <span className="text-[11px] uppercase tracking-wider font-bold text-emerald-400 flex items-center gap-1.5">
+                      <Send className="w-3 h-3" />
+                      <span>Avisos de Entrega de Treino ({unreadDeliveryCount})</span>
+                    </span>
+                    {deliveryNotifications.slice(0, 6).map((dn) => {
+                      const statusLabel = dn.studentSeenAt
+                        ? `Visualizado ${formatShortDateTime(dn.studentSeenAt)}`
+                        : dn.studentReceivedAt
+                        ? `Recebido pelo aluno ${formatShortDateTime(dn.studentReceivedAt)}`
+                        : dn.cloudConfirmedAt
+                        ? 'Salvo e entregue na nuvem'
+                        : 'Aguardando envio para a nuvem';
+                      const statusTone = dn.studentSeenAt
+                        ? 'text-emerald-300 border-emerald-500/40 bg-emerald-500/10'
+                        : dn.studentReceivedAt
+                        ? 'text-sky-300 border-sky-500/40 bg-sky-500/10'
+                        : dn.cloudConfirmedAt
+                        ? 'text-[#d9ac3c] border-[#d9ac3c]/40 bg-[#d9ac3c]/10'
+                        : 'text-amber-300 border-amber-500/40 bg-amber-500/10';
+                      return (
+                        <div
+                          key={dn.id}
+                          className={`p-2.5 rounded-xl border space-y-1.5 ${
+                            dn.readByCoach
+                              ? 'bg-[#1a100f] border-[#3b1b18]/70 opacity-80'
+                              : 'bg-[#211312] border-emerald-500/45'
+                          }`}
                         >
-                          <Check className="w-3.5 h-3.5" /> Aceitar
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onRejectPending(p.id)}
-                          className="flex-1 min-h-[38px] py-1.5 rounded-lg bg-[#c0261c] text-white font-bold text-xs flex items-center justify-center gap-1 hover:bg-[#a01f17] cursor-pointer"
-                        >
-                          <X className="w-3.5 h-3.5" /> Recusar
-                        </button>
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <strong className="text-xs text-[#f2e8d2] font-bold block truncate">
+                                {dn.studentName}
+                              </strong>
+                              <span className="text-[11px] text-[#ab9a86] block truncate">
+                                {dn.summary}
+                              </span>
+                            </div>
+                            <span className="text-[10px] text-[#ab9a86] shrink-0">
+                              {formatShortDateTime(dn.deliveredAt)}
+                            </span>
+                          </div>
+                          <div
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-semibold ${statusTone}`}
+                          >
+                            {dn.cloudConfirmedAt ? (
+                              <CloudCheck className="w-3 h-3 shrink-0" />
+                            ) : (
+                              <Clock className="w-3 h-3 shrink-0" />
+                            )}
+                            <span>{statusLabel}</span>
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setShowNotifications(false);
+                                onMarkDeliveryNotificationRead?.(dn.studentId, dn.id);
+                                onOpenStudentWorkout?.(
+                                  dn.studentId,
+                                  dn.weekIndices?.[0] ?? 0,
+                                  'A'
+                                );
+                              }}
+                              className="flex-1 min-h-[34px] py-1 rounded-lg bg-[#d9ac3c] text-black font-bold text-xs cursor-pointer"
+                            >
+                              Abrir Treino
+                            </button>
+                            {!dn.readByCoach && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onMarkDeliveryNotificationRead?.(dn.studentId, dn.id)
+                                }
+                                className="min-h-[34px] px-2.5 py-1 rounded-lg bg-[#150c0c] border border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2] text-xs cursor-pointer"
+                                title="Marcar aviso como lido"
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {unreadWorkoutCount > 0 && (
+                  <div className="space-y-2 max-h-44 overflow-y-auto pr-1 no-scrollbar">
+                    <span className="text-[11px] uppercase tracking-wider font-bold text-[#d9ac3c] block">
+                      Treinos Finalizados ({unreadWorkoutCount})
+                    </span>
+                    {workoutNotifications.slice(0, 5).map((wn) => (
+                      <div
+                        key={wn.id}
+                        className="p-2.5 rounded-xl bg-[#211312] border border-[#d9ac3c]/40 space-y-1.5"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <strong className="text-xs text-[#f2e8d2] font-bold block truncate">
+                              {wn.studentName} · Treino {wn.tab}
+                            </strong>
+                            <span className="text-[11px] text-[#ab9a86] block">
+                              Semana {wn.weekIndex + 1} concluída
+                            </span>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowNotifications(false);
+                              onMarkWorkoutNotificationRead?.(wn.studentId, wn.id);
+                              onOpenStudentWorkout?.(wn.studentId, wn.weekIndex, wn.tab);
+                            }}
+                            className="flex-1 min-h-[36px] py-1 rounded-lg bg-[#d9ac3c] text-black font-bold text-xs cursor-pointer"
+                          >
+                            Abrir Treino
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onMarkWorkoutNotificationRead?.(wn.studentId, wn.id)}
+                            className="min-h-[36px] px-2.5 py-1 rounded-lg bg-[#150c0c] border border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2] text-xs cursor-pointer"
+                            title="Marcar como lida"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </div>
-                    </div>
-                  ))}
-                </div>
-              ) : unreadWorkoutCount === 0 ? (
-                <div className="py-6 text-center text-xs text-[#ab9a86] italic">
-                  Nenhuma notificação pendente no momento.
-                </div>
-              ) : null}
+                    ))}
+                  </div>
+                )}
 
-              {totalBellCount > 0 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowNotifications(false);
-                    onGoToPanel();
-                  }}
-                  className="w-full min-h-[40px] py-2 rounded-xl bg-[#211312] border border-[#3b1b18] text-[#d9ac3c] hover:border-[#d9ac3c] text-xs font-bold transition-colors cursor-pointer"
-                >
-                  Ver no Painel do Treinador →
-                </button>
-              )}
-            </div>
-          )}
-        </div>
-      )}
+                {pendingCount > 0 ? (
+                  <div className="space-y-2.5 max-h-48 overflow-y-auto pr-1 no-scrollbar">
+                    {pendingStudents.map((p) => (
+                      <div
+                        key={p.id}
+                        className="p-3 rounded-xl bg-[#211312] border border-[#3b1b18] space-y-2"
+                      >
+                        <div className="flex items-center gap-3">
+                          <div className="w-10 h-10 rounded-full border border-[#d9ac3c] bg-[#150c0c] overflow-hidden flex items-center justify-center font-cinzel text-sm font-bold text-[#d9ac3c] flex-none">
+                            {p.photo ? (
+                              <img src={p.photo} alt={p.name} className="w-full h-full object-cover" />
+                            ) : (
+                              p.name[0] || '?'
+                            )}
+                          </div>
+                          <div className="flex-1 min-w-0">
+                            <strong className="text-xs text-[#f2e8d2] font-bold block truncate">
+                              {p.name}
+                            </strong>
+                            <span className="text-[10px] text-[#ab9a86] block truncate">
+                              {p.mod} · @{p.user}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="flex gap-2 pt-1 border-t border-[#3b1b18]/60">
+                          <button
+                            type="button"
+                            onClick={() => onAcceptPending(p.id)}
+                            className="flex-1 min-h-[38px] py-1.5 rounded-lg bg-[#d9ac3c] text-black font-bold text-xs flex items-center justify-center gap-1 hover:brightness-110 cursor-pointer"
+                          >
+                            <Check className="w-3.5 h-3.5" /> Aceitar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onRejectPending(p.id)}
+                            className="flex-1 min-h-[38px] py-1.5 rounded-lg bg-[#c0261c] text-white font-bold text-xs flex items-center justify-center gap-1 hover:bg-[#a01f17] cursor-pointer"
+                          >
+                            <X className="w-3.5 h-3.5" /> Recusar
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : unreadWorkoutCount === 0 && deliveryNotifications.length === 0 ? (
+                  <div className="py-6 text-center text-xs text-[#ab9a86] italic">
+                    Nenhuma notificação pendente no momento.
+                  </div>
+                ) : null}
+
+                {totalBellCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowNotifications(false);
+                      onGoToPanel();
+                    }}
+                    className="w-full min-h-[40px] py-2 rounded-xl bg-[#211312] border border-[#3b1b18] text-[#d9ac3c] hover:border-[#d9ac3c] text-xs font-bold transition-colors cursor-pointer"
+                  >
+                    Ver no Painel do Treinador →
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+        )}
+      </div>
 
       {/* Chat Quick Button (always visible) */}
       <button
@@ -340,11 +564,22 @@ export const Header: React.FC<HeaderProps> = ({
             type="button"
             onClick={onRefreshSync}
             disabled={isSyncing}
-            className="flex items-center gap-1.5 px-3 min-h-[40px] rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c] hover:text-[#d9ac3c] disabled:opacity-60 transition-colors text-xs font-semibold cursor-pointer whitespace-nowrap"
-            title="Atualizar dados e treinos do servidor"
+            className={`relative flex items-center gap-1.5 px-3 min-h-[40px] rounded-xl bg-[#211312] border text-[#f2e8d2] hover:border-[#d9ac3c] hover:text-[#d9ac3c] disabled:opacity-60 transition-colors text-xs font-semibold cursor-pointer whitespace-nowrap ${
+              hasPendingSync ? 'border-amber-400/70' : 'border-[#3b1b18]'
+            }`}
+            title={
+              hasPendingSync
+                ? 'Há alterações aguardando envio — clique para salvar e atualizar'
+                : 'Atualizar dados e treinos do servidor'
+            }
           >
             <RefreshCw className={`w-4 h-4 text-[#d9ac3c] ${isSyncing ? 'animate-spin' : ''}`} />
-            <span>{isSyncing ? 'Atualizando...' : 'Atualizar'}</span>
+            <span>
+              {isSyncing ? 'Atualizando...' : hasPendingSync ? 'Atualizar (Pendente)' : 'Atualizar'}
+            </span>
+            {hasPendingSync && !isSyncing && (
+              <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
+            )}
           </button>
         )}
 

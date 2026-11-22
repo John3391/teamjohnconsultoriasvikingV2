@@ -1,4 +1,4 @@
-import { TeamStore, Student, ExerciseLibraryItem, UserSession, SavedStudentAccount, WorkoutTemplate, MuscleGroup, ChatMessage, HabitPillar, DailyHabitEntry } from '../types';
+import { TeamStore, Student, ExerciseLibraryItem, UserSession, SavedStudentAccount, WorkoutTemplate, MuscleGroup, ChatMessage, HabitPillar, DailyHabitEntry, WorkoutDeliveryNotice, WorkoutDeliveryStatus } from '../types';
 import { e1, iso, uid, hashPassword, genWeeks, COACH_HASH, isPowerliftingExercise, getExerciseStandardDescription, getExerciseSetsCount } from './calc';
 import {
   Bytes,
@@ -1859,6 +1859,8 @@ let lastRemoteMainStoreRaw: Partial<TeamStore> | null = null;
 const remoteStudentDocsMap = new Map<string, Student>();
 let remoteSyncTimer: number | null = null;
 let remoteSyncInFlight = false;
+let inFlightSyncPromise: Promise<boolean> | null = null;
+let pendingHydratedFromLocal = false;
 let immediateSyncRequested = false;
 let quotaToastShown = false;
 let lastServerRefreshAt = 0;
@@ -2055,8 +2057,42 @@ const persistLocalStoreSnapshot = (store: TeamStore, markMainUnsynced: boolean, 
   }
 };
 
+const hydratePendingSyncFromLocalStorage = (storeSnapshot: TeamStore) => {
+  try {
+    const unsyncedIds = readUnsyncedStudentIds();
+    unsyncedIds.forEach((id) => {
+      if (!pendingStudentMap.has(id)) {
+        const found = storeSnapshot.students.find((s) => s.id === id);
+        if (found) {
+          pendingStudentMap.set(id, found);
+        }
+      }
+    });
+    if (localStorage.getItem(UNSYNCED_FLAG_KEY) === '1' && !pendingMainConfigSync) {
+      pendingMainConfigSync = true;
+      if (!pendingRemoteStore) {
+        pendingRemoteStore = storeSnapshot;
+      }
+    }
+    const hasPending =
+      pendingStudentMap.size > 0 ||
+      pendingMainConfigSync ||
+      Boolean(pendingRemoteStore) ||
+      pendingDeletedStudentIds.size > 0;
+    if (hasPending) {
+      updateSyncStatus({ hasPending: true });
+    }
+  } catch {}
+  pendingHydratedFromLocal = true;
+};
+
 export const getLatestStore = (): TeamStore => {
-  if (latestAuthoritativeStore) return latestAuthoritativeStore;
+  if (latestAuthoritativeStore) {
+    if (!pendingHydratedFromLocal) {
+      hydratePendingSyncFromLocalStorage(latestAuthoritativeStore);
+    }
+    return latestAuthoritativeStore;
+  }
   return loadStore();
 };
 
@@ -2067,6 +2103,7 @@ export const loadStore = (): TeamStore => {
       const parsed: Partial<TeamStore> = JSON.parse(raw);
       const norm = normalizeStore(parsed);
       latestAuthoritativeStore = norm;
+      hydratePendingSyncFromLocalStorage(norm);
       return norm;
     }
   } catch (e) {
@@ -2078,11 +2115,13 @@ export const loadStore = (): TeamStore => {
       const parsedBackup: Partial<TeamStore> = JSON.parse(rawBackup);
       const norm = normalizeStore(parsedBackup);
       latestAuthoritativeStore = norm;
+      hydratePendingSyncFromLocalStorage(norm);
       return norm;
     }
   } catch (e) {}
   const seed = createSeedData();
   latestAuthoritativeStore = seed;
+  hydratePendingSyncFromLocalStorage(seed);
   return seed;
 };
 
@@ -2284,21 +2323,42 @@ export const flushPendingStoreSync = async (): Promise<boolean> => {
     window.clearTimeout(remoteSyncTimer);
     remoteSyncTimer = null;
   }
-  if (remoteSyncInFlight || isRemoteSyncQuotaBlocked()) return false;
-  if (!pendingRemoteStore && pendingStudentMap.size === 0 && !pendingMainConfigSync && pendingDeletedStudentIds.size === 0) {
-    return false;
+  if (inFlightSyncPromise) {
+    try {
+      await inFlightSyncPromise;
+    } catch {}
   }
-  const storeToSync = pendingRemoteStore || getLatestStore();
+  if (isRemoteSyncQuotaBlocked()) return false;
+
+  const latest = getLatestStore();
+  hydratePendingSyncFromLocalStorage(latest);
+
+  if (!pendingRemoteStore && pendingStudentMap.size === 0 && !pendingMainConfigSync && pendingDeletedStudentIds.size === 0) {
+    return true;
+  }
+  const storeToSync = pendingRemoteStore || latest;
   pendingRemoteStore = null;
   const shouldFollowUpImmediately = immediateSyncRequested;
   immediateSyncRequested = false;
 
-  const ok = await syncStoreToFirebase(storeToSync);
-  if (!ok && !isRemoteSyncQuotaBlocked()) {
-    if (!pendingRemoteStore && (pendingStudentMap.size > 0 || pendingMainConfigSync)) {
-      pendingRemoteStore = storeToSync;
+  const runSync = async (): Promise<boolean> => {
+    const ok = await syncStoreToFirebase(storeToSync);
+    if (!ok && !isRemoteSyncQuotaBlocked()) {
+      if (!pendingRemoteStore && (pendingStudentMap.size > 0 || pendingMainConfigSync)) {
+        pendingRemoteStore = storeToSync;
+      }
     }
+    return ok;
+  };
+
+  inFlightSyncPromise = runSync();
+  let ok = false;
+  try {
+    ok = await inFlightSyncPromise;
+  } finally {
+    inFlightSyncPromise = null;
   }
+
   if (
     (pendingRemoteStore || pendingStudentMap.size > 0 || pendingMainConfigSync) &&
     ok &&
@@ -2307,7 +2367,7 @@ export const flushPendingStoreSync = async (): Promise<boolean> => {
   ) {
     if (shouldFollowUpImmediately || immediateSyncRequested) {
       immediateSyncRequested = false;
-      void flushPendingStoreSync();
+      return flushPendingStoreSync();
     } else {
       remoteSyncTimer = window.setTimeout(() => {
         remoteSyncTimer = null;
@@ -2321,6 +2381,7 @@ export const flushPendingStoreSync = async (): Promise<boolean> => {
 export interface RefreshStoreResult {
   ok: boolean;
   updated?: boolean;
+  flushedLocal?: boolean;
   store?: TeamStore;
   reason?: 'quota' | 'offline' | 'error';
 }
@@ -2332,9 +2393,15 @@ export const refreshStoreFromServer = async (
     return { ok: false, reason: 'offline' };
   }
 
-  // First try flushing any unsaved local changes if allowed
-  if ((pendingRemoteStore || pendingStudentMap.size > 0 || pendingMainConfigSync) && !isRemoteSyncQuotaBlocked()) {
-    await flushPendingStoreSync();
+  hydratePendingSyncFromLocalStorage(getLatestStore());
+
+  let flushedLocal = false;
+  // First flush any unsaved local changes and wait for any active upload to finish before reading server
+  if (
+    (pendingRemoteStore || pendingStudentMap.size > 0 || pendingMainConfigSync || pendingDeletedStudentIds.size > 0 || inFlightSyncPromise) &&
+    !isRemoteSyncQuotaBlocked()
+  ) {
+    flushedLocal = await flushPendingStoreSync();
   }
 
   try {
@@ -2383,9 +2450,12 @@ export const refreshStoreFromServer = async (
         localStorage.removeItem(UNSYNCED_FLAG_KEY);
       } catch {}
       onUpdate?.(merged);
+    } else if (changed) {
+      persistLocalStoreSnapshot(merged, pendingMainConfigSync);
+      onUpdate?.(merged);
     }
 
-    return { ok: true, updated: changed, store: merged };
+    return { ok: true, updated: changed, flushedLocal, store: merged };
   } catch (err) {
     if (isQuotaExceededError(err)) {
       tripQuotaCircuitBreaker();
@@ -2571,6 +2641,397 @@ export const updateStudentInStore = (
   persistLocalStoreSnapshot(nextStore, false, [studentId]);
   scheduleRemoteFlush(options?.immediate);
   return nextStore;
+};
+
+export interface WorkoutDeliveryResult {
+  ok: boolean;
+  cloudConfirmedAt?: string;
+  offline?: boolean;
+  quota?: boolean;
+  notice: WorkoutDeliveryNotice;
+  store: TeamStore;
+}
+
+const buildWorkoutDeliverySummary = (student: Student, targetIndices: number[]): string => {
+  const weeks = student.weeks || [];
+  if (targetIndices.length === 1) {
+    const idx = targetIndices[0];
+    const w = weeks[idx];
+    const tabs = (w?.tr || []).join(', ');
+    const exCount = (w?.ex || []).length;
+    return `Semana ${idx + 1}${tabs ? ` (Treinos ${tabs})` : ''} · ${exCount} exercício(s)`;
+  }
+  const totalEx = targetIndices.reduce((acc, idx) => acc + ((weeks[idx]?.ex || []).length), 0);
+  const weekLabels = targetIndices.map((idx) => `S${idx + 1}`).slice(0, 4).join(', ');
+  const suffix = targetIndices.length > 4 ? ` +${targetIndices.length - 4}` : '';
+  return `${targetIndices.length} semana(s) (${weekLabels}${suffix}) · ${totalEx} exercício(s)`;
+};
+
+// Saves all pending student workout changes, publishes targeted weeks, writes to Firestore, verifies on server, and creates a delivery notification record
+export const deliverStudentWorkoutToServer = async (
+  studentId: string,
+  options?: { weekIndices?: number[]; activeWeekIndex?: number | null }
+): Promise<WorkoutDeliveryResult | null> => {
+  const currentStore = getLatestStore();
+  const targetStudent = currentStore.students.find((s) => s.id === studentId);
+  if (!targetStudent) return null;
+
+  const nowIso = new Date().toISOString();
+  const weeks = targetStudent.weeks || [];
+  let targetIndices: number[] = [];
+
+  if (options?.weekIndices && options.weekIndices.length > 0) {
+    targetIndices = options.weekIndices.filter((i) => i >= 0 && i < weeks.length);
+  } else {
+    const unpublishedIndices = weeks
+      .map((w, idx) => (!w.pub ? idx : -1))
+      .filter((idx) => idx >= 0);
+    if (unpublishedIndices.length > 0) {
+      targetIndices = unpublishedIndices;
+      if (
+        typeof options?.activeWeekIndex === 'number' &&
+        options.activeWeekIndex >= 0 &&
+        options.activeWeekIndex < weeks.length &&
+        !targetIndices.includes(options.activeWeekIndex)
+      ) {
+        targetIndices.push(options.activeWeekIndex);
+      }
+    } else if (
+      typeof options?.activeWeekIndex === 'number' &&
+      options.activeWeekIndex >= 0 &&
+      options.activeWeekIndex < weeks.length
+    ) {
+      targetIndices = [options.activeWeekIndex];
+    } else {
+      targetIndices = weeks.map((_, idx) => idx);
+    }
+  }
+  targetIndices.sort((a, b) => a - b);
+
+  const summary = buildWorkoutDeliverySummary(targetStudent, targetIndices);
+  const noticeId = `del_${uid()}`;
+  const initialNotice: WorkoutDeliveryNotice = {
+    id: noticeId,
+    studentId: targetStudent.id,
+    studentName: targetStudent.name,
+    weekIndices: targetIndices,
+    summary,
+    deliveredAt: nowIso,
+    readByStudent: false,
+    readByCoach: false,
+  };
+
+  let latestStore = updateStudentInStore(
+    studentId,
+    (st) => {
+      st.weeks = (st.weeks || []).map((w, idx) =>
+        targetIndices.includes(idx) && !w.pub ? { ...w, pub: nowIso } : w
+      );
+      st.lastWorkoutEditedAt = nowIso;
+      st.lastWorkoutDelivery = {
+        id: noticeId,
+        deliveredAt: nowIso,
+        weekIndices: targetIndices,
+        summary,
+        status: 'pending_cloud',
+      };
+      st.workoutDeliveryNotifications = [
+        initialNotice,
+        ...(st.workoutDeliveryNotifications || []).filter((n) => n.id !== noticeId),
+      ].slice(0, 20);
+    },
+    { immediate: true }
+  );
+
+  if (isRemoteSyncQuotaBlocked()) {
+    return { ok: false, quota: true, notice: initialNotice, store: latestStore };
+  }
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return { ok: false, offline: true, notice: initialNotice, store: latestStore };
+  }
+
+  const flushed = await flushPendingStoreSync();
+  if (!flushed) {
+    return {
+      ok: false,
+      offline: currentSyncStatus.phase === 'offline',
+      quota: currentSyncStatus.phase === 'quota',
+      notice: initialNotice,
+      store: getLatestStore(),
+    };
+  }
+
+  // Verify on Firestore server that the delivered document is actually persisted
+  let cloudConfirmedAt: string | undefined;
+  try {
+    const serverSnap = await getDocFromServer(doc(db, 'students', studentId));
+    const serverData = serverSnap.exists() ? (serverSnap.data() as Student) : null;
+    if (serverData && serverData.lastWorkoutDelivery?.id === noticeId) {
+      cloudConfirmedAt = new Date().toISOString();
+    }
+  } catch (err) {
+    if (isQuotaExceededError(err)) {
+      tripQuotaCircuitBreaker();
+      return { ok: false, quota: true, notice: initialNotice, store: getLatestStore() };
+    }
+    if (isConnectionError(err)) {
+      return { ok: false, offline: true, notice: initialNotice, store: getLatestStore() };
+    }
+    logFirestoreError(err, OperationType.GET, `students/${studentId}`);
+  }
+
+  if (!cloudConfirmedAt) {
+    return { ok: false, notice: initialNotice, store: getLatestStore() };
+  }
+
+  const confirmedNotice: WorkoutDeliveryNotice = {
+    ...initialNotice,
+    cloudConfirmedAt,
+  };
+
+  latestStore = updateStudentInStore(
+    studentId,
+    (st) => {
+      if (st.lastWorkoutDelivery?.id === noticeId) {
+        const nextStatus: WorkoutDeliveryStatus = st.lastWorkoutDelivery.studentSeenAt
+          ? 'seen_student'
+          : st.lastWorkoutDelivery.studentReceivedAt
+          ? 'received_student'
+          : 'delivered_cloud';
+        st.lastWorkoutDelivery = {
+          ...st.lastWorkoutDelivery,
+          cloudConfirmedAt,
+          status: nextStatus,
+        };
+      }
+      st.workoutDeliveryNotifications = (st.workoutDeliveryNotifications || []).map((n) =>
+        n.id === noticeId ? { ...n, cloudConfirmedAt } : n
+      );
+    },
+    { immediate: true }
+  );
+
+  await flushPendingStoreSync();
+  return {
+    ok: true,
+    cloudConfirmedAt,
+    notice: confirmedNotice,
+    store: getLatestStore(),
+  };
+};
+
+// Called automatically by the student's device when it receives a newly delivered workout
+export const acknowledgeStudentWorkoutDelivery = async (
+  studentId: string,
+  deliveryId: string
+): Promise<TeamStore> => {
+  const nowIso = new Date().toISOString();
+  const committed = updateStudentInStore(
+    studentId,
+    (st) => {
+      if (st.lastWorkoutDelivery?.id === deliveryId && !st.lastWorkoutDelivery.studentReceivedAt) {
+        const nextStatus: WorkoutDeliveryStatus = st.lastWorkoutDelivery.studentSeenAt
+          ? 'seen_student'
+          : 'received_student';
+        st.lastWorkoutDelivery = {
+          ...st.lastWorkoutDelivery,
+          studentReceivedAt: nowIso,
+          status: nextStatus,
+        };
+      }
+      st.workoutDeliveryNotifications = (st.workoutDeliveryNotifications || []).map((n) =>
+        n.id === deliveryId && !n.studentReceivedAt ? { ...n, studentReceivedAt: nowIso } : n
+      );
+    },
+    { immediate: true }
+  );
+  await flushPendingStoreSync();
+  return committed;
+};
+
+// Called when the student opens a workout or dismisses a delivery notification
+export const markStudentWorkoutDeliverySeen = (
+  studentId: string,
+  noticeId?: string
+): TeamStore => {
+  const nowIso = new Date().toISOString();
+  return updateStudentInStore(
+    studentId,
+    (st) => {
+      st.seen = nowIso;
+      if (
+        st.lastWorkoutDelivery &&
+        (!noticeId || st.lastWorkoutDelivery.id === noticeId)
+      ) {
+        st.lastWorkoutDelivery = {
+          ...st.lastWorkoutDelivery,
+          studentReceivedAt: st.lastWorkoutDelivery.studentReceivedAt || nowIso,
+          studentSeenAt: st.lastWorkoutDelivery.studentSeenAt || nowIso,
+          status: 'seen_student',
+        };
+      }
+      st.workoutDeliveryNotifications = (st.workoutDeliveryNotifications || []).map((n) =>
+        !noticeId || n.id === noticeId
+          ? {
+              ...n,
+              readByStudent: true,
+              studentReceivedAt: n.studentReceivedAt || nowIso,
+              studentSeenAt: n.studentSeenAt || nowIso,
+            }
+          : n
+      );
+    },
+    { immediate: true }
+  );
+};
+
+// Called when the coach marks a delivery notice as read inside Notificações
+export const markCoachDeliveryNotificationRead = (
+  studentId: string,
+  noticeId?: string
+): TeamStore => {
+  return updateStudentInStore(
+    studentId,
+    (st) => {
+      st.workoutDeliveryNotifications = (st.workoutDeliveryNotifications || []).map((n) =>
+        !noticeId || n.id === noticeId ? { ...n, readByCoach: true } : n
+      );
+    },
+    { immediate: true }
+  );
+};
+
+// Batch release & deliver unpublished weeks for multiple students with server confirmation + Notificações notice
+export const deliverBatchStudentWorkoutsToServer = async (
+  studentIds?: string[]
+): Promise<{
+  ok: boolean;
+  releasedCount: number;
+  studentCount: number;
+  offline?: boolean;
+  quota?: boolean;
+  store: TeamStore;
+}> => {
+  const currentStore = getLatestStore();
+  const idFilter = studentIds ? new Set(studentIds) : null;
+  const nowIso = new Date().toISOString();
+  const targets: { studentId: string; mutator: (draft: Student) => void }[] = [];
+  const deliveredMeta = new Map<string, { noticeId: string; weekIndices: number[] }>();
+  let releasedCount = 0;
+
+  currentStore.students.forEach((s) => {
+    if (idFilter && !idFilter.has(s.id)) return;
+    const pendingIndices = (s.weeks || [])
+      .map((w, idx) => (!w.pub ? idx : -1))
+      .filter((idx) => idx >= 0);
+    if (pendingIndices.length === 0) return;
+
+    releasedCount += pendingIndices.length;
+    const noticeId = `del_${uid()}`;
+    const summary = buildWorkoutDeliverySummary(s, pendingIndices);
+    deliveredMeta.set(s.id, { noticeId, weekIndices: pendingIndices });
+
+    targets.push({
+      studentId: s.id,
+      mutator: (draft) => {
+        draft.weeks = (draft.weeks || []).map((w) => (w.pub ? w : { ...w, pub: nowIso }));
+        draft.lastWorkoutEditedAt = nowIso;
+        draft.lastWorkoutDelivery = {
+          id: noticeId,
+          deliveredAt: nowIso,
+          weekIndices: pendingIndices,
+          summary,
+          status: 'pending_cloud',
+        };
+        const notice: WorkoutDeliveryNotice = {
+          id: noticeId,
+          studentId: draft.id,
+          studentName: draft.name,
+          weekIndices: pendingIndices,
+          summary,
+          deliveredAt: nowIso,
+          readByStudent: false,
+          readByCoach: false,
+        };
+        draft.workoutDeliveryNotifications = [
+          notice,
+          ...(draft.workoutDeliveryNotifications || []).filter((n) => n.id !== noticeId),
+        ].slice(0, 20);
+      },
+    });
+  });
+
+  if (releasedCount === 0 || targets.length === 0) {
+    return { ok: true, releasedCount: 0, studentCount: 0, store: currentStore };
+  }
+
+  let latestStore = updateStudentsBatchInStore(targets, { immediate: true, bumpPubm: 2 });
+
+  if (isRemoteSyncQuotaBlocked()) {
+    return {
+      ok: false,
+      releasedCount,
+      studentCount: targets.length,
+      quota: true,
+      store: latestStore,
+    };
+  }
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return {
+      ok: false,
+      releasedCount,
+      studentCount: targets.length,
+      offline: true,
+      store: latestStore,
+    };
+  }
+
+  const flushed = await flushPendingStoreSync();
+  if (!flushed) {
+    return {
+      ok: false,
+      releasedCount,
+      studentCount: targets.length,
+      offline: currentSyncStatus.phase === 'offline',
+      quota: currentSyncStatus.phase === 'quota',
+      store: getLatestStore(),
+    };
+  }
+
+  const confirmedAt = new Date().toISOString();
+  const confirmTargets: { studentId: string; mutator: (draft: Student) => void }[] = [];
+  deliveredMeta.forEach(({ noticeId }, sid) => {
+    confirmTargets.push({
+      studentId: sid,
+      mutator: (draft) => {
+        if (draft.lastWorkoutDelivery?.id === noticeId) {
+          const nextStatus: WorkoutDeliveryStatus = draft.lastWorkoutDelivery.studentSeenAt
+            ? 'seen_student'
+            : draft.lastWorkoutDelivery.studentReceivedAt
+            ? 'received_student'
+            : 'delivered_cloud';
+          draft.lastWorkoutDelivery = {
+            ...draft.lastWorkoutDelivery,
+            cloudConfirmedAt: confirmedAt,
+            status: nextStatus,
+          };
+        }
+        draft.workoutDeliveryNotifications = (draft.workoutDeliveryNotifications || []).map((n) =>
+          n.id === noticeId ? { ...n, cloudConfirmedAt: confirmedAt } : n
+        );
+      },
+    });
+  });
+
+  latestStore = updateStudentsBatchInStore(confirmTargets, { immediate: true });
+  await flushPendingStoreSync();
+
+  return {
+    ok: true,
+    releasedCount,
+    studentCount: targets.length,
+    store: getLatestStore(),
+  };
 };
 
 // Atomic batch updater for passing/distributing workouts or releasing weeks across selected students cleanly

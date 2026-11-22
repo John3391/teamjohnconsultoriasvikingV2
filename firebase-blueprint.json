@@ -149,6 +149,15 @@
         "workoutNotifications": {
           "type": "array"
         },
+        "workoutDeliveryNotifications": {
+          "type": "array"
+        },
+        "lastWorkoutDelivery": {
+          "type": "object"
+        },
+        "lastWorkoutEditedAt": {
+          "type": "string"
+        },
         "accessToken": {
           "type": "string",
           "maxLength": 64
