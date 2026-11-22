@@ -1,6 +1,6 @@
 import jsPDF from 'jspdf';
 import html2canvas from 'html2canvas';
-import { Student, TeamStore, WeekPeriod } from '../types';
+import { DietDayKey, Student, StudentDietPlan, TeamStore, WeekPeriod } from '../types';
 import {
   LIFTS,
   RPG_CHAIN_LABELS,
@@ -23,11 +23,17 @@ import {
   parseExercisePrescription,
 } from './calc';
 import {
+  DIET_DAY_META,
+  DIET_DAY_ORDER,
   MEAL_PERIOD_META,
+  getDietMealsForDay,
+  getDietScopeBadgeLabel,
   suggestDefaultFiberGoal,
+  sumMealItems,
   summarizeDayMeals,
   summarizeNutritionRange,
 } from './nutrition';
+import { CARB_CYCLE_DAY_META, computeCarbCycleWeeklySummary } from './dietEngine';
 
 export interface PDFExportResult {
   filename: string;
@@ -1932,5 +1938,247 @@ export const exportNutritionReportPDF = async (
   }
 
   const filename = `nutricao_${slugifyFilename(student.name)}_${days}d_${iso(new Date())}.pdf`;
+  return deliverPDF(doc, filename);
+};
+
+export const exportPrescribedDietPDF = async (
+  store: TeamStore,
+  student: Student,
+  dietPlan: StudentDietPlan
+): Promise<PDFExportResult> => {
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const marginX = 12;
+  const contentWidth = pageWidth - marginX * 2;
+  const bottomLimit = pageHeight - 16;
+
+  let y = 12;
+  const ensureSpace = (needed: number) => {
+    if (y + needed > bottomLimit) {
+      doc.addPage();
+      y = 14;
+    }
+  };
+
+  // Header
+  doc.setFillColor(21, 12, 12);
+  doc.roundedRect(marginX, y, contentWidth, 24, 2.5, 2.5, 'F');
+  doc.setDrawColor(217, 172, 60);
+  doc.roundedRect(marginX, y, contentWidth, 24, 2.5, 2.5, 'S');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(13);
+  doc.setTextColor(217, 172, 60);
+  doc.text(cleanPdfText(store.name || 'Team John Consultorias').toUpperCase(), marginX + 4, y + 7.5);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9.5);
+  doc.setTextColor(242, 232, 210);
+  const scopeLabel = getDietScopeBadgeLabel(dietPlan);
+  const versionTag = `v${dietPlan.currentVersion || 1}`;
+  doc.text(
+    cleanPdfText(`Dieta Prescrita: ${dietPlan.title || 'Plano Alimentar'} (${scopeLabel} · ${versionTag})`),
+    marginX + 4,
+    y + 13.8
+  );
+  doc.setFontSize(7.8);
+  doc.setTextColor(185, 168, 150);
+  doc.text(
+    cleanPdfText(
+      `Aluno: ${student.name} | Peso: ${student.bw || '-'} kg | Status: ${dietPlan.published ? 'Publicada' : 'Rascunho'} | Emitido em ${formatDateBR(iso(new Date()))}`
+    ),
+    marginX + 4,
+    y + 19.8
+  );
+  y += 28;
+
+  // Macro goal summary
+  const goal = student.macroGoal;
+  if (goal && goal.calories > 0) {
+    doc.setFillColor(250, 247, 242);
+    doc.setDrawColor(220, 210, 195);
+    doc.roundedRect(marginX, y, contentWidth, 12, 1.5, 1.5, 'FD');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.5);
+    doc.setTextColor(28, 22, 20);
+    doc.text(
+      cleanPdfText(
+        `Meta Diaria Alvo: ${goal.calories} kcal · P ${goal.proteinG}g · C ${goal.carbsG}g · G ${goal.fatG}g · Fibras ${goal.fiberG || suggestDefaultFiberGoal(goal.calories)}g`
+      ),
+      marginX + 3.5,
+      y + 7.4
+    );
+    y += 15;
+  }
+
+  // Carb Cycling matrix if enabled
+  const weeklyMap = DIET_DAY_ORDER.reduce((acc, d) => {
+    acc[d] = getDietMealsForDay(dietPlan, d, 0);
+    return acc;
+  }, {} as Record<DietDayKey, ReturnType<typeof getDietMealsForDay>>);
+
+  if (dietPlan.carbCycle?.enabled) {
+    const ccSummary = computeCarbCycleWeeklySummary(weeklyMap, dietPlan.carbCycle);
+    ensureSpace(26);
+    doc.setFillColor(33, 19, 18);
+    doc.roundedRect(marginX, y, contentWidth, 21, 1.5, 1.5, 'F');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.5);
+    doc.setTextColor(217, 172, 60);
+    doc.text(
+      cleanPdfText(
+        `Ciclo de Carboidratos (${dietPlan.carbCycle.pattern.toUpperCase()}) · Media semanal: ${ccSummary.weeklyAverages.kcal} kcal (P ${ccSummary.weeklyAverages.protein}g · C ${ccSummary.weeklyAverages.carbs}g · G ${ccSummary.weeklyAverages.fat}g)`
+      ),
+      marginX + 3.5,
+      y + 6
+    );
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.5);
+    doc.setTextColor(242, 232, 210);
+    const colW = (contentWidth - 7) / 7;
+    ccSummary.perDay.forEach((d, idx) => {
+      const x = marginX + 3.5 + idx * colW;
+      const meta = CARB_CYCLE_DAY_META[d.dayType];
+      doc.text(
+        cleanPdfText(`${DIET_DAY_META[d.day].shortLabel}: ${meta.shortLabel} (${d.totals.carbs}g C)`),
+        x,
+        y + 13
+      );
+      doc.text(cleanPdfText(`${d.totals.kcal} kcal`), x, y + 17.5);
+    });
+    y += 24;
+  }
+
+  if (dietPlan.generalNotes?.trim()) {
+    const noteLines = doc.splitTextToSize(
+      cleanPdfText(`Conduta e Orientacoes Gerais: ${dietPlan.generalNotes.trim()}`),
+      contentWidth - 6
+    );
+    const boxH = noteLines.length * 4 + 4;
+    ensureSpace(boxH + 3);
+    doc.setFillColor(254, 247, 228);
+    doc.setDrawColor(217, 172, 60);
+    doc.roundedRect(marginX, y, contentWidth, boxH, 1.2, 1.2, 'FD');
+    doc.setFont('helvetica', 'italic');
+    doc.setFontSize(8);
+    doc.setTextColor(28, 22, 20);
+    doc.text(noteLines, marginX + 3, y + 4.3);
+    y += boxH + 4;
+  }
+
+  // Deduplicate identical days when diet is uniform across the week
+  const daySignatures = DIET_DAY_ORDER.map((d) =>
+    JSON.stringify(
+      (weeklyMap[d] || []).map((s) => ({
+        t: s.title,
+        tm: s.time,
+        i: (s.items || []).map((it) => `${it.foodId}:${it.quantity}:${it.unitLabel}`),
+      }))
+    )
+  );
+  const allDaysIdentical = daySignatures.every((sig) => sig === daySignatures[0]);
+  const daysToPrint: Array<{ label: string; dayKey: DietDayKey }> = allDaysIdentical
+    ? [{ label: 'Cardapio Padrao (Segunda a Domingo)', dayKey: 'seg' }]
+    : DIET_DAY_ORDER.map((d) => ({ label: DIET_DAY_META[d].label, dayKey: d }));
+
+  daysToPrint.forEach(({ label, dayKey }) => {
+    const slots = weeklyMap[dayKey] || [];
+    const dayTotals = sumMealItems(slots.flatMap((s) => s.items || []));
+    const ccType = dietPlan.carbCycle?.enabled ? dietPlan.carbCycle.dayTypes?.[dayKey] : null;
+    const ccLabel = ccType ? ` · ${CARB_CYCLE_DAY_META[ccType].badgeText}` : '';
+
+    ensureSpace(16);
+    doc.setFillColor(237, 228, 210);
+    doc.setDrawColor(184, 138, 34);
+    doc.roundedRect(marginX, y, contentWidth, 7.5, 1.2, 1.2, 'FD');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9);
+    doc.setTextColor(28, 22, 20);
+    doc.text(cleanPdfText(`${label}${ccLabel}`), marginX + 3, y + 5.1);
+    doc.setFontSize(7.8);
+    doc.text(
+      cleanPdfText(
+        `${dayTotals.kcal} kcal | P ${dayTotals.protein}g · C ${dayTotals.carbs}g · G ${dayTotals.fat}g · Fib ${dayTotals.fiber}g`
+      ),
+      pageWidth - marginX - 3,
+      y + 5.1,
+      { align: 'right' }
+    );
+    y += 9.5;
+
+    slots.forEach((slot) => {
+      const slotTotals = sumMealItems(slot.items || []);
+      ensureSpace(12);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8.4);
+      doc.setTextColor(150, 102, 14);
+      doc.text(
+        cleanPdfText(`${slot.time} - ${slot.title} (${slotTotals.kcal} kcal | P:${slotTotals.protein}g C:${slotTotals.carbs}g G:${slotTotals.fat}g)`),
+        marginX + 2,
+        y + 4
+      );
+      y += 5.2;
+
+      (slot.items || []).forEach((it) => {
+        ensureSpace(5);
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(7.6);
+        doc.setTextColor(38, 30, 26);
+        doc.text(
+          cleanPdfText(
+            `· ${it.foodName}: ${it.quantity} ${it.unitLabel} (${it.gramsEquivalent}g) - ${it.kcal} kcal (P ${it.protein}g / C ${it.carbs}g / G ${it.fat}g)`
+          ),
+          marginX + 5,
+          y + 3.2
+        );
+        y += 4.3;
+      });
+
+      if (slot.substitutions?.trim()) {
+        const subLines = doc.splitTextToSize(
+          cleanPdfText(`Trocas aprovadas: ${slot.substitutions.trim()}`),
+          contentWidth - 10
+        );
+        ensureSpace(subLines.length * 3.8 + 2);
+        doc.setFont('helvetica', 'italic');
+        doc.setFontSize(7.2);
+        doc.setTextColor(34, 120, 82);
+        doc.text(subLines, marginX + 5, y + 3);
+        y += subLines.length * 3.8 + 1;
+      }
+
+      if (slot.notes?.trim()) {
+        const commentLines = doc.splitTextToSize(
+          cleanPdfText(`Obs: ${slot.notes.trim()}`),
+          contentWidth - 10
+        );
+        ensureSpace(commentLines.length * 3.8 + 2);
+        doc.setFont('helvetica', 'italic');
+        doc.setFontSize(7.2);
+        doc.setTextColor(105, 92, 82);
+        doc.text(commentLines, marginX + 5, y + 3);
+        y += commentLines.length * 3.8 + 1;
+      }
+      y += 2;
+    });
+    y += 2;
+  });
+
+  const totalPages = doc.getNumberOfPages();
+  for (let p = 1; p <= totalPages; p++) {
+    doc.setPage(p);
+    doc.setDrawColor(224, 214, 198);
+    doc.line(marginX, pageHeight - 11, pageWidth - marginX, pageHeight - 11);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.5);
+    doc.setTextColor(105, 92, 82);
+    doc.text(
+      cleanPdfText(`${store.name || 'Team John'} · Dieta Prescrita de ${student.name} (${versionTag})`),
+      marginX,
+      pageHeight - 6.5
+    );
+    doc.text(`Pagina ${p} de ${totalPages}`, pageWidth - marginX, pageHeight - 6.5, { align: 'right' });
+  }
+
+  const filename = `dieta_prescrita_${slugifyFilename(student.name)}_${versionTag}_${iso(new Date())}.pdf`;
   return deliverPDF(doc, filename);
 };

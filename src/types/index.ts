@@ -245,6 +245,17 @@ export interface FoodUnitOption {
   grams: number; // conversion factor to grams/ml
 }
 
+export interface TacoMicronutrients {
+  calciumMg?: number;
+  ironMg?: number;
+  sodiumMg?: number;
+  potassiumMg?: number;
+  vitaminCMg?: number;
+  magnesiumMg?: number;
+}
+
+export type DietaryRestrictionTag = 'sem_lactose' | 'sem_gluten' | 'vegetariano';
+
 export interface FoodItem {
   id: string;
   name: string;
@@ -257,11 +268,17 @@ export interface FoodItem {
     | 'Laticínios'
     | 'Suplementos'
     | 'Bebidas';
+  tacoCode?: string;
   kcal: number; // per 100g/100ml
   protein: number; // per 100g/100ml
   carbs: number; // per 100g/100ml
   fat: number; // per 100g/100ml
   fiber: number; // per 100g/100ml
+  micronutrients?: TacoMicronutrients; // per 100g/100ml
+  restrictionTags?: DietaryRestrictionTag[];
+  prepVideoUrl?: string;
+  prepTip?: string;
+  source?: 'TACO' | 'Personalizado';
   units: FoodUnitOption[];
 }
 
@@ -278,6 +295,8 @@ export interface MealFoodItem {
   carbs: number; // 1 decimal
   fat: number; // 1 decimal
   fiber: number; // 1 decimal
+  micronutrients?: TacoMicronutrients;
+  approvedSubstituteIds?: string[];
 }
 
 export interface MealEntry {
@@ -313,6 +332,56 @@ export interface PrescribedMealOption {
   notes?: string;
 }
 
+export type CarbCycleDayType = 'low' | 'high' | 'normal';
+
+export type CarbCyclePattern = '2x1' | '3x1' | 'custom';
+
+export interface CarbCycleDayTarget {
+  kcal: number;
+  protein: number;
+  carbs: number;
+  fat: number;
+}
+
+export interface CarbCycleConfig {
+  enabled: boolean;
+  pattern: CarbCyclePattern;
+  dayTypes: Record<DietDayKey, CarbCycleDayType>;
+  lowDayTarget?: CarbCycleDayTarget;
+  highDayTarget?: CarbCycleDayTarget;
+  normalDayTarget?: CarbCycleDayTarget;
+  weekOffset?: number;
+  nextWeekNote?: string;
+}
+
+export interface DietAuditEntry {
+  id: string;
+  at: string; // ISO
+  actorRole: 'c';
+  action: string;
+  summary: string;
+  versionNumber?: number;
+}
+
+export interface DietPlanVersion {
+  version: number;
+  label: string;
+  savedAt: string; // ISO
+  published: boolean;
+  note?: string;
+  snapshot: {
+    title?: string;
+    scope?: DietPlanScope;
+    customScopeLabel?: string;
+    cycleWeeks?: number;
+    generalNotes?: string;
+    meals: PrescribedMealSlot[];
+    weeklyMeals?: Partial<Record<DietDayKey, PrescribedMealSlot[]>>;
+    dayNotes?: Partial<Record<DietDayKey, string>>;
+    carbCycle?: CarbCycleConfig;
+  };
+}
+
 export interface PrescribedMealSlot {
   id: string;
   period: MealPeriod;
@@ -322,6 +391,7 @@ export interface PrescribedMealSlot {
   options?: PrescribedMealOption[];
   notes?: string;
   substitutions?: string;
+  prepVideoUrl?: string;
 }
 
 export type PresetMealCategory =
@@ -355,10 +425,41 @@ export interface StudentDietPlan {
   weeklyMeals?: Partial<Record<DietDayKey, PrescribedMealSlot[]>>;
   dayNotes?: Partial<Record<DietDayKey, string>>;
   multiWeekPlans?: Record<number, DietWeekPlan>;
+  carbCycle?: CarbCycleConfig;
+  versions?: DietPlanVersion[];
+  currentVersion?: number;
+  auditLog?: DietAuditEntry[];
   published: boolean;
   publishedAt?: string;
   updatedAt: string;
   updatedBy: 'coach';
+}
+
+export type ReadyDietCategory =
+  | 'emagrecimento'
+  | 'cutting'
+  | 'hipertrofia'
+  | 'bulking'
+  | 'manutencao'
+  | 'cetogenica'
+  | 'ciclo_carbo';
+
+export interface ReadyDietPlanTemplate {
+  id: string;
+  title: string;
+  category: ReadyDietCategory;
+  badge: string;
+  objectiveSummary: string;
+  description: string;
+  scope: DietPlanScope;
+  generalNotes: string;
+  macroSplitLabel: string;
+  baseWeightKg: number;
+  baseCalories?: number;
+  restrictionTags?: DietaryRestrictionTag[];
+  version?: number;
+  weeklyMeals: Record<DietDayKey, PrescribedMealSlot[]>;
+  dayNotes?: Partial<Record<DietDayKey, string>>;
 }
 
 export type DailyNutritionMood = 'no_foco' | 'atencao' | 'saiu_do_plano';
@@ -391,11 +492,41 @@ export interface NotificationChannelPrefs {
   email: boolean;
 }
 
+export interface WaterReminderSlot {
+  id: string;
+  time: string; // HH:mm in student local time
+  amountMl?: number;
+  enabled: boolean;
+}
+
+export interface StudentHydrationReminderSettings {
+  enabled: boolean;
+  defaultDoseMl?: number;
+  reminders: WaterReminderSlot[];
+  updatedAt?: string;
+}
+
+export interface SupplementReminderSlot {
+  id: string;
+  name: string;
+  dosage?: string;
+  time: string; // HH:mm in student local time
+  enabled: boolean;
+}
+
+export interface StudentSupplementReminderSettings {
+  enabled: boolean;
+  reminders: SupplementReminderSlot[];
+  updatedAt?: string;
+}
+
 export interface StudentNotificationPreferences {
   emailAddress?: string;
   workout: NotificationChannelPrefs;
   chat: NotificationChannelPrefs;
   financial: NotificationChannelPrefs;
+  waterReminders?: StudentHydrationReminderSettings;
+  supplementReminders?: StudentSupplementReminderSettings;
   updatedAt?: string;
 }
 
@@ -415,6 +546,44 @@ export interface StudentMealNotificationSettings {
 }
 
 export type LoadRoundingStep = 1 | 2 | 2.5 | 5 | 10;
+
+export type AnamnesisStatus = 'nao_enviada' | 'agendada' | 'enviada' | 'concluida';
+
+export interface StudentAnamnesisData {
+  age?: number;
+  heightCm?: number;
+  initialWeightKg?: number;
+  occupation?: string;
+  injuriesOrSurgeries?: string;
+  medicalConditions?: string;
+  medications?: string;
+  medicalClearance?: 'sim' | 'acompanhamento' | 'nao';
+  sleepHoursAvg?: number;
+  sleepQuality?: 'otimo' | 'bom' | 'regular' | 'ruim';
+  stressLevel?: 'baixo' | 'moderado' | 'alto';
+  smokingOrAlcohol?: string;
+  waterIntakeLiters?: number;
+  trainingExperience?: 'iniciante' | 'intermediario' | 'avancado' | 'competidor';
+  weeklyAvailabilityDays?: number;
+  sessionDurationMinutes?: number;
+  primaryObjective?: string;
+  foodAllergiesOrRestrictions?: string;
+  dietRoutineNotes?: string;
+  additionalNotes?: string;
+}
+
+export interface StudentAnamnesis {
+  token?: string;
+  status: AnamnesisStatus;
+  scheduledDate?: string; // YYYY-MM-DD
+  scheduledTime?: string; // HH:mm
+  coachInstructions?: string;
+  linkGeneratedAt?: string; // ISO
+  sentViaChatAt?: string; // ISO
+  submittedAt?: string; // ISO
+  updatedAt?: string; // ISO
+  data?: StudentAnamnesisData;
+}
 
 export interface Student {
   id: string;
@@ -471,6 +640,7 @@ export interface Student {
   lastWorkoutTime?: string; // ISO string with precise time (e.g. 2026-11-12T03:30:00Z) of last recorded activity
   workoutNotifications?: WorkoutCompletionNotification[]; // Coach notifications when athlete completes a workout
   accessToken?: string; // Coach-generated direct access token for 1-tap student login links
+  anamnesis?: StudentAnamnesis; // Coach-scheduled initial health anamnesis & responses
   updatedAt?: string; // ISO timestamp of last update to this student document
 }
 
@@ -537,6 +707,9 @@ export interface TeamStore {
   removedLibNames?: string[];
   templates?: WorkoutTemplate[];
   removedTemplateIds?: string[];
+  customFoods?: FoodItem[];
+  favoriteDietTemplateIds?: string[];
+  customDietTemplates?: ReadyDietPlanTemplate[];
   pubm?: number;
 }
 

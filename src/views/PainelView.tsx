@@ -40,6 +40,8 @@ import { MonthlyFinancialSummary } from '../components/MonthlyFinancialSummary';
 import { ProgressionTrackerSection } from '../components/ProgressionTrackerSection';
 import { CoachNutritionSection } from '../components/CoachNutritionSection';
 import { WeeklyPerformanceSummaryCard } from '../components/WeeklyPerformanceSummaryCard';
+import { CoachGrowthEngagementDashboard } from '../components/CoachGrowthEngagementDashboard';
+import { CoachMacroGoalsSection } from '../components/CoachMacroGoalsSection';
 
 export type PainelTab = 'geral' | 'dieta';
 
@@ -47,7 +49,7 @@ interface PainelViewProps {
   store: TeamStore;
   activeTab?: PainelTab;
   onChangeTab?: (tab: PainelTab) => void;
-  onSelectStudent: (id: string, view: 'per' | 'evol') => void;
+  onSelectStudent: (id: string, view: 'per' | 'evol' | 'perfil') => void;
   onOpenWorkoutSheet?: (studentId: string, weekIndex: number, tab: string) => void;
   onAcceptPending: (id: string) => void;
   onRejectPending: (id: string) => void;
@@ -804,6 +806,16 @@ export const PainelView: React.FC<PainelViewProps> = ({
         <WeeklyPerformanceSummaryCard
           store={filteredStore}
           onSelectStudent={onSelectStudent}
+        />
+
+        {/* Dashboard de Crescimento Mensal de Alunos & Média de Engajamento nos Treinos */}
+        <CoachGrowthEngagementDashboard store={filteredStore} />
+
+        {/* Metas Macro Nutricionais Personalizadas por Aluno (Proteína, Carboidratos, Gorduras -> Objetivo Diário Automático) */}
+        <CoachMacroGoalsSection
+          store={filteredStore}
+          onUpdateStore={onUpdateStore}
+          onOpenDietPrescription={() => setPainelTab('dieta')}
         />
       </section>
 

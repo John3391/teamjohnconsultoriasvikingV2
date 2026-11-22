@@ -72,6 +72,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'per', rune: 'ᛏ', label: 'Periodização', icon: <CalendarRange className="w-5 h-5 text-[#d9ac3c]" /> },
     { id: 'dieta', rune: 'ᛖ', label: 'Prescrever Dieta', icon: <Utensils className="w-5 h-5 text-[#34d399]" /> },
     { id: 'evol', rune: 'ᛊ', label: 'Evolução', icon: <TrendingUp className="w-5 h-5 text-[#d9ac3c]" /> },
+    { id: 'perfil', rune: 'ᚱ', label: 'Perfil & Anamnese', icon: <User className="w-5 h-5 text-[#d9ac3c]" /> },
     { id: 'lib', rune: 'ᚹ', label: 'Biblioteca', icon: <Dumbbell className="w-5 h-5 text-[#d9ac3c]" /> },
     { id: 'chat', rune: 'ᚲ', label: 'Chat Alunos', icon: <MessageSquare className="w-5 h-5 text-[#d9ac3c]" /> },
     { id: 'fin', rune: 'ᛈ', label: 'Financeiro', icon: <DollarSign className="w-5 h-5 text-[#d9ac3c]" /> },

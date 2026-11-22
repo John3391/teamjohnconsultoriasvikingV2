@@ -14,11 +14,13 @@ import { IMAGE_ACCEPT_ATTR, compressImageToDataUrl } from '../utils/imageUpload'
 import { appConfirm, appToast } from '../components/AppDialogHost';
 import { DietMacroCalculator } from '../components/DietMacroCalculator';
 import { MealMonitor } from '../components/MealMonitor';
-import { getLocalDateISO, summarizeDayMeals } from '../utils/nutrition';
+import { StudentMacroProgressCard } from '../components/StudentMacroProgressCard';
 import { PWAInstallButton } from '../components/PWAInstallButton';
 import { NotificationPreferencesPanel } from '../components/NotificationPreferencesPanel';
 import { MealNotificationsPanel } from '../components/MealNotificationsPanel';
+import { ReminderPreferencesPanel } from '../components/ReminderPreferencesPanel';
 import { HealthDashboardSection } from '../components/HealthDashboardSection';
+import { AnamnesisScheduleSection } from '../components/AnamnesisScheduleSection';
 import {
   Camera,
   LogOut,
@@ -46,6 +48,8 @@ interface PerfilViewProps {
   store: TeamStore;
   student: Student;
   readOnly?: boolean;
+  viewerRole?: 'c' | 'a';
+  onSelectStudentId?: (id: string) => void;
   onUpdateStore: (newStore: TeamStore) => void;
   onLogout: () => void;
 }
@@ -54,9 +58,12 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
   store,
   student,
   readOnly = true,
+  viewerRole,
+  onSelectStudentId,
   onUpdateStore,
   onLogout,
 }) => {
+  const effectiveViewerRole: 'c' | 'a' = viewerRole ?? (readOnly ? 'a' : 'c');
   const [activeProfileTab, setActiveProfileTab] = useState<'geral' | 'refeicoes' | 'macros'>('geral');
   const [editingRmGoals, setEditingRmGoals] = useState(false);
   const [draftTargets, setDraftTargets] = useState<Record<string, number>>({});
@@ -247,6 +254,32 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
 
   return (
     <div className="space-y-6 max-w-2xl animate-fade-in">
+      {/* Coach Student Switcher */}
+      {effectiveViewerRole === 'c' && onSelectStudentId && store.students.length > 0 && (
+        <div className="card-viking p-4 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <span className="text-[11px] font-bold uppercase tracking-wider text-[#d9ac3c] block">
+              Perfil do Aluno Selecionado
+            </span>
+            <p className="text-xs text-[#ab9a86]">
+              Escolha o atleta para agendar a anamnese, enviar o link e consultar dados de saúde.
+            </p>
+          </div>
+          <select
+            aria-label="Selecionar aluno"
+            value={student.id}
+            onChange={(e) => onSelectStudentId(e.target.value)}
+            className="min-h-[42px] bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-xl px-3.5 py-2 text-xs font-semibold text-[#f2e8d2] focus:outline-none"
+          >
+            {store.students.map((st) => (
+              <option key={st.id} value={st.id}>
+                {st.name} ({st.mod})
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+
       {/* Profile Header */}
       <div className="card-viking p-6 flex flex-col items-center text-center space-y-3">
         <div className="w-24 h-24 rounded-full border-2 border-[#d9ac3c] bg-[#211312] overflow-hidden flex items-center justify-center font-cinzel text-3xl font-bold text-[#d9ac3c] shadow-md">
@@ -265,7 +298,7 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
 
         <label className="px-4 py-2 rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c] text-xs font-semibold cursor-pointer flex items-center gap-1.5 transition-colors">
           <Camera className="w-4 h-4 text-[#d9ac3c]" />
-          <span>Trocar Minha Foto</span>
+          <span>{effectiveViewerRole === 'c' ? 'Trocar Foto do Aluno' : 'Trocar Minha Foto'}</span>
           <input
             type="file"
             accept={IMAGE_ACCEPT_ATTR}
@@ -278,7 +311,7 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
         </label>
       </div>
 
-      <PWAInstallButton variant="banner" />
+      {effectiveViewerRole === 'a' && <PWAInstallButton variant="banner" />}
 
       {/* Profile Navigation Tabs */}
       <div className="grid grid-cols-3 gap-1.5 sm:gap-2 p-1.5 rounded-2xl bg-[#150c0c] border border-[#3b1b18]">
@@ -346,6 +379,15 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
 
       {activeProfileTab === 'geral' ? (
         <>
+          {/* Agendamento de Anamnese Inicial */}
+          <AnamnesisScheduleSection
+            store={store}
+            student={student}
+            viewerRole={effectiveViewerRole}
+            readOnly={readOnly}
+            onUpdateStore={onUpdateStore}
+          />
+
           {/* Peso Corporal & Configurações do Aluno */}
           <div className="card-viking p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#3b1b18]">
@@ -537,6 +579,13 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
             onOpenMeals={() => setActiveProfileTab('refeicoes')}
           />
 
+          {/* Preferências de Lembrete (Consumo de Água & Suplementação integrados com Push) */}
+          <ReminderPreferencesPanel
+            student={student}
+            onUpdateStore={onUpdateStore}
+            readOnly={readOnly}
+          />
+
           {/* 1RM Lift Cards */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             {LIFTS.map((L) => (
@@ -549,53 +598,13 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
             ))}
           </div>
 
-          {/* Quick Diet & Macro Goal Summary Strip */}
-          {(() => {
-            const todayTotals = summarizeDayMeals(student.mealLogs, getLocalDateISO()).totals;
-            return (
-              <div className="card-viking p-4 flex flex-wrap items-center justify-between gap-3 border-[#d9ac3c]/40">
-                <div className="flex items-center gap-2.5">
-                  <span className="p-2 rounded-xl bg-[#34d399]/15 text-[#34d399] border border-[#34d399]/40">
-                    <Utensils className="w-4 h-4" />
-                  </span>
-                  <div>
-                    <strong className="text-xs font-bold text-[#f2e8d2] block tabular-nums">
-                      {student.macroGoal
-                        ? `Hoje: ${todayTotals.kcal} / ${student.macroGoal.calories} kcal`
-                        : `Minhas Refeições (${todayTotals.kcal} kcal hoje)`}
-                    </strong>
-                    <span className="text-[11px] text-[#ab9a86] tabular-nums">
-                      {student.macroGoal ? (
-                        <>
-                          Meta: <strong className="text-[#d9ac3c]">{student.macroGoal.proteinG}g P</strong> ·{' '}
-                          <strong className="text-[#6fa8bf]">{student.macroGoal.carbsG}g C</strong> ·{' '}
-                          <strong className="text-[#e67e22]">{student.macroGoal.fatG}g G</strong>
-                        </>
-                      ) : (
-                        'Registre refeições diárias e calcule sua meta nutricional.'
-                      )}
-                    </span>
-                  </div>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setActiveProfileTab('refeicoes')}
-                    className="min-h-[40px] px-3.5 py-2 rounded-lg bg-[#d9ac3c] text-black text-xs font-bold cursor-pointer whitespace-nowrap hover:brightness-110"
-                  >
-                    Minhas Refeições →
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setActiveProfileTab('macros')}
-                    className="min-h-[40px] px-3.5 py-2 rounded-lg bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-xs font-semibold text-[#d9ac3c] cursor-pointer whitespace-nowrap"
-                  >
-                    {student.macroGoal ? 'Recalcular' : 'Calculadora'}
-                  </button>
-                </div>
-              </div>
-            );
-          })()}
+          {/* Macro Progress Bars Summary Card */}
+          <StudentMacroProgressCard
+            student={student}
+            onOpenMeals={() => setActiveProfileTab('refeicoes')}
+            onOpenCalculator={() => setActiveProfileTab('macros')}
+            compact={true}
+          />
 
       {/* Automatic Medals & Badges Showcase */}
       {(() => {
@@ -1068,17 +1077,19 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
       )}
 
       {/* Logout Button */}
-      <button
-        onClick={async () => {
-          if (await appConfirm('Deseja realmente sair do aplicativo?', { title: 'Sair da Conta', confirmLabel: 'Sair', danger: true })) {
-            onLogout();
-          }
-        }}
-        className="w-full py-3 rounded-xl bg-[#c0261c] text-white font-bold text-sm hover:bg-[#a01f17] flex items-center justify-center gap-2 shadow-md transition-colors cursor-pointer"
-      >
-        <LogOut className="w-4 h-4" />
-        <span>Sair do Aplicativo</span>
-      </button>
+      {effectiveViewerRole === 'a' && (
+        <button
+          onClick={async () => {
+            if (await appConfirm('Deseja realmente sair do aplicativo?', { title: 'Sair da Conta', confirmLabel: 'Sair', danger: true })) {
+              onLogout();
+            }
+          }}
+          className="w-full py-3 rounded-xl bg-[#c0261c] text-white font-bold text-sm hover:bg-[#a01f17] flex items-center justify-center gap-2 shadow-md transition-colors cursor-pointer"
+        >
+          <LogOut className="w-4 h-4" />
+          <span>Sair do Aplicativo</span>
+        </button>
+      )}
     </div>
   );
 };

@@ -152,6 +152,9 @@
         "accessToken": {
           "type": "string",
           "maxLength": 64
+        },
+        "anamnesis": {
+          "type": "object"
         }
       },
       "required": ["id", "name", "user", "mod", "rm"]
@@ -307,6 +310,15 @@
           "type": "array"
         },
         "templates": {
+          "type": "array"
+        },
+        "customFoods": {
+          "type": "array"
+        },
+        "favoriteDietTemplateIds": {
+          "type": "array"
+        },
+        "customDietTemplates": {
           "type": "array"
         }
       },

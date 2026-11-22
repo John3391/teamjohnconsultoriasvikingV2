@@ -93,6 +93,7 @@ export const NotificationPreferencesPanel: React.FC<NotificationPreferencesPanel
   ) => {
     const cleanEmail = (nextPrefs.emailAddress ?? emailDraft).trim();
     const payload: StudentNotificationPreferences = {
+      ...(student.notificationPreferences || {}),
       emailAddress: cleanEmail || undefined,
       workout: { ...nextPrefs.workout },
       chat: { ...nextPrefs.chat },

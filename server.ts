@@ -9,13 +9,14 @@ import crypto from 'crypto';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import {
+  FOOD_DATABASE,
   calculateFoodNutrition,
   findFoodById,
   getLocalDateISO,
   searchFoodsLocal,
   summarizeDayMeals,
 } from './src/utils/nutrition';
-import { MealEntry, MealPeriod } from './src/types';
+import { DietaryRestrictionTag, FoodItem, MealEntry, MealPeriod, StudentDietPlan } from './src/types';
 
 const execFileAsync = promisify(execFile);
 
@@ -23,6 +24,8 @@ dotenv.config();
 
 const CHAT_UPLOADS_DIR = path.resolve(process.cwd(), 'uploads', 'chat');
 const NUTRITION_STORE_FILE = path.resolve(process.cwd(), 'uploads', 'nutrition_meals.json');
+const CUSTOM_FOODS_FILE = path.resolve(process.cwd(), 'uploads', 'custom_foods.json');
+const DIET_PLANS_FILE = path.resolve(process.cwd(), 'uploads', 'diet_plans.json');
 fs.mkdirSync(CHAT_UPLOADS_DIR, { recursive: true });
 
 async function startServer() {
@@ -1066,13 +1069,228 @@ ${
     }
   };
 
-  app.get('/api/alimentos', (req, res) => {
+  const readCustomFoods = (): FoodItem[] => {
+    try {
+      if (fs.existsSync(CUSTOM_FOODS_FILE)) {
+        const raw = fs.readFileSync(CUSTOM_FOODS_FILE, 'utf8');
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {}
+    return [];
+  };
+
+  const writeCustomFoods = (items: FoodItem[]) => {
+    try {
+      fs.writeFileSync(CUSTOM_FOODS_FILE, JSON.stringify(items, null, 2));
+    } catch (e) {
+      console.error('Failed persisting custom_foods.json:', e);
+    }
+  };
+
+  const readDietPlansStore = (): Record<
+    string,
+    { studentId: string; dietPlan: StudentDietPlan; updatedAt: string }
+  > => {
+    try {
+      if (fs.existsSync(DIET_PLANS_FILE)) {
+        const raw = fs.readFileSync(DIET_PLANS_FILE, 'utf8');
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') return parsed;
+      }
+    } catch {}
+    return {};
+  };
+
+  const writeDietPlansStore = (
+    data: Record<string, { studentId: string; dietPlan: StudentDietPlan; updatedAt: string }>
+  ) => {
+    try {
+      fs.writeFileSync(DIET_PLANS_FILE, JSON.stringify(data, null, 2));
+    } catch (e) {
+      console.error('Failed persisting diet_plans.json:', e);
+    }
+  };
+
+  const VALID_RESTRICTIONS: DietaryRestrictionTag[] = ['sem_lactose', 'sem_gluten', 'vegetariano'];
+
+  const handleGetAlimentos = (req: express.Request, res: express.Response) => {
     const busca = String(req.query.busca || '');
-    const categoria = String(req.query.categoria || 'all');
+    const grupo = String(req.query.grupo || req.query.categoria || 'all');
+    const restricaoRaw = String(req.query.restricao || '').trim();
+    const restrictions = restricaoRaw
+      ? restricaoRaw
+          .split(',')
+          .map((s) => s.trim() as DietaryRestrictionTag)
+          .filter((s) => VALID_RESTRICTIONS.includes(s))
+      : undefined;
     const page = Math.max(1, parseInt(String(req.query.page || '1'), 10) || 1);
-    const limit = Math.min(100, Math.max(1, parseInt(String(req.query.limit || '30'), 10) || 30));
-    const result = searchFoodsLocal(busca, categoria, page, limit);
-    res.json(result);
+    const limit = Math.min(200, Math.max(1, parseInt(String(req.query.limit || '40'), 10) || 40));
+
+    const customFoods = readCustomFoods();
+    const mergedCatalog = [...customFoods, ...FOOD_DATABASE];
+    const result = searchFoodsLocal(busca, grupo, page, limit, restrictions, mergedCatalog);
+    res.json({
+      ...result,
+      catalogSize: mergedCatalog.length,
+    });
+  };
+
+  const handleCreateCustomFood = (req: express.Request, res: express.Response) => {
+    const body = req.body || {};
+    const name = String(body.name || '').trim().slice(0, 120);
+    if (!name) {
+      return res.status(400).json({ error: 'Nome do alimento é obrigatório.' });
+    }
+    const validCategories: FoodItem['category'][] = [
+      'Proteínas',
+      'Carboidratos',
+      'Frutas',
+      'Vegetais',
+      'Gorduras',
+      'Laticínios',
+      'Suplementos',
+      'Bebidas',
+    ];
+    const category: FoodItem['category'] = validCategories.includes(body.category)
+      ? body.category
+      : 'Carboidratos';
+
+    const protein = Math.max(0, Number(body.protein) || 0);
+    const carbs = Math.max(0, Number(body.carbs) || 0);
+    const fat = Math.max(0, Number(body.fat) || 0);
+    const fiber = Math.max(0, Number(body.fiber) || 0);
+    const kcal =
+      Number.isFinite(Number(body.kcal)) && Number(body.kcal) >= 0
+        ? Math.round(Number(body.kcal))
+        : Math.round(protein * 4 + carbs * 4 + fat * 9);
+
+    const units =
+      Array.isArray(body.units) && body.units.length > 0
+        ? body.units
+            .map((u: any) => ({
+              label: String(u?.label || 'g').slice(0, 40),
+              grams: Math.max(0.1, Number(u?.grams) || 1),
+            }))
+            .slice(0, 5)
+        : [
+            { label: 'g', grams: 1 },
+            { label: 'porção (100g)', grams: 100 },
+          ];
+
+    const newFood: FoodItem = {
+      id:
+        typeof body.id === 'string' && body.id.startsWith('custom_')
+          ? body.id
+          : `custom_${crypto.randomUUID().slice(0, 8)}`,
+      name,
+      category,
+      source: 'Personalizado',
+      kcal,
+      protein: Math.round(protein * 10) / 10,
+      carbs: Math.round(carbs * 10) / 10,
+      fat: Math.round(fat * 10) / 10,
+      fiber: Math.round(fiber * 10) / 10,
+      units,
+      restrictionTags: Array.isArray(body.restrictionTags)
+        ? body.restrictionTags.filter((t: any) => VALID_RESTRICTIONS.includes(t))
+        : undefined,
+      micronutrients:
+        body.micronutrients && typeof body.micronutrients === 'object'
+          ? {
+              calciumMg: Number(body.micronutrients.calciumMg) || 0,
+              ironMg: Number(body.micronutrients.ironMg) || 0,
+              sodiumMg: Number(body.micronutrients.sodiumMg) || 0,
+              potassiumMg: Number(body.micronutrients.potassiumMg) || 0,
+              vitaminCMg: Number(body.micronutrients.vitaminCMg) || 0,
+              magnesiumMg: Number(body.micronutrients.magnesiumMg) || 0,
+            }
+          : undefined,
+      prepTip: body.prepTip ? String(body.prepTip).slice(0, 180) : undefined,
+    };
+
+    const existing = readCustomFoods();
+    const filtered = existing.filter((f) => f.id !== newFood.id);
+    filtered.unshift(newFood);
+    writeCustomFoods(filtered);
+    res.status(201).json(newFood);
+  };
+
+  app.get('/api/alimentos', handleGetAlimentos);
+  app.get('/alimentos', handleGetAlimentos);
+  app.post('/api/alimentos', handleCreateCustomFood);
+  app.post('/alimentos', handleCreateCustomFood);
+
+  app.get('/api/dietas/:studentId', (req, res) => {
+    const studentId = String(req.params.studentId || '').trim();
+    const actorRole = String(req.headers['x-actor-role'] || req.query.role || '').trim();
+    const actorStudentId = String(req.headers['x-student-id'] || req.query.actorStudentId || '').trim();
+
+    if (!studentId) {
+      return res.status(400).json({ error: 'studentId é obrigatório.' });
+    }
+    // Data isolation: student can only access their own diet plan
+    if (actorRole === 'a' && actorStudentId && actorStudentId !== studentId) {
+      return res.status(403).json({ error: 'Acesso negado ao plano nutricional de outro aluno.' });
+    }
+
+    const plansMap = readDietPlansStore();
+    const record = plansMap[studentId] || null;
+    res.json({
+      studentId,
+      dietPlan: record?.dietPlan || null,
+      updatedAt: record?.updatedAt || null,
+    });
+  });
+
+  app.put('/api/dietas/:studentId', (req, res) => {
+    const studentId = String(req.params.studentId || '').trim();
+    const actorRole = String(req.headers['x-actor-role'] || req.body?.actorRole || '').trim();
+    if (!studentId) {
+      return res.status(400).json({ error: 'studentId é obrigatório.' });
+    }
+    // Security rule: student cannot edit or overwrite prescribed diet plan
+    if (actorRole === 'a') {
+      return res.status(403).json({
+        error: 'Apenas o treinador pode editar ou publicar a dieta prescrita.',
+      });
+    }
+
+    const incomingPlan = req.body?.dietPlan as StudentDietPlan | undefined;
+    if (!incomingPlan || typeof incomingPlan !== 'object' || !Array.isArray(incomingPlan.meals)) {
+      return res.status(400).json({ error: 'Estrutura de dietPlan inválida.' });
+    }
+
+    const plansMap = readDietPlansStore();
+    const prev = plansMap[studentId]?.dietPlan;
+    const nextVersion = Math.max(
+      Number(incomingPlan.currentVersion) || 1,
+      Number(prev?.currentVersion) || 1
+    );
+    const nowIso = new Date().toISOString();
+
+    const sanitizedPlan: StudentDietPlan = {
+      ...incomingPlan,
+      currentVersion: nextVersion,
+      updatedAt: nowIso,
+      auditLog:
+        Array.isArray(incomingPlan.auditLog) && incomingPlan.auditLog.length > 0
+          ? incomingPlan.auditLog.slice(0, 40)
+          : prev?.auditLog || [],
+      versions:
+        Array.isArray(incomingPlan.versions) && incomingPlan.versions.length > 0
+          ? incomingPlan.versions.slice(0, 20)
+          : prev?.versions || [],
+    };
+
+    plansMap[studentId] = {
+      studentId,
+      dietPlan: sanitizedPlan,
+      updatedAt: nowIso,
+    };
+    writeDietPlansStore(plansMap);
+
+    res.json({ ok: true, studentId, dietPlan: sanitizedPlan, updatedAt: nowIso });
   });
 
   app.get('/api/refeicoes/dia', (req, res) => {
@@ -1100,17 +1318,37 @@ ${
       return res.status(400).json({ error: 'Adicione pelo menos um alimento com quantidade positiva.' });
     }
 
+    const customFoods = readCustomFoods();
     const calculatedItems = [];
     for (const rawItem of items) {
-      const food = findFoodById(String(rawItem?.foodId || ''));
+      const foodId = String(rawItem?.foodId || '');
+      const food = findFoodById(foodId, customFoods);
       const qty = Number(rawItem?.quantity);
       const unitGrams = Number(rawItem?.unitGrams || 1);
       const unitLabel = String(rawItem?.unitLabel || 'g');
-      if (!food) {
-        return res.status(400).json({ error: 'Alimento não encontrado na base TACO/USDA.' });
-      }
       if (!Number.isFinite(qty) || qty <= 0) {
         return res.status(400).json({ error: 'Quantidade deve ser maior que zero.' });
+      }
+      if (!food) {
+        // Allow pre-computed custom foods created offline by student/coach
+        if (foodId.startsWith('custom_') && rawItem?.foodName) {
+          calculatedItems.push({
+            id: rawItem?.id || crypto.randomUUID(),
+            foodId,
+            foodName: String(rawItem.foodName).slice(0, 120),
+            quantity: Math.round(qty * 10) / 10,
+            unitLabel,
+            unitGrams,
+            gramsEquivalent: Math.round(qty * unitGrams * 10) / 10,
+            kcal: Math.max(0, Math.round(Number(rawItem.kcal) || 0)),
+            protein: Math.max(0, Math.round((Number(rawItem.protein) || 0) * 10) / 10),
+            carbs: Math.max(0, Math.round((Number(rawItem.carbs) || 0) * 10) / 10),
+            fat: Math.max(0, Math.round((Number(rawItem.fat) || 0) * 10) / 10),
+            fiber: Math.max(0, Math.round((Number(rawItem.fiber) || 0) * 10) / 10),
+          });
+          continue;
+        }
+        return res.status(400).json({ error: 'Alimento não encontrado na base TACO/USDA.' });
       }
       const calc = calculateFoodNutrition(food, qty, unitGrams, unitLabel, rawItem?.id);
       if (!calc) {
@@ -1161,12 +1399,35 @@ ${
     const existing = list[idx];
     let nextItems = existing.items;
     if (Array.isArray(items)) {
+      const customFoods = readCustomFoods();
       const recalculated = [];
       for (const rawItem of items) {
-        const food = findFoodById(String(rawItem?.foodId || ''));
+        const foodId = String(rawItem?.foodId || '');
+        const food = findFoodById(foodId, customFoods);
         const qty = Number(rawItem?.quantity);
-        if (!food || !Number.isFinite(qty) || qty <= 0) {
+        if (!Number.isFinite(qty) || qty <= 0) {
           return res.status(400).json({ error: 'Item inválido ou quantidade menor ou igual a zero.' });
+        }
+        if (!food) {
+          if (foodId.startsWith('custom_') && rawItem?.foodName) {
+            const unitGrams = Number(rawItem?.unitGrams || 1);
+            recalculated.push({
+              id: rawItem?.id || crypto.randomUUID(),
+              foodId,
+              foodName: String(rawItem.foodName).slice(0, 120),
+              quantity: Math.round(qty * 10) / 10,
+              unitLabel: String(rawItem?.unitLabel || 'g'),
+              unitGrams,
+              gramsEquivalent: Math.round(qty * unitGrams * 10) / 10,
+              kcal: Math.max(0, Math.round(Number(rawItem.kcal) || 0)),
+              protein: Math.max(0, Math.round((Number(rawItem.protein) || 0) * 10) / 10),
+              carbs: Math.max(0, Math.round((Number(rawItem.carbs) || 0) * 10) / 10),
+              fat: Math.max(0, Math.round((Number(rawItem.fat) || 0) * 10) / 10),
+              fiber: Math.max(0, Math.round((Number(rawItem.fiber) || 0) * 10) / 10),
+            });
+            continue;
+          }
+          return res.status(400).json({ error: 'Item inválido ou alimento não encontrado.' });
         }
         const calc = calculateFoodNutrition(
           food,

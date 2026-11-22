@@ -3004,6 +3004,8 @@ export const getStudentNotificationPreferences = (
       push: saved?.financial?.push ?? DEFAULT_STUDENT_NOTIFICATION_PREFS.financial.push,
       email: saved?.financial?.email ?? DEFAULT_STUDENT_NOTIFICATION_PREFS.financial.email,
     },
+    waterReminders: saved?.waterReminders,
+    supplementReminders: saved?.supplementReminders,
     updatedAt: saved?.updatedAt,
   };
 };

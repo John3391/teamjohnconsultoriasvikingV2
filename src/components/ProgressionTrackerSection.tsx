@@ -10,10 +10,12 @@ import {
   Check,
   Bell,
   Calendar,
+  Utensils,
 } from 'lucide-react';
 import { Student, TeamStore } from '../types';
 import { formatDateBR, iso } from '../utils/calc';
 import { extractUnifiedExerciseSessions } from '../utils/performance';
+import { summarizeNutritionRange, round1 } from '../utils/nutrition';
 import { updateStudentInStore } from '../utils/storage';
 import { appToast } from './AppDialogHost';
 
@@ -159,6 +161,36 @@ export const ProgressionTrackerSection: React.FC<ProgressionTrackerSectionProps>
       exerciseOptions: Array.from(exNamesSet).sort((a, b) => a.localeCompare(b, 'pt-BR')),
     };
   }, [store.students, store.lib, studentFilter, exerciseFilter, periodFilter]);
+
+  const adherenceByStudentId = useMemo(() => {
+    const days = periodFilter === '7' ? 7 : 30;
+    const map = new Map<
+      string,
+      {
+        student: Student;
+        adherencePct: number;
+        loggedDaysCount: number;
+        metDaysCount: number;
+        totalDays: number;
+        avgKcal: number;
+        protPerKg: number | null;
+      }
+    >();
+    (store.students || []).forEach((st) => {
+      const range = summarizeNutritionRange(st, days);
+      const bw = st.bw && st.bw > 0 ? st.bw : 0;
+      map.set(st.id, {
+        student: st,
+        adherencePct: range.adherencePct,
+        loggedDaysCount: range.loggedDaysCount,
+        metDaysCount: range.metDaysCount,
+        totalDays: range.totalDays,
+        avgKcal: range.averages.kcal,
+        protPerKg: bw > 0 && range.averages.protein > 0 ? round1(range.averages.protein / bw) : null,
+      });
+    });
+    return map;
+  }, [store.students, periodFilter]);
 
   const handleMarkNotificationRead = (studentId: string, notifId: string) => {
     const committed = updateStudentInStore(
@@ -367,11 +399,57 @@ export const ProgressionTrackerSection: React.FC<ProgressionTrackerSectionProps>
           </div>
         </div>
 
+        {/* Diet Adherence vs Load Correlation Strip */}
+        {(store.students || []).length > 0 && (
+          <div className="p-3.5 rounded-xl bg-[#180f0e] border border-[#3b1b18] space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-bold uppercase tracking-wider text-[#d9ac3c] inline-flex items-center gap-1.5">
+                <Utensils className="w-3.5 h-3.5" />
+                <span>
+                  Adesão à Dieta junto com Cargas ({periodFilter === '7' ? '7d' : '30d'})
+                </span>
+              </span>
+              <span className="text-xs text-[#ab9a86]">
+                Acompanhe consistência nutricional junto da evolução de força
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {Array.from(adherenceByStudentId.values())
+                .filter((row) => studentFilter === 'all' || row.student.id === studentFilter)
+                .map((row) => (
+                  <div
+                    key={row.student.id}
+                    className="px-3 py-2 rounded-lg bg-[#120a09] border border-[#3b1b18] text-xs tabular-nums flex items-center gap-2"
+                  >
+                    <strong className="text-[#f2e8d2]">{row.student.name}:</strong>
+                    <span
+                      className={`font-bold ${
+                        row.adherencePct >= 75
+                          ? 'text-emerald-400'
+                          : row.adherencePct >= 45
+                          ? 'text-[#d9ac3c]'
+                          : 'text-[#ab9a86]'
+                      }`}
+                    >
+                      {row.adherencePct}% adesão
+                    </span>
+                    <span className="text-[#ab9a86]">
+                      ({row.loggedDaysCount}/{row.totalDays}d reg.
+                      {row.avgKcal > 0 ? ` · ${row.avgKcal} kcal/d` : ''}
+                      {row.protPerKg ? ` · ${row.protPerKg}g/kg P` : ''})
+                    </span>
+                  </div>
+                ))}
+            </div>
+          </div>
+        )}
+
         {/* Exercise Progression List */}
         {summaries.length > 0 ? (
           <div className="space-y-2.5">
             {summaries.slice(0, 24).map((item) => {
               const isExpanded = expandedKey === item.key;
+              const dietInfo = adherenceByStudentId.get(item.studentId);
               return (
                 <div
                   key={item.key}
@@ -386,6 +464,14 @@ export const ProgressionTrackerSection: React.FC<ProgressionTrackerSectionProps>
                         <span className="text-sm text-[#d9ac3c] font-semibold">
                           · {item.studentName}
                         </span>
+                        {dietInfo && dietInfo.loggedDaysCount > 0 && (
+                          <span className="px-2 py-0.5 rounded-md bg-[#11241a] border border-emerald-500/40 text-xs font-bold text-emerald-300 tabular-nums inline-flex items-center gap-1">
+                            <Utensils className="w-3 h-3" />
+                            <span>
+                              Dieta {dietInfo.adherencePct}% · {dietInfo.avgKcal} kcal/d
+                            </span>
+                          </span>
+                        )}
                       </div>
 
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-base tabular-nums">

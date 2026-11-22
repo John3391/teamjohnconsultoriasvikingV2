@@ -22,6 +22,7 @@ import { exportWorkoutPDF } from '../utils/pdf';
 import { appToast } from '../components/AppDialogHost';
 import { DiarioBordo } from '../components/DiarioBordo';
 import { ExerciseVideoPlayer } from '../components/ExerciseVideoPlayer';
+import { StudentMacroProgressCard } from '../components/StudentMacroProgressCard';
 import { Bell, CheckCircle, Calendar, Play, Smartphone, ChevronRight, Pin, FileDown, Eye, EyeOff, Sparkles, X } from 'lucide-react';
 
 interface InicioViewProps {
@@ -31,6 +32,7 @@ interface InicioViewProps {
   onOpenWorkoutSheet: (weekIndex: number, tabLabel: string, singleExercise?: boolean, exerciseIndex?: number) => void;
   onOpenVideoPlayer: (exerciseName: string) => void;
   onNavigateToPeriodizacao?: () => void;
+  onOpenDiet?: () => void;
 }
 
 export const InicioView: React.FC<InicioViewProps> = ({
@@ -40,6 +42,7 @@ export const InicioView: React.FC<InicioViewProps> = ({
   onOpenWorkoutSheet,
   onOpenVideoPlayer,
   onNavigateToPeriodizacao,
+  onOpenDiet,
 }) => {
   const { weeks, rm } = student;
   const totalRm = LIFTS.reduce((acc, L) => acc + (rm[L] || 0), 0);
@@ -227,6 +230,13 @@ export const InicioView: React.FC<InicioViewProps> = ({
           </span>
         </div>
       </div>
+
+      {/* Progresso Diário de Macronutrientes e Objetivo Calórico */}
+      <StudentMacroProgressCard
+        student={student}
+        onOpenMeals={onOpenDiet}
+        onOpenCalculator={onOpenDiet}
+      />
 
       {/* Diário de Bordo Pré-Treino */}
       <DiarioBordo

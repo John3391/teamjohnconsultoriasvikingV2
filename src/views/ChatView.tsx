@@ -1155,54 +1155,66 @@ export const ChatView: React.FC<ChatViewProps> = ({
                         );
                       })()}
 
-                      {/* External Video Link */}
+                      {/* Link Attachment (Anamnesis Form or External Video Link) */}
                       {msg.mediaType === 'link' && msg.mediaUrl && (
-                        <div className="space-y-1.5">
-                          {embedInfo?.type === 'iframe' ? (
-                            <iframe
-                              src={embedInfo.src}
-                              allow="autoplay; encrypted-media; picture-in-picture"
-                              allowFullScreen
-                              className="w-full aspect-video rounded-xl border border-[#3b1b18]"
-                            />
-                          ) : embedInfo?.type === 'video' ? (
-                            <video
-                              ref={(el) => {
-                                videoRefs.current[msg.id] = el;
-                              }}
-                              src={embedInfo.src}
-                              controls
-                              playsInline
-                              className="w-full max-h-72 rounded-xl bg-black border border-[#3b1b18]"
-                            />
-                          ) : null}
+                        msg.mediaUrl.includes('anamnese=') ? (
                           <a
                             href={msg.mediaUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#120a09] border border-[#3b1b18] hover:border-[#d9ac3c] text-xs text-[#d9ac3c] break-all"
+                            className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl bg-[#120a09] border border-[#d9ac3c]/60 hover:border-[#d9ac3c] text-xs font-bold text-[#d9ac3c] transition-colors"
                           >
+                            <span className="truncate">
+                              {msg.mediaName || 'Formulário de Anamnese Inicial'}
+                            </span>
                             <ExternalLink className="w-3.5 h-3.5 flex-none" />
-                            <span className="truncate">{msg.mediaUrl}</span>
                           </a>
-                          <VideoTechniqueFeedbackPanel
-                            lib={store.lib}
-                            student={student}
-                            initialHint={msg.exerciseRef}
-                            athleteMessage={msg.text}
-                            getVideoElement={
-                              embedInfo?.type === 'video'
-                                ? () => videoRefs.current[msg.id] || null
-                                : undefined
-                            }
-                            onUseInChat={(summaryText, exerciseName) => {
-                              setText(summaryText);
-                              if (!exerciseRef.trim()) {
-                                setExerciseRef(msg.exerciseRef || exerciseName);
+                        ) : (
+                          <div className="space-y-1.5">
+                            {embedInfo?.type === 'iframe' ? (
+                              <iframe
+                                src={embedInfo.src}
+                                allow="autoplay; encrypted-media; picture-in-picture"
+                                allowFullScreen
+                                className="w-full aspect-video rounded-xl border border-[#3b1b18]"
+                              />
+                            ) : embedInfo?.type === 'video' ? (
+                              <video
+                                ref={(el) => {
+                                  videoRefs.current[msg.id] = el;
+                                }}
+                                src={embedInfo.src}
+                                controls
+                                playsInline
+                                className="w-full max-h-72 rounded-xl bg-black border border-[#3b1b18]"
+                              />
+                            ) : null}
+                            <a
+                              href={msg.mediaUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#120a09] border border-[#3b1b18] hover:border-[#d9ac3c] text-xs text-[#d9ac3c] break-all"
+                            >
+                              <ExternalLink className="w-3.5 h-3.5 flex-none" />
+                              <span className="truncate">{msg.mediaUrl}</span>
+                            </a>
+                            <VideoTechniqueFeedbackPanel
+                              lib={store.lib}
+                              student={student}
+                              initialHint={msg.exerciseRef}
+                              athleteMessage={msg.text}
+                              getVideoElement={
+                                embedInfo?.type === 'video'
+                                  ? () => videoRefs.current[msg.id] || null
+                                  : undefined
                               }
-                            }}
-                          />
-                        </div>
+                              onUseInChat={(summaryText, exerciseName) => {
+                                setText(summaryText);
+                                if (!exerciseRef.trim()) {
+                                  setExerciseRef(msg.exerciseRef || exerciseName);
+                                }
+                              }}
+                            />
+                          </div>
+                        )
                       )}
 
                       {msg.text && (

@@ -1540,6 +1540,11 @@ export const normalizeStore = (raw: Partial<TeamStore> | null | undefined): Team
     removedLibNames: Array.isArray(raw.removedLibNames) ? [...raw.removedLibNames] : [],
     templates: mergedTemplates.length > 0 ? mergedTemplates : [...DEFAULT_TEMPLATES],
     removedTemplateIds: Array.from(removedTplSet).filter((id) => !presentTplIds.has(id)),
+    customFoods: Array.isArray(raw.customFoods) ? [...raw.customFoods] : [],
+    favoriteDietTemplateIds: Array.isArray(raw.favoriteDietTemplateIds)
+      ? [...raw.favoriteDietTemplateIds]
+      : [],
+    customDietTemplates: Array.isArray(raw.customDietTemplates) ? [...raw.customDietTemplates] : [],
     pubm: CURRENT_PUB_MIGRATION,
   };
 
@@ -2024,6 +2029,9 @@ const nonStudentConfigSignature = (store: TeamStore): string => {
     removedLibNames: compacted.removedLibNames,
     templates: compacted.templates,
     removedTemplateIds: compacted.removedTemplateIds,
+    customFoods: compacted.customFoods,
+    favoriteDietTemplateIds: compacted.favoriteDietTemplateIds,
+    customDietTemplates: compacted.customDietTemplates,
     pubm: compacted.pubm,
   });
 };
@@ -3749,8 +3757,52 @@ export const buildStudentDirectAccessUrl = (studentId: string, token: string): s
   if (typeof window === 'undefined') return `?acesso=${encodeURIComponent(studentId)}.${encodeURIComponent(token)}`;
   const url = new URL(window.location.href);
   url.searchParams.delete('view');
+  url.searchParams.delete('anamnese');
   url.searchParams.set('acesso', `${studentId}.${token}`);
   return url.toString();
+};
+
+export const buildStudentAnamnesisUrl = (studentId: string, token: string): string => {
+  if (typeof window === 'undefined') return `?anamnese=${encodeURIComponent(studentId)}.${encodeURIComponent(token)}`;
+  const url = new URL(window.location.href);
+  url.searchParams.delete('view');
+  url.searchParams.delete('acesso');
+  url.searchParams.set('anamnese', `${studentId}.${token}`);
+  return url.toString();
+};
+
+export const fetchStudentDocFromServer = async (studentId: string): Promise<Student | null> => {
+  const absorbDoc = (data: Student | undefined | null): Student | null => {
+    if (!data?.id) return null;
+    remoteStudentDocsMap.set(data.id, data);
+    const current = getLatestStore();
+    const exists = current.students.some((s) => s.id === data.id);
+    const updatedStudents = exists
+      ? current.students.map((s) =>
+          s.id === data.id && (data.updatedAt || '') >= (s.updatedAt || '') ? data : s
+        )
+      : [...current.students, data];
+    latestAuthoritativeStore = normalizeStore({
+      ...current,
+      students: updatedStudents,
+    });
+    return latestAuthoritativeStore.students.find((s) => s.id === data.id) || data;
+  };
+
+  try {
+    const snap = await getDocFromServer(doc(db, 'students', studentId));
+    if (snap.exists()) {
+      return absorbDoc(snap.data() as Student);
+    }
+  } catch {
+    try {
+      const snap = await getDoc(doc(db, 'students', studentId));
+      if (snap.exists()) {
+        return absorbDoc(snap.data() as Student);
+      }
+    } catch {}
+  }
+  return null;
 };
 
 export const loadSidebarCollapsed = (): boolean => {

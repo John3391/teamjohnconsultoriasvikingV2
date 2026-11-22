@@ -11,7 +11,7 @@ import {
   TeamStore,
 } from '../types';
 import { formatDateBR, uid } from '../utils/calc';
-import { updateStudentInStore } from '../utils/storage';
+import { resolveExerciseVideoForPlayback, updateStudentInStore } from '../utils/storage';
 import {
   DIET_DAY_META,
   DIET_DAY_ORDER,
@@ -40,8 +40,17 @@ import {
   summarizeNutritionRange,
   summarizeWeeklyDietPlan,
 } from '../utils/nutrition';
+import {
+  CARB_CYCLE_DAY_META,
+  findSmartFoodSubstitutions,
+  getCarbCycleDayType,
+  getCarbCycleTargetForDay,
+  getMergedFoodCatalog,
+  sumMicronutrients,
+} from '../utils/dietEngine';
 import { appConfirm, appToast } from './AppDialogHost';
 import {
+  ArrowLeftRight,
   Bell,
   Calculator,
   Calendar,
@@ -54,6 +63,7 @@ import {
   Edit3,
   FileText,
   History,
+  PlayCircle,
   Plus,
   Search,
   Star,
@@ -151,6 +161,19 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
   const [extraMealName, setExtraMealName] = useState('Pré-treino');
   const [extraMealTime, setExtraMealTime] = useState('18:00');
 
+  // Student-side day-level food swap overrides (read-only over dietPlan, applied when logging)
+  const [localSwapsBySlotItem, setLocalSwapsBySlotItem] = useState<Record<string, MealFoodItem>>({});
+  const [swapPickerState, setSwapPickerState] = useState<{
+    slot: PrescribedMealSlot;
+    item: MealFoodItem;
+  } | null>(null);
+  const [versionModalOpen, setVersionModalOpen] = useState(false);
+  const [prepVideoPreview, setPrepVideoPreview] = useState<{
+    title: string;
+    resolvedUrl: string;
+    kind: 'direct' | 'youtube' | 'vimeo' | 'embed';
+  } | null>(null);
+
   const macroGoal = student.macroGoal;
   const fiberGoal = macroGoal
     ? macroGoal.fiberG ?? suggestDefaultFiberGoal(macroGoal.calories)
@@ -222,6 +245,16 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
     [todayISO]
   );
 
+  const activeCycleDayType = useMemo(
+    () => getCarbCycleDayType(publishedDietPlan, activeDietDayKey),
+    [publishedDietPlan, activeDietDayKey]
+  );
+
+  const activeCycleTarget = useMemo(
+    () => getCarbCycleTargetForDay(student, activeDietDayKey),
+    [student, activeDietDayKey]
+  );
+
   const activePrescribedMeals = useMemo(
     () => getDietMealsForDay(publishedDietPlan, activeDietDayKey, activeCycleWeek),
     [publishedDietPlan, activeDietDayKey, activeCycleWeek]
@@ -236,6 +269,33 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
     () => sumMealItems(activePrescribedMeals.flatMap((m) => m.items || [])),
     [activePrescribedMeals]
   );
+
+  const activePrescribedMicros = useMemo(
+    () =>
+      sumMicronutrients(
+        activePrescribedMeals.flatMap((m) => m.items || []),
+        _store.customFoods || []
+      ),
+    [activePrescribedMeals, _store.customFoods]
+  );
+
+  const smartSwapSuggestions = useMemo(() => {
+    if (!swapPickerState) return [];
+    const customFoods = _store.customFoods || [];
+    const approvedIds = swapPickerState.item.approvedSubstituteIds;
+    if (approvedIds && approvedIds.length > 0) {
+      const approved = findSmartFoodSubstitutions(swapPickerState.item, {
+        customFoods,
+        preferredIdsOnly: approvedIds,
+        maxResults: 10,
+      });
+      if (approved.length > 0) return approved;
+    }
+    return findSmartFoodSubstitutions(swapPickerState.item, {
+      customFoods,
+      maxResults: 10,
+    });
+  }, [swapPickerState, _store.customFoods]);
 
   // Daily athlete nutrition notes state synced to selectedDate
   const savedDailyNote = student.mealNotes?.[selectedDate];
@@ -260,24 +320,29 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
     [student, historyDays]
   );
 
+  const mergedCatalog = useMemo(
+    () => getMergedFoodCatalog(_store.customFoods || []),
+    [_store.customFoods]
+  );
+
   const favoriteFoods = useMemo(() => {
     const favIds = student.favoriteFoodIds || [];
     return favIds
-      .map((id) => findFoodById(id))
+      .map((id) => mergedCatalog.find((f) => f.id === id) || findFoodById(id))
       .filter((item): item is FoodItem => Boolean(item));
-  }, [student.favoriteFoodIds]);
+  }, [student.favoriteFoodIds, mergedCatalog]);
 
   const recentFoods = useMemo(() => {
     const recIds = student.recentFoodIds || [];
     return recIds
-      .map((id) => findFoodById(id))
+      .map((id) => mergedCatalog.find((f) => f.id === id) || findFoodById(id))
       .filter((item): item is FoodItem => Boolean(item))
       .slice(0, 6);
-  }, [student.recentFoodIds]);
+  }, [student.recentFoodIds, mergedCatalog]);
 
   const searchResults = useMemo(
-    () => searchFoodsLocal(searchQuery, searchCategory, 1, 50).items,
-    [searchQuery, searchCategory]
+    () => searchFoodsLocal(searchQuery, searchCategory, 1, 50, [], _store.customFoods || []).items,
+    [searchQuery, searchCategory, _store.customFoods]
   );
 
   // Best-effort background REST sync (offline-first: localStorage + Firestore remain primary)
@@ -381,23 +446,80 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
 
   const getSelectedSlotChoice = (slot: PrescribedMealSlot) => {
     const selectedKey = selectedOptionBySlot[slot.id] || 'main';
+    let baseChoice: {
+      key: string;
+      label: string;
+      items: MealFoodItem[];
+      notes: string | undefined;
+    };
     if (selectedKey !== 'main') {
       const matchedOpt = (slot.options || []).find((o) => o.id === selectedKey);
       if (matchedOpt) {
-        return {
+        baseChoice = {
           key: matchedOpt.id,
           label: matchedOpt.label,
           items: matchedOpt.items || [],
           notes: matchedOpt.notes,
         };
+      } else {
+        baseChoice = {
+          key: 'main',
+          label: 'Opção 1 (Principal)',
+          items: slot.items || [],
+          notes: undefined,
+        };
       }
+    } else {
+      baseChoice = {
+        key: 'main',
+        label: 'Opção 1 (Principal)',
+        items: slot.items || [],
+        notes: undefined,
+      };
     }
+
+    const effectiveItems = baseChoice.items.map((item) => {
+      const swapKey = `${selectedDate}::${slot.id}::${item.id}`;
+      return localSwapsBySlotItem[swapKey] || item;
+    });
+
     return {
-      key: 'main',
-      label: 'Opção 1 (Principal)',
-      items: slot.items || [],
-      notes: undefined as string | undefined,
+      ...baseChoice,
+      items: effectiveItems,
     };
+  };
+
+  const handleOpenPrepVideo = async (title: string, rawUrl: string) => {
+    const clean = rawUrl.trim();
+    if (!clean) return;
+    try {
+      const resolved = await resolveExerciseVideoForPlayback(clean);
+      if (!resolved) {
+        appToast('Vídeo de preparo não pôde ser reproduzido.', 'error');
+        return;
+      }
+      setPrepVideoPreview({
+        title,
+        resolvedUrl: resolved.url,
+        kind: resolved.kind,
+      });
+    } catch {
+      appToast('Não foi possível abrir o vídeo de preparo.', 'error');
+    }
+  };
+
+  const handleApplyStudentSwap = (replacement: MealFoodItem) => {
+    if (!swapPickerState) return;
+    const swapKey = `${selectedDate}::${swapPickerState.slot.id}::${swapPickerState.item.id}`;
+    setLocalSwapsBySlotItem((prev) => ({
+      ...prev,
+      [swapKey]: { ...replacement, id: swapPickerState.item.id },
+    }));
+    setSwapPickerState(null);
+    appToast(
+      `Troca aplicada para hoje: ${replacement.foodName} (${replacement.quantity} ${replacement.unitLabel}). Toque em "Marcar como feito" para salvar no diário!`,
+      'success'
+    );
   };
 
   const handleFollowPrescribedMeal = (
@@ -586,7 +708,8 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
   };
 
   const openEditFoodModal = (meal: MealEntry, item: MealFoodItem) => {
-    let food = findFoodById(item.foodId);
+    let food =
+      mergedCatalog.find((f) => f.id === item.foodId) || findFoodById(item.foodId);
     if (!food) {
       // Synthesize a temporary FoodItem for coach-created custom foods so quantity can still be adjusted
       const eq = Math.max(1, item.gramsEquivalent || 100);
@@ -1233,6 +1356,40 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
               </button>
             </div>
 
+            {goalKcal && (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-xs tabular-nums">
+                  <span className="text-[#ab9a86] font-semibold">
+                    Progresso do Objetivo Diário
+                  </span>
+                  <span className="font-bold text-[#d9ac3c]">
+                    {kcalPct}% ({daySummary.totals.kcal} / {goalKcal} kcal)
+                  </span>
+                </div>
+                <div
+                  className="w-full h-2.5 rounded-full bg-[#160d0d] border border-[#3b1b18] overflow-hidden"
+                  role="progressbar"
+                  aria-valuenow={daySummary.totals.kcal}
+                  aria-valuemin={0}
+                  aria-valuemax={goalKcal}
+                  aria-label="Progresso do objetivo calórico diário"
+                >
+                  <div
+                    className="h-full rounded-full transition-all duration-300"
+                    style={{
+                      width: `${kcalPct}%`,
+                      backgroundColor:
+                        daySummary.totals.kcal > goalKcal * 1.15
+                          ? '#f87171'
+                          : kcalPct >= 85
+                          ? '#34d399'
+                          : '#d9ac3c',
+                    }}
+                  />
+                </div>
+              </div>
+            )}
+
             {/* Coach note reminder if present */}
             {macroGoal?.coachNote && (
               <div className="p-2.5 rounded-xl bg-[#160d0d] border border-[#34d399]/40 text-xs text-[#34d399]">
@@ -1637,14 +1794,14 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
           )}
         </>
       ) : monitorTab === 'dieta' ? (
-        /* Coach Posted Weekly Diet Tab */
-        <div className="space-y-4 animate-fade-in">
+        /* Coach Posted Weekly Diet Tab — Mobile-First (>=16px labels, >=48px buttons, zero overflow) */
+        <div className="space-y-4 animate-fade-in overflow-x-hidden">
           {/* Date Selector Bar synced with Diário */}
           <div className="flex items-center justify-between gap-2 p-2 rounded-2xl bg-[#150c0c] border border-[#3b1b18]">
             <button
               type="button"
               onClick={() => setSelectedDate((prev) => shiftLocalDateISO(prev, -1))}
-              className="min-w-[48px] min-h-[48px] rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#f2e8d2] flex items-center justify-center cursor-pointer"
+              className="min-w-[48px] min-h-[48px] rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#f2e8d2] flex items-center justify-center cursor-pointer shrink-0"
               aria-label="Dia anterior"
             >
               <ChevronLeft className="w-5 h-5" />
@@ -1653,8 +1810,8 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
             <div className="flex flex-wrap items-center justify-center gap-2 flex-1 min-w-0">
               <div className="flex items-center gap-1.5 px-2">
                 <Calendar className="w-4 h-4 text-[#d9ac3c] shrink-0" />
-                <span className="text-xs sm:text-sm font-bold text-[#f2e8d2] tabular-nums">
-                  {DIET_DAY_META[activeDietDayKey].label} ·{' '}
+                <span className="text-base font-bold text-[#f2e8d2] tabular-nums">
+                  {DIET_DAY_META[activeDietDayKey].shortLabel} ·{' '}
                   {selectedDate === todayISO ? 'Hoje' : formatDateBR(selectedDate)}
                 </span>
               </div>
@@ -1662,7 +1819,7 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
                 <button
                   type="button"
                   onClick={() => setSelectedDate(todayISO)}
-                  className="px-3 py-1.5 min-h-[36px] rounded-lg bg-[#d9ac3c]/15 border border-[#d9ac3c]/50 text-[#d9ac3c] text-xs font-bold cursor-pointer hover:bg-[#d9ac3c]/25"
+                  className="px-3 py-1.5 min-h-[40px] rounded-lg bg-[#d9ac3c]/15 border border-[#d9ac3c]/50 text-[#d9ac3c] text-xs font-bold cursor-pointer hover:bg-[#d9ac3c]/25"
                 >
                   Ir para Hoje
                 </button>
@@ -1672,7 +1829,7 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
             <button
               type="button"
               onClick={() => setSelectedDate((prev) => shiftLocalDateISO(prev, 1))}
-              className="min-w-[48px] min-h-[48px] rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#f2e8d2] flex items-center justify-center cursor-pointer"
+              className="min-w-[48px] min-h-[48px] rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#f2e8d2] flex items-center justify-center cursor-pointer shrink-0"
               aria-label="Próximo dia"
             >
               <ChevronRight className="w-5 h-5" />
@@ -1681,11 +1838,11 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
 
           {publishedDietPlan && publishedWeeklySummary ? (
             <>
-              {/* Multi-week + 7-Day Diet Selector Strip */}
+              {/* Multi-week + 7-Day Diet Selector Strip with Carb Cycle Badges */}
               <div className="card-viking p-3.5 border-[#d9ac3c]/50 space-y-2.5">
                 {totalCycleWeeks > 1 && (
                   <div className="flex flex-wrap items-center gap-1.5 pb-2.5 border-b border-[#3b1b18]">
-                    <span className="text-[11px] font-bold text-[#ab9a86] mr-1">
+                    <span className="text-xs font-bold text-[#ab9a86] mr-1">
                       Ciclo ({dietScopeBadge}):
                     </span>
                     {Array.from({ length: totalCycleWeeks }, (_, idx) => {
@@ -1697,7 +1854,7 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
                           key={idx}
                           type="button"
                           onClick={() => setSelectedCycleWeek(idx)}
-                          className={`min-h-[34px] px-3 py-1 rounded-lg border text-xs font-bold transition-all cursor-pointer ${
+                          className={`min-h-[42px] px-3 py-1 rounded-lg border text-xs font-bold transition-all cursor-pointer ${
                             isActiveWeek
                               ? 'bg-[#d9ac3c] text-[#17130a] border-[#d9ac3c] shadow-sm'
                               : 'bg-[#150c0c] border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c]/60'
@@ -1718,11 +1875,11 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
                         ? 'Protocolo Diário (igual todos os dias)'
                         : totalCycleWeeks > 1
                         ? `Semana ${activeCycleWeek + 1} de ${totalCycleWeeks} (${publishedWeeklySummary.configuredDaysCount}/7 dias)`
-                        : `Dieta da Semana (${publishedWeeklySummary.configuredDaysCount}/7 dias)`}
+                        : `Calendário Semanal (${publishedWeeklySummary.configuredDaysCount}/7 dias)`}
                     </span>
                   </strong>
                   <span className="text-[#ab9a86] tabular-nums">
-                    Média: {publishedWeeklySummary.averages.kcal} kcal/dia
+                    Média semanal: {publishedWeeklySummary.averages.kcal} kcal/dia
                   </span>
                 </div>
 
@@ -1732,6 +1889,10 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
                     const isSelected = activeDietDayKey === dayKey;
                     const isTodayDay = todayDietDayKey === dayKey;
                     const hasFood = dayTotals.itemsCount > 0;
+                    const dayCcType = publishedDietPlan.carbCycle?.enabled
+                      ? publishedDietPlan.carbCycle.dayTypes?.[dayKey] || 'normal'
+                      : null;
+                    const dayCcMeta = dayCcType ? CARB_CYCLE_DAY_META[dayCcType] : null;
                     return (
                       <button
                         key={dayKey}
@@ -1739,7 +1900,7 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
                         onClick={() =>
                           setSelectedDate(getDateISOForDietDayInWeek(selectedDate, dayKey))
                         }
-                        className={`min-h-[52px] px-1.5 py-1.5 rounded-xl border text-center transition-all cursor-pointer tabular-nums relative ${
+                        className={`min-h-[58px] px-1.5 py-1.5 rounded-xl border text-center transition-all cursor-pointer tabular-nums flex flex-col items-center justify-center gap-0.5 ${
                           isSelected
                             ? 'bg-[#d9ac3c] text-[#17130a] border-[#d9ac3c] shadow-md'
                             : hasFood
@@ -1751,6 +1912,15 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
                           {DIET_DAY_META[dayKey].shortLabel}
                           {isTodayDay && !isSelected ? ' •' : ''}
                         </strong>
+                        {dayCcMeta && (
+                          <span
+                            className={`text-[9px] font-bold px-1 rounded uppercase ${
+                              isSelected ? 'bg-[#17130a]/20 text-[#17130a]' : dayCcMeta.textClass
+                            }`}
+                          >
+                            {dayCcMeta.shortLabel}
+                          </span>
+                        )}
                         <span className="text-[10px] font-semibold block opacity-85">
                           {hasFood ? `${dayTotals.kcal}` : '—'}
                         </span>
@@ -1760,30 +1930,44 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
                 </div>
               </div>
 
-              {/* Plan Overview Card for Selected Day */}
+              {/* Card do Dia: Overview, Day Type Badge & Actions */}
               <div className="card-viking p-4 sm:p-5 border-[#34d399]/50 space-y-3">
                 <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="space-y-1 min-w-0">
+                  <div className="space-y-1.5 min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/50 text-[10px] font-bold uppercase tracking-wider text-emerald-300">
+                      <span className="px-2.5 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-500/50 text-[11px] font-bold uppercase tracking-wider text-emerald-300">
                         {previewMode
                           ? 'Prévia · Visão do Aluno'
-                          : 'Visão do Atleta · Prescrição do Treinador'}
+                          : 'Visão do Atleta · Somente Leitura'}
                       </span>
-                      <span className="px-2 py-0.5 rounded-full bg-[#d9ac3c]/15 border border-[#d9ac3c]/45 text-[10px] font-bold uppercase tracking-wider text-[#d9ac3c]">
-                        {publishedDietPlan.scope === 'personalizado'
-                          ? dietScopeBadge
-                          : `Plano ${dietScopeBadge}`}
-                      </span>
-                      <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-400">
-                        {totalCycleWeeks > 1 ? `Sem ${activeCycleWeek + 1} · ` : ''}
-                        {DIET_DAY_META[activeDietDayKey].label}
+                      {activeCycleDayType && (
+                        <span
+                          className={`px-2.5 py-0.5 rounded-md border text-[11px] font-bold uppercase tracking-wider ${CARB_CYCLE_DAY_META[activeCycleDayType].bgClass} ${CARB_CYCLE_DAY_META[activeCycleDayType].borderClass} ${CARB_CYCLE_DAY_META[activeCycleDayType].textClass}`}
+                        >
+                          {CARB_CYCLE_DAY_META[activeCycleDayType].badgeText}
+                        </span>
+                      )}
+                      <span className="px-2 py-0.5 rounded-md bg-[#d9ac3c]/15 border border-[#d9ac3c]/45 text-[11px] font-bold uppercase tracking-wider text-[#d9ac3c]">
+                        v{publishedDietPlan.currentVersion || 1} · {dietScopeBadge}
                       </span>
                     </div>
-                    <h3 className="font-cinzel text-lg font-bold text-[#f2e8d2]">
+                    <h3 className="font-cinzel text-lg sm:text-xl font-bold text-[#f2e8d2]">
                       {publishedDietPlan.title ||
                         DIET_PLAN_SCOPE_META[publishedDietPlan.scope || 'semanal'].defaultTitle}
                     </h3>
+                    {activeCycleTarget && (
+                      <p className="text-sm text-[#ab9a86] tabular-nums">
+                        Meta do dia ({DIET_DAY_META[activeDietDayKey].label}):{' '}
+                        <strong className="text-[#d9ac3c]">{activeCycleTarget.kcal} kcal</strong> · P{' '}
+                        {activeCycleTarget.protein}g · C {activeCycleTarget.carbs}g · G{' '}
+                        {activeCycleTarget.fat}g
+                      </p>
+                    )}
+                    {publishedDietPlan.carbCycle?.nextWeekNote && (
+                      <p className="text-xs text-emerald-300">
+                        Próxima semana: {publishedDietPlan.carbCycle.nextWeekNote}
+                      </p>
+                    )}
                     {(publishedDietPlan.startDate || publishedDietPlan.endDate) && (
                       <span className="text-xs text-[#d9ac3c]/90 font-semibold block tabular-nums">
                         Vigência:{' '}
@@ -1795,41 +1979,44 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
                           : ''}
                       </span>
                     )}
-                    {publishedDietPlan.publishedAt && (
-                      <span className="text-xs text-[#ab9a86] block">
-                        Atualizada em{' '}
-                        {new Date(publishedDietPlan.publishedAt).toLocaleString('pt-BR', {
-                          dateStyle: 'short',
-                          timeStyle: 'short',
-                        })}
-                      </span>
-                    )}
                   </div>
 
-                  {!readOnly && (
-                    <div className="flex flex-wrap gap-2">
+                  <div className="flex flex-wrap gap-2 w-full sm:w-auto">
+                    {(publishedDietPlan.versions?.length || 0) > 0 && (
                       <button
                         type="button"
-                        onClick={handleFollowAllRemainingMeals}
-                        className="min-h-[44px] px-4 py-2 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-xs hover:brightness-110 flex items-center gap-1.5 cursor-pointer shadow-md"
+                        onClick={() => setVersionModalOpen(true)}
+                        className="min-h-[48px] px-3.5 py-2 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-xs font-bold text-[#f2e8d2] flex items-center justify-center gap-1.5 cursor-pointer"
                       >
-                        <Check className="w-4 h-4" />
-                        <span>Registrar Todas Restantes</span>
+                        <History className="w-4 h-4 text-[#d9ac3c]" />
+                        <span>Versões ({publishedDietPlan.versions?.length})</span>
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => setMonitorTab('dia')}
-                        className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[#211312] border border-[#d9ac3c]/50 hover:border-[#d9ac3c] text-[#d9ac3c] font-bold text-xs flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <Plus className="w-4 h-4" />
-                        <span>Adicionar Alimento Livre</span>
-                      </button>
-                    </div>
-                  )}
+                    )}
+                    {!readOnly && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={handleFollowAllRemainingMeals}
+                          className="min-h-[48px] flex-1 sm:flex-initial px-4 py-2 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-sm hover:brightness-110 flex items-center justify-center gap-1.5 cursor-pointer shadow-md"
+                        >
+                          <Check className="w-4 h-4" />
+                          <span>Registrar Restantes</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setMonitorTab('dia')}
+                          className="min-h-[48px] px-3.5 py-2 rounded-xl bg-[#211312] border border-[#d9ac3c]/50 hover:border-[#d9ac3c] text-[#d9ac3c] font-bold text-sm flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          <Plus className="w-4 h-4" />
+                          <span>Diário Livre</span>
+                        </button>
+                      </>
+                    )}
+                  </div>
                 </div>
 
                 {activePrescribedDayNote && (
-                  <div className="p-3 rounded-xl bg-[#211510] border border-[#d9ac3c]/45 text-xs text-[#f2e8d2]">
+                  <div className="p-3 rounded-xl bg-[#211510] border border-[#d9ac3c]/45 text-sm text-[#f2e8d2]">
                     <strong className="text-[#d9ac3c]">
                       Foco de {DIET_DAY_META[activeDietDayKey].label}:
                     </strong>{' '}
@@ -1838,43 +2025,55 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
                 )}
 
                 {publishedDietPlan.generalNotes && (
-                  <div className="p-3 rounded-xl bg-[#160d0d] border border-[#34d399]/40 text-xs text-emerald-200">
-                    <strong>Orientações gerais do treinador:</strong> {publishedDietPlan.generalNotes}
+                  <div className="p-3 rounded-xl bg-[#160d0d] border border-[#34d399]/40 text-sm text-emerald-200">
+                    <strong>Orientações do treinador:</strong> {publishedDietPlan.generalNotes}
                   </div>
                 )}
 
                 <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 tabular-nums">
                   <div className="p-2.5 rounded-xl bg-[#160d0d] border border-[#3b1b18]">
-                    <span className="text-[10px] text-[#ab9a86] block">Total do Dia</span>
-                    <strong className="text-sm font-bold text-[#d9ac3c]">
+                    <span className="text-xs text-[#ab9a86] block">Prescrito Hoje</span>
+                    <strong className="text-base font-bold text-[#d9ac3c]">
                       {activePrescribedTotals.kcal} kcal
                     </strong>
                   </div>
                   <div className="p-2.5 rounded-xl bg-[#160d0d] border border-[#3b1b18]">
-                    <span className="text-[10px] text-[#d9ac3c] block">Proteína</span>
-                    <strong className="text-sm font-bold text-[#f2e8d2]">
+                    <span className="text-xs text-[#d9ac3c] block">Proteína</span>
+                    <strong className="text-base font-bold text-[#f2e8d2]">
                       {activePrescribedTotals.protein}g
                     </strong>
                   </div>
                   <div className="p-2.5 rounded-xl bg-[#160d0d] border border-[#3b1b18]">
-                    <span className="text-[10px] text-[#6fa8bf] block">Carboidrato</span>
-                    <strong className="text-sm font-bold text-[#f2e8d2]">
+                    <span className="text-xs text-[#6fa8bf] block">Carboidrato</span>
+                    <strong className="text-base font-bold text-[#f2e8d2]">
                       {activePrescribedTotals.carbs}g
                     </strong>
                   </div>
                   <div className="p-2.5 rounded-xl bg-[#160d0d] border border-[#3b1b18]">
-                    <span className="text-[10px] text-[#e67e22] block">Gordura</span>
-                    <strong className="text-sm font-bold text-[#f2e8d2]">
+                    <span className="text-xs text-[#e67e22] block">Gordura</span>
+                    <strong className="text-base font-bold text-[#f2e8d2]">
                       {activePrescribedTotals.fat}g
                     </strong>
                   </div>
                   <div className="p-2.5 rounded-xl bg-[#160d0d] border border-[#3b1b18]">
-                    <span className="text-[10px] text-emerald-400 block">Fibras</span>
-                    <strong className="text-sm font-bold text-[#f2e8d2]">
+                    <span className="text-xs text-emerald-400 block">Fibras</span>
+                    <strong className="text-base font-bold text-[#f2e8d2]">
                       {activePrescribedTotals.fiber}g
                     </strong>
                   </div>
                 </div>
+
+                {activePrescribedTotals.itemsCount > 0 && (
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-2 rounded-xl bg-[#150c0c] border border-[#3b1b18] text-xs text-[#ab9a86] tabular-nums">
+                    <span className="font-bold text-[#d9ac3c]">Micronutrientes TACO:</span>
+                    <span>Ca {activePrescribedMicros.calciumMg}mg</span>
+                    <span>Fe {activePrescribedMicros.ironMg}mg</span>
+                    <span>Mg {activePrescribedMicros.magnesiumMg}mg</span>
+                    <span>K {activePrescribedMicros.potassiumMg}mg</span>
+                    <span>Na {activePrescribedMicros.sodiumMg}mg</span>
+                    <span>Vit. C {activePrescribedMicros.vitaminCMg}mg</span>
+                  </div>
+                )}
               </div>
 
               {/* Prescribed Meal Slots for Active Day */}
@@ -1905,89 +2104,100 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
                         alreadyLogged ? 'border-emerald-500/60' : 'border-[#3b1b18]'
                       }`}
                     >
-                      <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-[#3b1b18]">
-                        <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-2.5 border-b border-[#3b1b18]">
+                        <div className="flex items-start gap-2.5 min-w-0">
                           <span
-                            className="w-3 h-3 rounded-full shrink-0"
+                            className="w-3.5 h-3.5 rounded-full shrink-0 mt-1.5"
                             style={{ backgroundColor: meta.color }}
                           />
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-2">
-                              <h4 className="font-cinzel text-base font-bold text-[#f2e8d2]">
+                              <h4 className="font-cinzel text-base sm:text-lg font-bold text-[#f2e8d2]">
                                 {slot.title}
                               </h4>
                               {slot.time && (
-                                <span className="text-xs text-[#ab9a86] flex items-center gap-1 tabular-nums">
-                                  <Clock className="w-3 h-3" />
+                                <span className="text-xs sm:text-sm text-[#ab9a86] flex items-center gap-1 tabular-nums">
+                                  <Clock className="w-3.5 h-3.5" />
                                   {slot.time}
                                 </span>
                               )}
                               {hasMultipleOptions && (
-                                <span className="px-2 py-0.5 rounded-full bg-[#d9ac3c]/15 border border-[#d9ac3c]/45 text-[#d9ac3c] text-[10px] font-bold">
+                                <span className="px-2 py-0.5 rounded-md bg-[#d9ac3c]/15 border border-[#d9ac3c]/45 text-[#d9ac3c] text-[11px] font-bold">
                                   {validOptions.length + 1} opções
                                 </span>
                               )}
                               {alreadyLogged && (
-                                <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-500/50 text-emerald-300 text-[10px] font-bold flex items-center gap-1">
-                                  <CheckCircle2 className="w-3 h-3" />
-                                  Seguida neste dia
+                                <span className="px-2 py-0.5 rounded-md bg-emerald-500/20 border border-emerald-500/50 text-emerald-300 text-[11px] font-bold flex items-center gap-1">
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                  Feita hoje
                                 </span>
                               )}
                             </div>
-                            <span className="text-xs text-[#ab9a86] tabular-nums block">
+                            <span className="text-sm text-[#ab9a86] tabular-nums block">
                               {slotTotals.kcal} kcal · P {slotTotals.protein}g · C{' '}
                               {slotTotals.carbs}g · G {slotTotals.fat}g · Fib {slotTotals.fiber}g
                             </span>
                           </div>
                         </div>
 
-                        {!readOnly && (
-                          <div className="flex flex-wrap items-center gap-2">
-                            {choice.items.length > 0 && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  handleFollowPrescribedMeal(slot, choice.items, choice.label)
-                                }
-                                className={`min-h-[42px] px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all ${
-                                  alreadyLogged
-                                    ? 'bg-[#211312] border border-emerald-500/50 text-emerald-300 hover:border-emerald-400'
-                                    : 'bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] hover:brightness-110 shadow-sm'
-                                }`}
-                              >
-                                {alreadyLogged ? (
-                                  <>
-                                    <Plus className="w-4 h-4" />
-                                    <span>Registrar novamente</span>
-                                  </>
-                                ) : (
-                                  <>
-                                    <Check className="w-4 h-4" />
-                                    <span>
-                                      {hasMultipleOptions
-                                        ? `Seguir ${choice.key === 'main' ? 'Opção 1' : choice.label.split(' · ')[0]}`
-                                        : 'Seguir / Registrar no Dia'}
-                                    </span>
-                                  </>
-                                )}
-                              </button>
-                            )}
+                        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                          {slot.prepVideoUrl?.trim() && (
                             <button
                               type="button"
                               onClick={() =>
-                                openAddFoodModal(
-                                  slot.period || 'extra',
-                                  matchedMeal?.id,
-                                  slot.title
-                                )
+                                void handleOpenPrepVideo(slot.title, slot.prepVideoUrl || '')
                               }
-                              className="min-h-[42px] px-3 py-2 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-xs font-semibold text-[#f2e8d2] flex items-center gap-1 cursor-pointer"
+                              className="min-h-[48px] px-3.5 py-2 rounded-xl bg-[#211312] border border-[#d9ac3c]/50 hover:border-[#d9ac3c] text-xs font-bold text-[#d9ac3c] flex items-center justify-center gap-1.5 cursor-pointer"
                             >
-                              <Plus className="w-3.5 h-3.5 text-[#d9ac3c]" />
-                              <span>Outro alimento</span>
+                              <PlayCircle className="w-4 h-4" />
+                              <span>Ver Preparo</span>
                             </button>
-                          </div>
-                        )}
+                          )}
+
+                          {!readOnly && (
+                            <>
+                              {choice.items.length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleFollowPrescribedMeal(slot, choice.items, choice.label)
+                                  }
+                                  className={`min-h-[48px] flex-1 sm:flex-initial px-4 py-2 rounded-xl text-sm font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
+                                    alreadyLogged
+                                      ? 'bg-[#211312] border border-emerald-500/50 text-emerald-300 hover:border-emerald-400'
+                                      : 'bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] hover:brightness-110 shadow-sm'
+                                  }`}
+                                >
+                                  {alreadyLogged ? (
+                                    <>
+                                      <Plus className="w-4 h-4" />
+                                      <span>Registrar novamente</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Check className="w-4 h-4" />
+                                      <span>Marcar como feito</span>
+                                    </>
+                                  )}
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  openAddFoodModal(
+                                    slot.period || 'extra',
+                                    matchedMeal?.id,
+                                    slot.title
+                                  )
+                                }
+                                className="min-h-[48px] px-3.5 py-2 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-xs font-bold text-[#f2e8d2] flex items-center justify-center gap-1 cursor-pointer"
+                              >
+                                <Plus className="w-4 h-4 text-[#d9ac3c]" />
+                                <span>Extra</span>
+                              </button>
+                            </>
+                          )}
+                        </div>
                       </div>
 
                       {/* Meal Option Selector Tabs for the Student */}
@@ -2005,7 +2215,7 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
                                     [slot.id]: 'main',
                                   }))
                                 }
-                                className={`min-h-[34px] px-3 py-1 rounded-lg border text-xs font-bold cursor-pointer transition-all tabular-nums ${
+                                className={`min-h-[42px] px-3 py-1 rounded-lg border text-xs font-bold cursor-pointer transition-all tabular-nums ${
                                   isMainActive
                                     ? 'bg-[#d9ac3c] text-[#17130a] border-[#d9ac3c] shadow-sm'
                                     : 'bg-[#160d0d] border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c]/60'
@@ -2029,7 +2239,7 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
                                     [slot.id]: opt.id,
                                   }))
                                 }
-                                className={`min-h-[34px] px-3 py-1 rounded-lg border text-xs font-bold cursor-pointer transition-all tabular-nums ${
+                                className={`min-h-[42px] px-3 py-1 rounded-lg border text-xs font-bold cursor-pointer transition-all tabular-nums ${
                                   isOptActive
                                     ? 'bg-emerald-500 text-[#0c1a10] border-emerald-400 shadow-sm'
                                     : 'bg-[#160d0d] border-emerald-500/35 text-emerald-200 hover:border-emerald-400'
@@ -2043,49 +2253,79 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
                       )}
 
                       {choice.items.length > 0 ? (
-                        <div className="space-y-1.5">
-                          {choice.items.map((item) => (
-                            <div
-                              key={item.id}
-                              className="p-2.5 rounded-xl bg-[#160d0d] border border-[#3b1b18] flex flex-wrap items-center justify-between gap-2"
-                            >
-                              <div className="min-w-0 flex-1">
-                                <strong className="text-sm font-bold text-[#f2e8d2] block truncate">
-                                  {item.foodName}
-                                </strong>
-                                <span className="text-xs text-[#ab9a86] tabular-nums block">
-                                  {item.quantity} {item.unitLabel}
-                                  {item.unitLabel !== 'g' && item.unitLabel !== 'ml'
-                                    ? ` (${item.gramsEquivalent}g)`
-                                    : ''}
-                                </span>
+                        <div className="space-y-2">
+                          {choice.items.map((item) => {
+                            const swapKey = `${selectedDate}::${slot.id}::${item.id}`;
+                            const isSwapped = Boolean(localSwapsBySlotItem[swapKey]);
+                            return (
+                              <div
+                                key={item.id}
+                                className={`p-3 rounded-xl bg-[#160d0d] border flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 ${
+                                  isSwapped ? 'border-emerald-500/60' : 'border-[#3b1b18]'
+                                }`}
+                              >
+                                <div className="min-w-0 flex-1">
+                                  <strong className="text-base font-bold text-[#f2e8d2] block">
+                                    {item.foodName}
+                                  </strong>
+                                  <span className="text-sm text-[#ab9a86] tabular-nums block">
+                                    {item.quantity} {item.unitLabel}
+                                    {item.unitLabel !== 'g' && item.unitLabel !== 'ml'
+                                      ? ` (${item.gramsEquivalent}g)`
+                                      : ''}{' '}
+                                    · <strong className="text-[#d9ac3c]">{item.kcal} kcal</strong> · P{' '}
+                                    {item.protein}g · C {item.carbs}g · G {item.fat}g
+                                  </span>
+                                </div>
+                                <div className="flex items-center gap-2 shrink-0">
+                                  {!readOnly && (
+                                    <>
+                                      {isSwapped ? (
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setLocalSwapsBySlotItem((prev) => {
+                                              const next = { ...prev };
+                                              delete next[swapKey];
+                                              return next;
+                                            })
+                                          }
+                                          className="min-h-[48px] px-3.5 py-2 rounded-xl bg-[#11241a] border border-emerald-500/50 text-xs font-bold text-emerald-300 cursor-pointer"
+                                        >
+                                          Desfazer troca
+                                        </button>
+                                      ) : (
+                                        <button
+                                          type="button"
+                                          onClick={() => setSwapPickerState({ slot, item })}
+                                          className="min-h-[48px] px-3.5 py-2 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-xs font-bold text-[#d9ac3c] flex items-center gap-1.5 cursor-pointer"
+                                        >
+                                          <ArrowLeftRight className="w-4 h-4" />
+                                          <span>Trocar alimento</span>
+                                        </button>
+                                      )}
+                                    </>
+                                  )}
+                                </div>
                               </div>
-                              <div className="text-right tabular-nums">
-                                <strong className="text-xs font-bold text-[#d9ac3c] block">
-                                  {item.kcal} kcal
-                                </strong>
-                                <span className="text-[11px] text-[#ab9a86]">
-                                  P {item.protein}g · C {item.carbs}g · G {item.fat}g
-                                </span>
-                              </div>
-                            </div>
-                          ))}
+                            );
+                          })}
                         </div>
                       ) : (
-                        <p className="text-xs text-[#ab9a86] italic">
+                        <p className="text-sm text-[#ab9a86] italic">
                           Sem alimentos fixos — siga as observações do treinador ou adicione seus
                           alimentos.
                         </p>
                       )}
 
                       {choice.notes && (
-                        <div className="p-2.5 rounded-lg bg-[#0f1c15] border border-emerald-500/35 text-xs text-emerald-200">
+                        <div className="p-2.5 rounded-lg bg-[#0f1c15] border border-emerald-500/35 text-sm text-emerald-200">
                           <strong>Nota da opção:</strong> {choice.notes}
                         </div>
                       )}
 
                       {(slot.substitutions || slot.notes) && (
-                        <div className="space-y-1.5 pt-1 text-xs">
+                        <div className="space-y-1.5 pt-1 text-sm">
                           {slot.substitutions && (
                             <div className="p-2.5 rounded-lg bg-[#211510] border border-[#d9ac3c]/35 text-[#f2e8d2]">
                               <strong className="text-[#d9ac3c]">Opções de troca:</strong>{' '}
@@ -2094,7 +2334,8 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
                           )}
                           {slot.notes && (
                             <div className="p-2.5 rounded-lg bg-[#160d0d] border border-[#3b1b18] text-[#ab9a86]">
-                              <strong className="text-[#f2e8d2]">Observação:</strong> {slot.notes}
+                              <strong className="text-[#f2e8d2]">Observação do treinador:</strong>{' '}
+                              {slot.notes}
                             </div>
                           )}
                         </div>
@@ -2501,7 +2742,7 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
                   {/* Food Results List */}
                   <div className="space-y-2">
                     <span className="text-xs text-[#ab9a86] block tabular-nums">
-                      {searchResults.length} de {FOOD_DATABASE.length} alimento(s)
+                      {searchResults.length} de {mergedCatalog.length} alimento(s)
                     </span>
                     {searchResults.length > 0 ? (
                       searchResults.map((food) => {
@@ -2520,8 +2761,9 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
                                 {food.name}
                               </strong>
                               <span className="text-xs text-[#ab9a86] block tabular-nums">
+                                {food.source === 'TACO' ? 'Tabela TACO · ' : ''}
                                 {food.category} · <strong className="text-[#d9ac3c]">{food.kcal} kcal</strong> /100g
-                                {' · '}P {food.protein}g · C {food.carbs}g · G {food.fat}g
+                                {' · '}P {food.protein}g · C {food.carbs}g · G {food.fat}g · Fib {food.fiber}g
                               </span>
                             </button>
                             <button
@@ -2551,7 +2793,8 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
                 <form onSubmit={handleConfirmFood} className="space-y-4">
                   <div className="p-3.5 rounded-xl bg-[#211312] border border-[#d9ac3c]/50 flex items-center justify-between gap-2">
                     <div className="min-w-0">
-                      <span className="text-[11px] font-bold uppercase tracking-wider text-[#d9ac3c] block">
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-[#d9ac3c] block tabular-nums">
+                        {selectedFood.source === 'TACO' ? 'Tabela TACO · ' : ''}
                         {selectedFood.category} · Base 100g ({selectedFood.kcal} kcal)
                       </span>
                       <strong className="text-base font-bold text-[#f2e8d2] block truncate">
@@ -2771,6 +3014,155 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
               <span>Criar Refeição e Adicionar Alimento</span>
             </button>
           </form>
+        </div>
+      )}
+
+      {/* Student Approved Food Swap Modal */}
+      {swapPickerState && (
+        <div
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setSwapPickerState(null);
+          }}
+          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 animate-fade-in"
+        >
+          <div className="bg-[#150c0c] border border-[#d9ac3c] rounded-t-2xl sm:rounded-2xl w-full max-w-lg max-h-[88dvh] flex flex-col shadow-2xl overflow-hidden">
+            <div className="px-4 py-3.5 border-b border-[#3b1b18] bg-[#211312] flex items-center justify-between gap-2 shrink-0">
+              <div className="min-w-0">
+                <h3 className="font-cinzel text-base font-bold text-[#d9ac3c] truncate">
+                  Trocar Alimento (Equivalente)
+                </h3>
+                <p className="text-xs text-[#ab9a86] truncate">
+                  Original: {swapPickerState.item.foodName} ({swapPickerState.item.quantity}{' '}
+                  {swapPickerState.item.unitLabel} · {swapPickerState.item.kcal} kcal)
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSwapPickerState(null)}
+                className="min-w-[48px] min-h-[48px] rounded-xl text-[#ab9a86] hover:text-white flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-4 space-y-2.5">
+              {smartSwapSuggestions.length > 0 ? (
+                smartSwapSuggestions.map((sug) => (
+                  <button
+                    key={sug.food.id}
+                    type="button"
+                    onClick={() => handleApplyStudentSwap(sug.calculatedItem)}
+                    className="w-full min-h-[56px] p-3.5 rounded-xl bg-[#1a1010] border border-[#3b1b18] hover:border-emerald-400 text-left flex items-center justify-between gap-3 cursor-pointer"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <strong className="text-base font-bold text-[#f2e8d2] block truncate">
+                        {sug.grams} {sug.calculatedItem.unitLabel} de {sug.food.name}
+                      </strong>
+                      <span className="text-xs text-[#ab9a86] block tabular-nums">
+                        {sug.calculatedItem.kcal} kcal · P {sug.calculatedItem.protein}g · C{' '}
+                        {sug.calculatedItem.carbs}g · G {sug.calculatedItem.fat}g
+                      </span>
+                      <span className="text-[11px] text-emerald-300 block">{sug.matchReason}</span>
+                    </div>
+                    <span className="px-3 py-2 rounded-lg bg-[#d9ac3c] text-[#17130a] text-xs font-bold shrink-0">
+                      Selecionar
+                    </span>
+                  </button>
+                ))
+              ) : (
+                <div className="p-6 text-center text-sm text-[#ab9a86]">
+                  Nenhuma substituição equivalente disponível no momento.
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Student Read-Only Diet Version History Modal */}
+      {versionModalOpen && publishedDietPlan && (
+        <div
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setVersionModalOpen(false);
+          }}
+          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 animate-fade-in"
+        >
+          <div className="bg-[#150c0c] border border-[#d9ac3c] rounded-t-2xl sm:rounded-2xl w-full max-w-lg max-h-[85dvh] flex flex-col shadow-2xl overflow-hidden">
+            <div className="px-4 py-3.5 border-b border-[#3b1b18] bg-[#211312] flex items-center justify-between gap-2">
+              <h3 className="font-cinzel text-base font-bold text-[#d9ac3c]">
+                Histórico de Versões da Dieta
+              </h3>
+              <button
+                type="button"
+                onClick={() => setVersionModalOpen(false)}
+                className="min-w-[48px] min-h-[48px] rounded-xl text-[#ab9a86] hover:text-white flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-4 space-y-2.5">
+              {(publishedDietPlan.versions || []).map((ver) => (
+                <div
+                  key={`${ver.version}-${ver.savedAt}`}
+                  className="p-3 rounded-xl bg-[#1a1010] border border-[#3b1b18]"
+                >
+                  <strong className="text-sm font-bold text-[#f2e8d2] block">
+                    {ver.label} · {ver.snapshot.title || 'Plano Alimentar'}
+                  </strong>
+                  <span className="text-xs text-[#ab9a86] block mt-0.5">
+                    {new Date(ver.savedAt).toLocaleString('pt-BR', {
+                      dateStyle: 'short',
+                      timeStyle: 'short',
+                    })}
+                    {ver.note ? ` · ${ver.note}` : ''}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Prep Video Player Modal */}
+      {prepVideoPreview && (
+        <div
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setPrepVideoPreview(null);
+          }}
+          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-xs flex items-center justify-center p-4 animate-fade-in"
+        >
+          <div className="bg-[#150c0c] border border-[#d9ac3c] rounded-2xl w-full max-w-xl overflow-hidden shadow-2xl">
+            <div className="px-4 py-3 border-b border-[#3b1b18] bg-[#211312] flex items-center justify-between gap-2">
+              <strong className="font-cinzel text-sm font-bold text-[#d9ac3c] truncate">
+                Preparo · {prepVideoPreview.title}
+              </strong>
+              <button
+                type="button"
+                onClick={() => setPrepVideoPreview(null)}
+                className="min-w-[48px] min-h-[48px] rounded-xl text-[#ab9a86] hover:text-white flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-4">
+              {prepVideoPreview.kind === 'direct' ? (
+                <video
+                  src={prepVideoPreview.resolvedUrl}
+                  controls
+                  playsInline
+                  className="w-full aspect-video rounded-xl bg-black"
+                />
+              ) : (
+                <iframe
+                  src={prepVideoPreview.resolvedUrl}
+                  title={prepVideoPreview.title}
+                  allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
+                  referrerPolicy="strict-origin-when-cross-origin"
+                  allowFullScreen
+                  className="w-full aspect-video rounded-xl border border-[#3b1b18] bg-black"
+                />
+              )}
+            </div>
+          </div>
         </div>
       )}
     </div>

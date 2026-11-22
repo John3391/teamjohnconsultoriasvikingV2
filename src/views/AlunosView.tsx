@@ -10,7 +10,7 @@ import {
   buildStudentDirectAccessUrl,
 } from '../utils/storage';
 import { IMAGE_ACCEPT_ATTR, compressImageToDataUrl } from '../utils/imageUpload';
-import { Plus, Camera, Edit, Trash2, Calendar, TrendingUp, X, Target, Layers, AlertTriangle, Clock, Tag, Search, Link2, RefreshCw } from 'lucide-react';
+import { Plus, Camera, Edit, Trash2, Calendar, TrendingUp, X, Target, Layers, AlertTriangle, Clock, Tag, Search, Link2, RefreshCw, ClipboardCheck } from 'lucide-react';
 import { ApplyTemplateModal } from '../components/ApplyTemplateModal';
 import { appConfirm, appToast } from '../components/AppDialogHost';
 
@@ -30,7 +30,7 @@ interface AlunosViewProps {
   store: TeamStore;
   readOnly: boolean;
   onUpdateStore: (newStore: TeamStore) => void;
-  onSelectStudent: (id: string, view: 'per' | 'evol') => void;
+  onSelectStudent: (id: string, view: 'per' | 'evol' | 'perfil') => void;
 }
 
 export const AlunosView: React.FC<AlunosViewProps> = ({
@@ -583,9 +583,17 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
                 </button>
                 <button
                   onClick={() => onSelectStudent(s.id, 'evol')}
-                  className="px-3 py-1.5 rounded-lg border border-[#3b1b18] text-[#f2e8d2] font-semibold text-xs flex items-center gap-1 hover:border-[#d9ac3c]"
+                  className="px-3 py-1.5 rounded-lg border border-[#3b1b18] text-[#f2e8d2] font-semibold text-xs flex items-center gap-1 hover:border-[#d9ac3c] cursor-pointer"
                 >
                   <TrendingUp className="w-3.5 h-3.5" /> Evolução
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onSelectStudent(s.id, 'perfil')}
+                  className="px-3 py-1.5 rounded-lg border border-[#3b1b18] text-[#f2e8d2] font-semibold text-xs flex items-center gap-1 hover:border-[#d9ac3c] cursor-pointer"
+                  title="Abrir perfil e agendamento de anamnese"
+                >
+                  <ClipboardCheck className="w-3.5 h-3.5 text-[#d9ac3c]" /> Perfil & Anamnese
                 </button>
 
                 {!readOnly && (

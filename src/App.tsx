@@ -14,8 +14,12 @@ import {
 } from './utils/calc';
 import {
   buildMealReminderNotificationPayload,
+  buildSupplementReminderNotificationPayload,
+  buildWaterReminderNotificationPayload,
   getLocalDateISO,
   getStudentMealNotificationSettings,
+  getStudentSupplementReminderSettings,
+  getStudentWaterReminderSettings,
   isMealSlotLoggedOnDate,
   sendBrowserPushNotification,
 } from './utils/nutrition';
@@ -38,6 +42,7 @@ import {
   subscribeToChatMessages,
   refreshChatMessagesFromServer,
   refreshStoreFromServer,
+  fetchStudentDocFromServer,
 } from './utils/storage';
 
 import { Header } from './components/Header';
@@ -50,6 +55,7 @@ import { Powerlifting1RMCalculatorModal, CalculatorTab } from './components/Powe
 import { MacroDietModal } from './components/MacroDietModal';
 import { CoachNutritionSection } from './components/CoachNutritionSection';
 import { MealMonitor } from './components/MealMonitor';
+import { AnamnesisForm } from './components/AnamnesisForm';
 import { AppDialogHost, appConfirm, appToast } from './components/AppDialogHost';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { Utensils, Calculator, Disc } from 'lucide-react';
@@ -125,6 +131,22 @@ export default function App() {
     if (!studentId || !token) return null;
     return { studentId, token };
   });
+  const [pendingAnamnesisAccess, setPendingAnamnesisAccess] = useState<{
+    studentId: string;
+    token: string;
+  } | null>(() => {
+    if (typeof window === 'undefined' || !window.location.search) return null;
+    const raw = new URLSearchParams(window.location.search).get('anamnese');
+    if (!raw) return null;
+    const dotIdx = raw.indexOf('.');
+    if (dotIdx <= 0) return null;
+    const studentId = raw.slice(0, dotIdx).trim();
+    const token = raw.slice(dotIdx + 1).trim();
+    if (!studentId || !token) return null;
+    return { studentId, token };
+  });
+  const [directAnamnesisStudent, setDirectAnamnesisStudent] = useState<Student | null>(null);
+  const [anamnesisLookupDone, setAnamnesisLookupDone] = useState<boolean>(false);
   const [loginMessage, setLoginMessage] = useState<string | null>(null);
   const [hasSyncedServer, setHasSyncedServer] = useState<boolean>(false);
 
@@ -166,12 +188,31 @@ export default function App() {
     };
   }, []);
 
-  // Safety timeout if a direct access link is opened completely offline before server sync responds
+  // Safety timeout if a direct access or anamnesis link is opened completely offline before server sync responds
   useEffect(() => {
-    if (!pendingDirectAccess || hasSyncedServer) return;
+    if ((!pendingDirectAccess && !pendingAnamnesisAccess) || hasSyncedServer) return;
     const timer = window.setTimeout(() => setHasSyncedServer(true), 5000);
     return () => window.clearTimeout(timer);
-  }, [pendingDirectAccess, hasSyncedServer]);
+  }, [pendingDirectAccess, pendingAnamnesisAccess, hasSyncedServer]);
+
+  // Direct fetch for standalone ?anamnese= link so it resolves immediately even on a fresh browser
+  useEffect(() => {
+    if (!pendingAnamnesisAccess) return;
+    let active = true;
+    void fetchStudentDocFromServer(pendingAnamnesisAccess.studentId)
+      .then((fetched) => {
+        if (!active) return;
+        if (fetched) {
+          setDirectAnamnesisStudent(fetched);
+        }
+      })
+      .finally(() => {
+        if (active) setAnamnesisLookupDone(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [pendingAnamnesisAccess]);
 
   // Resolve coach-shared direct access link (?acesso=studentId.token)
   useEffect(() => {
@@ -265,6 +306,7 @@ export default function App() {
           'per',
           'dieta',
           'evol',
+          'perfil',
           'lib',
           'chat',
           'fin',
@@ -618,85 +660,121 @@ export default function App() {
     }
   }, [session?.r, currentStudent, chatMessages]);
 
-  // Scheduled daily meal push notifications honoring student mealReminders config
+  // Scheduled daily meal, water & supplement push notifications
   useEffect(() => {
     if (session?.r !== 'a' || !currentStudent?.id || typeof window === 'undefined') {
       return;
     }
 
     const settings = getStudentMealNotificationSettings(currentStudent);
-    if (!settings.enabled || settings.reminders.length === 0) {
+    const waterSettings = getStudentWaterReminderSettings(currentStudent);
+    const suppSettings = getStudentSupplementReminderSettings(currentStudent);
+
+    const hasAnyMeal = settings.enabled && settings.reminders.length > 0;
+    const hasAnyWater = waterSettings.enabled && waterSettings.reminders.length > 0;
+    const hasAnySupp = suppSettings.enabled && suppSettings.reminders.length > 0;
+
+    if (!hasAnyMeal && !hasAnyWater && !hasAnySupp) {
       return;
     }
 
-    const checkAndDispatchMealReminders = () => {
+    const dispatchDueNotification = (
+      storageKey: string,
+      nowIso: string,
+      payload: { title: string; body: string; tag: string }
+    ) => {
+      if (notifiedKeysRef.current.has(storageKey)) return;
+      try {
+        if (window.localStorage.getItem(storageKey)) {
+          notifiedKeysRef.current.add(storageKey);
+          return;
+        }
+      } catch {
+        // Ignore storage access errors
+      }
+
+      notifiedKeysRef.current.add(storageKey);
+      try {
+        window.localStorage.setItem(storageKey, nowIso);
+      } catch {
+        // Ignore storage quota errors
+      }
+
+      if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+        void sendBrowserPushNotification(payload.title, payload.body, payload.tag).then(
+          (sent) => {
+            if (!sent) {
+              appToast(`${payload.title} — ${payload.body}`, 'info');
+            }
+          }
+        );
+      } else {
+        appToast(`${payload.title} — ${payload.body}`, 'info');
+      }
+    };
+
+    const isTimeDueNow = (hhmm: string, nowMinutes: number): boolean => {
+      const [hhStr, mmStr] = hhmm.split(':');
+      const hh = Number(hhStr);
+      const mm = Number(mmStr);
+      if (!Number.isFinite(hh) || !Number.isFinite(mm)) return false;
+      const slotMinutes = hh * 60 + mm;
+      return nowMinutes >= slotMinutes && nowMinutes <= slotMinutes + 3;
+    };
+
+    const checkAndDispatchAllReminders = () => {
       const now = new Date();
+      const nowIso = now.toISOString();
       const todayISO = getLocalDateISO(now);
       const nowMinutes = now.getHours() * 60 + now.getMinutes();
 
-      settings.reminders.forEach((slot) => {
-        if (!slot.enabled) return;
-        const [hhStr, mmStr] = slot.time.split(':');
-        const hh = Number(hhStr);
-        const mm = Number(mmStr);
-        if (!Number.isFinite(hh) || !Number.isFinite(mm)) return;
-
-        const slotMinutes = hh * 60 + mm;
-        if (nowMinutes < slotMinutes || nowMinutes > slotMinutes + 3) return;
-
-        if (
-          settings.onlyIfUnlogged !== false &&
-          isMealSlotLoggedOnDate(currentStudent.mealLogs, todayISO, slot)
-        ) {
-          return;
-        }
-
-        const storageKey = `jc_meal_push_${currentStudent.id}_${todayISO}_${slot.id}_${slot.time}`;
-        if (notifiedKeysRef.current.has(storageKey)) return;
-        try {
-          if (window.localStorage.getItem(storageKey)) {
-            notifiedKeysRef.current.add(storageKey);
+      if (hasAnyMeal) {
+        settings.reminders.forEach((slot) => {
+          if (!slot.enabled || !isTimeDueNow(slot.time, nowMinutes)) return;
+          if (
+            settings.onlyIfUnlogged !== false &&
+            isMealSlotLoggedOnDate(currentStudent.mealLogs, todayISO, slot)
+          ) {
             return;
           }
-        } catch {
-          // Ignore storage access errors
-        }
+          const storageKey = `jc_meal_push_${currentStudent.id}_${todayISO}_${slot.id}_${slot.time}`;
+          const payload = buildMealReminderNotificationPayload(currentStudent, slot, todayISO);
+          dispatchDueNotification(storageKey, nowIso, payload);
+        });
+      }
 
-        notifiedKeysRef.current.add(storageKey);
-        try {
-          window.localStorage.setItem(storageKey, now.toISOString());
-        } catch {
-          // Ignore storage quota errors
-        }
+      if (hasAnyWater) {
+        waterSettings.reminders.forEach((slot) => {
+          if (!slot.enabled || !isTimeDueNow(slot.time, nowMinutes)) return;
+          const storageKey = `jc_water_push_${currentStudent.id}_${todayISO}_${slot.id}_${slot.time}`;
+          const payload = buildWaterReminderNotificationPayload(currentStudent, slot, todayISO);
+          dispatchDueNotification(storageKey, nowIso, payload);
+        });
+      }
 
-        const payload = buildMealReminderNotificationPayload(currentStudent, slot, todayISO);
-        if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
-          void sendBrowserPushNotification(payload.title, payload.body, payload.tag).then(
-            (sent) => {
-              if (!sent) {
-                appToast(`${payload.title} — ${payload.body}`, 'info');
-              }
-            }
-          );
-        } else {
-          appToast(`${payload.title} — ${payload.body}`, 'info');
-        }
-      });
+      if (hasAnySupp) {
+        suppSettings.reminders.forEach((slot) => {
+          if (!slot.enabled || !isTimeDueNow(slot.time, nowMinutes)) return;
+          const storageKey = `jc_supp_push_${currentStudent.id}_${todayISO}_${slot.id}_${slot.time}`;
+          const payload = buildSupplementReminderNotificationPayload(currentStudent, slot, todayISO);
+          dispatchDueNotification(storageKey, nowIso, payload);
+        });
+      }
     };
 
     const handleVisibilityOrFocus = () => {
       if (document.visibilityState === 'visible') {
-        checkAndDispatchMealReminders();
+        checkAndDispatchAllReminders();
       }
     };
 
-    checkAndDispatchMealReminders();
-    const timerId = window.setInterval(checkAndDispatchMealReminders, 20000);
-    window.addEventListener('focus', checkAndDispatchMealReminders);
+    checkAndDispatchAllReminders();
+    const timerId = window.setInterval(checkAndDispatchAllReminders, 20000);
+    window.addEventListener('focus', checkAndDispatchAllReminders);
     document.addEventListener('visibilitychange', handleVisibilityOrFocus);
     return () => {
       window.clearInterval(timerId);
-      window.removeEventListener('focus', checkAndDispatchMealReminders);
+      window.removeEventListener('focus', checkAndDispatchAllReminders);
       document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
     };
   }, [session?.r, currentStudent]);
@@ -712,9 +790,94 @@ export default function App() {
     lib: 'Biblioteca de Exercícios',
     fin: 'Financeiro',
     marca: 'Marca e Logo',
-    perfil: 'Meu Perfil',
+    perfil: session?.r === 'c' ? 'Perfil do Aluno & Anamnese' : 'Meu Perfil',
     chat: isStudentViewer ? 'Chat com Treinador' : 'Chat com Alunos',
   };
+
+  if (pendingAnamnesisAccess) {
+    const storeMatch = store.students.find(
+      (s) =>
+        s.id === pendingAnamnesisAccess.studentId &&
+        Boolean(s.anamnesis?.token) &&
+        s.anamnesis?.token === pendingAnamnesisAccess.token
+    );
+    const directMatch =
+      directAnamnesisStudent &&
+      directAnamnesisStudent.id === pendingAnamnesisAccess.studentId &&
+      Boolean(directAnamnesisStudent.anamnesis?.token) &&
+      directAnamnesisStudent.anamnesis?.token === pendingAnamnesisAccess.token
+        ? directAnamnesisStudent
+        : null;
+    const matchedAnamnesisStudent = storeMatch || directMatch;
+
+    const clearAnamnesisParam = () => {
+      setPendingAnamnesisAccess(null);
+      setDirectAnamnesisStudent(null);
+      try {
+        const url = new URL(window.location.href);
+        url.searchParams.delete('anamnese');
+        window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+      } catch {}
+    };
+
+    if (matchedAnamnesisStudent) {
+      return (
+        <>
+          <AnamnesisForm
+            standalone
+            student={matchedAnamnesisStudent}
+            teamName={store.name}
+            teamLogoUrl={store.logo}
+            onUpdateStore={applyStoreCommit}
+            onSubmitted={(updated) => {
+              if (updated) setDirectAnamnesisStudent(updated);
+            }}
+            onExitStandalone={clearAnamnesisParam}
+          />
+          <OfflineIndicator />
+          <AppDialogHost />
+        </>
+      );
+    }
+
+    if (!hasSyncedServer && !anamnesisLookupDone) {
+      return (
+        <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#080505] text-[#f2e8d2] p-6 text-center space-y-3">
+          <div className="w-12 h-12 rounded-full border-2 border-[#d9ac3c] border-t-transparent animate-spin" />
+          <p className="font-cinzel text-base font-bold text-[#d9ac3c]">
+            Carregando formulário de anamnese...
+          </p>
+          <p className="text-xs text-[#ab9a86]">
+            Buscando seus dados iniciais de acompanhamento
+          </p>
+        </div>
+      );
+    }
+
+    return (
+      <>
+        <div className="min-h-dvh bg-[#080505] text-[#f2e8d2] flex items-center justify-center p-4">
+          <div className="card-viking p-6 max-w-md w-full text-center space-y-4">
+            <h2 className="font-cinzel text-lg font-bold text-[#d9ac3c]">
+              Link de Anamnese Inválido ou Expirado
+            </h2>
+            <p className="text-xs text-[#ab9a86] leading-relaxed">
+              Solicite ao seu treinador o envio de um novo link de anamnese ou acesse pelo seu perfil no aplicativo.
+            </p>
+            <button
+              type="button"
+              onClick={clearAnamnesisParam}
+              className="min-h-[44px] w-full px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] text-xs font-bold cursor-pointer"
+            >
+              Voltar para o Aplicativo
+            </button>
+          </div>
+        </div>
+        <OfflineIndicator />
+        <AppDialogHost />
+      </>
+    );
+  }
 
   if (!session) {
     if (pendingDirectAccess) {
@@ -1122,6 +1285,10 @@ export default function App() {
               }}
               onOpenVideoPlayer={(name) => openMediaModal(name, 'video_player')}
               onNavigateToPeriodizacao={() => navigateTo('per')}
+              onOpenDiet={() => {
+                setMacroDietInitialTab('dia');
+                setShowMacroDietModal(true);
+              }}
             />
           )}
 
@@ -1130,6 +1297,8 @@ export default function App() {
               store={store}
               student={currentStudent}
               readOnly={readOnlyMode}
+              viewerRole={isStudentViewer ? 'a' : 'c'}
+              onSelectStudentId={(id) => setSelectedStudentId(id)}
               onUpdateStore={applyStoreCommit}
               onLogout={handleLogout}
             />
