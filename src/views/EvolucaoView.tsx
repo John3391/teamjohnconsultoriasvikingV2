@@ -10,6 +10,7 @@ import {
 import { appConfirm, appPrompt, appToast } from '../components/AppDialogHost';
 import { DiarioBordo, isDiarioLogEntry } from '../components/DiarioBordo';
 import { RmHistoryChart } from '../components/RmHistoryChart';
+import { Last12WeeksLoadChart } from '../components/Last12WeeksLoadChart';
 import { WeightRpeScatterChart } from '../components/WeightRpeScatterChart';
 import { RpeTrendSection } from '../components/RpeTrendSection';
 import { BodyWeightChart } from '../components/BodyWeightChart';
@@ -833,6 +834,13 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
             );
           })}
         </div>
+
+        {/* Interactive Recharts Line Chart - Last 12 Weeks SBD Load Progression */}
+        <Last12WeeksLoadChart
+          student={student}
+          lib={store.lib}
+          onLogFirstLoad={handleJumpToLoadLogger}
+        />
 
         {/* Personal Record (PR) Badges Showcase per Exercise */}
         <div className="card-viking p-4 sm:p-5 space-y-4 border-[#d9ac3c]/60">
