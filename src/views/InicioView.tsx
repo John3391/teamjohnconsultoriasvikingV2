@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { Student, TeamStore } from '../types';
 import {
   LIFTS,
@@ -17,13 +17,36 @@ import {
   findExerciseLibraryItem,
   findExerciseVideoItem,
 } from '../utils/calc';
-import { updateStudentInStore, markStudentWorkoutDeliverySeen } from '../utils/storage';
+import {
+  markStudentWorkoutDeliverySeen,
+  saveOfflineWeekSnapshot,
+  loadOfflineWeekSnapshot,
+  getOfflineWeekCachePath,
+  OfflineWeekSnapshot,
+} from '../utils/storage';
 import { exportWorkoutPDF } from '../utils/pdf';
 import { appToast } from '../components/AppDialogHost';
 import { DiarioBordo } from '../components/DiarioBordo';
 import { ExerciseVideoPlayer } from '../components/ExerciseVideoPlayer';
 import { StudentMacroProgressCard } from '../components/StudentMacroProgressCard';
-import { Bell, CheckCircle, Calendar, Play, Smartphone, ChevronRight, Pin, FileDown, Eye, EyeOff, Sparkles, X } from 'lucide-react';
+import {
+  Bell,
+  Calendar,
+  Play,
+  Smartphone,
+  ChevronRight,
+  Pin,
+  FileDown,
+  Eye,
+  EyeOff,
+  Sparkles,
+  X,
+  WifiOff,
+  HardDriveDownload,
+  RefreshCw,
+  CheckCircle2,
+  LayoutGrid,
+} from 'lucide-react';
 
 interface InicioViewProps {
   store: TeamStore;
@@ -125,6 +148,114 @@ export const InicioView: React.FC<InicioViewProps> = ({
   const progressPercent = totalSets > 0 ? Math.round((doneSets / totalSets) * 100) : 0;
   const paymentStat = getPaymentStatus(student);
 
+  const [activeInicioTab, setActiveInicioTab] = useState<'geral' | 'offline'>('geral');
+  const [selectedOfflineDay, setSelectedOfflineDay] = useState<string>('ALL');
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+  const [offlineSnapshot, setOfflineSnapshot] = useState<OfflineWeekSnapshot | null>(null);
+  const [offlineCacheSource, setOfflineCacheSource] = useState<'cache-storage' | 'local-storage' | 'none'>('none');
+  const [isRefreshingOfflineCache, setIsRefreshingOfflineCache] = useState<boolean>(false);
+
+  useEffect(() => {
+    const handleOnline = () => setIsOnline(true);
+    const handleOffline = () => setIsOnline(false);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
+
+  // Load any previously cached snapshot (CacheFirst) on mount / student switch
+  useEffect(() => {
+    let active = true;
+    void loadOfflineWeekSnapshot(student.id).then(({ snapshot, source }) => {
+      if (!active) return;
+      if (snapshot) {
+        setOfflineSnapshot(snapshot);
+        setOfflineCacheSource(source);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [student.id]);
+
+  // Keep current active week mirrored in Cache Storage + localStorage automatically
+  useEffect(() => {
+    if (!activeWeek || activeWeekIndex < 0) return;
+    const nextSnapshot: OfflineWeekSnapshot = {
+      studentId: student.id,
+      studentName: student.name,
+      weekIndex: activeWeekIndex,
+      weekPhase: activeWeek.ph || '',
+      week: activeWeek,
+      rm: { ...(student.rm || {}) },
+      techniqueNotes: { ...(student.techniqueNotes || {}) },
+      savedAt: new Date().toISOString(),
+    };
+    void saveOfflineWeekSnapshot(nextSnapshot).then((saved) => {
+      setOfflineSnapshot(saved);
+      setOfflineCacheSource('cache-storage');
+    });
+  }, [student.id, student.name, activeWeekIndex, activeWeek, student.rm, student.techniqueNotes]);
+
+  const handleRefreshOfflineCache = useCallback(async () => {
+    if (isRefreshingOfflineCache) return;
+    setIsRefreshingOfflineCache(true);
+    try {
+      const targetWeek = activeWeek || offlineSnapshot?.week || null;
+      const targetIndex = activeWeek ? activeWeekIndex : (offlineSnapshot?.weekIndex ?? -1);
+      if (targetWeek && targetIndex >= 0) {
+        const saved = await saveOfflineWeekSnapshot({
+          studentId: student.id,
+          studentName: student.name,
+          weekIndex: targetIndex,
+          weekPhase: targetWeek.ph || '',
+          week: targetWeek,
+          rm: { ...(student.rm || offlineSnapshot?.rm || {}) },
+          techniqueNotes: { ...(student.techniqueNotes || offlineSnapshot?.techniqueNotes || {}) },
+          savedAt: new Date().toISOString(),
+        });
+        setOfflineSnapshot(saved);
+        setOfflineCacheSource('cache-storage');
+      }
+      // Reinforce Service Worker CacheFirst route in production builds
+      if (import.meta.env.PROD) {
+        void import('./PeriodizacaoView').catch(() => {});
+        if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
+          void fetch(getOfflineWeekCachePath(student.id)).catch(() => {});
+        }
+      }
+      appToast('Treinos da semana atual salvos no cache offline!', 'success');
+    } finally {
+      setIsRefreshingOfflineCache(false);
+    }
+  }, [isRefreshingOfflineCache, activeWeek, activeWeekIndex, offlineSnapshot, student]);
+
+  // Resolved offline week (prefers live store week, falls back transparently to Cache Storage snapshot)
+  const offlineDisplayWeek = activeWeek || offlineSnapshot?.week || null;
+  const offlineDisplayWeekIndex = activeWeek ? activeWeekIndex : (offlineSnapshot?.weekIndex ?? -1);
+  const offlineDisplayRm = activeWeek ? rm : (offlineSnapshot?.rm || rm);
+  const offlineDisplayNotes = activeWeek
+    ? (student.techniqueNotes || {})
+    : (offlineSnapshot?.techniqueNotes || {});
+
+  let offlineDoneSets = 0;
+  let offlineTotalSets = 0;
+  if (offlineDisplayWeek) {
+    offlineDisplayWeek.ex.forEach((x) => {
+      const s = getExerciseSetsCount(x, store.lib);
+      offlineTotalSets += s;
+      const dnMap = x.dn || {};
+      offlineDoneSets += Math.min(s, Object.keys(dnMap).filter((k) => k.startsWith('s') && dnMap[k]).length);
+    });
+  }
+  const offlineProgressPercent =
+    offlineTotalSets > 0 ? Math.round((offlineDoneSets / offlineTotalSets) * 100) : 0;
+
   return (
     <div className="space-y-6 animate-fade-in">
       {/* Overdue Payment Alert Banner */}
@@ -208,7 +339,391 @@ export const InicioView: React.FC<InicioViewProps> = ({
         </div>
       )}
 
-      {/* My Plan Card */}
+      {/* Navigation Tabs inside Início */}
+      <div
+        role="tablist"
+        aria-label="Seções do Início"
+        className="grid grid-cols-2 gap-2 p-1.5 rounded-2xl bg-[#140b0b] border border-[#3b1b18]"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeInicioTab === 'geral'}
+          onClick={() => setActiveInicioTab('geral')}
+          className={`min-h-[44px] px-3 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
+            activeInicioTab === 'geral'
+              ? 'bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] shadow-sm'
+              : 'text-[#ab9a86] hover:text-[#f2e8d2] hover:bg-[#1e1210]'
+          }`}
+        >
+          <LayoutGrid className="w-4 h-4 shrink-0" />
+          <span className="truncate">Visão Geral</span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeInicioTab === 'offline'}
+          onClick={() => {
+            setActiveInicioTab('offline');
+            if (import.meta.env.PROD) {
+              void import('./PeriodizacaoView').catch(() => {});
+              if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
+                void fetch(getOfflineWeekCachePath(student.id)).catch(() => {});
+              }
+            }
+          }}
+          className={`min-h-[44px] px-3 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
+            activeInicioTab === 'offline'
+              ? 'bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] shadow-sm'
+              : 'text-[#ab9a86] hover:text-[#f2e8d2] hover:bg-[#1e1210]'
+          }`}
+        >
+          {!isOnline ? (
+            <WifiOff
+              className={`w-4 h-4 shrink-0 ${
+                activeInicioTab === 'offline' ? 'text-[#17130a]' : 'text-amber-400'
+              }`}
+            />
+          ) : (
+            <HardDriveDownload
+              className={`w-4 h-4 shrink-0 ${
+                activeInicioTab === 'offline' ? 'text-[#17130a]' : 'text-[#34d399]'
+              }`}
+            />
+          )}
+          <span className="truncate">Acesso Rápido Offline</span>
+          {!isOnline ? (
+            <span
+              className={`px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0 ${
+                activeInicioTab === 'offline'
+                  ? 'bg-black/20 text-[#17130a]'
+                  : 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+              }`}
+            >
+              Offline
+            </span>
+          ) : offlineDisplayWeekIndex >= 0 ? (
+            <span
+              className={`hidden sm:inline px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0 ${
+                activeInicioTab === 'offline'
+                  ? 'bg-black/20 text-[#17130a]'
+                  : 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/35'
+              }`}
+            >
+              Sem. {offlineDisplayWeekIndex + 1}
+            </span>
+          ) : null}
+        </button>
+      </div>
+
+      {/* Quick shortcut banner when offline on Visão Geral */}
+      {!isOnline && activeInicioTab === 'geral' && offlineDisplayWeek && (
+        <div className="card-viking p-3.5 border-amber-500/50 bg-[#1e120d] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2.5 text-xs text-[#f2e8d2]">
+            <WifiOff className="w-4 h-4 text-amber-400 shrink-0" />
+            <span>
+              Sem conexão ativa. Acesse os treinos da Semana {offlineDisplayWeekIndex + 1} direto do cache local.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActiveInicioTab('offline')}
+            className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#d9ac3c] text-[#17130a] text-xs font-bold shrink-0 cursor-pointer hover:brightness-110"
+          >
+            Abrir Acesso Offline
+          </button>
+        </div>
+      )}
+
+      {activeInicioTab === 'offline' ? (
+        <div className="space-y-4 animate-fade-in">
+          {/* Offline Readiness & Cache Card */}
+          <div className="card-viking p-4 sm:p-5 space-y-3 border-[#d9ac3c]/50">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h3 className="font-cinzel text-lg sm:text-xl font-bold text-[#f2e8d2]">
+                    Acesso Rápido Offline
+                  </h3>
+                  <span
+                    className={`px-2 py-0.5 rounded text-[11px] font-bold border inline-flex items-center gap-1 ${
+                      !isOnline
+                        ? 'bg-amber-500/15 border-amber-500/50 text-amber-300'
+                        : 'bg-emerald-500/15 border-emerald-500/50 text-emerald-300'
+                    }`}
+                  >
+                    {!isOnline ? (
+                      <>
+                        <WifiOff className="w-3 h-3" />
+                        <span>Sem conexão · Cache local</span>
+                      </>
+                    ) : (
+                      <>
+                        <CheckCircle2 className="w-3 h-3" />
+                        <span>Pronto para uso offline</span>
+                      </>
+                    )}
+                  </span>
+                </div>
+                <p className="text-xs text-[#ab9a86]">
+                  {offlineDisplayWeek
+                    ? `Semana ${offlineDisplayWeekIndex + 1} (${offlineDisplayWeek.ph}) salva no dispositivo com leitura instantânea mesmo sem internet.`
+                    : 'Nenhuma semana ativa salva localmente no momento.'}
+                </p>
+                {offlineSnapshot?.savedAt && (
+                  <p className="text-[11px] text-[#9b8a77] tabular-nums">
+                    Último salvamento offline:{' '}
+                    {new Date(offlineSnapshot.savedAt).toLocaleString('pt-BR', {
+                      day: '2-digit',
+                      month: '2-digit',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })}
+                    {offlineCacheSource === 'cache-storage' ? ' · Armazenamento CacheFirst ativo' : ''}
+                  </p>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={handleRefreshOfflineCache}
+                disabled={isRefreshingOfflineCache || !offlineDisplayWeek}
+                className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[#211312] border border-[#d9ac3c]/60 hover:border-[#d9ac3c] text-[#d9ac3c] text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingOfflineCache ? 'animate-spin' : ''}`} />
+                <span>{isRefreshingOfflineCache ? 'Salvando...' : 'Atualizar Cache'}</span>
+              </button>
+            </div>
+
+            {offlineDisplayWeek && (
+              <>
+                <div className="flex items-center justify-between text-xs text-[#c2b29d] pt-1 tabular-nums">
+                  <span>
+                    Progresso da semana: <strong className="text-[#f2e8d2]">{offlineDoneSets}/{offlineTotalSets} séries</strong>
+                  </span>
+                  <span className="font-bold text-[#d9ac3c]">{offlineProgressPercent}%</span>
+                </div>
+                <div className="w-full h-2 rounded-full bg-[#211312] overflow-hidden">
+                  <div
+                    className="h-full bg-gradient-to-r from-[#c0261c] to-[#d9ac3c] transition-all duration-300"
+                    style={{ width: `${offlineProgressPercent}%` }}
+                  />
+                </div>
+
+                {/* Day Filter Pills */}
+                <div className="flex flex-wrap gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedOfflineDay('ALL')}
+                    className={`min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-bold border cursor-pointer transition-colors ${
+                      selectedOfflineDay === 'ALL'
+                        ? 'bg-[#d9ac3c] border-[#d9ac3c] text-[#17130a]'
+                        : 'bg-[#1a0f0e] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2]'
+                    }`}
+                  >
+                    Todos ({offlineDisplayWeek.tr.length})
+                  </button>
+                  {offlineDisplayWeek.tr.map((L) => {
+                    const count = offlineDisplayWeek.ex.filter((x) => x.d === L).length;
+                    const doneTab = Boolean(offlineDisplayWeek.completedTabs?.includes(L));
+                    return (
+                      <button
+                        key={L}
+                        type="button"
+                        onClick={() => setSelectedOfflineDay(L)}
+                        className={`min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-bold border cursor-pointer transition-colors ${
+                          selectedOfflineDay === L
+                            ? 'bg-[#d9ac3c] border-[#d9ac3c] text-[#17130a]'
+                            : 'bg-[#1a0f0e] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2]'
+                        }`}
+                      >
+                        Treino {L} ({count}){doneTab ? ' ✔' : ''}
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+          </div>
+
+          {/* Current Week Workouts List (100% Offline-Readable) */}
+          {offlineDisplayWeek ? (
+            offlineDisplayWeek.tr
+              .filter((L) => selectedOfflineDay === 'ALL' || selectedOfflineDay === L)
+              .map((L) => {
+                const dayEx = offlineDisplayWeek.ex.filter((x) => x.d === L);
+                const dayTotalSets = dayEx.reduce(
+                  (acc, exItem) => acc + getExerciseSetsCount(exItem, store.lib),
+                  0
+                );
+                const dayDoneSets = dayEx.reduce((acc, exItem) => {
+                  const dnMap = exItem.dn || {};
+                  return acc + Object.keys(dnMap).filter((k) => k.startsWith('s') && dnMap[k]).length;
+                }, 0);
+                const isTabCompleted = Boolean(offlineDisplayWeek.completedTabs?.includes(L));
+
+                return (
+                  <div key={L} className="card-viking p-4 sm:p-5 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <Calendar className="w-4 h-4 text-[#d9ac3c]" />
+                        <h4 className="font-cinzel text-lg sm:text-xl font-bold text-[#d9ac3c]">
+                          Treino {L}
+                        </h4>
+                        {isTabCompleted && (
+                          <span className="px-2 py-0.5 rounded bg-[#d9ac3c] text-black text-[10px] font-bold">
+                            ✔ Concluído
+                          </span>
+                        )}
+                        <span className="text-xs text-[#ab9a86] font-semibold tabular-nums">
+                          {dayEx.length} ex · {dayDoneSets}/{dayTotalSets} séries
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onOpenWorkoutSheet(offlineDisplayWeekIndex, L, true, 0)
+                          }
+                          className="min-h-[42px] px-3 py-1.5 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] text-xs font-bold flex items-center gap-1.5 cursor-pointer hover:brightness-110"
+                        >
+                          <Smartphone className="w-3.5 h-3.5" />
+                          <span>1 por vez</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onOpenWorkoutSheet(offlineDisplayWeekIndex, L, false)
+                          }
+                          className="min-h-[42px] px-3 py-1.5 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#f2e8d2] text-xs font-bold cursor-pointer"
+                        >
+                          Abrir Lista
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="space-y-2">
+                      {dayEx.length === 0 ? (
+                        <p className="text-xs text-[#ab9a86] py-3">
+                          Nenhum exercício prescrito para o Treino {L}.
+                        </p>
+                      ) : (
+                        dayEx.map((x, idx) => {
+                          const targetKg = getExerciseLoad(
+                            { ...student, rm: offlineDisplayRm },
+                            x
+                          );
+                          const methodMeta = getMethodologyMeta(x.method);
+                          const equipMeta = getEquipmentMeta(x.equip);
+                          const rpeStats = getExerciseRecordedRpeStats(x);
+                          const rpeStyle =
+                            rpeStats.effectiveRpe !== null
+                              ? getRpeColorStyle(rpeStats.effectiveRpe)
+                              : null;
+                          const libItem = findExerciseLibraryItem(x.n, store.lib);
+                          const isCardio = isCardioExercise(x.n, store.lib);
+                          const isRpg = libItem?.g === 'RPG' || Boolean(x.rpgChain);
+                          const parsedRx = parseExercisePrescription(
+                            x.sr,
+                            isCardio,
+                            (x.mobilityMode || libItem?.mobilityMode) === 'isometria' || isRpg
+                          );
+                          const totalSetsCount = parsedRx.setsCount;
+                          const dnMap = x.dn || {};
+                          const doneSetsCount = Object.keys(dnMap).filter(
+                            (k) => k.startsWith('s') && dnMap[k]
+                          ).length;
+                          const isAllDone = totalSetsCount > 0 && doneSetsCount >= totalSetsCount;
+                          const noteText = offlineDisplayNotes[x.n]?.trim();
+
+                          return (
+                            <button
+                              key={`${L}_${idx}_${x.n}`}
+                              type="button"
+                              onClick={() =>
+                                onOpenWorkoutSheet(offlineDisplayWeekIndex, L, true, idx)
+                              }
+                              style={
+                                rpeStyle
+                                  ? {
+                                      backgroundImage: rpeStyle.rowGradient,
+                                      borderColor: rpeStyle.borderColor,
+                                    }
+                                  : undefined
+                              }
+                              className={`w-full text-left p-3.5 rounded-xl border transition-colors flex items-center justify-between gap-3 cursor-pointer ${
+                                isAllDone
+                                  ? 'bg-[#2a2008] border-[#d9ac3c]/50'
+                                  : 'bg-[#211312] border-[#3b1b18] hover:border-[#d9ac3c]/60'
+                              }`}
+                            >
+                              <div className="min-w-0 flex-1 space-y-1">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <strong className="text-base sm:text-lg font-bold text-[#f2e8d2]">
+                                    {x.n}
+                                  </strong>
+                                  {equipMeta && (
+                                    <span
+                                      className={`px-2 py-0.5 rounded text-[11px] font-bold border ${equipMeta.badgeBg} ${equipMeta.badgeBorder}`}
+                                      style={{ color: equipMeta.color }}
+                                    >
+                                      {equipMeta.badge}
+                                    </span>
+                                  )}
+                                  {methodMeta && (
+                                    <span
+                                      className={`px-2 py-0.5 rounded text-[11px] font-bold border ${methodMeta.badgeBg} ${methodMeta.badgeBorder}`}
+                                      style={{ color: methodMeta.color }}
+                                    >
+                                      {methodMeta.shortLabel}
+                                    </span>
+                                  )}
+                                  {isAllDone && (
+                                    <span className="px-2 py-0.5 rounded text-[11px] bg-[#d9ac3c] text-black font-bold">
+                                      Concluído
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-sm text-[#c2b29d] tabular-nums">
+                                  {parsedRx.displaySummary}
+                                  {targetKg ? ` · ${targetKg} kg` : ''} · RPE{' '}
+                                  {x.r || (isCardio ? 7 : 8)}
+                                  {totalSetsCount > 0 && (
+                                    <span className="text-[#d9ac3c] ml-1.5 font-semibold">
+                                      ({doneSetsCount}/{totalSetsCount})
+                                    </span>
+                                  )}
+                                </div>
+                                {noteText && (
+                                  <div className="text-xs text-[#e8c056] flex items-center gap-1">
+                                    <Pin className="w-3 h-3 shrink-0" />
+                                    <span className="truncate">{noteText}</span>
+                                  </div>
+                                )}
+                              </div>
+                              <ChevronRight className="w-5 h-5 text-[#ab9a86] shrink-0" />
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+                );
+              })
+          ) : (
+            <div className="card-viking p-8 text-center text-[#ab9a86] space-y-2">
+              <p>Nenhum treino disponível offline no momento.</p>
+              <p className="text-xs">
+                Conecte-se uma vez para baixar a semana atual publicada pelo seu treinador.
+              </p>
+            </div>
+          )}
+        </div>
+      ) : (
+        <>
+          {/* My Plan Card */}
       <div className="card-viking p-5">
         <div className="flex items-center justify-between">
           <h3 className="font-cinzel text-base font-bold text-[#d9ac3c]">Meu Plano</h3>
@@ -650,6 +1165,8 @@ export const InicioView: React.FC<InicioViewProps> = ({
         <div className="card-viking p-8 text-center text-[#ab9a86]">
           Aguardando seu treinador prescrever o ciclo de treinos.
         </div>
+      )}
+        </>
       )}
     </div>
   );

@@ -159,6 +159,7 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
 
   // Persist newly unlocked automatic badges onto the student profile
   useEffect(() => {
+    if (!store.students.some((s) => s.id === student.id)) return;
     const existingIds = new Set((student.badges || []).map((b) => b.id));
     const newlyUnlocked = achievementSummary.badges.filter((b) => b.unlocked && !existingIds.has(b.id));
     if (newlyUnlocked.length === 0) return;
@@ -173,7 +174,7 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
       s.badges = merged;
     });
     if (updatedStore) onUpdateStore(updatedStore);
-  }, [achievementSummary, student.id, student.badges, onUpdateStore]);
+  }, [achievementSummary, student.id, student.badges, store.students, onUpdateStore]);
 
   const processImage = async (file: File, callback: (url: string) => void) => {
     try {

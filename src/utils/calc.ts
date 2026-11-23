@@ -254,6 +254,94 @@ const BUILTIN_CARDIO_NAMES = new Set([
 const CARDIO_KEYWORD_REGEX =
   /esteira|caminhada|corrida|bicicleta|bike|spinning|el[íi]ptico|remo seco|erg[ôo]metro|stairmaster|escada|corda naval|burpee|cardio|aer[óo]b|trote|hiit|nata[çc][aã]o|pular corda/i;
 
+interface BasicLibEntry {
+  n: string;
+  g?: string | null;
+  v?: string | null;
+  vf?: string | null;
+}
+
+interface LibLookupIndex<T extends BasicLibEntry = BasicLibEntry> {
+  len: number;
+  exactMap: Map<string, T>;
+  lowerMap: Map<string, T>;
+  noAccentMap: Map<string, T>;
+  sortedEntries: { item: T; lower: string }[];
+  videoNoAccentMap: Map<string, T>;
+  videoSortedEntries: { item: T; lower: string }[];
+  matchCache: Map<string, T | undefined>;
+  findCache: Map<string, T | undefined>;
+  videoCache: Map<string, T | undefined>;
+}
+
+const stripExerciseAccentsFast = (s: string) =>
+  s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+
+const libLookupCache = new WeakMap<readonly BasicLibEntry[], LibLookupIndex<any>>();
+
+const getLibLookupIndex = <T extends BasicLibEntry>(lib: readonly T[]): LibLookupIndex<T> => {
+  const cached = libLookupCache.get(lib);
+  if (cached && cached.len === lib.length) {
+    return cached as LibLookupIndex<T>;
+  }
+
+  const exactMap = new Map<string, T>();
+  const lowerMap = new Map<string, T>();
+  const noAccentMap = new Map<string, T>();
+  const videoNoAccentMap = new Map<string, T>();
+  const sortedEntries: { item: T; lower: string; hasVariant: number }[] = [];
+  const videoSortedEntries: { item: T; lower: string; hasVariant: number }[] = [];
+
+  for (let i = 0; i < lib.length; i++) {
+    const item = lib[i];
+    if (!item || !item.n) continue;
+    const rawName = item.n;
+    const lower = rawName.trim().toLowerCase();
+    const noAccent = stripExerciseAccentsFast(rawName);
+    const hasVideo = Boolean(item.v || item.vf);
+    const hasVariant = rawName.includes('(') ? 1 : 0;
+
+    if (!exactMap.has(rawName)) exactMap.set(rawName, item);
+    if (!lowerMap.has(lower)) lowerMap.set(lower, item);
+    if (!noAccentMap.has(noAccent)) noAccentMap.set(noAccent, item);
+
+    const entry = { item, lower: rawName.toLowerCase(), hasVariant };
+    sortedEntries.push(entry);
+
+    if (hasVideo) {
+      if (!videoNoAccentMap.has(noAccent)) videoNoAccentMap.set(noAccent, item);
+      videoSortedEntries.push(entry);
+    }
+  }
+
+  const comparator = (
+    a: { item: T; hasVariant: number },
+    b: { item: T; hasVariant: number }
+  ) => {
+    if (a.hasVariant !== b.hasVariant) return a.hasVariant - b.hasVariant;
+    return b.item.n.length - a.item.n.length;
+  };
+
+  sortedEntries.sort(comparator);
+  videoSortedEntries.sort(comparator);
+
+  const built: LibLookupIndex<T> = {
+    len: lib.length,
+    exactMap,
+    lowerMap,
+    noAccentMap,
+    sortedEntries: sortedEntries.map(({ item, lower }) => ({ item, lower })),
+    videoNoAccentMap,
+    videoSortedEntries: videoSortedEntries.map(({ item, lower }) => ({ item, lower })),
+    matchCache: new Map(),
+    findCache: new Map(),
+    videoCache: new Map(),
+  };
+
+  libLookupCache.set(lib, built);
+  return built;
+};
+
 export const isCardioExercise = (
   name: string,
   lib?: { n: string; g?: string }[]
@@ -261,7 +349,7 @@ export const isCardioExercise = (
   const clean = (name || '').trim().toLowerCase();
   if (!clean) return false;
   if (lib && lib.length > 0) {
-    const matched = lib.find((item) => item.n.trim().toLowerCase() === clean);
+    const matched = getLibLookupIndex(lib).lowerMap.get(clean);
     if (matched) return matched.g === 'Cardio';
   }
   if (BUILTIN_CARDIO_NAMES.has(clean)) return true;
@@ -278,7 +366,7 @@ export const isMobilityExercise = (
   const clean = (name || '').trim().toLowerCase();
   if (!clean) return false;
   if (lib && lib.length > 0) {
-    const matched = lib.find((item) => item.n.trim().toLowerCase() === clean);
+    const matched = getLibLookupIndex(lib).lowerMap.get(clean);
     if (matched) return matched.g === 'Mobilidade';
   }
   return MOBILITY_KEYWORD_REGEX.test(clean);
@@ -294,7 +382,7 @@ export const isRpgExercise = (
   const clean = (name || '').trim().toLowerCase();
   if (!clean) return false;
   if (lib && lib.length > 0) {
-    const matched = lib.find((item) => item.n.trim().toLowerCase() === clean);
+    const matched = getLibLookupIndex(lib).lowerMap.get(clean);
     if (matched) return matched.g === 'RPG';
   }
   return RPG_KEYWORD_REGEX.test(clean);
@@ -2876,39 +2964,53 @@ export const getExerciseStandardDescription = (
   };
 };
 
-export const matchLibraryExercise = (
-  hintText: string | null | undefined,
-  lib: ExerciseLibraryItem[]
+const matchSortedEntries = (
+  hintText: string,
+  sortedEntries: { item: ExerciseLibraryItem; lower: string }[],
+  exactMap: Map<string, ExerciseLibraryItem>,
+  lowerMap: Map<string, ExerciseLibraryItem>
 ): ExerciseLibraryItem | undefined => {
-  if (!hintText || !lib.length) return undefined;
   // Strip chat tag metadata such as "Agachamento · Sem 2 (A)" -> "Agachamento"
   const primarySegment = hintText.split('·')[0].replace(/\(.*?\)/g, '').trim().toLowerCase();
   const fullLower = hintText.toLowerCase();
 
   // Exact match on primary segment first
-  const exact = lib.find((ex) => ex.n.toLowerCase() === primarySegment);
-  if (exact) return exact;
+  const exact = exactMap.get(primarySegment) || lowerMap.get(primarySegment);
+  if (exact && exact.n.toLowerCase() === primarySegment) return exact;
 
-  // Prefer base exercises (no "(...)" modifier suffix) when matching substrings, longest name wins
-  const sorted = [...lib].sort((a, b) => {
-    const aHasVariant = a.n.includes('(') ? 1 : 0;
-    const bHasVariant = b.n.includes('(') ? 1 : 0;
-    if (aHasVariant !== bHasVariant) return aHasVariant - bHasVariant;
-    return b.n.length - a.n.length;
-  });
+  if (primarySegment.length >= 3) {
+    for (let i = 0; i < sortedEntries.length; i++) {
+      const entry = sortedEntries[i];
+      if (entry.lower.includes(primarySegment) || primarySegment.includes(entry.lower)) {
+        return entry.item;
+      }
+    }
+  }
 
-  const partialPrimary = sorted.find(
-    (ex) =>
-      primarySegment.length >= 3 &&
-      (ex.n.toLowerCase().includes(primarySegment) || primarySegment.includes(ex.n.toLowerCase()))
-  );
-  if (partialPrimary) return partialPrimary;
-
-  return sorted.find((ex) => fullLower.includes(ex.n.toLowerCase()));
+  for (let i = 0; i < sortedEntries.length; i++) {
+    const entry = sortedEntries[i];
+    if (fullLower.includes(entry.lower)) {
+      return entry.item;
+    }
+  }
+  return undefined;
 };
 
-const stripExerciseAccents = (s: string) =>
-  s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+export const matchLibraryExercise = (
+  hintText: string | null | undefined,
+  lib: ExerciseLibraryItem[]
+): ExerciseLibraryItem | undefined => {
+  if (!hintText || !lib.length) return undefined;
+  const idx = getLibLookupIndex<ExerciseLibraryItem>(lib);
+  if (idx.matchCache.has(hintText)) {
+    return idx.matchCache.get(hintText);
+  }
+  const res = matchSortedEntries(hintText, idx.sortedEntries, idx.exactMap, idx.lowerMap);
+  if (idx.matchCache.size < 2000) idx.matchCache.set(hintText, res);
+  return res;
+};
+
+const stripExerciseAccents = stripExerciseAccentsFast;
 
 const EXERCISE_VIDEO_ALIASES: Record<string, string[]> = {
   terra: ['levantamento terra', 'deadlift convencional'],
@@ -2926,23 +3028,31 @@ export const findExerciseLibraryItem = (
   const clean = (exerciseName || '').trim();
   if (!clean || !lib.length) return undefined;
 
-  const exact = lib.find((ex) => ex.n === clean);
-  if (exact) return exact;
-
-  const lower = clean.toLowerCase();
-  const ci = lib.find((ex) => ex.n.trim().toLowerCase() === lower);
-  if (ci) return ci;
-
-  const noAccent = stripExerciseAccents(clean);
-  const aliases = EXERCISE_VIDEO_ALIASES[noAccent];
-  if (aliases) {
-    for (const alias of aliases) {
-      const aliasItem = lib.find((ex) => stripExerciseAccents(ex.n) === alias);
-      if (aliasItem) return aliasItem;
-    }
+  const idx = getLibLookupIndex<ExerciseLibraryItem>(lib);
+  if (idx.findCache.has(clean)) {
+    return idx.findCache.get(clean);
   }
 
-  return matchLibraryExercise(clean, lib);
+  let resolved = idx.exactMap.get(clean) || idx.lowerMap.get(clean.toLowerCase());
+  if (!resolved) {
+    const noAccent = stripExerciseAccents(clean);
+    const aliases = EXERCISE_VIDEO_ALIASES[noAccent];
+    if (aliases) {
+      for (const alias of aliases) {
+        const aliasItem = idx.noAccentMap.get(alias);
+        if (aliasItem) {
+          resolved = aliasItem;
+          break;
+        }
+      }
+    }
+  }
+  if (!resolved) {
+    resolved = matchLibraryExercise(clean, lib);
+  }
+
+  if (idx.findCache.size < 2000) idx.findCache.set(clean, resolved);
+  return resolved;
 };
 
 export const findExerciseVideoItem = (
@@ -2952,32 +3062,71 @@ export const findExerciseVideoItem = (
   const clean = (exerciseName || '').trim();
   if (!clean || !lib.length) return undefined;
 
+  const idx = getLibLookupIndex<ExerciseLibraryItem>(lib);
+  if (idx.videoCache.has(clean)) {
+    return idx.videoCache.get(clean);
+  }
+
   const hasVideo = (ex?: ExerciseLibraryItem | null): ex is ExerciseLibraryItem =>
     Boolean(ex && (ex.v || ex.vf));
 
-  const exact = lib.find((ex) => ex.n === clean);
-  if (hasVideo(exact)) return exact;
+  const exact = idx.exactMap.get(clean);
+  if (hasVideo(exact)) {
+    if (idx.videoCache.size < 2000) idx.videoCache.set(clean, exact);
+    return exact;
+  }
 
   const lower = clean.toLowerCase();
-  const ci = lib.find((ex) => ex.n.trim().toLowerCase() === lower);
-  if (hasVideo(ci)) return ci;
+  const ci = idx.lowerMap.get(lower);
+  if (hasVideo(ci)) {
+    if (idx.videoCache.size < 2000) idx.videoCache.set(clean, ci);
+    return ci;
+  }
 
-  const libWithVideos = lib.filter(hasVideo);
-  if (libWithVideos.length === 0) return exact || ci;
+  if (idx.videoSortedEntries.length === 0) {
+    const fallback = exact || ci;
+    if (idx.videoCache.size < 2000) idx.videoCache.set(clean, fallback);
+    return fallback;
+  }
 
   const noAccent = stripExerciseAccents(clean);
   const aliases = EXERCISE_VIDEO_ALIASES[noAccent];
   if (aliases) {
     for (const alias of aliases) {
-      const aliasItem = libWithVideos.find((ex) => stripExerciseAccents(ex.n) === alias);
-      if (aliasItem) return aliasItem;
+      const aliasItem = idx.videoNoAccentMap.get(alias);
+      if (aliasItem) {
+        if (idx.videoCache.size < 2000) idx.videoCache.set(clean, aliasItem);
+        return aliasItem;
+      }
     }
   }
 
-  const matched = matchLibraryExercise(clean, libWithVideos);
-  if (matched) return matched;
+  // Match only against videoSortedEntries
+  const primarySegment = clean.split('·')[0].replace(/\(.*?\)/g, '').trim().toLowerCase();
+  let matched: ExerciseLibraryItem | undefined;
+  if (primarySegment.length >= 3) {
+    for (let i = 0; i < idx.videoSortedEntries.length; i++) {
+      const entry = idx.videoSortedEntries[i];
+      if (entry.lower.includes(primarySegment) || primarySegment.includes(entry.lower)) {
+        matched = entry.item;
+        break;
+      }
+    }
+  }
+  if (!matched) {
+    const fullLower = clean.toLowerCase();
+    for (let i = 0; i < idx.videoSortedEntries.length; i++) {
+      const entry = idx.videoSortedEntries[i];
+      if (fullLower.includes(entry.lower)) {
+        matched = entry.item;
+        break;
+      }
+    }
+  }
 
-  return exact || ci;
+  const result = matched || exact || ci;
+  if (idx.videoCache.size < 2000) idx.videoCache.set(clean, result);
+  return result;
 };
 
 export const DEFAULT_STUDENT_NOTIFICATION_PREFS: StudentNotificationPreferences = {

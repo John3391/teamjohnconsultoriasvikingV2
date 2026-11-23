@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, lazy, Suspense } from 'react';
 import { TeamStore, UserSession, Student, ExerciseLibraryItem, ChatMessage } from './types';
 import {
   genWeeks,
@@ -54,31 +54,76 @@ import {
 } from './utils/storage';
 
 import { Header } from './components/Header';
-import { Sidebar, ViewType } from './components/Sidebar';
+import { Sidebar, type ViewType } from './components/Sidebar';
 import { MobileNav } from './components/MobileNav';
 import { RestTimer, primeRestTimerAudio } from './components/RestTimer';
-import { AIConsultantModal } from './components/AIConsultantModal';
 import { MediaModal } from './components/MediaModal';
-import { Powerlifting1RMCalculatorModal, CalculatorTab } from './components/Powerlifting1RMCalculatorModal';
-import { MacroDietModal } from './components/MacroDietModal';
-import { CoachNutritionSection } from './components/CoachNutritionSection';
-import { MealMonitor } from './components/MealMonitor';
-import { AnamnesisForm } from './components/AnamnesisForm';
 import { AppDialogHost, appConfirm, appToast } from './components/AppDialogHost';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { Utensils, Calculator, Disc } from 'lucide-react';
-
 import { LoginView } from './views/LoginView';
-import { PainelView, PainelTab } from './views/PainelView';
-import { AlunosView } from './views/AlunosView';
-import { PeriodizacaoView } from './views/PeriodizacaoView';
-import { EvolucaoView } from './views/EvolucaoView';
-import { BibliotecaView } from './views/BibliotecaView';
-import { FinanceiroView } from './views/FinanceiroView';
-import { MarcaView } from './views/MarcaView';
-import { InicioView } from './views/InicioView';
-import { PerfilView } from './views/PerfilView';
-import { ChatView } from './views/ChatView';
+
+import type { CalculatorTab } from './components/Powerlifting1RMCalculatorModal';
+import type { PainelTab } from './views/PainelView';
+
+const AIConsultantModal = lazy(() =>
+  import('./components/AIConsultantModal').then((m) => ({ default: m.AIConsultantModal }))
+);
+const Powerlifting1RMCalculatorModal = lazy(() =>
+  import('./components/Powerlifting1RMCalculatorModal').then((m) => ({
+    default: m.Powerlifting1RMCalculatorModal,
+  }))
+);
+const MacroDietModal = lazy(() =>
+  import('./components/MacroDietModal').then((m) => ({ default: m.MacroDietModal }))
+);
+const CoachNutritionSection = lazy(() =>
+  import('./components/CoachNutritionSection').then((m) => ({ default: m.CoachNutritionSection }))
+);
+const MealMonitor = lazy(() =>
+  import('./components/MealMonitor').then((m) => ({ default: m.MealMonitor }))
+);
+const AnamnesisForm = lazy(() =>
+  import('./components/AnamnesisForm').then((m) => ({ default: m.AnamnesisForm }))
+);
+
+const PainelView = lazy(() =>
+  import('./views/PainelView').then((m) => ({ default: m.PainelView }))
+);
+const AlunosView = lazy(() =>
+  import('./views/AlunosView').then((m) => ({ default: m.AlunosView }))
+);
+const PeriodizacaoView = lazy(() =>
+  import('./views/PeriodizacaoView').then((m) => ({ default: m.PeriodizacaoView }))
+);
+const EvolucaoView = lazy(() =>
+  import('./views/EvolucaoView').then((m) => ({ default: m.EvolucaoView }))
+);
+const BibliotecaView = lazy(() =>
+  import('./views/BibliotecaView').then((m) => ({ default: m.BibliotecaView }))
+);
+const FinanceiroView = lazy(() =>
+  import('./views/FinanceiroView').then((m) => ({ default: m.FinanceiroView }))
+);
+const MarcaView = lazy(() =>
+  import('./views/MarcaView').then((m) => ({ default: m.MarcaView }))
+);
+const InicioView = lazy(() =>
+  import('./views/InicioView').then((m) => ({ default: m.InicioView }))
+);
+const PerfilView = lazy(() =>
+  import('./views/PerfilView').then((m) => ({ default: m.PerfilView }))
+);
+const ChatView = lazy(() =>
+  import('./views/ChatView').then((m) => ({ default: m.ChatView }))
+);
+
+const ViewLoadingFallback = () => (
+  <div className="flex flex-col items-center justify-center py-16 gap-3 text-center">
+    <div className="w-9 h-9 rounded-full border-2 border-[#d9ac3c] border-t-transparent animate-spin" />
+    <p className="text-xs text-[#ab9a86]">Carregando módulo...</p>
+  </div>
+);
 
 export default function App() {
   const [store, setStore] = useState<TeamStore>(loadStore);
@@ -179,8 +224,18 @@ export default function App() {
     });
 
     let lastResumeSyncAt = Date.now();
-    const triggerResumeSync = () => {
+    const triggerChatResumeSync = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      const now = Date.now();
+      if (now - lastResumeSyncAt < 10_000) return;
+      lastResumeSyncAt = now;
+      void refreshChatMessagesFromServer((msgs) => {
+        setChatMessages(msgs);
+      });
+    };
+    const triggerPageShowSync = () => {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
       const now = Date.now();
       if (now - lastResumeSyncAt < 10_000) return;
       lastResumeSyncAt = now;
@@ -192,16 +247,16 @@ export default function App() {
       });
     };
 
-    document.addEventListener('visibilitychange', triggerResumeSync);
-    window.addEventListener('pageshow', triggerResumeSync);
-    window.addEventListener('online', triggerResumeSync);
+    document.addEventListener('visibilitychange', triggerChatResumeSync);
+    window.addEventListener('pageshow', triggerPageShowSync);
+    window.addEventListener('online', triggerChatResumeSync);
 
     return () => {
       unsubscribeStatus();
       unsubscribe();
-      document.removeEventListener('visibilitychange', triggerResumeSync);
-      window.removeEventListener('pageshow', triggerResumeSync);
-      window.removeEventListener('online', triggerResumeSync);
+      document.removeEventListener('visibilitychange', triggerChatResumeSync);
+      window.removeEventListener('pageshow', triggerPageShowSync);
+      window.removeEventListener('online', triggerChatResumeSync);
     };
   }, []);
 
@@ -888,17 +943,19 @@ export default function App() {
     if (matchedAnamnesisStudent) {
       return (
         <>
-          <AnamnesisForm
-            standalone
-            student={matchedAnamnesisStudent}
-            teamName={store.name}
-            teamLogoUrl={store.logo}
-            onUpdateStore={applyStoreCommit}
-            onSubmitted={(updated) => {
-              if (updated) setDirectAnamnesisStudent(updated);
-            }}
-            onExitStandalone={clearAnamnesisParam}
-          />
+          <Suspense fallback={<ViewLoadingFallback />}>
+            <AnamnesisForm
+              standalone
+              student={matchedAnamnesisStudent}
+              teamName={store.name}
+              teamLogoUrl={store.logo}
+              onUpdateStore={applyStoreCommit}
+              onSubmitted={(updated) => {
+                if (updated) setDirectAnamnesisStudent(updated);
+              }}
+              onExitStandalone={clearAnamnesisParam}
+            />
+          </Suspense>
           <OfflineIndicator />
           <AppDialogHost />
         </>
@@ -1164,237 +1221,239 @@ export default function App() {
             </section>
           )}
 
-          {currentView === 'painel' && (
-            <PainelView
-              store={store}
-              activeTab={painelTab}
-              onChangeTab={setPainelTab}
-              onSelectStudent={(id, view) => navigateTo(view, id)}
-              onOpenWorkoutSheet={(studentId, weekIdx, tab) => {
-                setWorkoutSheetConfig({
-                  weekIndex: weekIdx,
-                  tab,
-                });
-                navigateTo('per', studentId);
-              }}
-              onAcceptPending={handleAcceptPendingStudent}
-              onRejectPending={handleRejectPendingStudent}
-              onEditStudent={(s) => navigateTo('alunos', s.id)}
-              onDeleteStudent={async (id) => {
-                const confirmed = await appConfirm(
-                  'Deseja realmente remover este aluno? Todos os treinos serão apagados.',
-                  { title: 'Remover Aluno', confirmLabel: 'Remover', danger: true }
-                );
-                if (confirmed) {
-                  const committed = deleteStudentFromStore(id);
-                  setStore(committed);
-                  if (selectedStudentId === id) {
-                    setSelectedStudentId(committed.students[0]?.id || null);
-                  }
-                }
-              }}
-              onUpdatePhoto={(id, file) => {
-                void compressImageToDataUrl(file, {
-                  maxDimension: 320,
-                  quality: 0.85,
-                  preferredFormat: 'auto',
-                })
-                  .then((compressed) => {
-                    const committed = updateStudentInStore(id, (st) => {
-                      st.photo = compressed;
-                    });
-                    setStore(committed);
-                  })
-                  .catch((err: any) => {
-                    appToast(err?.message || 'Não foi possível processar esta imagem.', 'error');
+          <Suspense fallback={<ViewLoadingFallback />}>
+            {currentView === 'painel' && (
+              <PainelView
+                store={store}
+                activeTab={painelTab}
+                onChangeTab={setPainelTab}
+                onSelectStudent={(id, view) => navigateTo(view, id)}
+                onOpenWorkoutSheet={(studentId, weekIdx, tab) => {
+                  setWorkoutSheetConfig({
+                    weekIndex: weekIdx,
+                    tab,
                   });
-              }}
-              onNavigateToFinancial={() => navigateTo('fin')}
-              onUpdateStore={applyStoreCommit}
-            />
-          )}
+                  navigateTo('per', studentId);
+                }}
+                onAcceptPending={handleAcceptPendingStudent}
+                onRejectPending={handleRejectPendingStudent}
+                onEditStudent={(s) => navigateTo('alunos', s.id)}
+                onDeleteStudent={async (id) => {
+                  const confirmed = await appConfirm(
+                    'Deseja realmente remover este aluno? Todos os treinos serão apagados.',
+                    { title: 'Remover Aluno', confirmLabel: 'Remover', danger: true }
+                  );
+                  if (confirmed) {
+                    const committed = deleteStudentFromStore(id);
+                    setStore(committed);
+                    if (selectedStudentId === id) {
+                      setSelectedStudentId(committed.students[0]?.id || null);
+                    }
+                  }
+                }}
+                onUpdatePhoto={(id, file) => {
+                  void compressImageToDataUrl(file, {
+                    maxDimension: 320,
+                    quality: 0.85,
+                    preferredFormat: 'auto',
+                  })
+                    .then((compressed) => {
+                      const committed = updateStudentInStore(id, (st) => {
+                        st.photo = compressed;
+                      });
+                      setStore(committed);
+                    })
+                    .catch((err: any) => {
+                      appToast(err?.message || 'Não foi possível processar esta imagem.', 'error');
+                    });
+                }}
+                onNavigateToFinancial={() => navigateTo('fin')}
+                onUpdateStore={applyStoreCommit}
+              />
+            )}
 
-          {currentView === 'dieta' && (
-            isStudentViewer ? (
-              <div className="space-y-4 animate-fade-in">
-                <div className="p-4 rounded-2xl bg-gradient-to-r from-[#0e2117] to-[#150c0c] border border-[#34d399]/60 flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-300 block">
-                      Modo Aluno · Visualização da Dieta
-                    </span>
-                    <strong className="text-sm font-bold text-[#f2e8d2] block">
-                      Visualizando como {currentStudent.name}
-                    </strong>
+            {currentView === 'dieta' && (
+              isStudentViewer ? (
+                <div className="space-y-4 animate-fade-in">
+                  <div className="p-4 rounded-2xl bg-gradient-to-r from-[#0e2117] to-[#150c0c] border border-[#34d399]/60 flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-300 block">
+                        Modo Aluno · Visualização da Dieta
+                      </span>
+                      <strong className="text-sm font-bold text-[#f2e8d2] block">
+                        Visualizando como {currentStudent.name}
+                      </strong>
+                    </div>
+                    {session?.r === 'c' && (
+                      <button
+                        type="button"
+                        onClick={() => setReadOnlyMode(false)}
+                        className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#211312] border border-[#d9ac3c]/60 text-xs font-bold text-[#d9ac3c] cursor-pointer hover:border-[#d9ac3c]"
+                      >
+                        Voltar para Prescrição do Treinador
+                      </button>
+                    )}
                   </div>
-                  {session?.r === 'c' && (
-                    <button
-                      type="button"
-                      onClick={() => setReadOnlyMode(false)}
-                      className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#211312] border border-[#d9ac3c]/60 text-xs font-bold text-[#d9ac3c] cursor-pointer hover:border-[#d9ac3c]"
-                    >
-                      Voltar para Prescrição do Treinador
-                    </button>
+                  <MealMonitor
+                    store={store}
+                    student={currentStudent}
+                    onUpdateStore={applyStoreCommit}
+                    onOpenCalculator={() => {
+                      setMacroDietInitialTab('dia');
+                      setShowMacroDietModal(true);
+                    }}
+                    readOnly={session?.r === 'c' && readOnlyMode}
+                    previewMode={session?.r === 'c' && readOnlyMode}
+                    initialMonitorTab="dieta"
+                  />
+                </div>
+              ) : (
+                <div className="space-y-4 animate-fade-in">
+                  <CoachNutritionSection
+                    store={store}
+                    onUpdateStore={applyStoreCommit}
+                  />
+                </div>
+              )
+            )}
+
+            {currentView === 'alunos' && (
+              <AlunosView
+                store={store}
+                readOnly={readOnlyMode}
+                onUpdateStore={applyStoreCommit}
+                onSelectStudent={(id, view) => navigateTo(view, id)}
+              />
+            )}
+
+            {currentView === 'per' && (
+              <PeriodizacaoView
+                store={store}
+                student={currentStudent}
+                readOnly={readOnlyMode}
+                onUpdateStore={applyStoreCommit}
+                onSelectStudentId={(id) => setSelectedStudentId(id)}
+                onTriggerRestTimer={(seconds) => {
+                  primeRestTimerAudio();
+                  setRestTargetTime(Date.now() + seconds * 1000);
+                }}
+                onOpenVideoPlayer={(name) => openMediaModal(name, 'video_player')}
+                onOpenVideoEdit={(name) => openMediaModal(name, 'video_edit')}
+                onOpenImageZoom={(name) => openMediaModal(name, 'zoom')}
+                initialWorkoutConfig={workoutSheetConfig}
+                onClearWorkoutConfig={() => setWorkoutSheetConfig(null)}
+                onOpenChatWithExercise={(ref) => {
+                  setChatExerciseRef(ref);
+                  navigateTo('chat');
+                }}
+              />
+            )}
+
+            {/* Blocked Student Overlay */}
+            {session && session.r === 'a' && currentStudent.blocked && (
+              <div className="fixed inset-0 z-50 bg-black/95 backdrop-blur-md flex items-center justify-center p-4">
+                <div className="card-viking p-6 sm:p-8 max-w-md w-full text-center space-y-4 border-[#c0261c] bg-[#1a0808] shadow-2xl animate-fade-in">
+                  <div className="w-16 h-16 rounded-full bg-[#c0261c]/20 border border-[#c0261c] flex items-center justify-center mx-auto text-2xl font-bold">
+                    🔒
+                  </div>
+                  <h2 className="font-cinzel text-xl font-bold text-[#f2e8d2]">
+                    Acesso Temporariamente Bloqueado
+                  </h2>
+                  <p className="text-xs text-[#ab9a86] leading-relaxed">
+                    Seu acesso aos treinos foi temporariamente suspenso devido a uma pendência financeira em aberto. Entre em contato com seu treinador para regularizar o pagamento e desbloquear seu perfil.
+                  </p>
+                  {currentStudent.overdueMessage && (
+                    <div className="p-3 rounded-xl bg-[#211312] border border-[#c0261c]/50 text-xs text-[#f87171] italic">
+                      "{currentStudent.overdueMessage}"
+                    </div>
                   )}
+                  <button
+                    type="button"
+                    onClick={handleLogout}
+                    className="w-full py-3 rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] font-bold text-xs hover:border-[#d9ac3c] cursor-pointer"
+                  >
+                    Sair / Trocar Conta
+                  </button>
                 </div>
-                <MealMonitor
-                  store={store}
-                  student={currentStudent}
-                  onUpdateStore={applyStoreCommit}
-                  onOpenCalculator={() => {
-                    setMacroDietInitialTab('dia');
-                    setShowMacroDietModal(true);
-                  }}
-                  readOnly={session?.r === 'c' && readOnlyMode}
-                  previewMode={session?.r === 'c' && readOnlyMode}
-                  initialMonitorTab="dieta"
-                />
               </div>
-            ) : (
-              <div className="space-y-4 animate-fade-in">
-                <CoachNutritionSection
-                  store={store}
-                  onUpdateStore={applyStoreCommit}
-                />
-              </div>
-            )
-          )}
+            )}
 
-          {currentView === 'alunos' && (
-            <AlunosView
-              store={store}
-              readOnly={readOnlyMode}
-              onUpdateStore={applyStoreCommit}
-              onSelectStudent={(id, view) => navigateTo(view, id)}
-            />
-          )}
+            {currentView === 'evol' && (
+              <EvolucaoView
+                store={store}
+                student={currentStudent}
+                readOnly={readOnlyMode}
+                onUpdateStore={applyStoreCommit}
+                onSelectStudentId={(id) => setSelectedStudentId(id)}
+              />
+            )}
 
-          {currentView === 'per' && (
-            <PeriodizacaoView
-              store={store}
-              student={currentStudent}
-              readOnly={readOnlyMode}
-              onUpdateStore={applyStoreCommit}
-              onSelectStudentId={(id) => setSelectedStudentId(id)}
-              onTriggerRestTimer={(seconds) => {
-                primeRestTimerAudio();
-                setRestTargetTime(Date.now() + seconds * 1000);
-              }}
-              onOpenVideoPlayer={(name) => openMediaModal(name, 'video_player')}
-              onOpenVideoEdit={(name) => openMediaModal(name, 'video_edit')}
-              onOpenImageZoom={(name) => openMediaModal(name, 'zoom')}
-              initialWorkoutConfig={workoutSheetConfig}
-              onClearWorkoutConfig={() => setWorkoutSheetConfig(null)}
-              onOpenChatWithExercise={(ref) => {
-                setChatExerciseRef(ref);
-                navigateTo('chat');
-              }}
-            />
-          )}
+            {currentView === 'lib' && (
+              <BibliotecaView
+                store={store}
+                readOnly={readOnlyMode}
+                onUpdateStore={applyStoreCommit}
+                onOpenVideoPlayer={(name) => openMediaModal(name, 'video_player')}
+                onOpenVideoEdit={(name) => openMediaModal(name, 'video_edit')}
+                onOpenImageZoom={(name) => openMediaModal(name, 'zoom')}
+              />
+            )}
 
-          {/* Blocked Student Overlay */}
-          {session && session.r === 'a' && currentStudent.blocked && (
-            <div className="fixed inset-0 z-50 bg-black/95 backdrop-blur-md flex items-center justify-center p-4">
-              <div className="card-viking p-6 sm:p-8 max-w-md w-full text-center space-y-4 border-[#c0261c] bg-[#1a0808] shadow-2xl animate-fade-in">
-                <div className="w-16 h-16 rounded-full bg-[#c0261c]/20 border border-[#c0261c] flex items-center justify-center mx-auto text-2xl font-bold">
-                  🔒
-                </div>
-                <h2 className="font-cinzel text-xl font-bold text-[#f2e8d2]">
-                  Acesso Temporariamente Bloqueado
-                </h2>
-                <p className="text-xs text-[#ab9a86] leading-relaxed">
-                  Seu acesso aos treinos foi temporariamente suspenso devido a uma pendência financeira em aberto. Entre em contato com seu treinador para regularizar o pagamento e desbloquear seu perfil.
-                </p>
-                {currentStudent.overdueMessage && (
-                  <div className="p-3 rounded-xl bg-[#211312] border border-[#c0261c]/50 text-xs text-[#f87171] italic">
-                    "{currentStudent.overdueMessage}"
-                  </div>
-                )}
-                <button
-                  type="button"
-                  onClick={handleLogout}
-                  className="w-full py-3 rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] font-bold text-xs hover:border-[#d9ac3c] cursor-pointer"
-                >
-                  Sair / Trocar Conta
-                </button>
-              </div>
-            </div>
-          )}
+            {currentView === 'fin' && (
+              <FinanceiroView store={store} onUpdateStore={applyStoreCommit} />
+            )}
 
-          {currentView === 'evol' && (
-            <EvolucaoView
-              store={store}
-              student={currentStudent}
-              readOnly={readOnlyMode}
-              onUpdateStore={applyStoreCommit}
-              onSelectStudentId={(id) => setSelectedStudentId(id)}
-            />
-          )}
+            {currentView === 'marca' && (
+              <MarcaView store={store} onUpdateStore={applyStoreCommit} />
+            )}
 
-          {currentView === 'lib' && (
-            <BibliotecaView
-              store={store}
-              readOnly={readOnlyMode}
-              onUpdateStore={applyStoreCommit}
-              onOpenVideoPlayer={(name) => openMediaModal(name, 'video_player')}
-              onOpenVideoEdit={(name) => openMediaModal(name, 'video_edit')}
-              onOpenImageZoom={(name) => openMediaModal(name, 'zoom')}
-            />
-          )}
+            {currentView === 'inicio' && (
+              <InicioView
+                store={store}
+                student={currentStudent}
+                onUpdateStore={applyStoreCommit}
+                onOpenWorkoutSheet={(weekIdx, tab, singleExercise, exIdx) => {
+                  setWorkoutSheetConfig({
+                    weekIndex: weekIdx,
+                    tab,
+                    singleExerciseMode: singleExercise,
+                    initialExerciseIndex: exIdx,
+                  });
+                  navigateTo('per');
+                }}
+                onOpenVideoPlayer={(name) => openMediaModal(name, 'video_player')}
+                onNavigateToPeriodizacao={() => navigateTo('per')}
+                onOpenDiet={() => {
+                  setMacroDietInitialTab('dia');
+                  setShowMacroDietModal(true);
+                }}
+              />
+            )}
 
-          {currentView === 'fin' && (
-            <FinanceiroView store={store} onUpdateStore={applyStoreCommit} />
-          )}
+            {currentView === 'perfil' && (
+              <PerfilView
+                store={store}
+                student={currentStudent}
+                readOnly={readOnlyMode}
+                viewerRole={isStudentViewer ? 'a' : 'c'}
+                onSelectStudentId={(id) => setSelectedStudentId(id)}
+                onUpdateStore={applyStoreCommit}
+                onLogout={handleLogout}
+              />
+            )}
 
-          {currentView === 'marca' && (
-            <MarcaView store={store} onUpdateStore={applyStoreCommit} />
-          )}
-
-          {currentView === 'inicio' && (
-            <InicioView
-              store={store}
-              student={currentStudent}
-              onUpdateStore={applyStoreCommit}
-              onOpenWorkoutSheet={(weekIdx, tab, singleExercise, exIdx) => {
-                setWorkoutSheetConfig({
-                  weekIndex: weekIdx,
-                  tab,
-                  singleExerciseMode: singleExercise,
-                  initialExerciseIndex: exIdx,
-                });
-                navigateTo('per');
-              }}
-              onOpenVideoPlayer={(name) => openMediaModal(name, 'video_player')}
-              onNavigateToPeriodizacao={() => navigateTo('per')}
-              onOpenDiet={() => {
-                setMacroDietInitialTab('dia');
-                setShowMacroDietModal(true);
-              }}
-            />
-          )}
-
-          {currentView === 'perfil' && (
-            <PerfilView
-              store={store}
-              student={currentStudent}
-              readOnly={readOnlyMode}
-              viewerRole={isStudentViewer ? 'a' : 'c'}
-              onSelectStudentId={(id) => setSelectedStudentId(id)}
-              onUpdateStore={applyStoreCommit}
-              onLogout={handleLogout}
-            />
-          )}
-
-          {currentView === 'chat' && (
-            <ChatView
-              store={store}
-              student={currentStudent}
-              messages={chatMessages}
-              viewerRole={isStudentViewer ? 'a' : 'c'}
-              onSelectStudentId={(id) => setSelectedStudentId(id)}
-              initialExerciseRef={chatExerciseRef}
-              onClearInitialExerciseRef={() => setChatExerciseRef(null)}
-            />
-          )}
+            {currentView === 'chat' && (
+              <ChatView
+                store={store}
+                student={currentStudent}
+                messages={chatMessages}
+                viewerRole={isStudentViewer ? 'a' : 'c'}
+                onSelectStudentId={(id) => setSelectedStudentId(id)}
+                initialExerciseRef={chatExerciseRef}
+                onClearInitialExerciseRef={() => setChatExerciseRef(null)}
+              />
+            )}
+          </Suspense>
         </main>
       </div>
 
@@ -1418,37 +1477,49 @@ export default function App() {
       />
 
       {/* AI Viking Coach Modal */}
-      <AIConsultantModal
-        isOpen={showAICoach}
-        student={currentStudent}
-        onClose={() => setShowAICoach(false)}
-      />
+      {showAICoach && (
+        <Suspense fallback={null}>
+          <AIConsultantModal
+            isOpen={showAICoach}
+            student={currentStudent}
+            onClose={() => setShowAICoach(false)}
+          />
+        </Suspense>
+      )}
 
       {/* Powerlifting 1RM, RPE & Plates Calculator Modal */}
-      <Powerlifting1RMCalculatorModal
-        isOpen={show1RMCalculator}
-        student={currentStudent}
-        initialTab={calculatorTab}
-        onClose={() => setShow1RMCalculator(false)}
-        onApplyRM={(liftName, calculatedRm) => {
-          const committed = updateStudentInStore(currentStudent.id, (st) => {
-            st.rm = st.rm || {};
-            st.rm[liftName] = calculatedRm;
-          });
-          setStore(committed);
-        }}
-      />
+      {show1RMCalculator && (
+        <Suspense fallback={null}>
+          <Powerlifting1RMCalculatorModal
+            isOpen={show1RMCalculator}
+            student={currentStudent}
+            initialTab={calculatorTab}
+            onClose={() => setShow1RMCalculator(false)}
+            onApplyRM={(liftName, calculatedRm) => {
+              const committed = updateStudentInStore(currentStudent.id, (st) => {
+                st.rm = st.rm || {};
+                st.rm[liftName] = calculatedRm;
+              });
+              setStore(committed);
+            }}
+          />
+        </Suspense>
+      )}
 
       {/* Diet & Macro Calculator Modal */}
-      <MacroDietModal
-        isOpen={showMacroDietModal}
-        store={store}
-        student={currentStudent}
-        onUpdateStore={applyStoreCommit}
-        onClose={() => setShowMacroDietModal(false)}
-        readOnly={session?.r === 'c' && readOnlyMode}
-        initialMonitorTab={macroDietInitialTab}
-      />
+      {showMacroDietModal && (
+        <Suspense fallback={null}>
+          <MacroDietModal
+            isOpen={showMacroDietModal}
+            store={store}
+            student={currentStudent}
+            onUpdateStore={applyStoreCommit}
+            onClose={() => setShowMacroDietModal(false)}
+            readOnly={session?.r === 'c' && readOnlyMode}
+            initialMonitorTab={macroDietInitialTab}
+          />
+        </Suspense>
+      )}
 
       {/* Exercise Media Modal */}
       <MediaModal

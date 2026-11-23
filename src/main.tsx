@@ -16,12 +16,36 @@ window.addEventListener('beforeinstallprompt', (e) => {
 });
 
 if ('serviceWorker' in navigator) {
-  registerSW({
-    immediate: true,
-    onOfflineReady() {
-      // Offline shell cached cleanly
-    },
-  });
+  if (import.meta.env.PROD) {
+    registerSW({
+      immediate: true,
+      onOfflineReady() {
+        // Offline shell cached cleanly
+      },
+    });
+  } else {
+    void (async () => {
+      try {
+        const hadController = Boolean(navigator.serviceWorker.controller);
+        const regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(regs.map((r) => r.unregister()));
+        if ('caches' in window) {
+          const keys = await caches.keys();
+          await Promise.all(
+            keys
+              .filter((k) => k.includes('workbox') || k.includes('vite-pwa'))
+              .map((k) => caches.delete(k))
+          );
+        }
+        if (hadController && regs.length > 0 && !sessionStorage.getItem('tj_dev_sw_cleaned')) {
+          sessionStorage.setItem('tj_dev_sw_cleaned', '1');
+          window.location.reload();
+        }
+      } catch {
+        // Ignore cleanup errors
+      }
+    })();
+  }
 }
 
 createRoot(document.getElementById('root')!).render(<App />);

@@ -1606,10 +1606,22 @@ export const normalizeStore = (raw: Partial<TeamStore> | null | undefined): Team
   // Clean up removedLibNames to only contain names that are truly absent from parsed.lib
   parsed.removedLibNames = Array.from(removedSet).filter((name) => !existingNames.has(name));
 
+  const weekReleaseIso = new Date().toISOString();
   parsed.students.forEach((s) => {
-    s.user = s.user || (s.name || 'atleta').split(' ')[0].toLowerCase();
-    s.ph = s.ph || hashPassword('1234');
-    s.ps = s.ps || iso(new Date());
+    normalizeStudentRecord(s, needsPubReleaseMigration, weekReleaseIso);
+  });
+
+  return parsed;
+};
+
+const normalizeStudentRecord = (
+  s: Student,
+  needsPubReleaseMigration: boolean,
+  weekReleaseIso: string
+): Student => {
+  s.user = s.user || (s.name || 'atleta').split(' ')[0].toLowerCase();
+  s.ph = s.ph || hashPassword('1234');
+  s.ps = s.ps || iso(new Date());
     s.weeks =
       Array.isArray(s.weeks) && s.weeks.length > 0
         ? s.weeks
@@ -1750,7 +1762,6 @@ export const normalizeStore = (raw: Partial<TeamStore> | null | undefined): Team
     let hasAnyRpe = false;
     let hasAnyMethod = false;
     let hasTricepsExample = false;
-    const weekReleaseIso = new Date().toISOString();
     const studentHasNoPublishedWeek =
       s.weeks.length > 0 && !s.weeks.some((wk) => Boolean(wk.pub));
     s.weeks.forEach((w) => {
@@ -1847,9 +1858,7 @@ export const normalizeStore = (raw: Partial<TeamStore> | null | undefined): Team
         });
       });
     }
-  });
-
-  return parsed;
+    return s;
 };
 
 const QUOTA_BLOCK_STORAGE_KEY = 'tj_firestore_quota_blocked_until';
@@ -1866,6 +1875,7 @@ export interface SyncStatus {
 }
 
 let latestAuthoritativeStore: TeamStore | null = null;
+let lastPersistedStoreJson: string | null = null;
 let lastSyncedRemoteJson: string | null = null;
 let pendingRemoteStore: TeamStore | null = null;
 let pendingMainConfigSync = false;
@@ -1879,6 +1889,8 @@ let retrySyncTimer: number | null = null;
 let retrySyncAttempt = 0;
 let remoteSyncInFlight = false;
 let inFlightSyncPromise: Promise<boolean> | null = null;
+let inFlightServerRefreshPromise: Promise<RefreshStoreResult> | null = null;
+let idbSnapshotTimer: number | null = null;
 let pendingHydratedFromLocal = false;
 let immediateSyncRequested = false;
 let quotaToastShown = false;
@@ -2108,7 +2120,7 @@ export const recordWeekActivity = (
 const STORE_IDB_NAME = 'tj_store_backup_idb_v1';
 const STORE_IDB_STORE = 'snapshots';
 
-const saveSnapshotToIndexedDB = async (jsonStr: string) => {
+const flushSnapshotToIndexedDBNow = (jsonStr: string) => {
   if (typeof indexedDB === 'undefined') return;
   try {
     const dbReq = indexedDB.open(STORE_IDB_NAME, 1);
@@ -2119,13 +2131,47 @@ const saveSnapshotToIndexedDB = async (jsonStr: string) => {
       }
     };
     dbReq.onsuccess = () => {
+      const idb = dbReq.result;
       try {
-        const idb = dbReq.result;
         const tx = idb.transaction(STORE_IDB_STORE, 'readwrite');
+        tx.oncomplete = () => {
+          try {
+            idb.close();
+          } catch {}
+        };
+        tx.onerror = () => {
+          try {
+            idb.close();
+          } catch {}
+        };
+        tx.onabort = () => {
+          try {
+            idb.close();
+          } catch {}
+        };
         tx.objectStore(STORE_IDB_STORE).put(jsonStr, 'latest');
-      } catch {}
+      } catch {
+        try {
+          idb.close();
+        } catch {}
+      }
     };
   } catch {}
+};
+
+const saveSnapshotToIndexedDB = (jsonStr: string) => {
+  if (typeof indexedDB === 'undefined') return;
+  if (typeof window === 'undefined') {
+    flushSnapshotToIndexedDBNow(jsonStr);
+    return;
+  }
+  if (idbSnapshotTimer !== null) {
+    window.clearTimeout(idbSnapshotTimer);
+  }
+  idbSnapshotTimer = window.setTimeout(() => {
+    idbSnapshotTimer = null;
+    flushSnapshotToIndexedDBNow(jsonStr);
+  }, 400);
 };
 
 export const restoreIndexedDBBackupIfNeeded = async (): Promise<TeamStore | null> => {
@@ -2143,9 +2189,17 @@ export const restoreIndexedDBBackupIfNeeded = async (): Promise<TeamStore | null
       };
       req.onerror = () => resolve(null);
       req.onsuccess = () => {
+        const idb = req.result;
+        const closeDb = () => {
+          try {
+            idb.close();
+          } catch {}
+        };
         try {
-          const idb = req.result;
           const tx = idb.transaction(STORE_IDB_STORE, 'readonly');
+          tx.oncomplete = closeDb;
+          tx.onerror = closeDb;
+          tx.onabort = closeDb;
           const getReq = tx.objectStore(STORE_IDB_STORE).get('latest');
           getReq.onerror = () => resolve(null);
           getReq.onsuccess = () => {
@@ -2154,12 +2208,14 @@ export const restoreIndexedDBBackupIfNeeded = async (): Promise<TeamStore | null
               if (!raw) return resolve(null);
               const parsed = normalizeStore(JSON.parse(raw));
               latestAuthoritativeStore = parsed;
+              lastPersistedStoreJson = JSON.stringify(parsed);
               resolve(parsed);
             } catch {
               resolve(null);
             }
           };
         } catch {
+          closeDb();
           resolve(null);
         }
       };
@@ -2186,6 +2242,10 @@ const persistLocalStoreSnapshot = (store: TeamStore, markMainUnsynced: boolean, 
   }
   try {
     const jsonStr = JSON.stringify(store);
+    if (jsonStr === lastPersistedStoreJson) {
+      return;
+    }
+    lastPersistedStoreJson = jsonStr;
     try {
       localStorage.setItem(STORAGE_KEY, jsonStr);
     } catch (quotaErr) {
@@ -2202,7 +2262,7 @@ const persistLocalStoreSnapshot = (store: TeamStore, markMainUnsynced: boolean, 
         localStorage.setItem(STORAGE_BACKUP_KEY, jsonStr);
       } catch {}
     }
-    void saveSnapshotToIndexedDB(jsonStr);
+    saveSnapshotToIndexedDB(jsonStr);
   } catch (e) {
     console.error('Failed saving store to localStorage/IndexedDB:', e);
   }
@@ -2317,9 +2377,10 @@ const buildMergedRemoteStore = (
   });
 
   // 2. Overlay per-student isolated docs whenever newer or missing updatedAt in main_store
+  const mergeWeekIso = new Date().toISOString();
   studentDocs.forEach((docStudent, id) => {
     if (pendingDeletedStudentIds.has(id) || recentlyDeletedStudentIds.has(id)) return;
-    const normalizedDoc = normalizeStore({ ...baseNormalized, students: [docStudent] }).students[0];
+    const normalizedDoc = normalizeStudentRecord({ ...docStudent }, false, mergeWeekIso);
     if (!normalizedDoc) return;
     const existing = mergedStudentsMap.get(id);
     if (!existing) {
@@ -2589,80 +2650,93 @@ export const refreshStoreFromServer = async (
     return { ok: false, reason: 'offline' };
   }
 
-  hydratePendingSyncFromLocalStorage(getLatestStore());
-
-  let flushedLocal = false;
-  // First flush any unsaved local changes and wait for any active upload to finish before reading server
-  if (
-    (pendingRemoteStore || pendingStudentMap.size > 0 || pendingMainConfigSync || pendingDeletedStudentIds.size > 0 || inFlightSyncPromise) &&
-    !isRemoteSyncQuotaBlocked()
-  ) {
-    flushedLocal = await flushPendingStoreSync();
+  if (inFlightServerRefreshPromise) {
+    return inFlightServerRefreshPromise;
   }
 
-  try {
-    const [mainSnap, studentsSnap] = await Promise.all([
-      getDocFromServer(doc(db, 'team_config', 'main_store')),
-      getDocsFromServer(collection(db, 'students')),
-    ]);
-    lastServerRefreshAt = Date.now();
+  const runRefresh = async (): Promise<RefreshStoreResult> => {
+    hydratePendingSyncFromLocalStorage(getLatestStore());
 
-    if (mainSnap.exists()) {
-      lastRemoteMainStoreRaw = mainSnap.data() as Partial<TeamStore>;
+    let flushedLocal = false;
+    // First flush any unsaved local changes and wait for any active upload to finish before reading server
+    if (
+      (pendingRemoteStore || pendingStudentMap.size > 0 || pendingMainConfigSync || pendingDeletedStudentIds.size > 0 || inFlightSyncPromise) &&
+      !isRemoteSyncQuotaBlocked()
+    ) {
+      flushedLocal = await flushPendingStoreSync();
     }
-    remoteStudentDocsMap.clear();
-    studentsSnap.forEach((d) => {
-      const stData = d.data() as Student;
-      if (stData && stData.id) {
-        remoteStudentDocsMap.set(stData.id, stData);
+
+    try {
+      const [mainSnap, studentsSnap] = await Promise.all([
+        getDocFromServer(doc(db, 'team_config', 'main_store')),
+        getDocsFromServer(collection(db, 'students')),
+      ]);
+      lastServerRefreshAt = Date.now();
+
+      if (mainSnap.exists()) {
+        lastRemoteMainStoreRaw = mainSnap.data() as Partial<TeamStore>;
       }
-    });
+      remoteStudentDocsMap.clear();
+      studentsSnap.forEach((d) => {
+        const stData = d.data() as Student;
+        if (stData && stData.id) {
+          remoteStudentDocsMap.set(stData.id, stData);
+        }
+      });
 
-    if (!mainSnap.exists() && remoteStudentDocsMap.size === 0) {
-      return { ok: true, updated: false };
+      if (!mainSnap.exists() && remoteStudentDocsMap.size === 0) {
+        return { ok: true, updated: false };
+      }
+
+      const beforeJson = lastPersistedStoreJson ?? JSON.stringify(getLatestStore());
+      const merged = buildMergedRemoteStore(lastRemoteMainStoreRaw, remoteStudentDocsMap);
+      const afterJson = JSON.stringify(merged);
+      const changed = beforeJson !== afterJson;
+
+      if (lastRemoteMainStoreRaw && typeof lastRemoteMainStoreRaw.pubm === 'number' && lastRemoteMainStoreRaw.pubm >= 2) {
+        lastSyncedRemoteJson = JSON.stringify(compactStoreForRemote(normalizeStore(lastRemoteMainStoreRaw)));
+      } else {
+        lastSyncedRemoteJson = null;
+      }
+
+      const stillPending = pendingStudentMap.size > 0 || pendingMainConfigSync || Boolean(pendingRemoteStore);
+      updateSyncStatus({
+        phase: 'synced',
+        lastSyncedAt: new Date().toISOString(),
+        hasPending: stillPending,
+      });
+
+      if (!stillPending && remoteSyncTimer === null) {
+        try {
+          localStorage.removeItem(UNSYNCED_FLAG_KEY);
+        } catch {}
+        if (changed) {
+          persistLocalStoreSnapshot(merged, false);
+          onUpdate?.(merged);
+        }
+      } else if (changed) {
+        persistLocalStoreSnapshot(merged, pendingMainConfigSync);
+        onUpdate?.(merged);
+      }
+
+      return { ok: true, updated: changed, flushedLocal, store: merged };
+    } catch (err) {
+      if (isQuotaExceededError(err)) {
+        tripQuotaCircuitBreaker();
+        return { ok: false, reason: 'quota' };
+      }
+      if (isConnectionError(err)) {
+        return { ok: false, reason: 'offline' };
+      }
+      logFirestoreError(err, OperationType.GET, 'team_config/main_store');
+      return { ok: false, reason: 'error' };
     }
+  };
 
-    const beforeJson = JSON.stringify(getLatestStore());
-    const merged = buildMergedRemoteStore(lastRemoteMainStoreRaw, remoteStudentDocsMap);
-    const afterJson = JSON.stringify(merged);
-    const changed = beforeJson !== afterJson;
-
-    if (lastRemoteMainStoreRaw && typeof lastRemoteMainStoreRaw.pubm === 'number' && lastRemoteMainStoreRaw.pubm >= 2) {
-      lastSyncedRemoteJson = JSON.stringify(compactStoreForRemote(normalizeStore(lastRemoteMainStoreRaw)));
-    } else {
-      lastSyncedRemoteJson = null;
-    }
-
-    const stillPending = pendingStudentMap.size > 0 || pendingMainConfigSync || Boolean(pendingRemoteStore);
-    updateSyncStatus({
-      phase: 'synced',
-      lastSyncedAt: new Date().toISOString(),
-      hasPending: stillPending,
-    });
-
-    if (!stillPending && remoteSyncTimer === null) {
-      persistLocalStoreSnapshot(merged, false);
-      try {
-        localStorage.removeItem(UNSYNCED_FLAG_KEY);
-      } catch {}
-      onUpdate?.(merged);
-    } else if (changed) {
-      persistLocalStoreSnapshot(merged, pendingMainConfigSync);
-      onUpdate?.(merged);
-    }
-
-    return { ok: true, updated: changed, flushedLocal, store: merged };
-  } catch (err) {
-    if (isQuotaExceededError(err)) {
-      tripQuotaCircuitBreaker();
-      return { ok: false, reason: 'quota' };
-    }
-    if (isConnectionError(err)) {
-      return { ok: false, reason: 'offline' };
-    }
-    logFirestoreError(err, OperationType.GET, 'team_config/main_store');
-    return { ok: false, reason: 'error' };
-  }
+  inFlightServerRefreshPromise = runRefresh().finally(() => {
+    inFlightServerRefreshPromise = null;
+  });
+  return inFlightServerRefreshPromise;
 };
 
 let activeStoreListenerCallback: ((store: TeamStore) => void) | null = null;
@@ -2726,6 +2800,13 @@ export const subscribeToFirebaseStore = (onUpdate: (store: TeamStore) => void) =
         return;
       }
     } catch {}
+
+    const prevJson = lastPersistedStoreJson ?? JSON.stringify(getLatestStore());
+    const nextJson = JSON.stringify(merged);
+    if (prevJson === nextJson) {
+      latestAuthoritativeStore = merged;
+      return;
+    }
 
     persistLocalStoreSnapshot(merged, false);
     onUpdate(merged);
@@ -3462,6 +3543,9 @@ export const subscribeToChatMessages = (onUpdate: (messages: ChatMessage[]) => v
 export const refreshChatMessagesFromServer = async (
   onUpdate: (messages: ChatMessage[]) => void
 ): Promise<{ ok: boolean; count: number }> => {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return { ok: false, count: 0 };
+  }
   try {
     const q = query(collection(db, 'chat_messages'), orderBy('createdAt', 'asc'));
     const snapshot = await getDocsFromServer(q);
@@ -3673,12 +3757,21 @@ const readMediaBlobFromCache = async (
   const database = await openMediaCacheDb();
   if (!database) return null;
   return new Promise((resolve) => {
+    const closeDb = () => {
+      try {
+        database.close();
+      } catch {}
+    };
     try {
       const tx = database.transaction('media', 'readonly');
+      tx.oncomplete = closeDb;
+      tx.onerror = closeDb;
+      tx.onabort = closeDb;
       const req = tx.objectStore('media').get(mediaId);
       req.onsuccess = () => resolve((req.result as any) || null);
       req.onerror = () => resolve(null);
     } catch {
+      closeDb();
       resolve(null);
     }
   });
@@ -3691,12 +3784,28 @@ const writeMediaBlobToCache = async (
   const database = await openMediaCacheDb();
   if (!database) return;
   await new Promise<void>((resolve) => {
+    const closeDb = () => {
+      try {
+        database.close();
+      } catch {}
+    };
     try {
       const tx = database.transaction('media', 'readwrite');
       tx.objectStore('media').put(entry, mediaId);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => resolve();
+      tx.oncomplete = () => {
+        closeDb();
+        resolve();
+      };
+      tx.onerror = () => {
+        closeDb();
+        resolve();
+      };
+      tx.onabort = () => {
+        closeDb();
+        resolve();
+      };
     } catch {
+      closeDb();
       resolve();
     }
   });
@@ -4553,23 +4662,56 @@ const openIDB = (): Promise<IDBDatabase> => {
 };
 
 export const saveVideoBlob = async (key: string, blob: Blob): Promise<void> => {
-  const db = await openIDB();
+  const idb = await openIDB();
   return new Promise((resolve, reject) => {
-    const tx = db.transaction('videos', 'readwrite');
-    tx.objectStore('videos').put(blob, key);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
+    const closeDb = () => {
+      try {
+        idb.close();
+      } catch {}
+    };
+    try {
+      const tx = idb.transaction('videos', 'readwrite');
+      tx.objectStore('videos').put(blob, key);
+      tx.oncomplete = () => {
+        closeDb();
+        resolve();
+      };
+      tx.onerror = () => {
+        closeDb();
+        reject(tx.error);
+      };
+      tx.onabort = () => {
+        closeDb();
+        reject(tx.error);
+      };
+    } catch (err) {
+      closeDb();
+      reject(err);
+    }
   });
 };
 
 export const getVideoBlob = async (key: string): Promise<Blob | null> => {
   try {
-    const db = await openIDB();
+    const idb = await openIDB();
     return await new Promise((resolve, reject) => {
-      const tx = db.transaction('videos', 'readonly');
-      const req = tx.objectStore('videos').get(key);
-      req.onsuccess = () => resolve(req.result || null);
-      req.onerror = () => reject(req.error);
+      const closeDb = () => {
+        try {
+          idb.close();
+        } catch {}
+      };
+      try {
+        const tx = idb.transaction('videos', 'readonly');
+        tx.oncomplete = closeDb;
+        tx.onerror = closeDb;
+        tx.onabort = closeDb;
+        const req = tx.objectStore('videos').get(key);
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => reject(req.error);
+      } catch (err) {
+        closeDb();
+        reject(err);
+      }
     });
   } catch {
     return null;
@@ -4578,12 +4720,32 @@ export const getVideoBlob = async (key: string): Promise<Blob | null> => {
 
 export const removeVideoBlob = async (key: string): Promise<void> => {
   try {
-    const db = await openIDB();
+    const idb = await openIDB();
     await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction('videos', 'readwrite');
-      tx.objectStore('videos').delete(key);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
+      const closeDb = () => {
+        try {
+          idb.close();
+        } catch {}
+      };
+      try {
+        const tx = idb.transaction('videos', 'readwrite');
+        tx.objectStore('videos').delete(key);
+        tx.oncomplete = () => {
+          closeDb();
+          resolve();
+        };
+        tx.onerror = () => {
+          closeDb();
+          reject(tx.error);
+        };
+        tx.onabort = () => {
+          closeDb();
+          reject(tx.error);
+        };
+      } catch (err) {
+        closeDb();
+        reject(err);
+      }
     });
   } catch {}
 };
@@ -4681,5 +4843,91 @@ export const importBackupJSON = (file: File): Promise<TeamStore> => {
     reader.onerror = () => reject('Erro ao ler o arquivo.');
     reader.readAsText(file);
   });
+};
+
+export interface OfflineWeekSnapshot {
+  studentId: string;
+  studentName: string;
+  weekIndex: number;
+  weekPhase: string;
+  week: WeekPeriod;
+  rm: Record<string, number>;
+  techniqueNotes: Record<string, string>;
+  savedAt: string;
+}
+
+const OFFLINE_WEEK_CACHE_NAME = 'app-offline-workouts-v1';
+const OFFLINE_WEEK_LOCAL_PREFIX = 'tj_offline_week_v1_';
+
+export const getOfflineWeekCachePath = (studentId: string): string =>
+  `/offline-cache/week-${encodeURIComponent(studentId)}.json`;
+
+export const saveOfflineWeekSnapshot = async (
+  snapshot: OfflineWeekSnapshot
+): Promise<OfflineWeekSnapshot> => {
+  const payloadStr = JSON.stringify(snapshot);
+  try {
+    localStorage.setItem(`${OFFLINE_WEEK_LOCAL_PREFIX}${snapshot.studentId}`, payloadStr);
+  } catch {
+    // Ignore localStorage quota errors; Cache Storage below still handles persistence
+  }
+
+  if (typeof window !== 'undefined' && 'caches' in window) {
+    try {
+      const cache = await window.caches.open(OFFLINE_WEEK_CACHE_NAME);
+      const cacheUrl = new URL(getOfflineWeekCachePath(snapshot.studentId), window.location.origin).toString();
+      const response = new Response(payloadStr, {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'public, max-age=2592000',
+          'X-Offline-Saved-At': snapshot.savedAt,
+        },
+      });
+      await cache.put(cacheUrl, response);
+    } catch {
+      // Ignore Cache Storage access errors in restricted contexts
+    }
+  }
+
+  return snapshot;
+};
+
+export const loadOfflineWeekSnapshot = async (
+  studentId: string
+): Promise<{ snapshot: OfflineWeekSnapshot | null; source: 'cache-storage' | 'local-storage' | 'none' }> => {
+  if (!studentId) return { snapshot: null, source: 'none' };
+
+  if (typeof window !== 'undefined' && 'caches' in window) {
+    try {
+      const cache = await window.caches.open(OFFLINE_WEEK_CACHE_NAME);
+      const cacheUrl = new URL(getOfflineWeekCachePath(studentId), window.location.origin).toString();
+      const matched = (await cache.match(cacheUrl)) || (await window.caches.match(cacheUrl));
+      if (matched) {
+        const parsed = (await matched.json()) as OfflineWeekSnapshot;
+        if (parsed && parsed.studentId === studentId && parsed.week) {
+          return { snapshot: parsed, source: 'cache-storage' };
+        }
+      }
+    } catch {
+      // Fall back to localStorage below
+    }
+  }
+
+  try {
+    const raw = localStorage.getItem(`${OFFLINE_WEEK_LOCAL_PREFIX}${studentId}`);
+    if (raw) {
+      const parsed = JSON.parse(raw) as OfflineWeekSnapshot;
+      if (parsed && parsed.studentId === studentId && parsed.week) {
+        // Hydrate Cache Storage opportunistically for CacheFirst consistency
+        void saveOfflineWeekSnapshot(parsed);
+        return { snapshot: parsed, source: 'local-storage' };
+      }
+    }
+  } catch {
+    // Ignore parse errors
+  }
+
+  return { snapshot: null, source: 'none' };
 };
 

@@ -134,21 +134,91 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
-          maximumFileSizeToCacheInBytes: 10 * 1024 * 1024,
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
+          maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
+          cleanupOutdatedCaches: true,
+          clientsClaim: true,
+          skipWaiting: true,
+          // Precache critical app shell, stylesheets, core vendor chunks and fonts only;
+          // icons are handled by includeAssets and heavy on-demand chunks are cached at runtime.
+          globPatterns: ['index.html', 'assets/*.{js,css,woff2}'],
+          globIgnores: [
+            '**/vendor-charts-*.js',
+            '**/vendor-export-*.js',
+            '**/vendor-media-*.js',
+          ],
           navigateFallback: '/index.html',
           navigateFallbackDenylist: [/^\/api\//],
           runtimeCaching: [
+            {
+              urlPattern: ({ url }) =>
+                url.origin === self.location.origin &&
+                url.pathname.startsWith('/assets/') &&
+                /\.(?:js|css)$/i.test(url.pathname),
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'app-runtime-chunks-v1',
+                expiration: {
+                  maxEntries: 80,
+                  maxAgeSeconds: 60 * 60 * 24 * 30,
+                },
+                cacheableResponse: { statuses: [0, 200] },
+              },
+            },
+            {
+              urlPattern: ({ url }) =>
+                url.origin === self.location.origin && url.pathname.startsWith('/offline-cache/'),
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'app-offline-workouts-v1',
+                expiration: {
+                  maxEntries: 40,
+                  maxAgeSeconds: 60 * 60 * 24 * 30,
+                },
+                cacheableResponse: { statuses: [0, 200] },
+              },
+            },
+            {
+              urlPattern: ({ url }) =>
+                url.origin === self.location.origin && url.pathname.startsWith('/api/chat/media/'),
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'chat-media-cache-v1',
+                expiration: {
+                  maxEntries: 80,
+                  maxAgeSeconds: 60 * 60 * 24 * 30,
+                },
+                cacheableResponse: { statuses: [0, 200] },
+              },
+            },
             {
               urlPattern: ({ url }) =>
                 url.pathname.startsWith('/api/') && !url.pathname.startsWith('/api/chat/media/'),
               handler: 'NetworkOnly',
             },
             {
+              urlPattern: ({ url, request }) =>
+                url.origin === self.location.origin &&
+                request.destination === 'image' &&
+                /\.(?:png|jpg|jpeg|webp|svg|ico)$/i.test(url.pathname),
+              handler: 'StaleWhileRevalidate',
+              options: {
+                cacheName: 'app-static-images-v1',
+                expiration: {
+                  maxEntries: 60,
+                  maxAgeSeconds: 60 * 60 * 24 * 30,
+                },
+                cacheableResponse: { statuses: [0, 200] },
+              },
+            },
+            {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
               handler: 'StaleWhileRevalidate',
               options: {
                 cacheName: 'google-fonts-stylesheets',
+                expiration: {
+                  maxEntries: 10,
+                  maxAgeSeconds: 60 * 60 * 24 * 30,
+                },
               },
             },
             {
@@ -166,10 +236,68 @@ export default defineConfig(() => {
           ],
         },
         devOptions: {
-          enabled: true,
+          enabled: false,
         },
       }),
     ],
+    build: {
+      cssCodeSplit: true,
+      chunkSizeWarningLimit: 1200,
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            if (!id.includes('node_modules')) return undefined;
+            if (
+              id.includes('/node_modules/react/') ||
+              id.includes('/node_modules/react-dom/') ||
+              id.includes('/node_modules/scheduler/')
+            ) {
+              return 'vendor-react';
+            }
+            if (
+              id.includes('/node_modules/firebase/') ||
+              id.includes('/node_modules/@firebase/')
+            ) {
+              return 'vendor-firebase';
+            }
+            if (
+              id.includes('/node_modules/lucide-react/') ||
+              id.includes('/node_modules/motion/') ||
+              id.includes('/node_modules/framer-motion/')
+            ) {
+              return 'vendor-ui';
+            }
+            if (
+              id.includes('/node_modules/recharts/') ||
+              id.includes('/node_modules/d3') ||
+              id.includes('/node_modules/victory-vendor/')
+            ) {
+              return 'vendor-charts';
+            }
+            if (
+              id.includes('/node_modules/jspdf/') ||
+              id.includes('/node_modules/html2canvas/') ||
+              id.includes('/node_modules/dompurify/') ||
+              id.includes('/node_modules/canvg/') ||
+              id.includes('/node_modules/fflate/') ||
+              id.includes('/node_modules/rgbcolor/') ||
+              id.includes('/node_modules/stackblur-canvas/') ||
+              id.includes('/node_modules/svg-pathdata/')
+            ) {
+              return 'vendor-export';
+            }
+            if (
+              id.includes('/node_modules/heic2any/') ||
+              id.includes('/node_modules/canvas-confetti/') ||
+              id.includes('/node_modules/@google/genai/')
+            ) {
+              return 'vendor-media';
+            }
+            return undefined;
+          },
+        },
+      },
+    },
     resolve: {
       alias: {
         '@': path.resolve(import.meta.dirname, '.'),
