@@ -26,7 +26,9 @@ const CHAT_UPLOADS_DIR = path.resolve(process.cwd(), 'uploads', 'chat');
 const NUTRITION_STORE_FILE = path.resolve(process.cwd(), 'uploads', 'nutrition_meals.json');
 const CUSTOM_FOODS_FILE = path.resolve(process.cwd(), 'uploads', 'custom_foods.json');
 const DIET_PLANS_FILE = path.resolve(process.cwd(), 'uploads', 'diet_plans.json');
+const UPLOADS_BACKUPS_DIR = path.resolve(process.cwd(), 'uploads', 'backups');
 fs.mkdirSync(CHAT_UPLOADS_DIR, { recursive: true });
+fs.mkdirSync(UPLOADS_BACKUPS_DIR, { recursive: true });
 
 async function startServer() {
   const app = express();
@@ -1220,6 +1222,33 @@ ${
   app.get('/alimentos', handleGetAlimentos);
   app.post('/api/alimentos', handleCreateCustomFood);
   app.post('/alimentos', handleCreateCustomFood);
+
+  app.post('/api/backups/auto', (req, res) => {
+    try {
+      const storeData = req.body;
+      if (!storeData || typeof storeData !== 'object') {
+        return res.status(400).json({ error: 'Dados de loja inválidos.' });
+      }
+      const todayStr = new Date().toISOString().slice(0, 10);
+      const filePath = path.resolve(UPLOADS_BACKUPS_DIR, `backup_auto_${todayStr}.json`);
+      fs.writeFileSync(filePath, JSON.stringify(storeData, null, 2));
+
+      try {
+        const files = fs.readdirSync(UPLOADS_BACKUPS_DIR).filter((f) => f.endsWith('.json'));
+        if (files.length > 30) {
+          files.sort().slice(0, files.length - 30).forEach((oldFile) => {
+            try {
+              fs.unlinkSync(path.resolve(UPLOADS_BACKUPS_DIR, oldFile));
+            } catch {}
+          });
+        }
+      } catch {}
+
+      res.json({ ok: true, date: todayStr });
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || 'Erro ao salvar backup automático.' });
+    }
+  });
 
   app.get('/api/dietas/:studentId', (req, res) => {
     const studentId = String(req.params.studentId || '').trim();

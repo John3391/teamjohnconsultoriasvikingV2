@@ -4091,3 +4091,30 @@ export const computeStudentMacroProgress = (
     statusLabel,
   };
 };
+
+export const registerPushNotificationServiceWorker = async (): Promise<boolean> => {
+  if (typeof window === 'undefined' || !('navigator' in window) || !('serviceWorker' in navigator)) {
+    return false;
+  }
+  try {
+    const registration = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+    if (registration) {
+      if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
+        const perm = await Notification.requestPermission();
+        return perm === 'granted';
+      }
+      return Notification.permission === 'granted';
+    }
+  } catch {
+    // Fallback if /sw.js registration fails or in restricted iframe environments
+  }
+  if (typeof Notification !== 'undefined') {
+    if (Notification.permission === 'default') {
+      const perm = await Notification.requestPermission();
+      return perm === 'granted';
+    }
+    return Notification.permission === 'granted';
+  }
+  return false;
+};
+

@@ -2315,6 +2315,7 @@ export const loadStore = (): TeamStore => {
       const norm = normalizeStore(parsed);
       latestAuthoritativeStore = norm;
       hydratePendingSyncFromLocalStorage(norm);
+      void checkAndRunDailyAutoBackup(norm);
       return norm;
     }
   } catch (e) {
@@ -2427,8 +2428,25 @@ const buildMergedRemoteStore = (
   };
 };
 
+const compactStudentForRemote = (student: Student): Student => {
+  const cloned: Student = JSON.parse(JSON.stringify(student));
+  if (cloned.dietPlan) {
+    if (Array.isArray(cloned.dietPlan.versions) && cloned.dietPlan.versions.length > 8) {
+      cloned.dietPlan.versions = cloned.dietPlan.versions.slice(0, 8);
+    }
+    if (Array.isArray(cloned.dietPlan.auditLog) && cloned.dietPlan.auditLog.length > 20) {
+      cloned.dietPlan.auditLog = cloned.dietPlan.auditLog.slice(0, 20);
+    }
+  }
+  if (Array.isArray(cloned.workoutDeliveryNotifications) && cloned.workoutDeliveryNotifications.length > 10) {
+    cloned.workoutDeliveryNotifications = cloned.workoutDeliveryNotifications.slice(0, 10);
+  }
+  return cloned;
+};
+
 const writeStudentDocToFirebase = async (student: Student): Promise<boolean> => {
-  const cleanPayload = JSON.parse(JSON.stringify(student)) as Student;
+  const compacted = compactStudentForRemote(student);
+  const cleanPayload = JSON.parse(JSON.stringify(compacted)) as Student;
   await setDoc(doc(db, 'students', student.id), cleanPayload);
   return true;
 };
@@ -4962,5 +4980,30 @@ export const fetchStudentDietFromServer = async (
     return null;
   }
 };
+
+const AUTO_BACKUP_DATE_KEY = 'tj_last_auto_backup_date';
+
+export const checkAndRunDailyAutoBackup = async (store: TeamStore) => {
+  if (typeof window === 'undefined') return;
+  try {
+    const now = new Date();
+    const todayStr = now.toISOString().slice(0, 10);
+    const lastBackup = localStorage.getItem(AUTO_BACKUP_DATE_KEY);
+    const currentHour = now.getHours();
+
+    if (lastBackup !== todayStr && currentHour >= 3) {
+      localStorage.setItem(AUTO_BACKUP_DATE_KEY, todayStr);
+      try {
+        void fetch('/api/backups/auto', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(store),
+        });
+      } catch {}
+      saveSnapshotToIndexedDB(JSON.stringify(store));
+    }
+  } catch {}
+};
+
 
 

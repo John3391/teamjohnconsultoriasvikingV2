@@ -39,6 +39,7 @@ import {
   summarizeDayMeals,
   summarizeNutritionRange,
   summarizeWeeklyDietPlan,
+  registerPushNotificationServiceWorker,
 } from '../utils/nutrition';
 import {
   CARB_CYCLE_DAY_META,
@@ -141,6 +142,7 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
   useEffect(() => {
     if (!student?.id || readOnly) return;
     let active = true;
+    void registerPushNotificationServiceWorker();
     void fetchStudentDietFromServer(student.id).then((serverDiet) => {
       if (!active || !serverDiet) return;
       if (serverDiet.published) {
