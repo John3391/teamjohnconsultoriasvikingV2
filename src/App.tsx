@@ -753,6 +753,22 @@ export default function App() {
       }
     }
 
+    const dietPlan = currentStudent.dietPlan;
+    if (dietPlan?.published && dietPlan.publishedAt && dietPlan.publishedAt !== currentStudent.dietPlanSeenAt) {
+      const key = `diet:${currentStudent.id}:${dietPlan.publishedAt}`;
+      if (!notifiedKeysRef.current.has(key)) {
+        notifiedKeysRef.current.add(key);
+        appToast(`Nova dieta publicada: ${dietPlan.title || 'Plano Alimentar'}!`, 'success');
+        if (hasPermission) {
+          void sendBrowserPushNotification(
+            'Nova Dieta Publicada!',
+            `Seu treinador publicou um novo plano alimentar: ${dietPlan.title || 'Dieta'}. Toque para conferir.`,
+            key
+          );
+        }
+      }
+    }
+
     if (hasPermission && prefs.chat.push) {
       const unreadCoachMsgs = chatMessages.filter(
         (m) => m.studentId === currentStudent.id && m.senderRole === 'c' && !m.readByStudent

@@ -140,6 +140,7 @@ import {
   RefreshCw,
   History,
   WifiOff,
+  ArrowLeftRight,
 } from 'lucide-react';
 
 interface PctInputProps {
@@ -401,6 +402,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
   const [newlyPublishedWeekIndex, setNewlyPublishedWeekIndex] = useState<number | null>(null);
   const [showNewPublicationBanner, setShowNewPublicationBanner] = useState<boolean>(true);
   const [showPicker, setShowPicker] = useState<boolean>(false);
+  const [replacingExIndex, setReplacingExIndex] = useState<number | null>(null);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [pickerFilter, setPickerFilter] = useState<'all' | 'powerlifting' | 'acessorios'>('all');
   const [pickerGroupFilter, setPickerGroupFilter] = useState<'all' | MuscleGroup>('all');
@@ -550,6 +552,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
         setCurrentExIndex(0);
       }
       setShowPicker(false);
+      setReplacingExIndex(null);
       setPendingPickerEx(null);
       setBatchSelectedEx([]);
       setSearchQuery('');
@@ -571,7 +574,12 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
   }, [student.id, initialWorkoutConfig, student.weeks]);
 
   useEffect(() => {
-    if (activeWeekIndex !== null && activeWeekIndex >= student.weeks.length) {
+    if (activeWeekIndex === null) {
+      setShowPicker(false);
+      setReplacingExIndex(null);
+      setPendingPickerEx(null);
+      setBatchSelectedEx([]);
+    } else if (activeWeekIndex >= student.weeks.length) {
       setActiveWeekIndex(null);
     }
   }, [activeWeekIndex, student.weeks.length]);
@@ -1635,12 +1643,32 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
   };
 
   const openExercisePicker = () => {
+    setReplacingExIndex(null);
     setPendingPickerEx(null);
     setBatchSelectedEx([]);
     setPickerGroupFilter('all');
     setPickerShowAll(false);
     setShowPicker(true);
     setSearchQuery('');
+  };
+
+  const openSwapExercisePicker = (exIdx: number) => {
+    if (readOnly || activeWeekIndex === null) return;
+    const w = student.weeks[activeWeekIndex];
+    if (!w || !w.ex[exIdx]) return;
+    setReplacingExIndex(exIdx);
+    setPendingPickerEx(null);
+    setBatchSelectedEx([]);
+    setPickerFilter('all');
+    setPickerGroupFilter('all');
+    setPickerMobilityFilter('all');
+    setPickerRpgFilter('all');
+    setPickerShowAll(false);
+    setSearchQuery('');
+    setShowPicker(true);
+    if (sheetBodyRef.current) {
+      sheetBodyRef.current.scrollTo({ top: 0, behavior: 'smooth' });
+    }
   };
 
   const handleDeleteWorkoutTab = async (tabLetter: string) => {
@@ -2411,9 +2439,205 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
       });
     }
     setCurrentExIndex(nextTabExCount);
+    setReplacingExIndex(null);
     setPendingPickerEx(null);
     setShowPicker(false);
     appToast(`${exerciseName} entregue no Treino ${activeTab}!`, 'success');
+  };
+
+  const handleReplaceExerciseInWorkout = (
+    exerciseName: string,
+    customConfig?: {
+      sr: string;
+      p: number;
+      k: number;
+      r: number;
+      wu: number;
+      usePercent?: boolean;
+      rmRef?: string;
+      rmFactor?: number;
+      equip?: ExerciseEquipmentTag;
+      method: TrainingMethodology;
+      methodDetail: string;
+      methodPair: string;
+      techniqueNote?: string;
+      mobilityMode?: MobilityPrescriptionMode;
+      stretchType?: StretchType;
+      restSec?: number;
+    }
+  ) => {
+    if (activeWeekIndex === null || replacingExIndex === null) return;
+    const activeWk = student.weeks[activeWeekIndex];
+    const currentEx = activeWk?.ex?.[replacingExIndex];
+    if (!activeWk || !currentEx) {
+      setReplacingExIndex(null);
+      setPendingPickerEx(null);
+      setShowPicker(false);
+      return;
+    }
+
+    const oldName = currentEx.n;
+    const isPwr = isPowerliftingExercise(exerciseName);
+    const isOhp = isOhpExercise(exerciseName);
+    const isPctCapable = isPwr || isOhp;
+    const isCardio = isCardioExercise(exerciseName, store.lib);
+    const libItem = getLibItem(exerciseName);
+    const isMob = libItem?.g === 'Mobilidade' || isMobilityExercise(exerciseName, store.lib);
+    const mobMode = customConfig?.mobilityMode || libItem?.mobilityMode || 'reps';
+    const mobStretch = customConfig?.stretchType || libItem?.stretchType || 'dinamico';
+
+    const wasCardio = isCardioExercise(oldName, store.lib);
+    const wasMob = Boolean(currentEx.mobilityMode) || isMobilityExercise(oldName, store.lib);
+    const wasPctCapable = isPercentCapableExercise(oldName);
+
+    const compatibleSr =
+      customConfig?.sr ??
+      ((!wasCardio && !wasMob && !isCardio && !isMob) ||
+      (wasCardio && isCardio) ||
+      (wasMob && isMob)
+        ? currentEx.sr
+        : isPwr
+        ? '4x5'
+        : isOhp
+        ? '4x6'
+        : isCardio
+        ? '20min'
+        : isMob
+        ? mobMode === 'isometria'
+          ? '3x30s'
+          : '3x10'
+        : '3x12');
+
+    const chosenMethod: TrainingMethodology =
+      customConfig?.method ??
+      (currentEx.method as TrainingMethodology | undefined) ??
+      libItem?.defaultMethod ??
+      'Tradicional';
+    const chosenMeta = METHODOLOGIES.find((m) => m.id === chosenMethod);
+    const chosenDetail =
+      customConfig !== undefined
+        ? customConfig.methodDetail
+        : currentEx.method
+        ? currentEx.methodDetail || ''
+        : libItem?.defaultMethodDetail || chosenMeta?.defaultDetail || '';
+    const chosenPair =
+      customConfig !== undefined ? customConfig.methodPair : currentEx.methodPair || '';
+    const chosenRestSec =
+      customConfig?.restSec && customConfig.restSec > 0
+        ? customConfig.restSec
+        : currentEx.restSec && currentEx.restSec > 0
+        ? currentEx.restSec
+        : libItem?.defaultRestSec;
+    const chosenEquip =
+      customConfig?.equip ??
+      (isPctCapable
+        ? currentEx.equip || getDefaultEquipForExercise(exerciseName, activeWk.division || student.division)
+        : undefined);
+
+    const usesPercent = customConfig
+      ? Boolean(customConfig.usePercent ?? customConfig.p > 0)
+      : isPctCapable && (currentEx.rmRef !== 'manual' || currentEx.p > 0);
+
+    const targetIdx = replacingExIndex;
+    updateStudent(
+      (st) => {
+        const w = st.weeks[activeWeekIndex];
+        const target = w?.ex?.[targetIdx];
+        if (!w || !target) return;
+
+        const nextP =
+          isCardio || isMob
+            ? 0
+            : customConfig
+            ? usesPercent
+              ? customConfig.p || w.p || 75
+              : 0
+            : isPctCapable
+            ? target.p > 0
+              ? target.p
+              : w.p || 75
+            : 0;
+
+        const nextK =
+          isCardio || isMob || usesPercent
+            ? 0
+            : customConfig
+            ? customConfig.k
+            : !wasPctCapable && target.k > 0
+            ? target.k
+            : 20;
+
+        const nextWu =
+          isCardio || isMob
+            ? 0
+            : customConfig
+            ? customConfig.wu
+            : isPctCapable
+            ? target.wu || 1
+            : target.wu || 0;
+
+        const nextR =
+          customConfig?.r ??
+          target.r ??
+          (isCardio || isMob ? Math.min(8, w.r || 7) : w.r || 8.5);
+
+        const nextEx: ExerciseSetItem = {
+          d: target.d,
+          n: exerciseName,
+          sr: compatibleSr,
+          p: nextP,
+          k: nextK,
+          r: nextR,
+          wu: nextWu,
+          ...(target.progression ? { progression: target.progression } : {}),
+          ...(isMob ? { mobilityMode: mobMode, stretchType: mobStretch } : {}),
+          ...(chosenRestSec && chosenRestSec > 0 ? { restSec: chosenRestSec } : {}),
+          ...(chosenEquip ? { equip: chosenEquip } : {}),
+          method: chosenMethod,
+          ...(chosenDetail ? { methodDetail: chosenDetail } : {}),
+          ...(chosenPair ? { methodPair: chosenPair } : {}),
+          ...(customConfig?.rmRef
+            ? { rmRef: customConfig.rmRef }
+            : !isPctCapable && target.rmRef === 'manual'
+            ? { rmRef: 'manual' }
+            : {}),
+          ...(customConfig?.rmFactor !== undefined ? { rmFactor: customConfig.rmFactor } : {}),
+        };
+
+        if (nextWu && !isCardio && !isMob) {
+          const step = getStudentLoadRoundingStep(st);
+          const load = getExerciseLoad(st, nextEx);
+          const reps = parseExercisePrescription(nextEx.sr, false).repsOrMinutes || 5;
+          nextEx.wl = generateWarmupRoutine(load, exerciseName, reps, step).sets.map((s) => [
+            s.kg,
+            s.reps,
+          ]);
+        }
+
+        w.ex[targetIdx] = nextEx;
+
+        if (customConfig && customConfig.techniqueNote !== undefined) {
+          st.techniqueNotes = st.techniqueNotes || {};
+          const trimmed = customConfig.techniqueNote.trim();
+          if (trimmed) {
+            st.techniqueNotes[exerciseName] = trimmed;
+          } else {
+            delete st.techniqueNotes[exerciseName];
+          }
+        }
+      },
+      { immediate: true }
+    );
+
+    setCollapsedExercises((prev) => {
+      const next = { ...prev };
+      delete next[targetIdx];
+      return next;
+    });
+    setReplacingExIndex(null);
+    setPendingPickerEx(null);
+    setShowPicker(false);
+    appToast(`${oldName} substituído por ${exerciseName} no Treino ${currentEx.d}!`, 'success');
   };
 
   const handleAddBatchExercisesToWorkout = (names: string[]) => {
@@ -2525,10 +2749,15 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
       (item) => item.n.trim().toLowerCase() === trimmed.toLowerCase()
     );
     if (existing) {
-      setBatchSelectedEx((prev) =>
-        prev.includes(existing.n) ? prev : [...prev, existing.n]
-      );
-      setSearchQuery('');
+      if (replacingExIndex !== null) {
+        setSearchQuery('');
+        handleSelectExerciseInPicker(existing.n);
+      } else {
+        setBatchSelectedEx((prev) =>
+          prev.includes(existing.n) ? prev : [...prev, existing.n]
+        );
+        setSearchQuery('');
+      }
       return;
     }
 
@@ -2549,8 +2778,13 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
     };
     saveStore(updatedStore, { immediate: true });
     onUpdateStore(updatedStore);
-    setBatchSelectedEx((prev) => (prev.includes(trimmed) ? prev : [...prev, trimmed]));
-    setSearchQuery('');
+    if (replacingExIndex !== null) {
+      setSearchQuery('');
+      handleSelectExerciseInPicker(trimmed);
+    } else {
+      setBatchSelectedEx((prev) => (prev.includes(trimmed) ? prev : [...prev, trimmed]));
+      setSearchQuery('');
+    }
   };
 
   const handleSelectExerciseInPicker = (exerciseName: string) => {
@@ -2559,20 +2793,41 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
     const isPctCapable = isPwr || isOhp;
     const isCardio = isCardioExercise(exerciseName, store.lib);
     const activeWk = activeWeekIndex !== null ? student.weeks[activeWeekIndex] : null;
+    const existingToReplace =
+      replacingExIndex !== null && activeWk ? activeWk.ex?.[replacingExIndex] : undefined;
     const libItem = getLibItem(exerciseName);
     const isMob = libItem?.g === 'Mobilidade' || isMobilityExercise(exerciseName, store.lib);
     const isRpg = libItem?.g === 'RPG' || isRpgExercise(exerciseName, store.lib);
     const mobMode = libItem?.mobilityMode || 'reps';
     const mobStretch = libItem?.stretchType || 'dinamico';
-    const defMethod = libItem?.defaultMethod || (isRpg ? 'Pausa Isométrica' : 'Tradicional');
+    const defMethod: TrainingMethodology =
+      (existingToReplace?.method as TrainingMethodology | undefined) ||
+      libItem?.defaultMethod ||
+      (isRpg ? 'Pausa Isométrica' : 'Tradicional');
     const defMeta = METHODOLOGIES.find((m) => m.id === defMethod);
     const defaultEquip = getDefaultEquipForExercise(
       exerciseName,
       activeWk?.division || student.division
     );
-    setPendingPickerEx({
-      name: exerciseName,
-      sr: isPwr
+
+    const wasCardio = existingToReplace
+      ? isCardioExercise(existingToReplace.n, store.lib)
+      : false;
+    const wasMob = existingToReplace
+      ? Boolean(existingToReplace.mobilityMode) ||
+        isMobilityExercise(existingToReplace.n, store.lib)
+      : false;
+    const wasPctCapable = existingToReplace
+      ? isPercentCapableExercise(existingToReplace.n)
+      : false;
+
+    const preservedSr =
+      existingToReplace &&
+      ((!wasCardio && !wasMob && !isCardio && !isMob) ||
+        (wasCardio && isCardio) ||
+        (wasMob && isMob))
+        ? existingToReplace.sr
+        : isPwr
         ? '4x5'
         : isOhp
         ? '4x6'
@@ -2584,19 +2839,59 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
         ? mobMode === 'isometria'
           ? '3x30s'
           : '3x10'
-        : '3x12',
-      p: isPctCapable ? activeWk?.p || 75 : 0,
-      k: isPctCapable || isCardio || isMob || isRpg ? 0 : 20,
-      r: isCardio || isMob || isRpg ? Math.min(8, activeWk?.r || 7) : activeWk?.r || 8.5,
-      wu: isPctCapable ? 1 : 0,
-      usePercent: isPctCapable,
+        : '3x12';
+
+    const preservedUsePct = existingToReplace
+      ? isPctCapable && (existingToReplace.rmRef !== 'manual' || existingToReplace.p > 0)
+      : isPctCapable;
+
+    setPendingPickerEx({
+      name: exerciseName,
+      sr: preservedSr,
+      p:
+        isCardio || isMob || isRpg
+          ? 0
+          : preservedUsePct
+          ? existingToReplace && existingToReplace.p > 0
+            ? existingToReplace.p
+            : activeWk?.p || 75
+          : 0,
+      k:
+        preservedUsePct || isCardio || isMob || isRpg
+          ? 0
+          : existingToReplace && !wasPctCapable && existingToReplace.k > 0
+          ? existingToReplace.k
+          : 20,
+      r:
+        existingToReplace?.r ??
+        (isCardio || isMob || isRpg ? Math.min(8, activeWk?.r || 7) : activeWk?.r || 8.5),
+      wu:
+        isCardio || isMob || isRpg
+          ? 0
+          : existingToReplace
+          ? existingToReplace.wu ?? (isPctCapable ? 1 : 0)
+          : isPctCapable
+          ? 1
+          : 0,
+      usePercent: preservedUsePct,
       ...(isMob ? { mobilityMode: mobMode, stretchType: mobStretch } : {}),
       ...(isRpg && libItem?.rpgChain ? { rpgChain: libItem.rpgChain, mobilityMode: 'isometria' } : {}),
-      ...(libItem?.defaultRestSec ? { restSec: libItem.defaultRestSec } : {}),
-      ...(defaultEquip ? { equip: defaultEquip } : {}),
+      ...(existingToReplace?.restSec
+        ? { restSec: existingToReplace.restSec }
+        : libItem?.defaultRestSec
+        ? { restSec: libItem.defaultRestSec }
+        : {}),
+      ...(existingToReplace && isPctCapable && existingToReplace.equip
+        ? { equip: existingToReplace.equip as ExerciseEquipmentTag }
+        : defaultEquip
+        ? { equip: defaultEquip }
+        : {}),
       method: defMethod,
-      methodDetail: libItem?.defaultMethodDetail || defMeta?.defaultDetail || '',
-      methodPair: '',
+      methodDetail:
+        existingToReplace?.method
+          ? existingToReplace.methodDetail || ''
+          : libItem?.defaultMethodDetail || defMeta?.defaultDetail || '',
+      methodPair: existingToReplace?.methodPair || '',
       techniqueNote: student.techniqueNotes?.[exerciseName] || '',
     });
   };
@@ -4944,7 +5239,34 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
             <div ref={sheetBodyRef} className="flex-1 overflow-y-auto p-3.5 sm:p-6 space-y-3.5 sm:space-y-4">
               {/* Library Exercise Picker Overlay */}
               {showPicker ? (
-                pendingPickerEx ? (() => {
+                <div className="space-y-3.5">
+                  {replacingExIndex !== null && activeWeek.ex[replacingExIndex] && (
+                    <div className="p-3 rounded-xl bg-[#1c130a] border border-[#d9ac3c]/70 flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div className="space-y-0.5 min-w-0">
+                        <span className="font-bold text-[#d9ac3c] inline-flex items-center gap-1.5">
+                          <ArrowLeftRight className="w-3.5 h-3.5 shrink-0" />
+                          <span>Substituir exercício no Treino {activeWeek.ex[replacingExIndex].d}</span>
+                        </span>
+                        <div className="text-[#ab9a86] truncate">
+                          Atual: <strong className="text-[#f2e8d2]">{activeWeek.ex[replacingExIndex].n}</strong>
+                          {' · '}
+                          <span className="tabular-nums">{activeWeek.ex[replacingExIndex].sr}</span>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setReplacingExIndex(null);
+                          setPendingPickerEx(null);
+                          setShowPicker(false);
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#f2e8d2] font-semibold cursor-pointer whitespace-nowrap"
+                      >
+                        Cancelar troca
+                      </button>
+                    </div>
+                  )}
+                  {pendingPickerEx ? (() => {
                   const isPendingCardio = isCardioExercise(pendingPickerEx.name, store.lib);
                   const isPendingPwr = isPowerliftingExercise(pendingPickerEx.name);
                   const isPendingOhp = isOhpExercise(pendingPickerEx.name);
@@ -5001,7 +5323,9 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                     <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#3b1b18]">
                       <div>
                         <span className="text-[11px] font-bold uppercase tracking-wider text-[#d9ac3c] block">
-                          Configurar Exercício na Prescrição · Treino {activeTab}
+                          {replacingExIndex !== null
+                            ? `Substituir Exercício na Prescrição · Treino ${activeTab}`
+                            : `Configurar Exercício na Prescrição · Treino ${activeTab}`}
                         </span>
                         <h3 className="font-cinzel text-lg font-bold text-[#f2e8d2] flex flex-wrap items-center gap-2">
                           <span>{pendingPickerEx.name}</span>
@@ -5755,11 +6079,15 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                       <button
                         type="button"
                         onClick={() =>
-                          handleAddExerciseToWorkout(pendingPickerEx.name, pendingPickerEx)
+                          replacingExIndex !== null
+                            ? handleReplaceExerciseInWorkout(pendingPickerEx.name, pendingPickerEx)
+                            : handleAddExerciseToWorkout(pendingPickerEx.name, pendingPickerEx)
                         }
                         className="flex-1 min-h-[46px] py-2.5 px-4 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-sm hover:brightness-110 shadow-md cursor-pointer"
                       >
-                        ✔ Confirmar e Adicionar ao Treino {activeTab}
+                        {replacingExIndex !== null
+                          ? `✔ Confirmar Troca no Treino ${activeTab}`
+                          : `✔ Confirmar e Adicionar ao Treino ${activeTab}`}
                       </button>
                       <button
                         type="button"
@@ -5842,6 +6170,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                           type="button"
                           onClick={() => {
                             setShowPicker(false);
+                            setReplacingExIndex(null);
                             setBatchSelectedEx([]);
                           }}
                           className="px-4 py-2.5 rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] text-xs font-semibold cursor-pointer"
@@ -6006,7 +6335,15 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
 
                       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#ab9a86]">
                         <span>
-                          Marque <strong className="text-[#d9ac3c]">✓ Selecionar</strong> em vários exercícios para inserir todos de uma vez, ou toque no nome para configurar um por um.
+                          {replacingExIndex !== null ? (
+                            <>
+                              Toque em <strong className="text-[#d9ac3c]">Trocar agora</strong> para substituir mantendo séries, RPE e metodologia, ou em <strong className="text-[#d9ac3c]">Configurar</strong> para ajustar antes de confirmar.
+                            </>
+                          ) : (
+                            <>
+                              Marque <strong className="text-[#d9ac3c]">✓ Selecionar</strong> em vários exercícios para inserir todos de uma vez, ou toque no nome para configurar um por um.
+                            </>
+                          )}
                         </span>
                         {batchSelectedEx.length > 0 && (
                           <button
@@ -6033,18 +6370,20 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                               }`}
                             >
                               <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                                <button
-                                  type="button"
-                                  onClick={() => handleToggleBatchSelect(e.n)}
-                                  className={`w-8 h-8 sm:w-7 sm:h-7 rounded-lg border flex items-center justify-center flex-none cursor-pointer transition-colors ${
-                                    isBatchSelected
-                                      ? 'bg-[#d9ac3c] border-[#d9ac3c] text-black'
-                                      : 'bg-[#150c0c] border-[#3b1b18] text-transparent hover:border-[#d9ac3c]'
-                                  }`}
-                                  title="Selecionar para inserção em lote"
-                                >
-                                  <Check className="w-4 h-4" />
-                                </button>
+                                {replacingExIndex === null && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleToggleBatchSelect(e.n)}
+                                    className={`w-8 h-8 sm:w-7 sm:h-7 rounded-lg border flex items-center justify-center flex-none cursor-pointer transition-colors ${
+                                      isBatchSelected
+                                        ? 'bg-[#d9ac3c] border-[#d9ac3c] text-black'
+                                        : 'bg-[#150c0c] border-[#3b1b18] text-transparent hover:border-[#d9ac3c]'
+                                    }`}
+                                    title="Selecionar para inserção em lote"
+                                  >
+                                    <Check className="w-4 h-4" />
+                                  </button>
+                                )}
 
                                 <button
                                   type="button"
@@ -6102,11 +6441,19 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => handleAddExerciseToWorkout(e.n)}
-                                  className="min-h-[40px] sm:min-h-0 px-3 py-1.5 rounded-lg bg-[#d9ac3c]/15 border border-[#d9ac3c]/50 text-[#d9ac3c] hover:bg-[#d9ac3c] hover:text-black text-xs font-bold cursor-pointer"
-                                  title="Adicionar este exercício direto no treino"
+                                  onClick={() =>
+                                    replacingExIndex !== null
+                                      ? handleReplaceExerciseInWorkout(e.n)
+                                      : handleAddExerciseToWorkout(e.n)
+                                  }
+                                  className="min-h-[40px] sm:min-h-0 px-3 py-1.5 rounded-lg bg-[#d9ac3c]/15 border border-[#d9ac3c]/50 text-[#d9ac3c] hover:bg-[#d9ac3c] hover:text-black text-xs font-bold cursor-pointer whitespace-nowrap"
+                                  title={
+                                    replacingExIndex !== null
+                                      ? 'Substituir exercício mantendo a prescrição atual'
+                                      : 'Adicionar este exercício direto no treino'
+                                  }
                                 >
-                                  + Rápido
+                                  {replacingExIndex !== null ? 'Trocar agora' : '+ Rápido'}
                                 </button>
                               </div>
                             </div>
@@ -6131,7 +6478,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                       </div>
 
                       {/* Batch Insert Sticky Footer */}
-                      {batchSelectedEx.length > 0 && (
+                      {replacingExIndex === null && batchSelectedEx.length > 0 && (
                         <div className="p-3 rounded-xl bg-gradient-to-r from-[#211312] to-[#2a1a08] border border-[#d9ac3c] space-y-2.5 shadow-lg">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <span className="text-xs font-bold text-[#d9ac3c]">
@@ -6245,7 +6592,8 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                     </div>
                   );
                 })()
-                )
+                )}
+                </div>
               ) : (
                 <>
                   {/* Workout Tabs A B C D E... & Completion Status */}
@@ -6940,9 +7288,37 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                               )}
                               <div>
                                 <div className="flex flex-wrap items-center gap-2">
-                                  <strong className="text-lg sm:text-xl text-[#f2e8d2] font-bold block">
-                                    {x.n}
-                                  </strong>
+                                  {!readOnly ? (
+                                    <strong
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        openSwapExercisePicker(j);
+                                      }}
+                                      className="text-lg sm:text-xl text-[#f2e8d2] font-bold block cursor-pointer hover:text-[#d9ac3c] transition-colors"
+                                      title={`Clique para trocar ${x.n} sem excluir`}
+                                    >
+                                      {x.n}
+                                    </strong>
+                                  ) : (
+                                    <strong className="text-lg sm:text-xl text-[#f2e8d2] font-bold block">
+                                      {x.n}
+                                    </strong>
+                                  )}
+                                  {!readOnly && (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        openSwapExercisePicker(j);
+                                      }}
+                                      className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-[#211312] border border-[#d9ac3c]/50 text-[#d9ac3c] hover:bg-[#d9ac3c] hover:text-black transition-colors inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+                                      title={`Trocar exercício ${x.n} sem excluir`}
+                                      aria-label={`Trocar exercício ${x.n}`}
+                                    >
+                                      <ArrowLeftRight className="w-3 h-3" />
+                                      <span>Trocar</span>
+                                    </button>
+                                  )}
                                   {equipMeta && (
                                     <span
                                       className={`px-2 py-0.5 rounded-md text-[10px] font-bold border ${equipMeta.badgeBg} ${equipMeta.badgeBorder}`}
@@ -7302,6 +7678,16 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                       ⬇️
                                     </button>
                                   )}
+                                  <button
+                                    type="button"
+                                    onClick={() => openSwapExercisePicker(j)}
+                                    className="min-h-[36px] sm:min-h-0 px-2.5 py-1.5 rounded-lg bg-[#211312] border border-[#d9ac3c]/45 text-[#d9ac3c] hover:bg-[#d9ac3c] hover:text-black text-xs font-semibold flex items-center gap-1 cursor-pointer transition-colors"
+                                    title="Trocar exercício sem excluir"
+                                    aria-label={`Substituir exercício ${x.n}`}
+                                  >
+                                    <ArrowLeftRight className="w-3.5 h-3.5" />
+                                    <span>Trocar</span>
+                                  </button>
                                   <button
                                     type="button"
                                     onClick={() => {
@@ -10213,14 +10599,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                     {!readOnly && (
                       <div className="space-y-3 pt-2">
                         <button
-                          onClick={() => {
-                            setPendingPickerEx(null);
-                            setBatchSelectedEx([]);
-                            setPickerGroupFilter('all');
-                            setPickerShowAll(false);
-                            setShowPicker(true);
-                            setSearchQuery('');
-                          }}
+                          onClick={openExercisePicker}
                           className="w-full py-2.5 rounded-xl bg-[#211312] border border-[#d9ac3c] text-[#d9ac3c] font-bold text-xs hover:bg-[#d9ac3c] hover:text-black transition-colors"
                         >
                           + Adicionar Exercícios da Biblioteca (Individual ou Vários)
@@ -10319,14 +10698,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
 
                     <button
                       type="button"
-                      onClick={() => {
-                        setPendingPickerEx(null);
-                        setBatchSelectedEx([]);
-                        setPickerGroupFilter('all');
-                        setPickerShowAll(false);
-                        setShowPicker(true);
-                        setSearchQuery('');
-                      }}
+                      onClick={openExercisePicker}
                       className="flex-1 min-h-[42px] py-2 px-3 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] text-xs font-bold flex items-center justify-center gap-1.5 shadow-md cursor-pointer"
                     >
                       <Plus className="w-4 h-4" />

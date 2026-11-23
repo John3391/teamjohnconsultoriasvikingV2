@@ -11,7 +11,7 @@ import {
   TeamStore,
 } from '../types';
 import { formatDateBR, uid } from '../utils/calc';
-import { resolveExerciseVideoForPlayback, updateStudentInStore } from '../utils/storage';
+import { fetchStudentDietFromServer, resolveExerciseVideoForPlayback, updateStudentInStore } from '../utils/storage';
 import {
   DIET_DAY_META,
   DIET_DAY_ORDER,
@@ -137,6 +137,23 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
   useEffect(() => {
     setMonitorTab(initialMonitorTab);
   }, [initialMonitorTab]);
+
+  useEffect(() => {
+    if (!student?.id || readOnly) return;
+    let active = true;
+    void fetchStudentDietFromServer(student.id).then((serverDiet) => {
+      if (!active || !serverDiet) return;
+      if (serverDiet.published) {
+        const committed = updateStudentInStore(student.id, (st) => {
+          st.dietPlan = serverDiet;
+        });
+        onUpdateStore(committed);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [student.id]);
 
   // Food search & edit modal state
   const [foodModalState, setFoodModalState] = useState<{

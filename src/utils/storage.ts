@@ -1,4 +1,4 @@
-import { TeamStore, Student, ExerciseLibraryItem, UserSession, SavedStudentAccount, WorkoutTemplate, MuscleGroup, ChatMessage, HabitPillar, DailyHabitEntry, WorkoutDeliveryNotice, WorkoutDeliveryStatus, WeekPeriod, WeekActivityLogAction, WeekActivityLogEntry } from '../types';
+import { TeamStore, Student, ExerciseLibraryItem, UserSession, SavedStudentAccount, WorkoutTemplate, MuscleGroup, ChatMessage, HabitPillar, DailyHabitEntry, WorkoutDeliveryNotice, WorkoutDeliveryStatus, WeekPeriod, WeekActivityLogAction, WeekActivityLogEntry, StudentDietPlan } from '../types';
 import { e1, iso, uid, hashPassword, genWeeks, COACH_HASH, isPowerliftingExercise, getExerciseStandardDescription, getExerciseSetsCount } from './calc';
 import {
   Bytes,
@@ -4930,4 +4930,37 @@ export const loadOfflineWeekSnapshot = async (
 
   return { snapshot: null, source: 'none' };
 };
+
+export const fetchStudentDietFromServer = async (
+  studentId: string
+): Promise<StudentDietPlan | null> => {
+  if (!studentId) return null;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return null;
+  try {
+    const res = await fetch(`/api/dietas/${encodeURIComponent(studentId)}`, {
+      headers: { 'x-actor-role': 'a', 'x-student-id': studentId },
+    });
+    if (!res.ok) return null;
+    const json = await res.json();
+    if (json && json.dietPlan) {
+      const current = getLatestStore();
+      const st = current.students.find((s) => s.id === studentId);
+      if (st) {
+        const localUpdated = st.dietPlan?.updatedAt || '';
+        const serverUpdated = json.dietPlan.updatedAt || json.updatedAt || '';
+        if (serverUpdated >= localUpdated || !st.dietPlan?.published) {
+          const committed = updateStudentInStore(studentId, (draft) => {
+            draft.dietPlan = json.dietPlan;
+            if (json.updatedAt) draft.updatedAt = json.updatedAt;
+          });
+          return json.dietPlan;
+        }
+      }
+    }
+    return json?.dietPlan || null;
+  } catch {
+    return null;
+  }
+};
+
 
