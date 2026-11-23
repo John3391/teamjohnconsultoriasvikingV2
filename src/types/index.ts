@@ -145,6 +145,16 @@ export interface WeekPeriod {
   lastEditedAt?: string | null; // Most recent coach edit ISO timestamp
   activityLog?: WeekActivityLogEntry[]; // Structured activity timestamps for coach & student
   completedTabs?: string[]; // Completed workout tabs e.g. ['A', 'B']
+  checkpoint?: WeeklyCheckpoint; // End-of-week student check-in with weight and short notes
+}
+
+export interface WeeklyCheckpoint {
+  date: string; // YYYY-MM-DD
+  bw: number; // Bodyweight in kg
+  notes?: string; // Short notes on recovery, sensations, energy, pain
+  energyLevel?: number; // Optional 1-5 energy/recovery rating
+  completedAt: string; // ISO timestamp
+  weekIndex?: number;
 }
 
 export interface LogEntry {
@@ -231,6 +241,8 @@ export interface Competition {
 export interface BodyWeightLog {
   d: string; // YYYY-MM-DD
   bw: number; // weight in kg
+  notes?: string; // Optional short notes from weekly check-in or weighing
+  weekIndex?: number; // Optional week index associated with check-in
 }
 
 export interface HealthLogEntry {

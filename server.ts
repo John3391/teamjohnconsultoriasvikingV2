@@ -26,6 +26,7 @@ const CHAT_UPLOADS_DIR = path.resolve(process.cwd(), 'uploads', 'chat');
 const NUTRITION_STORE_FILE = path.resolve(process.cwd(), 'uploads', 'nutrition_meals.json');
 const CUSTOM_FOODS_FILE = path.resolve(process.cwd(), 'uploads', 'custom_foods.json');
 const DIET_PLANS_FILE = path.resolve(process.cwd(), 'uploads', 'diet_plans.json');
+const STUDENTS_STORE_FILE = path.resolve(process.cwd(), 'uploads', 'students_cache.json');
 const UPLOADS_BACKUPS_DIR = path.resolve(process.cwd(), 'uploads', 'backups');
 fs.mkdirSync(CHAT_UPLOADS_DIR, { recursive: true });
 fs.mkdirSync(UPLOADS_BACKUPS_DIR, { recursive: true });
@@ -1248,6 +1249,53 @@ ${
     } catch (err: any) {
       res.status(500).json({ error: err?.message || 'Erro ao salvar backup automático.' });
     }
+  });
+
+  const readStudentsStore = (): Record<string, { student: any; updatedAt: string }> => {
+    try {
+      if (fs.existsSync(STUDENTS_STORE_FILE)) {
+        const raw = fs.readFileSync(STUDENTS_STORE_FILE, 'utf-8');
+        return JSON.parse(raw);
+      }
+    } catch {}
+    return {};
+  };
+
+  const writeStudentsStore = (data: Record<string, { student: any; updatedAt: string }>) => {
+    try {
+      fs.writeFileSync(STUDENTS_STORE_FILE, JSON.stringify(data, null, 2));
+    } catch (e) {
+      console.error('Failed persisting students_cache.json:', e);
+    }
+  };
+
+  app.get('/api/students/:studentId', (req, res) => {
+    const studentId = String(req.params.studentId || '').trim();
+    if (!studentId) return res.status(400).json({ error: 'studentId é obrigatório.' });
+    const store = readStudentsStore();
+    const record = store[studentId] || null;
+    res.json({
+      studentId,
+      student: record?.student || null,
+      updatedAt: record?.updatedAt || null,
+    });
+  });
+
+  app.put('/api/students/:studentId', (req, res) => {
+    const studentId = String(req.params.studentId || '').trim();
+    if (!studentId) return res.status(400).json({ error: 'studentId é obrigatório.' });
+    const incomingStudent = req.body?.student || (req.body?.id === studentId ? req.body : null);
+    if (!incomingStudent || typeof incomingStudent !== 'object') {
+      return res.status(400).json({ error: 'Dados do aluno inválidos.' });
+    }
+    const nowIso = new Date().toISOString();
+    const store = readStudentsStore();
+    store[studentId] = {
+      student: incomingStudent,
+      updatedAt: incomingStudent.updatedAt || nowIso,
+    };
+    writeStudentsStore(store);
+    res.json({ ok: true, studentId, updatedAt: nowIso });
   });
 
   app.get('/api/dietas/:studentId', (req, res) => {

@@ -213,10 +213,11 @@ export default function App() {
       }
     });
 
+    const filterStudentId = session?.r === 'a' ? session.id : null;
     const unsubscribe = subscribeToFirebaseStore((remoteStore) => {
       setStore(remoteStore);
       setHasSyncedServer(true);
-    });
+    }, filterStudentId);
     void refreshStoreFromServer((remoteStore) => {
       setStore(remoteStore);
     }).finally(() => {
@@ -258,7 +259,7 @@ export default function App() {
       window.removeEventListener('pageshow', triggerPageShowSync);
       window.removeEventListener('online', triggerChatResumeSync);
     };
-  }, []);
+  }, [session?.r, session?.id]);
 
   // Safety timeout if a direct access or anamnesis link is opened completely offline before server sync responds
   useEffect(() => {

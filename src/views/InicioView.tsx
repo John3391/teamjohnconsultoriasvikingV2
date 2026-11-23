@@ -29,6 +29,7 @@ import { appToast } from '../components/AppDialogHost';
 import { DiarioBordo } from '../components/DiarioBordo';
 import { ExerciseVideoPlayer } from '../components/ExerciseVideoPlayer';
 import { StudentMacroProgressCard } from '../components/StudentMacroProgressCard';
+import { WeeklyCheckpointCard } from '../components/WeeklyCheckpointCard';
 import {
   Bell,
   Calendar,
@@ -898,6 +899,16 @@ export const InicioView: React.FC<InicioViewProps> = ({
               })}
             </div>
           </div>
+
+          {/* Checkpoint Semanal (Peso Corporal & Notas do Final de Semana) */}
+          {activeWeek && (
+            <WeeklyCheckpointCard
+              student={student}
+              week={activeWeek}
+              weekIndex={activeWeekIndex}
+              onUpdateStore={onUpdateStore}
+            />
+          )}
 
           {/* Workout Summaries */}
           {activeWeek.tr.map((L) => (

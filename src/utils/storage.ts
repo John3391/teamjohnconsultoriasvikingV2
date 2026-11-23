@@ -1864,8 +1864,8 @@ const normalizeStudentRecord = (
 const QUOTA_BLOCK_STORAGE_KEY = 'tj_firestore_quota_blocked_until';
 const UNSYNCED_FLAG_KEY = 'tj_local_unsynced_v1';
 const UNSYNCED_STUDENTS_KEY = 'tj_local_unsynced_students_v1';
-const REMOTE_SYNC_DEBOUNCE_MS = 220;
-const QUOTA_COOLDOWN_MS = 30 * 60 * 1000; // 30 minutes cooldown after resource-exhausted
+const REMOTE_SYNC_DEBOUNCE_MS = 1200; // Throttles write spikes during active typing & prescribing
+const QUOTA_COOLDOWN_MS = 2 * 60 * 1000; // 2 minutes adaptive cooldown (prevents 30min lockouts)
 
 export type SyncStatusPhase = 'idle' | 'syncing' | 'synced' | 'offline' | 'quota';
 export interface SyncStatus {
@@ -1991,6 +1991,13 @@ const getQuotaBlockedUntil = (): number => {
 
 export const isRemoteSyncQuotaBlocked = (): boolean => getQuotaBlockedUntil() > Date.now();
 
+export const clearQuotaCircuitBreaker = () => {
+  try {
+    sessionStorage.removeItem(QUOTA_BLOCK_STORAGE_KEY);
+    quotaToastShown = false;
+  } catch {}
+};
+
 const tripQuotaCircuitBreaker = () => {
   const until = Date.now() + QUOTA_COOLDOWN_MS;
   try {
@@ -2004,7 +2011,7 @@ const tripQuotaCircuitBreaker = () => {
   if (!quotaToastShown) {
     quotaToastShown = true;
     appToast(
-      'Limite diário de gravações na nuvem atingido. Seus treinos continuam salvos localmente e a sincronização será retomada após a renovação da cota.',
+      'Limite temporário de gravações na nuvem atingido. Seus dados continuam salvos com segurança no dispositivo e a sincronização na nuvem será retomada em instantes.',
       'info'
     );
   }
@@ -2447,6 +2454,16 @@ const compactStudentForRemote = (student: Student): Student => {
 const writeStudentDocToFirebase = async (student: Student): Promise<boolean> => {
   const compacted = compactStudentForRemote(student);
   const cleanPayload = JSON.parse(JSON.stringify(compacted)) as Student;
+
+  // Mirror to server REST cache in background for fast, resilient persistence
+  try {
+    void fetch(`/api/students/${student.id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ student: cleanPayload }),
+    }).catch(() => {});
+  } catch {}
+
   await setDoc(doc(db, 'students', student.id), cleanPayload);
   return true;
 };
@@ -2633,6 +2650,7 @@ export const flushPendingStoreSync = async (): Promise<boolean> => {
 export const reconnectAndSyncNow = async (
   onUpdate?: (store: TeamStore) => void
 ): Promise<RefreshStoreResult> => {
+  clearQuotaCircuitBreaker();
   retrySyncAttempt = 0;
   if (retrySyncTimer !== null) {
     window.clearTimeout(retrySyncTimer);
@@ -2798,7 +2816,10 @@ if (typeof window !== 'undefined') {
   });
 }
 
-export const subscribeToFirebaseStore = (onUpdate: (store: TeamStore) => void) => {
+export const subscribeToFirebaseStore = (
+  onUpdate: (store: TeamStore) => void,
+  filterStudentId?: string | null
+) => {
   activeStoreListenerCallback = onUpdate;
 
   const emitMergedFromRemote = () => {
@@ -2858,31 +2879,56 @@ export const subscribeToFirebaseStore = (onUpdate: (store: TeamStore) => void) =
     }
   );
 
-  const unsubStudents = onSnapshot(
-    collection(db, 'students'),
-    (snapshot) => {
-      if (snapshot.metadata.hasPendingWrites) return;
-      if (snapshot.empty && remoteStudentDocsMap.size === 0) return;
+  // If filtered to a specific student (athlete view), listen ONLY to that student's doc
+  // This drastically reduces Firestore read quota and avoids downloading all students across devices
+  const unsubStudents = filterStudentId
+    ? onSnapshot(
+        doc(db, 'students', filterStudentId),
+        (snapshot) => {
+          if (snapshot.metadata.hasPendingWrites) return;
+          if (!snapshot.exists()) return;
 
-      remoteStudentDocsMap.clear();
-      snapshot.forEach((d) => {
-        const stData = d.data() as Student;
-        if (stData && stData.id) {
-          remoteStudentDocsMap.set(stData.id, stData);
+          const stData = snapshot.data() as Student;
+          if (stData && stData.id) {
+            remoteStudentDocsMap.set(stData.id, stData);
+            emitMergedFromRemote();
+          }
+        },
+        (error) => {
+          if (isQuotaExceededError(error)) {
+            tripQuotaCircuitBreaker();
+            return;
+          }
+          if (!isConnectionError(error)) {
+            logFirestoreError(error, OperationType.GET, `students/${filterStudentId}`);
+          }
         }
-      });
-      emitMergedFromRemote();
-    },
-    (error) => {
-      if (isQuotaExceededError(error)) {
-        tripQuotaCircuitBreaker();
-        return;
-      }
-      if (!isConnectionError(error)) {
-        logFirestoreError(error, OperationType.LIST, 'students');
-      }
-    }
-  );
+      )
+    : onSnapshot(
+        collection(db, 'students'),
+        (snapshot) => {
+          if (snapshot.metadata.hasPendingWrites) return;
+          if (snapshot.empty && remoteStudentDocsMap.size === 0) return;
+
+          remoteStudentDocsMap.clear();
+          snapshot.forEach((d) => {
+            const stData = d.data() as Student;
+            if (stData && stData.id) {
+              remoteStudentDocsMap.set(stData.id, stData);
+            }
+          });
+          emitMergedFromRemote();
+        },
+        (error) => {
+          if (isQuotaExceededError(error)) {
+            tripQuotaCircuitBreaker();
+            return;
+          }
+          if (!isConnectionError(error)) {
+            logFirestoreError(error, OperationType.LIST, 'students');
+          }
+        }
+      );
 
   return () => {
     if (activeStoreListenerCallback === onUpdate) {
@@ -4640,6 +4686,19 @@ export const fetchStudentDocFromServer = async (studentId: string): Promise<Stud
       }
     } catch {}
   }
+
+  // Fallback to Express backend /api/students/:studentId
+  try {
+    const res = await fetch(`/api/students/${encodeURIComponent(studentId)}`, { cache: 'no-store' });
+    if (res.ok) {
+      const data = await res.json();
+      const st = (data?.student || (data?.id === studentId ? data : null)) as Student | null;
+      if (st && st.id === studentId) {
+        return absorbDoc(st);
+      }
+    }
+  } catch {}
+
   return null;
 };
 
