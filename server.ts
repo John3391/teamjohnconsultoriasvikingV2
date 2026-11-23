@@ -17,6 +17,13 @@ import {
   summarizeDayMeals,
 } from './src/utils/nutrition';
 import { DietaryRestrictionTag, FoodItem, MealEntry, MealPeriod, StudentDietPlan } from './src/types';
+import {
+  getFirebaseRestConfig,
+  hasKvConfigured,
+  listCollectionWithCache,
+  readDocWithCache,
+  writeDocWithCache,
+} from './api/_lib/dbSync';
 
 const execFileAsync = promisify(execFile);
 
@@ -1269,19 +1276,156 @@ ${
     }
   };
 
-  app.get('/api/students/:studentId', (req, res) => {
-    const studentId = String(req.params.studentId || '').trim();
-    if (!studentId) return res.status(400).json({ error: 'studentId é obrigatório.' });
-    const store = readStudentsStore();
-    const record = store[studentId] || null;
+  app.get('/api/health', async (_req, res) => {
+    const cfg = getFirebaseRestConfig();
+    const mainCheck = await readDocWithCache('team_config', 'main_store');
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     res.json({
-      studentId,
-      student: record?.student || null,
-      updatedAt: record?.updatedAt || null,
+      ok: true,
+      runtime: 'express-server',
+      firestoreConfigured: Boolean(cfg.projectId && cfg.apiKey),
+      databaseId: cfg.firestoreDatabaseId,
+      kvConfigured: hasKvConfigured(),
+      firestoreReachable: mainCheck.ok && mainCheck.source === 'firestore',
+      cacheSource: mainCheck.source,
+      quotaExceeded: Boolean(mainCheck.quotaExceeded),
+      timestamp: new Date().toISOString(),
     });
   });
 
-  app.put('/api/students/:studentId', (req, res) => {
+  app.get('/api/sync', async (req, res) => {
+    const studentId = String(req.query.studentId || '').trim();
+    const fresh = String(req.query.fresh || '') === '1';
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+
+    const localStore = readStudentsStore();
+    const mainRes = await readDocWithCache<Record<string, any>>('team_config', 'main_store', {
+      bypassMemory: fresh,
+    });
+
+    if (studentId) {
+      const stRes = await readDocWithCache<Record<string, any>>('students', studentId, {
+        bypassMemory: fresh,
+      });
+      const localRecord = localStore[studentId]?.student || null;
+      const picked =
+        stRes.data && localRecord
+          ? (stRes.data.updatedAt || '') >= (localRecord.updatedAt || '')
+            ? stRes.data
+            : localRecord
+          : stRes.data || localRecord;
+      return res.json({
+        ok: Boolean(mainRes.ok || stRes.ok || picked),
+        mainStore: mainRes.data || null,
+        students: picked ? [picked] : [],
+        scopedStudentId: studentId,
+        source: stRes.source !== 'none' ? stRes.source : picked ? 'express-cache' : mainRes.source,
+        quotaExceeded: Boolean(mainRes.quotaExceeded || stRes.quotaExceeded),
+        syncedAt: new Date().toISOString(),
+      });
+    }
+
+    const studentsRes = await listCollectionWithCache<Record<string, any>>('students', {
+      bypassMemory: fresh,
+    });
+    const mergedMap = new Map<string, any>();
+    (studentsRes.data || []).forEach((st) => {
+      if (st?.id) mergedMap.set(st.id, st);
+    });
+    Object.values(localStore).forEach((rec) => {
+      const st = rec?.student;
+      if (!st?.id) return;
+      const existing = mergedMap.get(st.id);
+      if (!existing || (st.updatedAt || '') > (existing.updatedAt || '')) {
+        mergedMap.set(st.id, st);
+      }
+    });
+
+    return res.json({
+      ok: Boolean(mainRes.ok || studentsRes.ok || mergedMap.size > 0),
+      mainStore: mainRes.data || null,
+      students: Array.from(mergedMap.values()),
+      source:
+        studentsRes.source !== 'none'
+          ? studentsRes.source
+          : mergedMap.size > 0
+          ? 'express-cache'
+          : mainRes.source,
+      quotaExceeded: Boolean(mainRes.quotaExceeded || studentsRes.quotaExceeded),
+      syncedAt: new Date().toISOString(),
+    });
+  });
+
+  app.post('/api/sync', async (req, res) => {
+    const students: Record<string, any>[] = Array.isArray(req.body?.students) ? req.body.students : [];
+    const mainStore: Record<string, any> | null =
+      req.body?.mainStore && typeof req.body.mainStore === 'object' ? req.body.mainStore : null;
+
+    const localStore = readStudentsStore();
+    const syncedStudentIds: string[] = [];
+    let firestoreSynced = false;
+    let kvSynced = false;
+    let quotaExceeded = false;
+
+    for (const st of students) {
+      if (!st || typeof st !== 'object' || !st.id) continue;
+      localStore[st.id] = {
+        student: st,
+        updatedAt: st.updatedAt || new Date().toISOString(),
+      };
+      syncedStudentIds.push(st.id);
+      const w = await writeDocWithCache('students', String(st.id), st);
+      if (w.firestoreSynced) firestoreSynced = true;
+      if (w.kvSynced) kvSynced = true;
+      if (w.quotaExceeded) quotaExceeded = true;
+    }
+    if (syncedStudentIds.length > 0) {
+      writeStudentsStore(localStore);
+    }
+
+    let mainSynced = false;
+    if (mainStore) {
+      const wMain = await writeDocWithCache('team_config', 'main_store', mainStore);
+      mainSynced = true;
+      if (wMain.firestoreSynced) firestoreSynced = true;
+      if (wMain.kvSynced) kvSynced = true;
+      if (wMain.quotaExceeded) quotaExceeded = true;
+    }
+
+    res.json({
+      ok: true,
+      syncedStudentIds,
+      mainSynced,
+      firestoreSynced,
+      kvSynced,
+      quotaExceeded,
+      syncedAt: new Date().toISOString(),
+    });
+  });
+
+  app.get('/api/students/:studentId', async (req, res) => {
+    const studentId = String(req.params.studentId || '').trim();
+    if (!studentId) return res.status(400).json({ error: 'studentId é obrigatório.' });
+    const store = readStudentsStore();
+    const localRecord = store[studentId] || null;
+    const remoteRes = await readDocWithCache<Record<string, any>>('students', studentId);
+    const chosen =
+      remoteRes.data && localRecord?.student
+        ? (remoteRes.data.updatedAt || '') >= (localRecord.student.updatedAt || '')
+          ? remoteRes.data
+          : localRecord.student
+        : remoteRes.data || localRecord?.student || null;
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    res.json({
+      ok: Boolean(chosen || remoteRes.ok),
+      studentId,
+      student: chosen,
+      updatedAt: chosen?.updatedAt || localRecord?.updatedAt || null,
+      source: remoteRes.data ? remoteRes.source : localRecord ? 'express-cache' : 'none',
+    });
+  });
+
+  app.put('/api/students/:studentId', async (req, res) => {
     const studentId = String(req.params.studentId || '').trim();
     if (!studentId) return res.status(400).json({ error: 'studentId é obrigatório.' });
     const incomingStudent = req.body?.student || (req.body?.id === studentId ? req.body : null);
@@ -1289,13 +1433,26 @@ ${
       return res.status(400).json({ error: 'Dados do aluno inválidos.' });
     }
     const nowIso = new Date().toISOString();
-    const store = readStudentsStore();
-    store[studentId] = {
-      student: incomingStudent,
+    const payload = {
+      ...incomingStudent,
+      id: studentId,
       updatedAt: incomingStudent.updatedAt || nowIso,
     };
+    const store = readStudentsStore();
+    store[studentId] = {
+      student: payload,
+      updatedAt: payload.updatedAt,
+    };
     writeStudentsStore(store);
-    res.json({ ok: true, studentId, updatedAt: nowIso });
+    const writeRes = await writeDocWithCache('students', studentId, payload);
+    res.json({
+      ok: true,
+      studentId,
+      updatedAt: payload.updatedAt,
+      firestoreSynced: writeRes.firestoreSynced,
+      kvSynced: writeRes.kvSynced,
+      quotaExceeded: Boolean(writeRes.quotaExceeded),
+    });
   });
 
   app.get('/api/dietas/:studentId', (req, res) => {

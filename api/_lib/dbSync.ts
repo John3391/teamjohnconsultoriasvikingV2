@@ -1,0 +1,518 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+
+export interface ApiRequest extends IncomingMessage {
+  query?: Record<string, string | string[] | undefined>;
+  body?: any;
+}
+
+export interface ApiResponse extends ServerResponse {
+  status?: (code: number) => ApiResponse;
+  json?: (data: any) => void;
+}
+
+interface FirebaseAppletConfig {
+  projectId: string;
+  apiKey: string;
+  firestoreDatabaseId: string;
+}
+
+let cachedConfig: FirebaseAppletConfig | null = null;
+
+export function getFirebaseRestConfig(): FirebaseAppletConfig {
+  if (cachedConfig) return cachedConfig;
+  let fileCfg: Partial<FirebaseAppletConfig> = {};
+  try {
+    const cfgPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
+    if (fs.existsSync(cfgPath)) {
+      fileCfg = JSON.parse(fs.readFileSync(cfgPath, 'utf-8'));
+    }
+  } catch {}
+
+  cachedConfig = {
+    projectId: process.env.FIREBASE_PROJECT_ID || fileCfg.projectId || '',
+    apiKey: process.env.FIREBASE_API_KEY || fileCfg.apiKey || '',
+    firestoreDatabaseId:
+      process.env.FIREBASE_DATABASE_ID || fileCfg.firestoreDatabaseId || '(default)',
+  };
+  return cachedConfig;
+}
+
+function getFirestoreBaseUrl(): string {
+  const cfg = getFirebaseRestConfig();
+  return `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+    cfg.projectId
+  )}/databases/${encodeURIComponent(cfg.firestoreDatabaseId)}/documents`;
+}
+
+// Convert JS value to Firestore REST Value
+export function toFirestoreValue(val: unknown): Record<string, any> {
+  if (val === null || val === undefined) {
+    return { nullValue: null };
+  }
+  if (typeof val === 'boolean') {
+    return { booleanValue: val };
+  }
+  if (typeof val === 'number') {
+    if (!Number.isFinite(val)) return { nullValue: null };
+    if (Number.isInteger(val) && Math.abs(val) <= Number.MAX_SAFE_INTEGER) {
+      return { integerValue: String(val) };
+    }
+    return { doubleValue: val };
+  }
+  if (typeof val === 'string') {
+    return { stringValue: val };
+  }
+  if (Array.isArray(val)) {
+    return {
+      arrayValue: {
+        values: val.map((item) => toFirestoreValue(item === undefined ? null : item)),
+      },
+    };
+  }
+  if (typeof val === 'object') {
+    const fields: Record<string, any> = {};
+    for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+      if (v !== undefined) {
+        fields[k] = toFirestoreValue(v);
+      }
+    }
+    return { mapValue: { fields } };
+  }
+  return { stringValue: String(val) };
+}
+
+// Convert Firestore REST Value to JS value
+export function fromFirestoreValue(fv: any): any {
+  if (!fv || typeof fv !== 'object') return null;
+  if ('nullValue' in fv) return null;
+  if ('booleanValue' in fv) return Boolean(fv.booleanValue);
+  if ('integerValue' in fv) return Number(fv.integerValue);
+  if ('doubleValue' in fv) return Number(fv.doubleValue);
+  if ('stringValue' in fv) return String(fv.stringValue);
+  if ('timestampValue' in fv) return String(fv.timestampValue);
+  if ('bytesValue' in fv) return String(fv.bytesValue);
+  if ('referenceValue' in fv) return String(fv.referenceValue);
+  if ('arrayValue' in fv) {
+    const vals = fv.arrayValue?.values;
+    return Array.isArray(vals) ? vals.map((item: any) => fromFirestoreValue(item)) : [];
+  }
+  if ('mapValue' in fv) {
+    const out: Record<string, any> = {};
+    const fields = fv.mapValue?.fields || {};
+    for (const [k, v] of Object.entries(fields)) {
+      out[k] = fromFirestoreValue(v);
+    }
+    return out;
+  }
+  return null;
+}
+
+export function fromFirestoreDocument(docJson: any): Record<string, any> | null {
+  if (!docJson || typeof docJson !== 'object' || !docJson.fields) return null;
+  const out: Record<string, any> = {};
+  for (const [k, v] of Object.entries(docJson.fields)) {
+    out[k] = fromFirestoreValue(v);
+  }
+  return out;
+}
+
+export function toFirestoreDocumentFields(obj: Record<string, any>): { fields: Record<string, any> } {
+  const fields: Record<string, any> = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (v !== undefined) {
+      fields[k] = toFirestoreValue(v);
+    }
+  }
+  return { fields };
+}
+
+// Optional Vercel KV / Upstash Redis edge cache helper
+function getKvCredentials(): { url: string; token: string } | null {
+  const url = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL || '';
+  const token = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN || '';
+  if (!url || !token) return null;
+  return { url: url.replace(/\/$/, ''), token };
+}
+
+export function hasKvConfigured(): boolean {
+  return Boolean(getKvCredentials());
+}
+
+async function kvGetJson<T = any>(key: string): Promise<T | null> {
+  const kv = getKvCredentials();
+  if (!kv) return null;
+  try {
+    const res = await fetch(`${kv.url}/get/${encodeURIComponent(key)}`, {
+      headers: { Authorization: `Bearer ${kv.token}` },
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { result?: string | null };
+    if (!data?.result) return null;
+    return JSON.parse(data.result) as T;
+  } catch {
+    return null;
+  }
+}
+
+async function kvSetJson(key: string, value: unknown): Promise<boolean> {
+  const kv = getKvCredentials();
+  if (!kv) return false;
+  try {
+    const serialized = JSON.stringify(value);
+    const res = await fetch(`${kv.url}/set/${encodeURIComponent(key)}`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${kv.token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(serialized),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+// Warm-instance in-memory TTL cache (reduces duplicate Firestore reads within the same serverless container)
+interface MemoryEntry {
+  data: any;
+  updatedAt: number;
+}
+const memoryCache = new Map<string, MemoryEntry>();
+const MEMORY_TTL_MS = 12_000;
+
+function getFreshMemory<T = any>(key: string): T | null {
+  const entry = memoryCache.get(key);
+  if (!entry) return null;
+  if (Date.now() - entry.updatedAt > MEMORY_TTL_MS) return null;
+  return entry.data as T;
+}
+
+function getStaleMemory<T = any>(key: string): T | null {
+  const entry = memoryCache.get(key);
+  return entry ? (entry.data as T) : null;
+}
+
+function setMemory(key: string, data: any) {
+  memoryCache.set(key, { data, updatedAt: Date.now() });
+}
+
+export interface FirestoreReadResult<T = any> {
+  ok: boolean;
+  data: T | null;
+  source: 'firestore' | 'vercel-kv' | 'memory-cache' | 'none';
+  quotaExceeded?: boolean;
+  error?: string;
+}
+
+export async function readDocWithCache<T = Record<string, any>>(
+  collectionName: string,
+  docId: string,
+  options?: { bypassMemory?: boolean }
+): Promise<FirestoreReadResult<T>> {
+  const cacheKey = `doc:${collectionName}:${docId}`;
+
+  // 1. Check Vercel KV / Upstash Redis first if configured (ultra-fast, zero Firestore quota cost)
+  if (hasKvConfigured()) {
+    const kvData = await kvGetJson<T>(cacheKey);
+    if (kvData) {
+      setMemory(cacheKey, kvData);
+      return { ok: true, data: kvData, source: 'vercel-kv' };
+    }
+  }
+
+  // 2. Check warm-instance memory cache unless forced bypass
+  if (!options?.bypassMemory) {
+    const mem = getFreshMemory<T>(cacheKey);
+    if (mem) {
+      return { ok: true, data: mem, source: 'memory-cache' };
+    }
+  }
+
+  // 3. Read directly from Firestore REST API
+  const cfg = getFirebaseRestConfig();
+  if (!cfg.projectId || !cfg.apiKey) {
+    const fallback = getStaleMemory<T>(cacheKey);
+    return {
+      ok: Boolean(fallback),
+      data: fallback,
+      source: fallback ? 'memory-cache' : 'none',
+      error: 'Configuração do Firestore ausente.',
+    };
+  }
+
+  const url = `${getFirestoreBaseUrl()}/${encodeURIComponent(collectionName)}/${encodeURIComponent(
+    docId
+  )}?key=${encodeURIComponent(cfg.apiKey)}`;
+
+  try {
+    const res = await fetch(url, { cache: 'no-store' });
+    if (res.status === 404) {
+      return { ok: true, data: null, source: 'firestore' };
+    }
+    if (res.status === 429) {
+      const stale = getStaleMemory<T>(cacheKey);
+      return {
+        ok: Boolean(stale),
+        data: stale,
+        source: stale ? 'memory-cache' : 'none',
+        quotaExceeded: true,
+        error: 'Cota diária do Firestore temporariamente excedida.',
+      };
+    }
+    if (!res.ok) {
+      const txt = await res.text();
+      const isQuota = txt.toLowerCase().includes('quota') || txt.toLowerCase().includes('resource_exhausted');
+      const stale = getStaleMemory<T>(cacheKey);
+      return {
+        ok: Boolean(stale),
+        data: stale,
+        source: stale ? 'memory-cache' : 'none',
+        quotaExceeded: isQuota,
+        error: txt.slice(0, 300),
+      };
+    }
+    const json = await res.json();
+    const decoded = fromFirestoreDocument(json) as T | null;
+    if (decoded) {
+      setMemory(cacheKey, decoded);
+      if (hasKvConfigured()) {
+        void kvSetJson(cacheKey, decoded);
+      }
+    }
+    return { ok: true, data: decoded, source: 'firestore' };
+  } catch (err: any) {
+    const stale = getStaleMemory<T>(cacheKey);
+    return {
+      ok: Boolean(stale),
+      data: stale,
+      source: stale ? 'memory-cache' : 'none',
+      error: err?.message || 'Erro de conexão com o Firestore.',
+    };
+  }
+}
+
+export async function listCollectionWithCache<T = Record<string, any>>(
+  collectionName: string,
+  options?: { bypassMemory?: boolean; pageSize?: number }
+): Promise<FirestoreReadResult<T[]>> {
+  const cacheKey = `col:${collectionName}`;
+
+  if (hasKvConfigured()) {
+    const kvData = await kvGetJson<T[]>(cacheKey);
+    if (Array.isArray(kvData) && kvData.length > 0) {
+      setMemory(cacheKey, kvData);
+      return { ok: true, data: kvData, source: 'vercel-kv' };
+    }
+  }
+
+  if (!options?.bypassMemory) {
+    const mem = getFreshMemory<T[]>(cacheKey);
+    if (mem) {
+      return { ok: true, data: mem, source: 'memory-cache' };
+    }
+  }
+
+  const cfg = getFirebaseRestConfig();
+  if (!cfg.projectId || !cfg.apiKey) {
+    const stale = getStaleMemory<T[]>(cacheKey);
+    return {
+      ok: Boolean(stale),
+      data: stale,
+      source: stale ? 'memory-cache' : 'none',
+    };
+  }
+
+  const pageSize = options?.pageSize || 200;
+  const url = `${getFirestoreBaseUrl()}/${encodeURIComponent(
+    collectionName
+  )}?pageSize=${pageSize}&key=${encodeURIComponent(cfg.apiKey)}`;
+
+  try {
+    const res = await fetch(url, { cache: 'no-store' });
+    if (res.status === 429) {
+      const stale = getStaleMemory<T[]>(cacheKey);
+      return {
+        ok: Boolean(stale),
+        data: stale,
+        source: stale ? 'memory-cache' : 'none',
+        quotaExceeded: true,
+        error: 'Cota diária do Firestore excedida.',
+      };
+    }
+    if (!res.ok) {
+      const txt = await res.text();
+      const stale = getStaleMemory<T[]>(cacheKey);
+      return {
+        ok: Boolean(stale),
+        data: stale,
+        source: stale ? 'memory-cache' : 'none',
+        quotaExceeded: txt.toLowerCase().includes('quota'),
+        error: txt.slice(0, 300),
+      };
+    }
+    const json = (await res.json()) as { documents?: any[] };
+    const docs = Array.isArray(json?.documents)
+      ? (json.documents.map((d) => fromFirestoreDocument(d)).filter(Boolean) as T[])
+      : [];
+    setMemory(cacheKey, docs);
+    if (hasKvConfigured()) {
+      void kvSetJson(cacheKey, docs);
+    }
+    return { ok: true, data: docs, source: 'firestore' };
+  } catch (err: any) {
+    const stale = getStaleMemory<T[]>(cacheKey);
+    return {
+      ok: Boolean(stale),
+      data: stale,
+      source: stale ? 'memory-cache' : 'none',
+      error: err?.message || 'Erro ao listar coleção.',
+    };
+  }
+}
+
+export interface FirestoreWriteResult {
+  ok: boolean;
+  firestoreSynced: boolean;
+  kvSynced: boolean;
+  quotaExceeded?: boolean;
+  error?: string;
+}
+
+export async function writeDocWithCache(
+  collectionName: string,
+  docId: string,
+  data: Record<string, any>
+): Promise<FirestoreWriteResult> {
+  const cacheKey = `doc:${collectionName}:${docId}`;
+  setMemory(cacheKey, data);
+
+  let kvSynced = false;
+  if (hasKvConfigured()) {
+    kvSynced = await kvSetJson(cacheKey, data);
+    if (collectionName === 'students') {
+      const colKey = 'col:students';
+      const existingList = (await kvGetJson<Record<string, any>[]>(colKey)) || [];
+      const idx = existingList.findIndex((s) => s?.id === docId);
+      const nextList =
+        idx >= 0
+          ? existingList.map((s, i) => (i === idx ? data : s))
+          : [...existingList, data];
+      void kvSetJson(colKey, nextList);
+    }
+  }
+
+  // Update warm memory collection cache too if present
+  if (collectionName === 'students') {
+    const colKey = 'col:students';
+    const staleCol = getStaleMemory<Record<string, any>[]>(colKey);
+    if (Array.isArray(staleCol)) {
+      const idx = staleCol.findIndex((s) => s?.id === docId);
+      const nextList =
+        idx >= 0 ? staleCol.map((s, i) => (i === idx ? data : s)) : [...staleCol, data];
+      setMemory(colKey, nextList);
+    }
+  }
+
+  const cfg = getFirebaseRestConfig();
+  if (!cfg.projectId || !cfg.apiKey) {
+    return {
+      ok: kvSynced,
+      firestoreSynced: false,
+      kvSynced,
+      error: 'Configuração do Firestore ausente.',
+    };
+  }
+
+  const url = `${getFirestoreBaseUrl()}/${encodeURIComponent(collectionName)}/${encodeURIComponent(
+    docId
+  )}?key=${encodeURIComponent(cfg.apiKey)}`;
+
+  try {
+    const body = JSON.stringify(toFirestoreDocumentFields(data));
+    const res = await fetch(url, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body,
+    });
+    if (res.status === 429) {
+      return {
+        ok: kvSynced,
+        firestoreSynced: false,
+        kvSynced,
+        quotaExceeded: true,
+        error: 'Cota diária do Firestore excedida.',
+      };
+    }
+    if (!res.ok) {
+      const txt = await res.text();
+      return {
+        ok: kvSynced,
+        firestoreSynced: false,
+        kvSynced,
+        quotaExceeded: txt.toLowerCase().includes('quota'),
+        error: txt.slice(0, 300),
+      };
+    }
+    return {
+      ok: true,
+      firestoreSynced: true,
+      kvSynced,
+    };
+  } catch (err: any) {
+    return {
+      ok: kvSynced,
+      firestoreSynced: false,
+      kvSynced,
+      error: err?.message || 'Erro de rede ao gravar no Firestore.',
+    };
+  }
+}
+
+export async function readJsonBody(req: ApiRequest): Promise<any> {
+  if (req.body && typeof req.body === 'object') {
+    return req.body;
+  }
+  if (typeof req.body === 'string') {
+    try {
+      return JSON.parse(req.body);
+    } catch {
+      return {};
+    }
+  }
+  return await new Promise((resolve) => {
+    const chunks: Buffer[] = [];
+    req.on('data', (chunk) => chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)));
+    req.on('end', () => {
+      try {
+        const raw = Buffer.concat(chunks).toString('utf-8');
+        resolve(raw ? JSON.parse(raw) : {});
+      } catch {
+        resolve({});
+      }
+    });
+    req.on('error', () => resolve({}));
+  });
+}
+
+export function sendJson(res: ApiResponse, statusCode: number, payload: unknown) {
+  res.statusCode = statusCode;
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  res.end(JSON.stringify(payload));
+}
+
+export function getQueryParam(req: ApiRequest, key: string): string {
+  if (req.query && req.query[key] !== undefined) {
+    const v = req.query[key];
+    return Array.isArray(v) ? String(v[0] || '') : String(v || '');
+  }
+  try {
+    const url = new URL(req.url || '', 'http://localhost');
+    return url.searchParams.get(key) || '';
+  } catch {
+    return '';
+  }
+}

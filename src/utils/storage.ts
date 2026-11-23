@@ -11,11 +11,51 @@ import {
   collection,
   query,
   orderBy,
+  where,
   onSnapshot,
   writeBatch,
 } from 'firebase/firestore';
-import { db, checkFirestoreConnectivity, handleFirestoreError, logFirestoreError, OperationType } from './firebase';
+import {
+  db,
+  checkFirestoreConnectivity,
+  ensureFirestoreNetwork,
+  handleFirestoreError,
+  logFirestoreError,
+  OperationType,
+} from './firebase';
 import { appToast } from '../components/AppDialogHost';
+
+async function safeFetchApiJson<T = any>(
+  url: string,
+  init?: RequestInit,
+  timeoutMs = 8000
+): Promise<{ ok: boolean; status: number; data: T | null }> {
+  if (typeof fetch === 'undefined') return { ok: false, status: 0, data: null };
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer =
+    controller && typeof window !== 'undefined'
+      ? window.setTimeout(() => controller.abort(), timeoutMs)
+      : null;
+  try {
+    const res = await fetch(url, {
+      cache: 'no-store',
+      ...init,
+      signal: controller?.signal ?? init?.signal,
+    });
+    const contentType = res.headers.get('content-type') || '';
+    if (!contentType.toLowerCase().includes('application/json')) {
+      return { ok: false, status: res.status, data: null };
+    }
+    const data = (await res.json()) as T;
+    return { ok: res.ok, status: res.status, data };
+  } catch {
+    return { ok: false, status: 0, data: null };
+  } finally {
+    if (timer !== null && typeof window !== 'undefined') {
+      window.clearTimeout(timer);
+    }
+  }
+}
 
 const STORAGE_KEY = 'teamjohn_v1';
 const CHAT_STORAGE_KEY = 'teamjohn_chat_v1';
@@ -1895,6 +1935,9 @@ let pendingHydratedFromLocal = false;
 let immediateSyncRequested = false;
 let quotaToastShown = false;
 let lastServerRefreshAt = 0;
+let lastSnapshotSuccessAt = 0;
+let activeFilterStudentId: string | null = null;
+const AUTO_REFRESH_MIN_INTERVAL_MS = 60_000;
 const RETRY_BACKOFF_MS = [4000, 8000, 15000, 30000, 30000];
 const inFlightReadMessageIds = new Set<string>();
 const syncStatusListeners = new Set<(status: SyncStatus) => void>();
@@ -2455,17 +2498,29 @@ const writeStudentDocToFirebase = async (student: Student): Promise<boolean> => 
   const compacted = compactStudentForRemote(student);
   const cleanPayload = JSON.parse(JSON.stringify(compacted)) as Student;
 
-  // Mirror to server REST cache in background for fast, resilient persistence
-  try {
-    void fetch(`/api/students/${student.id}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ student: cleanPayload }),
-    }).catch(() => {});
-  } catch {}
+  // Fire Vercel/Express server relay in parallel for resilient HTTP persistence
+  const serverRelayPromise = safeFetchApiJson<{
+    ok?: boolean;
+    firestoreSynced?: boolean;
+    kvSynced?: boolean;
+  }>(`/api/students/${encodeURIComponent(student.id)}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ student: cleanPayload }),
+  });
 
-  await setDoc(doc(db, 'students', student.id), cleanPayload);
-  return true;
+  try {
+    await setDoc(doc(db, 'students', student.id), cleanPayload);
+    void serverRelayPromise;
+    return true;
+  } catch (err) {
+    // If browser Firestore SDK dropped (WebChannel/proxy/quota), check if Vercel/Express API relay succeeded
+    const relay = await serverRelayPromise;
+    if (relay.ok && (relay.data?.firestoreSynced || relay.data?.kvSynced)) {
+      return true;
+    }
+    throw err;
+  }
 };
 
 export const syncStoreToFirebase = async (store: TeamStore): Promise<boolean> => {
@@ -2514,7 +2569,26 @@ export const syncStoreToFirebase = async (store: TeamStore): Promise<boolean> =>
       const compactedJson = JSON.stringify(compacted);
       if (compactedJson !== lastSyncedRemoteJson) {
         const cleanPayload = JSON.parse(compactedJson) as TeamStore;
-        await setDoc(doc(db, 'team_config', 'main_store'), cleanPayload);
+        try {
+          await setDoc(doc(db, 'team_config', 'main_store'), cleanPayload);
+          void safeFetchApiJson('/api/sync', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ mainStore: cleanPayload }),
+          });
+        } catch (mainErr) {
+          const relayMain = await safeFetchApiJson<{ ok?: boolean; firestoreSynced?: boolean; kvSynced?: boolean }>(
+            '/api/sync',
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ mainStore: cleanPayload }),
+            }
+          );
+          if (!(relayMain.ok && (relayMain.data?.firestoreSynced || relayMain.data?.kvSynced))) {
+            throw mainErr;
+          }
+        }
         lastSyncedRemoteJson = compactedJson;
       }
       pendingMainConfigSync = false;
@@ -2656,8 +2730,14 @@ export const reconnectAndSyncNow = async (
     window.clearTimeout(retrySyncTimer);
     retrySyncTimer = null;
   }
+  await ensureFirestoreNetwork();
   const conn = await checkFirestoreConnectivity();
   if (!conn.ok) {
+    // Even if direct browser Firestore WebChannel/quota failed, try Vercel/Express /api/sync fallback
+    const apiFallback = await refreshStoreFromServer(onUpdate, { force: true });
+    if (apiFallback.ok) {
+      return apiFallback;
+    }
     updateSyncStatus({
       phase: conn.reason === 'quota' ? 'quota' : 'offline',
       hasPending:
@@ -2668,7 +2748,7 @@ export const reconnectAndSyncNow = async (
     });
     return { ok: false, reason: conn.reason || 'offline' };
   }
-  return refreshStoreFromServer(onUpdate);
+  return refreshStoreFromServer(onUpdate, { force: true });
 };
 
 export interface RefreshStoreResult {
@@ -2677,18 +2757,104 @@ export interface RefreshStoreResult {
   flushedLocal?: boolean;
   store?: TeamStore;
   reason?: 'quota' | 'offline' | 'error';
+  source?: 'firestore' | 'vercel-api';
 }
 
 export const refreshStoreFromServer = async (
-  onUpdate?: (store: TeamStore) => void
+  onUpdate?: (store: TeamStore) => void,
+  options?: { force?: boolean; filterStudentId?: string | null }
 ): Promise<RefreshStoreResult> => {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     return { ok: false, reason: 'offline' };
   }
 
+  if (!options?.force && Date.now() - lastServerRefreshAt < AUTO_REFRESH_MIN_INTERVAL_MS) {
+    return { ok: true, updated: false };
+  }
+
   if (inFlightServerRefreshPromise) {
     return inFlightServerRefreshPromise;
   }
+
+  const scopedStudentId = options?.filterStudentId !== undefined ? options.filterStudentId : activeFilterStudentId;
+
+  const applyFetchedData = (
+    mainRaw: Partial<TeamStore> | null,
+    studentsList: Student[],
+    flushedLocal: boolean,
+    source: 'firestore' | 'vercel-api',
+    replaceStudentsMap: boolean
+  ): RefreshStoreResult => {
+    lastServerRefreshAt = Date.now();
+    if (mainRaw) {
+      lastRemoteMainStoreRaw = mainRaw;
+    }
+    if (replaceStudentsMap) {
+      remoteStudentDocsMap.clear();
+    }
+    studentsList.forEach((stData) => {
+      if (stData && stData.id) {
+        remoteStudentDocsMap.set(stData.id, stData);
+      }
+    });
+
+    if (!mainRaw && remoteStudentDocsMap.size === 0) {
+      return { ok: true, updated: false, source };
+    }
+
+    const beforeJson = lastPersistedStoreJson ?? JSON.stringify(getLatestStore());
+    const merged = buildMergedRemoteStore(lastRemoteMainStoreRaw, remoteStudentDocsMap);
+    const afterJson = JSON.stringify(merged);
+    const changed = beforeJson !== afterJson;
+
+    if (lastRemoteMainStoreRaw && typeof lastRemoteMainStoreRaw.pubm === 'number' && lastRemoteMainStoreRaw.pubm >= 2) {
+      lastSyncedRemoteJson = JSON.stringify(compactStoreForRemote(normalizeStore(lastRemoteMainStoreRaw)));
+    } else {
+      lastSyncedRemoteJson = null;
+    }
+
+    const stillPending = pendingStudentMap.size > 0 || pendingMainConfigSync || Boolean(pendingRemoteStore);
+    updateSyncStatus({
+      phase: 'synced',
+      lastSyncedAt: new Date().toISOString(),
+      hasPending: stillPending,
+    });
+
+    if (!stillPending && remoteSyncTimer === null) {
+      try {
+        localStorage.removeItem(UNSYNCED_FLAG_KEY);
+      } catch {}
+      if (changed) {
+        persistLocalStoreSnapshot(merged, false);
+        onUpdate?.(merged);
+      }
+    } else if (changed) {
+      persistLocalStoreSnapshot(merged, pendingMainConfigSync);
+      onUpdate?.(merged);
+    }
+
+    return { ok: true, updated: changed, flushedLocal, store: merged, source };
+  };
+
+  const tryVercelApiSyncFallback = async (flushedLocal: boolean): Promise<RefreshStoreResult | null> => {
+    const queryStr = new URLSearchParams();
+    if (scopedStudentId) queryStr.set('studentId', scopedStudentId);
+    if (options?.force) queryStr.set('fresh', '1');
+    const qs = queryStr.toString();
+    const res = await safeFetchApiJson<{
+      ok?: boolean;
+      mainStore?: Partial<TeamStore> | null;
+      students?: Student[];
+      quotaExceeded?: boolean;
+    }>(`/api/sync${qs ? `?${qs}` : ''}`);
+
+    if (!res.ok || !res.data?.ok) return null;
+    const studentsList = Array.isArray(res.data.students) ? res.data.students : [];
+    const mainRaw = res.data.mainStore || null;
+    if (!mainRaw && studentsList.length === 0) return null;
+
+    return applyFetchedData(mainRaw, studentsList, flushedLocal, 'vercel-api', !scopedStudentId);
+  };
 
   const runRefresh = async (): Promise<RefreshStoreResult> => {
     hydratePendingSyncFromLocalStorage(getLatestStore());
@@ -2703,60 +2869,33 @@ export const refreshStoreFromServer = async (
     }
 
     try {
+      if (scopedStudentId) {
+        const [mainSnap, studentSnap] = await Promise.all([
+          getDocFromServer(doc(db, 'team_config', 'main_store')),
+          getDocFromServer(doc(db, 'students', scopedStudentId)),
+        ]);
+        const mainRaw = mainSnap.exists() ? (mainSnap.data() as Partial<TeamStore>) : null;
+        const studentsList = studentSnap.exists() ? [studentSnap.data() as Student] : [];
+        return applyFetchedData(mainRaw, studentsList, flushedLocal, 'firestore', false);
+      }
+
       const [mainSnap, studentsSnap] = await Promise.all([
         getDocFromServer(doc(db, 'team_config', 'main_store')),
         getDocsFromServer(collection(db, 'students')),
       ]);
-      lastServerRefreshAt = Date.now();
-
-      if (mainSnap.exists()) {
-        lastRemoteMainStoreRaw = mainSnap.data() as Partial<TeamStore>;
-      }
-      remoteStudentDocsMap.clear();
+      const mainRaw = mainSnap.exists() ? (mainSnap.data() as Partial<TeamStore>) : null;
+      const studentsList: Student[] = [];
       studentsSnap.forEach((d) => {
         const stData = d.data() as Student;
-        if (stData && stData.id) {
-          remoteStudentDocsMap.set(stData.id, stData);
-        }
+        if (stData && stData.id) studentsList.push(stData);
       });
-
-      if (!mainSnap.exists() && remoteStudentDocsMap.size === 0) {
-        return { ok: true, updated: false };
-      }
-
-      const beforeJson = lastPersistedStoreJson ?? JSON.stringify(getLatestStore());
-      const merged = buildMergedRemoteStore(lastRemoteMainStoreRaw, remoteStudentDocsMap);
-      const afterJson = JSON.stringify(merged);
-      const changed = beforeJson !== afterJson;
-
-      if (lastRemoteMainStoreRaw && typeof lastRemoteMainStoreRaw.pubm === 'number' && lastRemoteMainStoreRaw.pubm >= 2) {
-        lastSyncedRemoteJson = JSON.stringify(compactStoreForRemote(normalizeStore(lastRemoteMainStoreRaw)));
-      } else {
-        lastSyncedRemoteJson = null;
-      }
-
-      const stillPending = pendingStudentMap.size > 0 || pendingMainConfigSync || Boolean(pendingRemoteStore);
-      updateSyncStatus({
-        phase: 'synced',
-        lastSyncedAt: new Date().toISOString(),
-        hasPending: stillPending,
-      });
-
-      if (!stillPending && remoteSyncTimer === null) {
-        try {
-          localStorage.removeItem(UNSYNCED_FLAG_KEY);
-        } catch {}
-        if (changed) {
-          persistLocalStoreSnapshot(merged, false);
-          onUpdate?.(merged);
-        }
-      } else if (changed) {
-        persistLocalStoreSnapshot(merged, pendingMainConfigSync);
-        onUpdate?.(merged);
-      }
-
-      return { ok: true, updated: changed, flushedLocal, store: merged };
+      return applyFetchedData(mainRaw, studentsList, flushedLocal, 'firestore', true);
     } catch (err) {
+      const apiRecovered = await tryVercelApiSyncFallback(flushedLocal);
+      if (apiRecovered) {
+        return apiRecovered;
+      }
+
       if (isQuotaExceededError(err)) {
         tripQuotaCircuitBreaker();
         return { ok: false, reason: 'quota' };
@@ -2786,7 +2925,8 @@ if (typeof window !== 'undefined') {
         void flushPendingStoreSync();
       } else if (
         activeStoreListenerCallback &&
-        Date.now() - lastServerRefreshAt > 3000 &&
+        Date.now() - lastServerRefreshAt > AUTO_REFRESH_MIN_INTERVAL_MS &&
+        Date.now() - lastSnapshotSuccessAt > AUTO_REFRESH_MIN_INTERVAL_MS &&
         !isRemoteSyncQuotaBlocked()
       ) {
         void refreshStoreFromServer(activeStoreListenerCallback);
@@ -2807,11 +2947,12 @@ if (typeof window !== 'undefined') {
       window.clearTimeout(retrySyncTimer);
       retrySyncTimer = null;
     }
+    void ensureFirestoreNetwork();
     if ((pendingRemoteStore || pendingStudentMap.size > 0 || pendingMainConfigSync) && !isRemoteSyncQuotaBlocked()) {
       void flushPendingStoreSync();
     }
     if (activeStoreListenerCallback) {
-      void refreshStoreFromServer(activeStoreListenerCallback);
+      void refreshStoreFromServer(activeStoreListenerCallback, { force: true });
     }
   });
 }
@@ -2821,8 +2962,10 @@ export const subscribeToFirebaseStore = (
   filterStudentId?: string | null
 ) => {
   activeStoreListenerCallback = onUpdate;
+  activeFilterStudentId = filterStudentId ?? null;
 
   const emitMergedFromRemote = () => {
+    lastSnapshotSuccessAt = Date.now();
     const merged = buildMergedRemoteStore(lastRemoteMainStoreRaw, remoteStudentDocsMap);
     const stillPending =
       pendingRemoteStore !== null || pendingStudentMap.size > 0 || pendingMainConfigSync || remoteSyncTimer !== null;
@@ -2933,6 +3076,7 @@ export const subscribeToFirebaseStore = (
   return () => {
     if (activeStoreListenerCallback === onUpdate) {
       activeStoreListenerCallback = null;
+      activeFilterStudentId = null;
     }
     unsubMain();
     unsubStudents();
@@ -3130,7 +3274,7 @@ export const deliverStudentWorkoutToServer = async (
     };
   }
 
-  // Verify on Firestore server that the delivered document is actually persisted
+  // Verify on Firestore server (or Vercel/Express API fallback) that the delivered document is persisted
   let cloudConfirmedAt: string | undefined;
   try {
     const serverSnap = await getDocFromServer(doc(db, 'students', studentId));
@@ -3139,14 +3283,19 @@ export const deliverStudentWorkoutToServer = async (
       cloudConfirmedAt = new Date().toISOString();
     }
   } catch (err) {
-    if (isQuotaExceededError(err)) {
+    const relayCheck = await safeFetchApiJson<{ student?: Student | null }>(
+      `/api/students/${encodeURIComponent(studentId)}?fresh=1`
+    );
+    if (relayCheck.ok && relayCheck.data?.student?.lastWorkoutDelivery?.id === noticeId) {
+      cloudConfirmedAt = new Date().toISOString();
+    } else if (isQuotaExceededError(err)) {
       tripQuotaCircuitBreaker();
       return { ok: false, quota: true, notice: initialNotice, store: getLatestStore() };
-    }
-    if (isConnectionError(err)) {
+    } else if (isConnectionError(err)) {
       return { ok: false, offline: true, notice: initialNotice, store: getLatestStore() };
+    } else {
+      logFirestoreError(err, OperationType.GET, `students/${studentId}`);
     }
-    logFirestoreError(err, OperationType.GET, `students/${studentId}`);
   }
 
   if (!cloudConfirmedAt) {
@@ -3580,8 +3729,13 @@ export const saveCachedChatMessages = (messages: ChatMessage[]) => {
   } catch (e) {}
 };
 
-export const subscribeToChatMessages = (onUpdate: (messages: ChatMessage[]) => void) => {
-  const q = query(collection(db, 'chat_messages'), orderBy('createdAt', 'asc'));
+export const subscribeToChatMessages = (
+  onUpdate: (messages: ChatMessage[]) => void,
+  filterStudentId?: string | null
+) => {
+  const q = filterStudentId
+    ? query(collection(db, 'chat_messages'), where('studentId', '==', filterStudentId))
+    : query(collection(db, 'chat_messages'), orderBy('createdAt', 'asc'));
   return onSnapshot(
     q,
     (snapshot) => {
@@ -3589,6 +3743,9 @@ export const subscribeToChatMessages = (onUpdate: (messages: ChatMessage[]) => v
       snapshot.forEach((d) => {
         msgs.push(d.data() as ChatMessage);
       });
+      if (filterStudentId) {
+        msgs.sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || ''));
+      }
       saveCachedChatMessages(msgs);
       onUpdate(msgs);
     },
@@ -3605,18 +3762,24 @@ export const subscribeToChatMessages = (onUpdate: (messages: ChatMessage[]) => v
 };
 
 export const refreshChatMessagesFromServer = async (
-  onUpdate: (messages: ChatMessage[]) => void
+  onUpdate: (messages: ChatMessage[]) => void,
+  filterStudentId?: string | null
 ): Promise<{ ok: boolean; count: number }> => {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     return { ok: false, count: 0 };
   }
   try {
-    const q = query(collection(db, 'chat_messages'), orderBy('createdAt', 'asc'));
+    const q = filterStudentId
+      ? query(collection(db, 'chat_messages'), where('studentId', '==', filterStudentId))
+      : query(collection(db, 'chat_messages'), orderBy('createdAt', 'asc'));
     const snapshot = await getDocsFromServer(q);
     const msgs: ChatMessage[] = [];
     snapshot.forEach((d) => {
       msgs.push(d.data() as ChatMessage);
     });
+    if (filterStudentId) {
+      msgs.sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || ''));
+    }
     saveCachedChatMessages(msgs);
     onUpdate(msgs);
     return { ok: true, count: msgs.length };
@@ -4687,17 +4850,16 @@ export const fetchStudentDocFromServer = async (studentId: string): Promise<Stud
     } catch {}
   }
 
-  // Fallback to Express backend /api/students/:studentId
-  try {
-    const res = await fetch(`/api/students/${encodeURIComponent(studentId)}`, { cache: 'no-store' });
-    if (res.ok) {
-      const data = await res.json();
-      const st = (data?.student || (data?.id === studentId ? data : null)) as Student | null;
-      if (st && st.id === studentId) {
-        return absorbDoc(st);
-      }
+  // Fallback to Vercel/Express backend /api/students/:studentId
+  const relay = await safeFetchApiJson<{ student?: Student | null; id?: string }>(
+    `/api/students/${encodeURIComponent(studentId)}`
+  );
+  if (relay.ok && relay.data) {
+    const st = (relay.data.student || (relay.data.id === studentId ? relay.data : null)) as Student | null;
+    if (st && st.id === studentId) {
+      return absorbDoc(st);
     }
-  } catch {}
+  }
 
   return null;
 };
@@ -5013,31 +5175,29 @@ export const fetchStudentDietFromServer = async (
 ): Promise<StudentDietPlan | null> => {
   if (!studentId) return null;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return null;
-  try {
-    const res = await fetch(`/api/dietas/${encodeURIComponent(studentId)}`, {
+  const res = await safeFetchApiJson<{ dietPlan?: StudentDietPlan | null; updatedAt?: string }>(
+    `/api/dietas/${encodeURIComponent(studentId)}`,
+    {
       headers: { 'x-actor-role': 'a', 'x-student-id': studentId },
-    });
-    if (!res.ok) return null;
-    const json = await res.json();
-    if (json && json.dietPlan) {
-      const current = getLatestStore();
-      const st = current.students.find((s) => s.id === studentId);
-      if (st) {
-        const localUpdated = st.dietPlan?.updatedAt || '';
-        const serverUpdated = json.dietPlan.updatedAt || json.updatedAt || '';
-        if (serverUpdated >= localUpdated || !st.dietPlan?.published) {
-          const committed = updateStudentInStore(studentId, (draft) => {
-            draft.dietPlan = json.dietPlan;
-            if (json.updatedAt) draft.updatedAt = json.updatedAt;
-          });
-          return json.dietPlan;
-        }
+    }
+  );
+  if (!res.ok || !res.data) return null;
+  if (res.data.dietPlan) {
+    const current = getLatestStore();
+    const st = current.students.find((s) => s.id === studentId);
+    if (st) {
+      const localUpdated = st.dietPlan?.updatedAt || '';
+      const serverUpdated = res.data.dietPlan.updatedAt || res.data.updatedAt || '';
+      if (serverUpdated >= localUpdated || !st.dietPlan?.published) {
+        updateStudentInStore(studentId, (draft) => {
+          draft.dietPlan = res.data!.dietPlan!;
+          if (res.data!.updatedAt) draft.updatedAt = res.data!.updatedAt;
+        });
+        return res.data.dietPlan;
       }
     }
-    return json?.dietPlan || null;
-  } catch {
-    return null;
   }
+  return res.data.dietPlan || null;
 };
 
 const AUTO_BACKUP_DATE_KEY = 'tj_last_auto_backup_date';

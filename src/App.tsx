@@ -214,50 +214,68 @@ export default function App() {
     });
 
     const filterStudentId = session?.r === 'a' ? session.id : null;
+    let initialSnapshotDelivered = false;
+
     const unsubscribe = subscribeToFirebaseStore((remoteStore) => {
+      initialSnapshotDelivered = true;
       setStore(remoteStore);
       setHasSyncedServer(true);
     }, filterStudentId);
-    void refreshStoreFromServer((remoteStore) => {
-      setStore(remoteStore);
-    }).finally(() => {
-      setHasSyncedServer(true);
-    });
+
+    // Only hit server/Vercel /api/sync fallback if onSnapshot hasn't hydrated within 2.5s
+    const initialFallbackTimer = window.setTimeout(() => {
+      if (!initialSnapshotDelivered) {
+        void refreshStoreFromServer(
+          (remoteStore) => {
+            setStore(remoteStore);
+          },
+          { force: true, filterStudentId }
+        ).finally(() => {
+          setHasSyncedServer(true);
+        });
+      } else {
+        setHasSyncedServer(true);
+      }
+    }, 2500);
 
     let lastResumeSyncAt = Date.now();
-    const triggerChatResumeSync = () => {
+    const triggerResumeSync = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
       const now = Date.now();
-      if (now - lastResumeSyncAt < 10_000) return;
+      if (now - lastResumeSyncAt < 60_000) return;
       lastResumeSyncAt = now;
       void refreshChatMessagesFromServer((msgs) => {
         setChatMessages(msgs);
-      });
+      }, filterStudentId);
     };
     const triggerPageShowSync = () => {
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
       const now = Date.now();
-      if (now - lastResumeSyncAt < 10_000) return;
+      if (now - lastResumeSyncAt < 60_000) return;
       lastResumeSyncAt = now;
-      void refreshStoreFromServer((remoteStore) => {
-        setStore(remoteStore);
-      });
+      void refreshStoreFromServer(
+        (remoteStore) => {
+          setStore(remoteStore);
+        },
+        { filterStudentId }
+      );
       void refreshChatMessagesFromServer((msgs) => {
         setChatMessages(msgs);
-      });
+      }, filterStudentId);
     };
 
-    document.addEventListener('visibilitychange', triggerChatResumeSync);
+    document.addEventListener('visibilitychange', triggerResumeSync);
     window.addEventListener('pageshow', triggerPageShowSync);
-    window.addEventListener('online', triggerChatResumeSync);
+    window.addEventListener('online', triggerPageShowSync);
 
     return () => {
+      window.clearTimeout(initialFallbackTimer);
       unsubscribeStatus();
       unsubscribe();
-      document.removeEventListener('visibilitychange', triggerChatResumeSync);
+      document.removeEventListener('visibilitychange', triggerResumeSync);
       window.removeEventListener('pageshow', triggerPageShowSync);
-      window.removeEventListener('online', triggerChatResumeSync);
+      window.removeEventListener('online', triggerPageShowSync);
     };
   }, [session?.r, session?.id]);
 
@@ -337,16 +355,14 @@ export default function App() {
     }
   }, [hasSyncedServer, pendingDirectAccess, session?.r, session?.id, store.students]);
 
-  // Subscribe to real-time Chat messages
+  // Subscribe to real-time Chat messages (scoped to athlete when logged in as student)
   useEffect(() => {
+    const filterStudentId = session?.r === 'a' ? session.id : null;
     const unsubscribeChat = subscribeToChatMessages((msgs) => {
       setChatMessages(msgs);
-    });
-    void refreshChatMessagesFromServer((msgs) => {
-      setChatMessages(msgs);
-    });
+    }, filterStudentId);
     return () => unsubscribeChat();
-  }, []);
+  }, [session?.r, session?.id]);
 
   // Sync initial views upon login/session changes & honor PWA ?view= shortcut param
   useEffect(() => {
@@ -535,13 +551,14 @@ export default function App() {
     if (isSyncing) return;
     setIsSyncing(true);
     try {
+      const filterStudentId = session?.r === 'a' ? session.id : null;
       const [result] = await Promise.all([
         reconnectAndSyncNow((remoteStore) => {
           setStore(remoteStore);
         }),
         refreshChatMessagesFromServer((msgs) => {
           setChatMessages(msgs);
-        }),
+        }, filterStudentId),
       ]);
       if (result.ok) {
         if (result.flushedLocal && result.updated) {
@@ -1441,7 +1458,7 @@ export default function App() {
                 onOpenVideoPlayer={(name) => openMediaModal(name, 'video_player')}
                 onNavigateToPeriodizacao={() => navigateTo('per')}
                 onOpenDiet={() => {
-                  setMacroDietInitialTab('dia');
+                  setMacroDietInitialTab(currentStudent.dietPlan?.published ? 'dieta' : 'dia');
                   setShowMacroDietModal(true);
                 }}
               />

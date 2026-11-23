@@ -3,6 +3,9 @@ import { getAuth } from 'firebase/auth';
 import {
   getFirestore,
   initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+  enableNetwork,
   doc,
   getDocFromServer,
   Firestore,
@@ -12,20 +15,40 @@ import firebaseConfig from '../../firebase-applet-config.json';
 const app = initializeApp(firebaseConfig);
 
 // CRITICAL: The app will break without specifying firestoreDatabaseId.
-// experimentalAutoDetectLongPolling avoids WebChannel connection drops inside iframes & mobile proxies.
+// persistentLocalCache + persistentMultipleTabManager dramatically cuts Firestore daily read units
+// across reloads & multiple tabs on Vercel, while experimentalAutoDetectLongPolling avoids mobile/iframe WebChannel drops.
 let dbInstance: Firestore;
 try {
   dbInstance = initializeFirestore(
     app,
-    { experimentalAutoDetectLongPolling: true },
+    {
+      localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }),
+      experimentalAutoDetectLongPolling: true,
+    },
     firebaseConfig.firestoreDatabaseId
   );
 } catch {
-  dbInstance = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  try {
+    dbInstance = initializeFirestore(
+      app,
+      { experimentalAutoDetectLongPolling: true },
+      firebaseConfig.firestoreDatabaseId
+    );
+  } catch {
+    dbInstance = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  }
 }
 
 export const db = dbInstance;
 export const auth = getAuth(app);
+
+export async function ensureFirestoreNetwork(): Promise<void> {
+  try {
+    await enableNetwork(db);
+  } catch {
+    // Ignore if already enabled or offline
+  }
+}
 
 export enum OperationType {
   CREATE = 'create',

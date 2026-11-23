@@ -66,8 +66,10 @@ import {
   History,
   PlayCircle,
   Plus,
+  RotateCcw,
   Search,
   Star,
+  Target,
   Trash2,
   Utensils,
   X,
@@ -180,12 +182,50 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
   const [extraMealName, setExtraMealName] = useState('Pré-treino');
   const [extraMealTime, setExtraMealTime] = useState('18:00');
 
-  // Student-side day-level food swap overrides (read-only over dietPlan, applied when logging)
-  const [localSwapsBySlotItem, setLocalSwapsBySlotItem] = useState<Record<string, MealFoodItem>>({});
+  // Student-side day-level food swap overrides (persisted locally for the student, applied when logging)
+  const swapStorageKey = `teamjohn_diet_swaps_v1_${student.id}`;
+  const [localSwapsBySlotItem, setLocalSwapsBySlotItem] = useState<Record<string, MealFoodItem>>(() => {
+    if (readOnly || typeof window === 'undefined') return {};
+    try {
+      const raw = window.localStorage.getItem(swapStorageKey);
+      return raw ? (JSON.parse(raw) as Record<string, MealFoodItem>) : {};
+    } catch {
+      return {};
+    }
+  });
+
+  useEffect(() => {
+    if (readOnly || typeof window === 'undefined') {
+      setLocalSwapsBySlotItem({});
+      return;
+    }
+    try {
+      const raw = window.localStorage.getItem(swapStorageKey);
+      setLocalSwapsBySlotItem(raw ? (JSON.parse(raw) as Record<string, MealFoodItem>) : {});
+    } catch {
+      setLocalSwapsBySlotItem({});
+    }
+  }, [swapStorageKey, readOnly]);
+
+  useEffect(() => {
+    if (readOnly || typeof window === 'undefined') return;
+    try {
+      window.localStorage.setItem(swapStorageKey, JSON.stringify(localSwapsBySlotItem));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [localSwapsBySlotItem, swapStorageKey, readOnly]);
+
   const [swapPickerState, setSwapPickerState] = useState<{
     slot: PrescribedMealSlot;
     item: MealFoodItem;
   } | null>(null);
+  const [swapModalTab, setSwapModalTab] = useState<'equivalentes' | 'buscar'>('equivalentes');
+  const [swapSearchQuery, setSwapSearchQuery] = useState('');
+  const [swapSearchCategory, setSwapSearchCategory] = useState<string>('all');
+  const [swapCustomFood, setSwapCustomFood] = useState<FoodItem | null>(null);
+  const [swapCustomQty, setSwapCustomQty] = useState<string>('100');
+  const [swapCustomUnitIdx, setSwapCustomUnitIdx] = useState<number>(0);
   const [versionModalOpen, setVersionModalOpen] = useState(false);
   const [prepVideoPreview, setPrepVideoPreview] = useState<{
     title: string;
@@ -284,18 +324,31 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
     [publishedDietPlan, activeDietDayKey, activeCycleWeek]
   );
 
+  const effectivePrescribedItems = useMemo(
+    () =>
+      activePrescribedMeals.flatMap((slot) => {
+        const selectedKey = selectedOptionBySlot[slot.id] || 'main';
+        const matchedOpt =
+          selectedKey !== 'main'
+            ? (slot.options || []).find((o) => o.id === selectedKey)
+            : undefined;
+        const baseItems = matchedOpt ? matchedOpt.items || [] : slot.items || [];
+        return baseItems.map((item) => {
+          const swapKey = `${selectedDate}::${slot.id}::${item.id}`;
+          return localSwapsBySlotItem[swapKey] || item;
+        });
+      }),
+    [activePrescribedMeals, selectedOptionBySlot, localSwapsBySlotItem, selectedDate]
+  );
+
   const activePrescribedTotals = useMemo(
-    () => sumMealItems(activePrescribedMeals.flatMap((m) => m.items || [])),
-    [activePrescribedMeals]
+    () => sumMealItems(effectivePrescribedItems),
+    [effectivePrescribedItems]
   );
 
   const activePrescribedMicros = useMemo(
-    () =>
-      sumMicronutrients(
-        activePrescribedMeals.flatMap((m) => m.items || []),
-        _store.customFoods || []
-      ),
-    [activePrescribedMeals, _store.customFoods]
+    () => sumMicronutrients(effectivePrescribedItems, _store.customFoods || []),
+    [effectivePrescribedItems, _store.customFoods]
   );
 
   const smartSwapSuggestions = useMemo(() => {
@@ -312,26 +365,80 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
     }
     return findSmartFoodSubstitutions(swapPickerState.item, {
       customFoods,
-      maxResults: 10,
+      maxResults: 12,
     });
   }, [swapPickerState, _store.customFoods]);
 
+  const swapSearchResults = useMemo(
+    () =>
+      searchFoodsLocal(
+        swapSearchQuery,
+        swapSearchCategory,
+        1,
+        40,
+        [],
+        _store.customFoods || []
+      ).items,
+    [swapSearchQuery, swapSearchCategory, _store.customFoods]
+  );
+
+  const parsedSwapCustomQty = parseFloat(swapCustomQty.replace(',', '.'));
+  const activeSwapCustomUnit =
+    swapCustomFood?.units[swapCustomUnitIdx] || swapCustomFood?.units[0];
+
+  const swapCustomPreview = useMemo(() => {
+    if (
+      !swapPickerState ||
+      !swapCustomFood ||
+      !activeSwapCustomUnit ||
+      !Number.isFinite(parsedSwapCustomQty) ||
+      parsedSwapCustomQty <= 0
+    ) {
+      return null;
+    }
+    return calculateFoodNutrition(
+      swapCustomFood,
+      parsedSwapCustomQty,
+      activeSwapCustomUnit.grams,
+      activeSwapCustomUnit.label,
+      swapPickerState.item.id
+    );
+  }, [swapPickerState, swapCustomFood, activeSwapCustomUnit, parsedSwapCustomQty]);
+
+  // In-memory simulation state when readOnly previewing (never touches Firestore)
+  const [previewMealLogs, setPreviewMealLogs] = useState<MealEntry[] | null>(null);
+  const [previewMealNotes, setPreviewMealNotes] = useState<NonNullable<Student['mealNotes']> | null>(
+    null
+  );
+
+  useEffect(() => {
+    setPreviewMealLogs(null);
+    setPreviewMealNotes(null);
+  }, [student.id, readOnly]);
+
+  const effectiveMealLogs = readOnly
+    ? previewMealLogs ?? student.mealLogs ?? []
+    : student.mealLogs ?? [];
+  const effectiveMealNotes = readOnly
+    ? previewMealNotes ?? student.mealNotes ?? {}
+    : student.mealNotes ?? {};
+
   // Daily athlete nutrition notes state synced to selectedDate
-  const savedDailyNote = student.mealNotes?.[selectedDate];
+  const savedDailyNote = effectiveMealNotes?.[selectedDate];
   const [dailyNoteText, setDailyNoteText] = useState<string>(savedDailyNote?.note || '');
   const [dailyNoteMood, setDailyNoteMood] = useState<DailyNutritionMood>(
     savedDailyNote?.adherenceMood || 'no_foco'
   );
 
   useEffect(() => {
-    const entry = student.mealNotes?.[selectedDate];
+    const entry = effectiveMealNotes?.[selectedDate];
     setDailyNoteText(entry?.note || '');
     setDailyNoteMood(entry?.adherenceMood || 'no_foco');
   }, [selectedDate, student.id, savedDailyNote?.updatedAt]);
 
   const daySummary = useMemo(
-    () => summarizeDayMeals(student.mealLogs, selectedDate),
-    [student.mealLogs, selectedDate]
+    () => summarizeDayMeals(effectiveMealLogs, selectedDate),
+    [effectiveMealLogs, selectedDate]
   );
 
   const rangeSummary = useMemo(
@@ -418,10 +525,35 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
     overrideMood?: DailyNutritionMood,
     silent?: boolean
   ) => {
-    if (readOnly) return;
     const nextText = (overrideText !== undefined ? overrideText : dailyNoteText).trim();
     const nextMood = overrideMood || dailyNoteMood;
     const nowIso = new Date().toISOString();
+
+    if (readOnly) {
+      setPreviewMealNotes((prev) => {
+        const notes = { ...(prev ?? student.mealNotes ?? {}) };
+        if (!nextText && nextMood === 'no_foco') {
+          delete notes[selectedDate];
+        } else {
+          notes[selectedDate] = {
+            date: selectedDate,
+            note: nextText,
+            adherenceMood: nextMood,
+            updatedAt: nowIso,
+          };
+        }
+        return notes;
+      });
+      if (!silent) {
+        appToast(
+          nextText || nextMood !== 'no_foco'
+            ? `Anotação simulada para ${selectedDate === todayISO ? 'Hoje' : formatDateBR(selectedDate)}!`
+            : 'Anotação simulada limpa.',
+          'success'
+        );
+      }
+      return;
+    }
 
     const committed = updateStudentInStore(
       student.id,
@@ -456,7 +588,6 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
   };
 
   const handleQuickTagDailyNote = (tag: string) => {
-    if (readOnly) return;
     const trimmed = dailyNoteText.trim();
     if (trimmed.toLowerCase().includes(tag.toLowerCase())) return;
     const next = trimmed ? `${trimmed}\n• ${tag}` : `• ${tag}`;
@@ -527,6 +658,37 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
     }
   };
 
+  const openSwapPicker = (slot: PrescribedMealSlot, item: MealFoodItem) => {
+    setSwapPickerState({ slot, item });
+    setSwapModalTab('equivalentes');
+    setSwapSearchQuery('');
+    setSwapSearchCategory('all');
+    setSwapCustomFood(null);
+    setSwapCustomQty('100');
+    setSwapCustomUnitIdx(0);
+  };
+
+  const handleSelectCustomSwapFood = (food: FoodItem) => {
+    setSwapCustomFood(food);
+    setSwapCustomUnitIdx(0);
+    const defaultUnit = food.units[0];
+    const targetKcal = swapPickerState?.item.kcal || 0;
+    if (defaultUnit && targetKcal > 0 && food.kcal > 0) {
+      const targetGrams = (targetKcal / food.kcal) * 100;
+      if (defaultUnit.grams <= 1) {
+        const rounded = Math.max(5, Math.round(targetGrams / 5) * 5);
+        setSwapCustomQty(String(rounded));
+      } else {
+        const units = Math.max(0.5, Math.round((targetGrams / defaultUnit.grams) * 2) / 2);
+        setSwapCustomQty(String(units));
+      }
+    } else if (defaultUnit && defaultUnit.grams > 1) {
+      setSwapCustomQty('1');
+    } else {
+      setSwapCustomQty('100');
+    }
+  };
+
   const handleApplyStudentSwap = (replacement: MealFoodItem) => {
     if (!swapPickerState) return;
     const swapKey = `${selectedDate}::${swapPickerState.slot.id}::${swapPickerState.item.id}`;
@@ -536,7 +698,9 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
     }));
     setSwapPickerState(null);
     appToast(
-      `Troca aplicada para hoje: ${replacement.foodName} (${replacement.quantity} ${replacement.unitLabel}). Toque em "Marcar como feito" para salvar no diário!`,
+      readOnly
+        ? `Troca simulada: ${replacement.foodName} (${replacement.quantity} ${replacement.unitLabel}).`
+        : `Troca aplicada para hoje: ${replacement.foodName} (${replacement.quantity} ${replacement.unitLabel}). Toque em "Marcar como feito" para registrar no diário!`,
       'success'
     );
   };
@@ -546,7 +710,6 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
     overrideItems?: MealFoodItem[],
     overrideLabel?: string
   ) => {
-    if (readOnly) return;
     const choice = getSelectedSlotChoice(slot);
     const itemsToLog = overrideItems ?? choice.items;
     if (!itemsToLog || itemsToLog.length === 0) {
@@ -555,6 +718,41 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
     }
 
     const clonedItems = cloneMealFoodItems(itemsToLog);
+
+    if (readOnly) {
+      const nowIso = new Date().toISOString();
+      const baseLogs = [...effectiveMealLogs];
+      const existingMatch = findMatchingLoggedMealForSlot(baseLogs, selectedDate, slot);
+      const existingIdx = existingMatch
+        ? baseLogs.findIndex((m) => m.id === existingMatch.id)
+        : -1;
+      if (existingIdx >= 0) {
+        baseLogs[existingIdx] = {
+          ...baseLogs[existingIdx],
+          items: [...(baseLogs[existingIdx].items || []), ...clonedItems],
+          updatedAt: nowIso,
+        };
+      } else {
+        baseLogs.push({
+          id: `meal_preview_${uid()}`,
+          date: selectedDate,
+          period: slot.period || 'extra',
+          title: slot.title || MEAL_PERIOD_META[slot.period || 'extra'].label,
+          time: slot.time || MEAL_PERIOD_META[slot.period || 'extra'].defaultTime,
+          items: clonedItems,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        });
+      }
+      setPreviewMealLogs(baseLogs);
+      const slotTotals = sumMealItems(itemsToLog);
+      appToast(
+        `(Prévia) ${slot.title} marcada como feita (+${slotTotals.kcal} kcal).`,
+        'success'
+      );
+      return;
+    }
+
     let syncedMeal: MealEntry | null = null;
     let syncMethod: 'POST' | 'PUT' = 'POST';
 
@@ -620,16 +818,53 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
   };
 
   const handleFollowAllRemainingMeals = () => {
-    if (readOnly || !publishedDietPlan) return;
+    if (!publishedDietPlan) return;
     const pendingSlots = activePrescribedMeals.filter((slot) => {
       const choice = getSelectedSlotChoice(slot);
       return (
         choice.items.length > 0 &&
-        !isPrescribedSlotLoggedOnDate(student.mealLogs, selectedDate, slot)
+        !isPrescribedSlotLoggedOnDate(effectiveMealLogs, selectedDate, slot)
       );
     });
     if (pendingSlots.length === 0) {
       appToast('Todas as refeições deste dia já foram registradas!', 'info');
+      return;
+    }
+
+    if (readOnly) {
+      const nowIso = new Date().toISOString();
+      const baseLogs = [...effectiveMealLogs];
+      pendingSlots.forEach((slot) => {
+        const choice = getSelectedSlotChoice(slot);
+        const clonedItems = cloneMealFoodItems(choice.items);
+        const existingMatch = findMatchingLoggedMealForSlot(baseLogs, selectedDate, slot);
+        const existingIdx = existingMatch
+          ? baseLogs.findIndex((m) => m.id === existingMatch.id)
+          : -1;
+        if (existingIdx >= 0) {
+          baseLogs[existingIdx] = {
+            ...baseLogs[existingIdx],
+            items: [...(baseLogs[existingIdx].items || []), ...clonedItems],
+            updatedAt: nowIso,
+          };
+        } else {
+          baseLogs.push({
+            id: `meal_preview_${uid()}`,
+            date: selectedDate,
+            period: slot.period || 'extra',
+            title: slot.title || MEAL_PERIOD_META[slot.period || 'extra'].label,
+            time: slot.time || MEAL_PERIOD_META[slot.period || 'extra'].defaultTime,
+            items: clonedItems,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          });
+        }
+      });
+      setPreviewMealLogs(baseLogs);
+      appToast(
+        `(Prévia) ${pendingSlots.length} refeição(ões) marcada(s) como feita(s)!`,
+        'success'
+      );
       return;
     }
 
@@ -1949,70 +2184,111 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
                 </div>
               </div>
 
-              {/* Card do Dia: Overview, Day Type Badge & Actions */}
-              <div className="card-viking p-4 sm:p-5 border-[#34d399]/50 space-y-3">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="space-y-1.5 min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="px-2.5 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-500/50 text-[11px] font-bold uppercase tracking-wider text-emerald-300">
-                        {previewMode
-                          ? 'Prévia · Visão do Aluno'
-                          : 'Visão do Atleta · Somente Leitura'}
-                      </span>
-                      {activeCycleDayType && (
-                        <span
-                          className={`px-2.5 py-0.5 rounded-md border text-[11px] font-bold uppercase tracking-wider ${CARB_CYCLE_DAY_META[activeCycleDayType].bgClass} ${CARB_CYCLE_DAY_META[activeCycleDayType].borderClass} ${CARB_CYCLE_DAY_META[activeCycleDayType].textClass}`}
-                        >
-                          {CARB_CYCLE_DAY_META[activeCycleDayType].badgeText}
-                        </span>
-                      )}
-                      <span className="px-2 py-0.5 rounded-md bg-[#d9ac3c]/15 border border-[#d9ac3c]/45 text-[11px] font-bold uppercase tracking-wider text-[#d9ac3c]">
-                        v{publishedDietPlan.currentVersion || 1} · {dietScopeBadge}
-                      </span>
-                    </div>
-                    <h3 className="font-cinzel text-lg sm:text-xl font-bold text-[#f2e8d2]">
-                      {publishedDietPlan.title ||
-                        DIET_PLAN_SCOPE_META[publishedDietPlan.scope || 'semanal'].defaultTitle}
-                    </h3>
-                    {activeCycleTarget && (
-                      <p className="text-sm text-[#ab9a86] tabular-nums">
-                        Meta do dia ({DIET_DAY_META[activeDietDayKey].label}):{' '}
-                        <strong className="text-[#d9ac3c]">{activeCycleTarget.kcal} kcal</strong> · P{' '}
-                        {activeCycleTarget.protein}g · C {activeCycleTarget.carbs}g · G{' '}
-                        {activeCycleTarget.fat}g
-                      </p>
-                    )}
-                    {publishedDietPlan.carbCycle?.nextWeekNote && (
-                      <p className="text-xs text-emerald-300">
-                        Próxima semana: {publishedDietPlan.carbCycle.nextWeekNote}
-                      </p>
-                    )}
-                    {(publishedDietPlan.startDate || publishedDietPlan.endDate) && (
-                      <span className="text-xs text-[#d9ac3c]/90 font-semibold block tabular-nums">
-                        Vigência:{' '}
-                        {publishedDietPlan.startDate
-                          ? formatDateBR(publishedDietPlan.startDate)
-                          : 'Início imediato'}
-                        {publishedDietPlan.endDate
-                          ? ` até ${formatDateBR(publishedDietPlan.endDate)}`
-                          : ''}
-                      </span>
-                    )}
-                  </div>
+              {/* Card do Dia: Overview, Live Goal Progress, Day Type Badge & Actions */}
+              {(() => {
+                const postedTargetKcal =
+                  activeCycleTarget?.kcal ??
+                  goalKcal ??
+                  (activePrescribedTotals.kcal > 0 ? activePrescribedTotals.kcal : null);
+                const postedTargetProtein =
+                  activeCycleTarget?.protein ??
+                  macroGoal?.proteinG ??
+                  (activePrescribedTotals.protein > 0 ? activePrescribedTotals.protein : null);
+                const postedTargetCarbs =
+                  activeCycleTarget?.carbs ??
+                  macroGoal?.carbsG ??
+                  (activePrescribedTotals.carbs > 0 ? activePrescribedTotals.carbs : null);
+                const postedTargetFat =
+                  activeCycleTarget?.fat ??
+                  macroGoal?.fatG ??
+                  (activePrescribedTotals.fat > 0 ? activePrescribedTotals.fat : null);
+                const postedTargetFiber =
+                  fiberGoal ??
+                  (activePrescribedTotals.fiber > 0 ? activePrescribedTotals.fiber : null);
 
-                  <div className="flex flex-wrap gap-2 w-full sm:w-auto">
-                    {(publishedDietPlan.versions?.length || 0) > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => setVersionModalOpen(true)}
-                        className="min-h-[48px] px-3.5 py-2 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-xs font-bold text-[#f2e8d2] flex items-center justify-center gap-1.5 cursor-pointer"
-                      >
-                        <History className="w-4 h-4 text-[#d9ac3c]" />
-                        <span>Versões ({publishedDietPlan.versions?.length})</span>
-                      </button>
-                    )}
-                    {!readOnly && (
-                      <>
+                const consumedKcal = daySummary.totals.kcal;
+                const postedKcalPct = postedTargetKcal
+                  ? Math.min(100, Math.round((consumedKcal / postedTargetKcal) * 100))
+                  : 0;
+                const postedRemainingKcal = postedTargetKcal ? postedTargetKcal - consumedKcal : null;
+                const isGoalHit =
+                  postedTargetKcal !== null &&
+                  consumedKcal >= Math.round(postedTargetKcal * 0.9) &&
+                  consumedKcal <= Math.round(postedTargetKcal * 1.1);
+                const isOverGoal =
+                  postedTargetKcal !== null && consumedKcal > Math.round(postedTargetKcal * 1.1);
+
+                const trackableSlots = activePrescribedMeals.filter(
+                  (slot) => getSelectedSlotChoice(slot).items.length > 0
+                );
+                const doneSlotsCount = trackableSlots.filter((slot) =>
+                  isPrescribedSlotLoggedOnDate(effectiveMealLogs, selectedDate, slot)
+                ).length;
+
+                return (
+                  <div className="card-viking p-4 sm:p-5 border-[#34d399]/50 space-y-3.5">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="space-y-1.5 min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="px-2.5 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-500/50 text-[11px] font-bold uppercase tracking-wider text-emerald-300">
+                            {previewMode
+                              ? 'Prévia · Modo Aluno (Interativa)'
+                              : readOnly
+                              ? 'Modo Aluno · Visualização'
+                              : 'Dieta Pronta para Seguir'}
+                          </span>
+                          {activeCycleDayType && (
+                            <span
+                              className={`px-2.5 py-0.5 rounded-md border text-[11px] font-bold uppercase tracking-wider ${CARB_CYCLE_DAY_META[activeCycleDayType].bgClass} ${CARB_CYCLE_DAY_META[activeCycleDayType].borderClass} ${CARB_CYCLE_DAY_META[activeCycleDayType].textClass}`}
+                            >
+                              {CARB_CYCLE_DAY_META[activeCycleDayType].badgeText}
+                            </span>
+                          )}
+                          <span className="px-2 py-0.5 rounded-md bg-[#d9ac3c]/15 border border-[#d9ac3c]/45 text-[11px] font-bold uppercase tracking-wider text-[#d9ac3c]">
+                            v{publishedDietPlan.currentVersion || 1} · {dietScopeBadge}
+                          </span>
+                        </div>
+                        <h3 className="font-cinzel text-lg sm:text-xl font-bold text-[#f2e8d2]">
+                          {publishedDietPlan.title ||
+                            DIET_PLAN_SCOPE_META[publishedDietPlan.scope || 'semanal'].defaultTitle}
+                        </h3>
+                        {activeCycleTarget && (
+                          <p className="text-sm text-[#ab9a86] tabular-nums">
+                            Meta do dia ({DIET_DAY_META[activeDietDayKey].label}):{' '}
+                            <strong className="text-[#d9ac3c]">{activeCycleTarget.kcal} kcal</strong> · P{' '}
+                            {activeCycleTarget.protein}g · C {activeCycleTarget.carbs}g · G{' '}
+                            {activeCycleTarget.fat}g
+                          </p>
+                        )}
+                        {publishedDietPlan.carbCycle?.nextWeekNote && (
+                          <p className="text-xs text-emerald-300">
+                            Próxima semana: {publishedDietPlan.carbCycle.nextWeekNote}
+                          </p>
+                        )}
+                        {(publishedDietPlan.startDate || publishedDietPlan.endDate) && (
+                          <span className="text-xs text-[#d9ac3c]/90 font-semibold block tabular-nums">
+                            Vigência:{' '}
+                            {publishedDietPlan.startDate
+                              ? formatDateBR(publishedDietPlan.startDate)
+                              : 'Início imediato'}
+                            {publishedDietPlan.endDate
+                              ? ` até ${formatDateBR(publishedDietPlan.endDate)}`
+                              : ''}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap gap-2 w-full sm:w-auto">
+                        {(publishedDietPlan.versions?.length || 0) > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setVersionModalOpen(true)}
+                            className="min-h-[48px] px-3.5 py-2 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-xs font-bold text-[#f2e8d2] flex items-center justify-center gap-1.5 cursor-pointer"
+                          >
+                            <History className="w-4 h-4 text-[#d9ac3c]" />
+                            <span>Versões ({publishedDietPlan.versions?.length})</span>
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={handleFollowAllRemainingMeals}
@@ -2029,70 +2305,309 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
                           <Plus className="w-4 h-4" />
                           <span>Diário Livre</span>
                         </button>
-                      </>
+                      </div>
+                    </div>
+
+                    {/* Live Goal Tracking ("Bater a Meta" Today) */}
+                    {postedTargetKcal !== null && (
+                      <div className="p-3.5 rounded-xl bg-[#111915] border border-[#34d399]/35 space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <Target className="w-4 h-4 text-[#34d399] shrink-0" />
+                            <strong className="text-xs sm:text-sm font-bold text-[#f2e8d2]">
+                              Progresso para Bater a Meta ({selectedDate === todayISO ? 'Hoje' : formatDateBR(selectedDate)})
+                            </strong>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5 tabular-nums">
+                            {trackableSlots.length > 0 && (
+                              <span className="px-2 py-0.5 rounded-md bg-[#160d0d] border border-[#3b1b18] text-[11px] font-semibold text-[#ab9a86]">
+                                {doneSlotsCount}/{trackableSlots.length} refeições feitas
+                              </span>
+                            )}
+                            <span
+                              className={`px-2 py-0.5 rounded-md border text-[11px] font-bold ${
+                                isGoalHit
+                                  ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300'
+                                  : isOverGoal
+                                  ? 'bg-[#c0261c]/20 border-[#f87171] text-[#f87171]'
+                                  : 'bg-[#d9ac3c]/15 border-[#d9ac3c]/45 text-[#d9ac3c]'
+                              }`}
+                            >
+                              {isGoalHit
+                                ? 'Meta batida!'
+                                : isOverGoal
+                                ? `+${Math.abs(postedRemainingKcal || 0)} kcal acima`
+                                : `Faltam ${Math.max(0, postedRemainingKcal || 0)} kcal`}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between text-xs tabular-nums">
+                            <span className="text-[#ab9a86]">
+                              Consumido:{' '}
+                              <strong className="text-[#f2e8d2]">{consumedKcal} kcal</strong> de{' '}
+                              <strong className="text-[#d9ac3c]">{postedTargetKcal} kcal</strong>
+                            </span>
+                            <strong className="text-[#34d399]">{postedKcalPct}%</strong>
+                          </div>
+                          <div className="h-2.5 w-full rounded-full bg-[#160d0d] border border-[#3b1b18] overflow-hidden">
+                            <div
+                              className={`h-full rounded-full transition-all duration-300 ${
+                                isOverGoal
+                                  ? 'bg-[#f87171]'
+                                  : isGoalHit
+                                  ? 'bg-emerald-400'
+                                  : 'bg-gradient-to-r from-[#d9ac3c] to-[#34d399]'
+                              }`}
+                              style={{ width: `${postedKcalPct}%` }}
+                            />
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 tabular-nums">
+                          {[
+                            {
+                              label: 'Proteína',
+                              val: daySummary.totals.protein,
+                              target: postedTargetProtein,
+                              barCls: 'bg-[#d9ac3c]',
+                              textCls: 'text-[#d9ac3c]',
+                            },
+                            {
+                              label: 'Carboidrato',
+                              val: daySummary.totals.carbs,
+                              target: postedTargetCarbs,
+                              barCls: 'bg-[#6fa8bf]',
+                              textCls: 'text-[#6fa8bf]',
+                            },
+                            {
+                              label: 'Gordura',
+                              val: daySummary.totals.fat,
+                              target: postedTargetFat,
+                              barCls: 'bg-[#e67e22]',
+                              textCls: 'text-[#e67e22]',
+                            },
+                            {
+                              label: 'Fibras',
+                              val: daySummary.totals.fiber,
+                              target: postedTargetFiber,
+                              barCls: 'bg-emerald-400',
+                              textCls: 'text-emerald-400',
+                            },
+                          ].map((m) => {
+                            const pct =
+                              m.target && m.target > 0
+                                ? Math.min(100, Math.round((m.val / m.target) * 100))
+                                : 0;
+                            return (
+                              <div
+                                key={m.label}
+                                className="p-2 rounded-lg bg-[#160d0d] border border-[#3b1b18] space-y-1"
+                              >
+                                <div className="flex items-center justify-between text-[11px]">
+                                  <span className={m.textCls}>{m.label}</span>
+                                  <strong className="text-[#f2e8d2]">
+                                    {m.val}
+                                    {m.target ? `/${m.target}g` : 'g'}
+                                  </strong>
+                                </div>
+                                <div className="h-1.5 w-full rounded-full bg-[#211312] overflow-hidden">
+                                  <div
+                                    className={`h-full rounded-full ${m.barCls}`}
+                                    style={{ width: `${pct}%` }}
+                                  />
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {activePrescribedDayNote && (
+                      <div className="p-3 rounded-xl bg-[#211510] border border-[#d9ac3c]/45 text-sm text-[#f2e8d2]">
+                        <strong className="text-[#d9ac3c]">
+                          Foco de {DIET_DAY_META[activeDietDayKey].label}:
+                        </strong>{' '}
+                        {activePrescribedDayNote}
+                      </div>
+                    )}
+
+                    {publishedDietPlan.generalNotes && (
+                      <div className="p-3 rounded-xl bg-[#160d0d] border border-[#34d399]/40 text-sm text-emerald-200">
+                        <strong>Orientações do treinador:</strong> {publishedDietPlan.generalNotes}
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 tabular-nums">
+                      <div className="p-2.5 rounded-xl bg-[#160d0d] border border-[#3b1b18]">
+                        <span className="text-xs text-[#ab9a86] block">Plano do Dia</span>
+                        <strong className="text-base font-bold text-[#d9ac3c]">
+                          {activePrescribedTotals.kcal} kcal
+                        </strong>
+                      </div>
+                      <div className="p-2.5 rounded-xl bg-[#160d0d] border border-[#3b1b18]">
+                        <span className="text-xs text-[#d9ac3c] block">Proteína</span>
+                        <strong className="text-base font-bold text-[#f2e8d2]">
+                          {activePrescribedTotals.protein}g
+                        </strong>
+                      </div>
+                      <div className="p-2.5 rounded-xl bg-[#160d0d] border border-[#3b1b18]">
+                        <span className="text-xs text-[#6fa8bf] block">Carboidrato</span>
+                        <strong className="text-base font-bold text-[#f2e8d2]">
+                          {activePrescribedTotals.carbs}g
+                        </strong>
+                      </div>
+                      <div className="p-2.5 rounded-xl bg-[#160d0d] border border-[#3b1b18]">
+                        <span className="text-xs text-[#e67e22] block">Gordura</span>
+                        <strong className="text-base font-bold text-[#f2e8d2]">
+                          {activePrescribedTotals.fat}g
+                        </strong>
+                      </div>
+                      <div className="p-2.5 rounded-xl bg-[#160d0d] border border-[#3b1b18]">
+                        <span className="text-xs text-emerald-400 block">Fibras</span>
+                        <strong className="text-base font-bold text-[#f2e8d2]">
+                          {activePrescribedTotals.fiber}g
+                        </strong>
+                      </div>
+                    </div>
+
+                    {activePrescribedTotals.itemsCount > 0 && (
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-2 rounded-xl bg-[#150c0c] border border-[#3b1b18] text-xs text-[#ab9a86] tabular-nums">
+                        <span className="font-bold text-[#d9ac3c]">Micronutrientes TACO:</span>
+                        <span>Ca {activePrescribedMicros.calciumMg}mg</span>
+                        <span>Fe {activePrescribedMicros.ironMg}mg</span>
+                        <span>Mg {activePrescribedMicros.magnesiumMg}mg</span>
+                        <span>K {activePrescribedMicros.potassiumMg}mg</span>
+                        <span>Na {activePrescribedMicros.sodiumMg}mg</span>
+                        <span>Vit. C {activePrescribedMicros.vitaminCMg}mg</span>
+                      </div>
                     )}
                   </div>
-                </div>
+                );
+              })()}
 
-                {activePrescribedDayNote && (
-                  <div className="p-3 rounded-xl bg-[#211510] border border-[#d9ac3c]/45 text-sm text-[#f2e8d2]">
-                    <strong className="text-[#d9ac3c]">
-                      Foco de {DIET_DAY_META[activeDietDayKey].label}:
-                    </strong>{' '}
-                    {activePrescribedDayNote}
-                  </div>
-                )}
-
-                {publishedDietPlan.generalNotes && (
-                  <div className="p-3 rounded-xl bg-[#160d0d] border border-[#34d399]/40 text-sm text-emerald-200">
-                    <strong>Orientações do treinador:</strong> {publishedDietPlan.generalNotes}
-                  </div>
-                )}
-
-                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 tabular-nums">
-                  <div className="p-2.5 rounded-xl bg-[#160d0d] border border-[#3b1b18]">
-                    <span className="text-xs text-[#ab9a86] block">Prescrito Hoje</span>
-                    <strong className="text-base font-bold text-[#d9ac3c]">
-                      {activePrescribedTotals.kcal} kcal
+              {/* Daily Athlete Nutrition Notes Card inside Posted Diet Tab (Goal Tracking & Adherence) */}
+              <div className="card-viking p-4 space-y-3 border-[#d9ac3c]/45">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="space-y-0.5">
+                    <strong className="text-xs sm:text-sm font-bold text-[#d9ac3c] flex items-center gap-1.5">
+                      <FileText className="w-4 h-4 shrink-0" />
+                      <span>
+                        Anotação Diária · Bater a Meta ({selectedDate === todayISO ? 'Hoje' : formatDateBR(selectedDate)})
+                      </span>
                     </strong>
+                    <p className="text-[11px] text-[#ab9a86]">
+                      Registre seu check-in diário para acompanhar se bateu calorias, proteínas, água e trocas feitas.
+                    </p>
                   </div>
-                  <div className="p-2.5 rounded-xl bg-[#160d0d] border border-[#3b1b18]">
-                    <span className="text-xs text-[#d9ac3c] block">Proteína</span>
-                    <strong className="text-base font-bold text-[#f2e8d2]">
-                      {activePrescribedTotals.protein}g
-                    </strong>
-                  </div>
-                  <div className="p-2.5 rounded-xl bg-[#160d0d] border border-[#3b1b18]">
-                    <span className="text-xs text-[#6fa8bf] block">Carboidrato</span>
-                    <strong className="text-base font-bold text-[#f2e8d2]">
-                      {activePrescribedTotals.carbs}g
-                    </strong>
-                  </div>
-                  <div className="p-2.5 rounded-xl bg-[#160d0d] border border-[#3b1b18]">
-                    <span className="text-xs text-[#e67e22] block">Gordura</span>
-                    <strong className="text-base font-bold text-[#f2e8d2]">
-                      {activePrescribedTotals.fat}g
-                    </strong>
-                  </div>
-                  <div className="p-2.5 rounded-xl bg-[#160d0d] border border-[#3b1b18]">
-                    <span className="text-xs text-emerald-400 block">Fibras</span>
-                    <strong className="text-base font-bold text-[#f2e8d2]">
-                      {activePrescribedTotals.fiber}g
-                    </strong>
+                  <div className="flex items-center gap-2">
+                    {readOnly && (
+                      <span className="px-2 py-0.5 rounded-md bg-[#211312] border border-[#3b1b18] text-[10px] font-bold text-[#ab9a86] uppercase">
+                        Prévia
+                      </span>
+                    )}
+                    {savedDailyNote?.note === dailyNoteText.trim() &&
+                      (savedDailyNote?.adherenceMood || 'no_foco') === dailyNoteMood &&
+                      (dailyNoteText.trim() !== '' || dailyNoteMood !== 'no_foco') && (
+                        <span className="text-[11px] font-bold text-emerald-400 flex items-center gap-1">
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          Salva
+                        </span>
+                      )}
                   </div>
                 </div>
 
-                {activePrescribedTotals.itemsCount > 0 && (
-                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-2 rounded-xl bg-[#150c0c] border border-[#3b1b18] text-xs text-[#ab9a86] tabular-nums">
-                    <span className="font-bold text-[#d9ac3c]">Micronutrientes TACO:</span>
-                    <span>Ca {activePrescribedMicros.calciumMg}mg</span>
-                    <span>Fe {activePrescribedMicros.ironMg}mg</span>
-                    <span>Mg {activePrescribedMicros.magnesiumMg}mg</span>
-                    <span>K {activePrescribedMicros.potassiumMg}mg</span>
-                    <span>Na {activePrescribedMicros.sodiumMg}mg</span>
-                    <span>Vit. C {activePrescribedMicros.vitaminCMg}mg</span>
-                  </div>
-                )}
+                <div className="flex flex-wrap gap-1.5">
+                  {(
+                    [
+                      {
+                        key: 'no_foco' as DailyNutritionMood,
+                        label: 'No foco (Meta OK)',
+                        activeCls: 'bg-emerald-500/20 border-emerald-400 text-emerald-300',
+                      },
+                      {
+                        key: 'atencao' as DailyNutritionMood,
+                        label: 'Atenção / Fome',
+                        activeCls: 'bg-amber-500/20 border-amber-400 text-amber-300',
+                      },
+                      {
+                        key: 'saiu_do_plano' as DailyNutritionMood,
+                        label: 'Saiu do plano',
+                        activeCls: 'bg-[#c0261c]/20 border-[#f87171] text-[#f87171]',
+                      },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      onClick={() => {
+                        setDailyNoteMood(opt.key);
+                        handleSaveDailyNote(dailyNoteText, opt.key, true);
+                      }}
+                      className={`min-h-[38px] px-3 py-1 rounded-xl border text-xs font-bold cursor-pointer transition-colors ${
+                        dailyNoteMood === opt.key
+                          ? opt.activeCls
+                          : 'bg-[#160d0d] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    'Bati a meta calórica',
+                    'Bati a meta de proteína',
+                    'Bati a meta de água',
+                    'Fiz troca equivalente',
+                    'Senti fome à noite',
+                    'Digestão / energia OK',
+                  ].map((tag) => (
+                    <button
+                      key={tag}
+                      type="button"
+                      onClick={() => handleQuickTagDailyNote(tag)}
+                      className="min-h-[34px] px-2.5 py-1 rounded-lg bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[11px] text-[#f2e8d2] cursor-pointer"
+                    >
+                      + {tag}
+                    </button>
+                  ))}
+                </div>
+
+                <textarea
+                  rows={2}
+                  value={dailyNoteText}
+                  onChange={(e) => setDailyNoteText(e.target.value)}
+                  placeholder="Anote aqui se bateu a meta do dia, trocas feitas, horários, água ou saciedade..."
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#160d0d] border border-[#3b1b18] focus:border-[#d9ac3c] text-sm text-[#f2e8d2] placeholder:text-[#ab9a86]/65 focus:outline-none"
+                />
+
+                <div className="flex justify-end gap-2">
+                  {(dailyNoteText.trim() !== '' || savedDailyNote) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDailyNoteText('');
+                        setDailyNoteMood('no_foco');
+                        handleSaveDailyNote('', 'no_foco');
+                      }}
+                      className="min-h-[40px] px-3 py-1.5 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#c0261c] text-xs font-semibold text-[#ab9a86] hover:text-[#f87171] cursor-pointer"
+                    >
+                      Limpar
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => handleSaveDailyNote()}
+                    className="min-h-[40px] px-4 py-1.5 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-xs flex items-center gap-1.5 cursor-pointer hover:brightness-110"
+                  >
+                    <Check className="w-4 h-4" />
+                    <span>Salvar Anotação</span>
+                  </button>
+                </div>
               </div>
 
               {/* Prescribed Meal Slots for Active Day */}
@@ -2106,12 +2621,12 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
                   const hasMultipleOptions = validOptions.length > 0;
                   const meta = MEAL_PERIOD_META[slot.period] || MEAL_PERIOD_META.extra;
                   const alreadyLogged = isPrescribedSlotLoggedOnDate(
-                    student.mealLogs,
+                    effectiveMealLogs,
                     selectedDate,
                     slot
                   );
                   const matchedMeal = findMatchingLoggedMealForSlot(
-                    student.mealLogs,
+                    effectiveMealLogs,
                     selectedDate,
                     slot
                   );
@@ -2173,48 +2688,46 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
                             </button>
                           )}
 
-                          {!readOnly && (
-                            <>
-                              {choice.items.length > 0 && (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    handleFollowPrescribedMeal(slot, choice.items, choice.label)
-                                  }
-                                  className={`min-h-[48px] flex-1 sm:flex-initial px-4 py-2 rounded-xl text-sm font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
-                                    alreadyLogged
-                                      ? 'bg-[#211312] border border-emerald-500/50 text-emerald-300 hover:border-emerald-400'
-                                      : 'bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] hover:brightness-110 shadow-sm'
-                                  }`}
-                                >
-                                  {alreadyLogged ? (
-                                    <>
-                                      <Plus className="w-4 h-4" />
-                                      <span>Registrar novamente</span>
-                                    </>
-                                  ) : (
-                                    <>
-                                      <Check className="w-4 h-4" />
-                                      <span>Marcar como feito</span>
-                                    </>
-                                  )}
-                                </button>
+                          {choice.items.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleFollowPrescribedMeal(slot, choice.items, choice.label)
+                              }
+                              className={`min-h-[48px] flex-1 sm:flex-initial px-4 py-2 rounded-xl text-sm font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
+                                alreadyLogged
+                                  ? 'bg-[#211312] border border-emerald-500/50 text-emerald-300 hover:border-emerald-400'
+                                  : 'bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] hover:brightness-110 shadow-sm'
+                              }`}
+                            >
+                              {alreadyLogged ? (
+                                <>
+                                  <Plus className="w-4 h-4" />
+                                  <span>Registrar novamente</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Check className="w-4 h-4" />
+                                  <span>Marcar como feito</span>
+                                </>
                               )}
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  openAddFoodModal(
-                                    slot.period || 'extra',
-                                    matchedMeal?.id,
-                                    slot.title
-                                  )
-                                }
-                                className="min-h-[48px] px-3.5 py-2 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-xs font-bold text-[#f2e8d2] flex items-center justify-center gap-1 cursor-pointer"
-                              >
-                                <Plus className="w-4 h-4 text-[#d9ac3c]" />
-                                <span>Extra</span>
-                              </button>
-                            </>
+                            </button>
+                          )}
+                          {!readOnly && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openAddFoodModal(
+                                  slot.period || 'extra',
+                                  matchedMeal?.id,
+                                  slot.title
+                                )
+                              }
+                              className="min-h-[48px] px-3.5 py-2 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-xs font-bold text-[#f2e8d2] flex items-center justify-center gap-1 cursor-pointer"
+                            >
+                              <Plus className="w-4 h-4 text-[#d9ac3c]" />
+                              <span>Extra</span>
+                            </button>
                           )}
                         </div>
                       </div>
@@ -2276,6 +2789,11 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
                           {choice.items.map((item) => {
                             const swapKey = `${selectedDate}::${slot.id}::${item.id}`;
                             const isSwapped = Boolean(localSwapsBySlotItem[swapKey]);
+                            const rawOriginalItem =
+                              (choice.key === 'main'
+                                ? slot.items
+                                : (slot.options || []).find((o) => o.id === choice.key)?.items || []
+                              ).find((orig) => orig.id === item.id) || item;
                             return (
                               <div
                                 key={item.id}
@@ -2284,9 +2802,22 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
                                 }`}
                               >
                                 <div className="min-w-0 flex-1">
-                                  <strong className="text-base font-bold text-[#f2e8d2] block">
-                                    {item.foodName}
-                                  </strong>
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <strong className="text-base font-bold text-[#f2e8d2]">
+                                      {item.foodName}
+                                    </strong>
+                                    {isSwapped && (
+                                      <span className="px-2 py-0.5 rounded-md bg-emerald-500/20 border border-emerald-500/45 text-[10px] font-bold uppercase text-emerald-300">
+                                        Trocado
+                                      </span>
+                                    )}
+                                  </div>
+                                  {isSwapped && rawOriginalItem.foodName !== item.foodName && (
+                                    <span className="text-[11px] text-[#ab9a86] block">
+                                      No lugar de: {rawOriginalItem.foodName} ({rawOriginalItem.quantity}{' '}
+                                      {rawOriginalItem.unitLabel})
+                                    </span>
+                                  )}
                                   <span className="text-sm text-[#ab9a86] tabular-nums block">
                                     {item.quantity} {item.unitLabel}
                                     {item.unitLabel !== 'g' && item.unitLabel !== 'ml'
@@ -2296,34 +2827,31 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
                                     {item.protein}g · C {item.carbs}g · G {item.fat}g
                                   </span>
                                 </div>
-                                <div className="flex items-center gap-2 shrink-0">
-                                  {!readOnly && (
-                                    <>
-                                      {isSwapped ? (
-                                        <button
-                                          type="button"
-                                          onClick={() =>
-                                            setLocalSwapsBySlotItem((prev) => {
-                                              const next = { ...prev };
-                                              delete next[swapKey];
-                                              return next;
-                                            })
-                                          }
-                                          className="min-h-[48px] px-3.5 py-2 rounded-xl bg-[#11241a] border border-emerald-500/50 text-xs font-bold text-emerald-300 cursor-pointer"
-                                        >
-                                          Desfazer troca
-                                        </button>
-                                      ) : (
-                                        <button
-                                          type="button"
-                                          onClick={() => setSwapPickerState({ slot, item })}
-                                          className="min-h-[48px] px-3.5 py-2 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-xs font-bold text-[#d9ac3c] flex items-center gap-1.5 cursor-pointer"
-                                        >
-                                          <ArrowLeftRight className="w-4 h-4" />
-                                          <span>Trocar alimento</span>
-                                        </button>
-                                      )}
-                                    </>
+                                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => openSwapPicker(slot, rawOriginalItem)}
+                                    className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-xs font-bold text-[#d9ac3c] flex items-center gap-1.5 cursor-pointer"
+                                  >
+                                    <ArrowLeftRight className="w-4 h-4" />
+                                    <span>{isSwapped ? 'Trocar outro' : 'Trocar alimento'}</span>
+                                  </button>
+                                  {isSwapped && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setLocalSwapsBySlotItem((prev) => {
+                                          const next = { ...prev };
+                                          delete next[swapKey];
+                                          return next;
+                                        })
+                                      }
+                                      className="min-h-[44px] px-3 py-2 rounded-xl bg-[#11241a] border border-emerald-500/50 text-xs font-bold text-emerald-300 flex items-center gap-1 cursor-pointer"
+                                      title="Voltar para o alimento original"
+                                    >
+                                      <RotateCcw className="w-3.5 h-3.5" />
+                                      <span>Original</span>
+                                    </button>
                                   )}
                                 </div>
                               </div>
@@ -2362,123 +2890,6 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
                     </div>
                   );
                 })}
-              </div>
-
-              {/* Daily Athlete Nutrition Notes Card inside Posted Diet Tab */}
-              <div className="card-viking p-4 space-y-3 border-[#d9ac3c]/40">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <strong className="text-xs sm:text-sm font-bold text-[#d9ac3c] flex items-center gap-1.5">
-                    <FileText className="w-4 h-4 shrink-0" />
-                    <span>
-                      Anotações Diárias ({selectedDate === todayISO ? 'Hoje' : formatDateBR(selectedDate)})
-                    </span>
-                  </strong>
-                  {savedDailyNote?.note === dailyNoteText.trim() &&
-                    (savedDailyNote?.adherenceMood || 'no_foco') === dailyNoteMood &&
-                    (dailyNoteText.trim() !== '' || dailyNoteMood !== 'no_foco') && (
-                      <span className="text-[11px] font-bold text-emerald-400 flex items-center gap-1">
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                        Salva
-                      </span>
-                    )}
-                </div>
-
-                <div className="flex flex-wrap gap-1.5">
-                  {(
-                    [
-                      {
-                        key: 'no_foco' as DailyNutritionMood,
-                        label: 'No foco',
-                        activeCls: 'bg-emerald-500/20 border-emerald-400 text-emerald-300',
-                      },
-                      {
-                        key: 'atencao' as DailyNutritionMood,
-                        label: 'Atenção / Fome',
-                        activeCls: 'bg-amber-500/20 border-amber-400 text-amber-300',
-                      },
-                      {
-                        key: 'saiu_do_plano' as DailyNutritionMood,
-                        label: 'Saiu do plano',
-                        activeCls: 'bg-[#c0261c]/20 border-[#f87171] text-[#f87171]',
-                      },
-                    ] as const
-                  ).map((opt) => (
-                    <button
-                      key={opt.key}
-                      type="button"
-                      disabled={readOnly}
-                      onClick={() => {
-                        setDailyNoteMood(opt.key);
-                        if (!readOnly) {
-                          handleSaveDailyNote(dailyNoteText, opt.key, true);
-                        }
-                      }}
-                      className={`min-h-[36px] px-3 py-1 rounded-xl border text-xs font-bold cursor-pointer transition-colors disabled:opacity-60 ${
-                        dailyNoteMood === opt.key
-                          ? opt.activeCls
-                          : 'bg-[#160d0d] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2]'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-
-                {!readOnly && (
-                  <div className="flex flex-wrap gap-1.5">
-                    {[
-                      'Bati a meta de água',
-                      'Senti fome à noite',
-                      'Fiz troca equivalente',
-                      'Refeição fora do plano controlada',
-                      'Digestão / energia OK',
-                    ].map((tag) => (
-                      <button
-                        key={tag}
-                        type="button"
-                        onClick={() => handleQuickTagDailyNote(tag)}
-                        className="min-h-[32px] px-2.5 py-1 rounded-lg bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[11px] text-[#f2e8d2] cursor-pointer"
-                      >
-                        + {tag}
-                      </button>
-                    ))}
-                  </div>
-                )}
-
-                <textarea
-                  rows={3}
-                  readOnly={readOnly}
-                  value={dailyNoteText}
-                  onChange={(e) => setDailyNoteText(e.target.value)}
-                  placeholder="Anote aqui o que comeu fora do planejado, horários, saciedade, água ou qualquer detalhe para manter sua rotina sob controle..."
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#160d0d] border border-[#3b1b18] focus:border-[#d9ac3c] text-sm text-[#f2e8d2] placeholder:text-[#ab9a86]/65 focus:outline-none"
-                />
-
-                {!readOnly && (
-                  <div className="flex justify-end gap-2">
-                    {(dailyNoteText.trim() !== '' || savedDailyNote) && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setDailyNoteText('');
-                          setDailyNoteMood('no_foco');
-                          handleSaveDailyNote('', 'no_foco');
-                        }}
-                        className="min-h-[40px] px-3 py-1.5 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#c0261c] text-xs font-semibold text-[#ab9a86] hover:text-[#f87171] cursor-pointer"
-                      >
-                        Limpar
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => handleSaveDailyNote()}
-                      className="min-h-[40px] px-4 py-1.5 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-xs flex items-center gap-1.5 cursor-pointer hover:brightness-110"
-                    >
-                      <Check className="w-4 h-4" />
-                      <span>Salvar Anotação</span>
-                    </button>
-                  </div>
-                )}
               </div>
             </>
           ) : (
@@ -3036,7 +3447,7 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
         </div>
       )}
 
-      {/* Student Approved Food Swap Modal */}
+      {/* Student Food Swap Modal (Smart Equivalents + Full Catalog Search) */}
       {swapPickerState && (
         <div
           onClick={(e) => {
@@ -3044,15 +3455,16 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
           }}
           className="fixed inset-0 z-50 bg-black/85 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 animate-fade-in"
         >
-          <div className="bg-[#150c0c] border border-[#d9ac3c] rounded-t-2xl sm:rounded-2xl w-full max-w-lg max-h-[88dvh] flex flex-col shadow-2xl overflow-hidden">
+          <div className="bg-[#150c0c] border border-[#d9ac3c] rounded-t-2xl sm:rounded-2xl w-full max-w-lg max-h-[90dvh] flex flex-col shadow-2xl overflow-hidden">
             <div className="px-4 py-3.5 border-b border-[#3b1b18] bg-[#211312] flex items-center justify-between gap-2 shrink-0">
               <div className="min-w-0">
                 <h3 className="font-cinzel text-base font-bold text-[#d9ac3c] truncate">
-                  Trocar Alimento (Equivalente)
+                  Trocar Alimento
                 </h3>
-                <p className="text-xs text-[#ab9a86] truncate">
+                <p className="text-xs text-[#ab9a86] truncate tabular-nums">
                   Original: {swapPickerState.item.foodName} ({swapPickerState.item.quantity}{' '}
-                  {swapPickerState.item.unitLabel} · {swapPickerState.item.kcal} kcal)
+                  {swapPickerState.item.unitLabel} · {swapPickerState.item.kcal} kcal · P{' '}
+                  {swapPickerState.item.protein}g)
                 </p>
               </div>
               <button
@@ -3063,33 +3475,228 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <div className="flex-1 overflow-y-auto p-4 space-y-2.5">
-              {smartSwapSuggestions.length > 0 ? (
-                smartSwapSuggestions.map((sug) => (
-                  <button
-                    key={sug.food.id}
-                    type="button"
-                    onClick={() => handleApplyStudentSwap(sug.calculatedItem)}
-                    className="w-full min-h-[56px] p-3.5 rounded-xl bg-[#1a1010] border border-[#3b1b18] hover:border-emerald-400 text-left flex items-center justify-between gap-3 cursor-pointer"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <strong className="text-base font-bold text-[#f2e8d2] block truncate">
-                        {sug.grams} {sug.calculatedItem.unitLabel} de {sug.food.name}
-                      </strong>
-                      <span className="text-xs text-[#ab9a86] block tabular-nums">
-                        {sug.calculatedItem.kcal} kcal · P {sug.calculatedItem.protein}g · C{' '}
-                        {sug.calculatedItem.carbs}g · G {sug.calculatedItem.fat}g
-                      </span>
-                      <span className="text-[11px] text-emerald-300 block">{sug.matchReason}</span>
+
+            {/* Mode Switcher: Equivalentes vs Buscar Outro */}
+            <div className="px-4 pt-3 pb-2 bg-[#150c0c] border-b border-[#3b1b18] shrink-0">
+              <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#110909] border border-[#3b1b18]">
+                <button
+                  type="button"
+                  onClick={() => setSwapModalTab('equivalentes')}
+                  className={`min-h-[42px] px-3 rounded-lg text-xs font-bold cursor-pointer transition-all ${
+                    swapModalTab === 'equivalentes'
+                      ? 'bg-[#d9ac3c] text-[#17130a] shadow-sm'
+                      : 'text-[#ab9a86] hover:text-[#f2e8d2]'
+                  }`}
+                >
+                  Equivalentes ({smartSwapSuggestions.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSwapModalTab('buscar')}
+                  className={`min-h-[42px] px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
+                    swapModalTab === 'buscar'
+                      ? 'bg-[#d9ac3c] text-[#17130a] shadow-sm'
+                      : 'text-[#ab9a86] hover:text-[#f2e8d2]'
+                  }`}
+                >
+                  <Search className="w-3.5 h-3.5" />
+                  <span>Buscar Alimento</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4 space-y-3">
+              {swapModalTab === 'equivalentes' ? (
+                <>
+                  {smartSwapSuggestions.length > 0 ? (
+                    smartSwapSuggestions.map((sug) => (
+                      <button
+                        key={sug.food.id}
+                        type="button"
+                        onClick={() => handleApplyStudentSwap(sug.calculatedItem)}
+                        className="w-full min-h-[56px] p-3.5 rounded-xl bg-[#1a1010] border border-[#3b1b18] hover:border-emerald-400 text-left flex items-center justify-between gap-3 cursor-pointer"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <strong className="text-base font-bold text-[#f2e8d2] block truncate">
+                            {sug.grams} {sug.calculatedItem.unitLabel} de {sug.food.name}
+                          </strong>
+                          <span className="text-xs text-[#ab9a86] block tabular-nums">
+                            {sug.calculatedItem.kcal} kcal · P {sug.calculatedItem.protein}g · C{' '}
+                            {sug.calculatedItem.carbs}g · G {sug.calculatedItem.fat}g
+                          </span>
+                          <span className="text-[11px] text-emerald-300 block">{sug.matchReason}</span>
+                        </div>
+                        <span className="px-3 py-2 rounded-lg bg-[#d9ac3c] text-[#17130a] text-xs font-bold shrink-0">
+                          Selecionar
+                        </span>
+                      </button>
+                    ))
+                  ) : (
+                    <div className="p-6 text-center space-y-3">
+                      <p className="text-sm text-[#ab9a86]">
+                        Nenhuma sugestão automática equivalente encontrada para este item.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setSwapModalTab('buscar')}
+                        className="min-h-[44px] px-4 py-2 rounded-xl bg-[#d9ac3c] text-[#17130a] text-xs font-bold cursor-pointer"
+                      >
+                        Buscar qualquer alimento no catálogo
+                      </button>
                     </div>
-                    <span className="px-3 py-2 rounded-lg bg-[#d9ac3c] text-[#17130a] text-xs font-bold shrink-0">
-                      Selecionar
-                    </span>
-                  </button>
-                ))
+                  )}
+                </>
               ) : (
-                <div className="p-6 text-center text-sm text-[#ab9a86]">
-                  Nenhuma substituição equivalente disponível no momento.
+                <div className="space-y-3">
+                  {/* Search input & Category filter */}
+                  <div className="relative">
+                    <Search className="w-4 h-4 text-[#ab9a86] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={swapSearchQuery}
+                      onChange={(e) => setSwapSearchQuery(e.target.value)}
+                      placeholder="Buscar alimento (ex: batata doce, frango, ovo, banana...)"
+                      className="w-full min-h-[46px] pl-10 pr-3.5 py-2 rounded-xl bg-[#211312] border border-[#3b1b18] focus:border-[#d9ac3c] text-sm text-[#f2e8d2] placeholder:text-[#ab9a86]/70 focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="flex gap-1.5 overflow-x-auto pb-1">
+                    {FOOD_CATEGORIES.map((cat) => (
+                      <button
+                        key={cat}
+                        type="button"
+                        onClick={() => setSwapSearchCategory(cat)}
+                        className={`min-h-[34px] px-2.5 py-1 rounded-lg border text-[11px] font-bold whitespace-nowrap cursor-pointer ${
+                          swapSearchCategory === cat
+                            ? 'bg-[#d9ac3c] text-[#17130a] border-[#d9ac3c]'
+                            : 'bg-[#1a1010] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2]'
+                        }`}
+                      >
+                        {cat === 'all' ? 'Todos' : cat}
+                      </button>
+                    ))}
+                  </div>
+
+                  {swapCustomFood && (
+                    <div className="p-3.5 rounded-xl bg-[#16221b] border border-emerald-500/60 space-y-3">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <span className="text-[10px] font-bold uppercase text-emerald-300 block">
+                            Alimento selecionado para troca
+                          </span>
+                          <strong className="text-sm font-bold text-[#f2e8d2] block truncate">
+                            {swapCustomFood.name}
+                          </strong>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setSwapCustomFood(null)}
+                          className="text-xs font-semibold text-[#ab9a86] hover:text-white cursor-pointer"
+                        >
+                          Trocar seleção
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="text-[11px] font-bold text-[#ab9a86] block mb-1">
+                            Quantidade
+                          </label>
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            value={swapCustomQty}
+                            onChange={(e) => setSwapCustomQty(e.target.value)}
+                            className="w-full min-h-[44px] px-3 rounded-xl bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] text-sm font-bold text-[#f2e8d2] focus:outline-none tabular-nums"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[11px] font-bold text-[#ab9a86] block mb-1">
+                            Unidade
+                          </label>
+                          <select
+                            value={swapCustomUnitIdx}
+                            onChange={(e) => setSwapCustomUnitIdx(Number(e.target.value))}
+                            className="w-full min-h-[44px] px-2.5 rounded-xl bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] text-sm text-[#f2e8d2] focus:outline-none"
+                          >
+                            {swapCustomFood.units.map((u, idx) => (
+                              <option key={`${u.label}-${idx}`} value={idx}>
+                                {u.label} ({u.grams}g)
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+
+                      {swapCustomPreview && (
+                        <div className="p-2.5 rounded-lg bg-[#150c0c] border border-[#3b1b18] text-xs tabular-nums space-y-1">
+                          <div className="flex items-center justify-between">
+                            <span className="text-[#ab9a86]">Novo alimento:</span>
+                            <strong className="text-emerald-300">
+                              {swapCustomPreview.kcal} kcal · P {swapCustomPreview.protein}g · C{' '}
+                              {swapCustomPreview.carbs}g · G {swapCustomPreview.fat}g
+                            </strong>
+                          </div>
+                          <div className="flex items-center justify-between text-[11px] text-[#ab9a86]">
+                            <span>Diferença p/ original:</span>
+                            <span>
+                              {swapCustomPreview.kcal - swapPickerState.item.kcal >= 0 ? '+' : ''}
+                              {swapCustomPreview.kcal - swapPickerState.item.kcal} kcal
+                            </span>
+                          </div>
+                        </div>
+                      )}
+
+                      <button
+                        type="button"
+                        disabled={!swapCustomPreview}
+                        onClick={() => {
+                          if (swapCustomPreview) handleApplyStudentSwap(swapCustomPreview);
+                        }}
+                        className="w-full min-h-[46px] py-2.5 rounded-xl bg-gradient-to-r from-[#34d399] to-[#059669] text-[#071810] font-bold text-xs hover:brightness-110 disabled:opacity-50 cursor-pointer flex items-center justify-center gap-1.5"
+                      >
+                        <Check className="w-4 h-4" />
+                        <span>Confirmar Troca</span>
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="space-y-2">
+                    {swapSearchResults.length > 0 ? (
+                      swapSearchResults.map((food) => {
+                        const isPicked = swapCustomFood?.id === food.id;
+                        return (
+                          <button
+                            key={food.id}
+                            type="button"
+                            onClick={() => handleSelectCustomSwapFood(food)}
+                            className={`w-full min-h-[54px] p-3 rounded-xl border text-left flex items-center justify-between gap-2.5 cursor-pointer ${
+                              isPicked
+                                ? 'bg-[#16221b] border-emerald-400'
+                                : 'bg-[#1a1010] border-[#3b1b18] hover:border-[#d9ac3c]'
+                            }`}
+                          >
+                            <div className="min-w-0 flex-1">
+                              <strong className="text-sm font-bold text-[#f2e8d2] block truncate">
+                                {food.name}
+                              </strong>
+                              <span className="text-[11px] text-[#ab9a86] tabular-nums block">
+                                100g: {food.kcal} kcal · P {food.protein}g · C {food.carbs}g · G{' '}
+                                {food.fat}g
+                              </span>
+                            </div>
+                            <span className="px-2.5 py-1.5 rounded-lg bg-[#211312] border border-[#d9ac3c]/50 text-[#d9ac3c] text-xs font-bold shrink-0">
+                              Escolher
+                            </span>
+                          </button>
+                        );
+                      })
+                    ) : (
+                      <div className="p-6 text-center text-xs text-[#ab9a86]">
+                        Nenhum alimento encontrado para &ldquo;{swapSearchQuery}&rdquo;.
+                      </div>
+                    )}
+                  </div>
                 </div>
               )}
             </div>
