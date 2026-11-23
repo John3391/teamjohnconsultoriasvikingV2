@@ -67,9 +67,10 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       quotaExceeded: false,
     };
 
+    const skipFirestore = Boolean(body?.skipFirestore);
     for (const st of students) {
       if (!st || typeof st !== 'object' || !st.id) continue;
-      const w = await writeDocWithCache('students', String(st.id), st);
+      const w = await writeDocWithCache('students', String(st.id), st, { skipFirestore });
       if (w.ok) results.syncedStudentIds.push(String(st.id));
       if (w.firestoreSynced) results.firestoreSynced = true;
       if (w.kvSynced) results.kvSynced = true;
@@ -77,7 +78,9 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     }
 
     if (mainStore) {
-      const wMain = await writeDocWithCache('team_config', 'main_store', mainStore);
+      const wMain = await writeDocWithCache('team_config', 'main_store', mainStore, {
+        skipFirestore,
+      });
       results.mainSynced = wMain.ok;
       if (wMain.firestoreSynced) results.firestoreSynced = true;
       if (wMain.kvSynced) results.kvSynced = true;

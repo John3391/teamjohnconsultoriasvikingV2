@@ -182,6 +182,16 @@ interface MemoryEntry {
 }
 const memoryCache = new Map<string, MemoryEntry>();
 const MEMORY_TTL_MS = 12_000;
+let serverFirestoreQuotaBlockedUntil = 0;
+const SERVER_QUOTA_COOLDOWN_MS = 10 * 60 * 1000;
+
+function isServerFirestoreQuotaBlocked(): boolean {
+  return serverFirestoreQuotaBlockedUntil > Date.now();
+}
+
+function markServerFirestoreQuotaBlocked() {
+  serverFirestoreQuotaBlockedUntil = Date.now() + SERVER_QUOTA_COOLDOWN_MS;
+}
 
 function getFreshMemory<T = any>(key: string): T | null {
   const entry = memoryCache.get(key);
@@ -253,6 +263,7 @@ export async function readDocWithCache<T = Record<string, any>>(
       return { ok: true, data: null, source: 'firestore' };
     }
     if (res.status === 429) {
+      markServerFirestoreQuotaBlocked();
       const stale = getStaleMemory<T>(cacheKey);
       return {
         ok: Boolean(stale),
@@ -384,7 +395,8 @@ export interface FirestoreWriteResult {
 export async function writeDocWithCache(
   collectionName: string,
   docId: string,
-  data: Record<string, any>
+  data: Record<string, any>,
+  options?: { skipFirestore?: boolean }
 ): Promise<FirestoreWriteResult> {
   const cacheKey = `doc:${collectionName}:${docId}`;
   setMemory(cacheKey, data);
@@ -416,6 +428,24 @@ export async function writeDocWithCache(
     }
   }
 
+  if (options?.skipFirestore) {
+    return {
+      ok: true,
+      firestoreSynced: false,
+      kvSynced,
+    };
+  }
+
+  if (isServerFirestoreQuotaBlocked()) {
+    return {
+      ok: kvSynced,
+      firestoreSynced: false,
+      kvSynced,
+      quotaExceeded: true,
+      error: 'Cota diária do Firestore excedida.',
+    };
+  }
+
   const cfg = getFirebaseRestConfig();
   if (!cfg.projectId || !cfg.apiKey) {
     return {
@@ -438,6 +468,7 @@ export async function writeDocWithCache(
       body,
     });
     if (res.status === 429) {
+      markServerFirestoreQuotaBlocked();
       return {
         ok: kvSynced,
         firestoreSynced: false,
@@ -448,11 +479,16 @@ export async function writeDocWithCache(
     }
     if (!res.ok) {
       const txt = await res.text();
+      const isQuota =
+        txt.toLowerCase().includes('quota') || txt.toLowerCase().includes('resource_exhausted');
+      if (isQuota) {
+        markServerFirestoreQuotaBlocked();
+      }
       return {
         ok: kvSynced,
         firestoreSynced: false,
         kvSynced,
-        quotaExceeded: txt.toLowerCase().includes('quota'),
+        quotaExceeded: isQuota,
         error: txt.slice(0, 300),
       };
     }

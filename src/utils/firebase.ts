@@ -3,26 +3,87 @@ import { getAuth } from 'firebase/auth';
 import {
   getFirestore,
   initializeFirestore,
-  persistentLocalCache,
-  persistentMultipleTabManager,
+  memoryLocalCache,
   enableNetwork,
+  disableNetwork,
   doc,
   getDocFromServer,
   Firestore,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
+export const FIRESTORE_QUOTA_BLOCK_KEY = 'tj_firestore_quota_blocked_until';
+
+export function isQuotaStorageFlagActive(): boolean {
+  try {
+    const raw =
+      (typeof localStorage !== 'undefined' && localStorage.getItem(FIRESTORE_QUOTA_BLOCK_KEY)) ||
+      (typeof sessionStorage !== 'undefined' && sessionStorage.getItem(FIRESTORE_QUOTA_BLOCK_KEY));
+    if (!raw) return false;
+    const until = Number(raw);
+    if (!Number.isFinite(until) || until <= Date.now()) {
+      try {
+        localStorage.removeItem(FIRESTORE_QUOTA_BLOCK_KEY);
+      } catch {}
+      try {
+        sessionStorage.removeItem(FIRESTORE_QUOTA_BLOCK_KEY);
+      } catch {}
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function setQuotaStorageFlag(cooldownMs: number): void {
+  const until = Date.now() + cooldownMs;
+  try {
+    localStorage.setItem(FIRESTORE_QUOTA_BLOCK_KEY, String(until));
+  } catch {}
+  try {
+    sessionStorage.setItem(FIRESTORE_QUOTA_BLOCK_KEY, String(until));
+  } catch {}
+}
+
+export function clearQuotaStorageFlag(): void {
+  try {
+    localStorage.removeItem(FIRESTORE_QUOTA_BLOCK_KEY);
+  } catch {}
+  try {
+    sessionStorage.removeItem(FIRESTORE_QUOTA_BLOCK_KEY);
+  } catch {}
+}
+
+// Clean up any stale Firestore IndexedDB write queues left by previous persistentLocalCache sessions
+// so old failed mutations never replay in the background. Our app keeps its own local/IDB backups.
+if (typeof window !== 'undefined' && typeof window.indexedDB?.databases === 'function') {
+  void window.indexedDB
+    .databases()
+    .then((dbs) => {
+      dbs.forEach((entry) => {
+        if (entry?.name && entry.name.startsWith('firestore/')) {
+          try {
+            window.indexedDB.deleteDatabase(entry.name);
+          } catch {}
+        }
+      });
+    })
+    .catch(() => {});
+}
+
 const app = initializeApp(firebaseConfig);
 
 // CRITICAL: The app will break without specifying firestoreDatabaseId.
-// persistentLocalCache + persistentMultipleTabManager dramatically cuts Firestore daily read units
-// across reloads & multiple tabs on Vercel, while experimentalAutoDetectLongPolling avoids mobile/iframe WebChannel drops.
+// memoryLocalCache avoids persisting failed writes across reloads (which would otherwise cause
+// infinite SDK backoff retries on resource-exhausted), while experimentalAutoDetectLongPolling
+// avoids mobile/iframe WebChannel drops.
 let dbInstance: Firestore;
 try {
   dbInstance = initializeFirestore(
     app,
     {
-      localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }),
+      localCache: memoryLocalCache(),
       experimentalAutoDetectLongPolling: true,
     },
     firebaseConfig.firestoreDatabaseId
@@ -42,12 +103,32 @@ try {
 export const db = dbInstance;
 export const auth = getAuth(app);
 
+let firestoreNetworkPaused = false;
+
+export async function pauseFirestoreNetwork(): Promise<void> {
+  firestoreNetworkPaused = true;
+  try {
+    await disableNetwork(db);
+  } catch {
+    // Ignore if already disabled
+  }
+}
+
 export async function ensureFirestoreNetwork(): Promise<void> {
+  if (isQuotaStorageFlagActive()) {
+    await pauseFirestoreNetwork();
+    return;
+  }
+  firestoreNetworkPaused = false;
   try {
     await enableNetwork(db);
   } catch {
     // Ignore if already enabled or offline
   }
+}
+
+export function isFirestoreNetworkPaused(): boolean {
+  return firestoreNetworkPaused || isQuotaStorageFlagActive();
 }
 
 export enum OperationType {
@@ -114,12 +195,17 @@ export async function checkFirestoreConnectivity(): Promise<{ ok: boolean; reaso
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     return { ok: false, reason: 'offline' };
   }
+  if (isQuotaStorageFlagActive()) {
+    return { ok: false, reason: 'quota' };
+  }
   try {
     await getDocFromServer(doc(db, 'team_config', 'main_store'));
     return { ok: true };
   } catch (error) {
     const msg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
     if (msg.includes('resource-exhausted') || msg.includes('quota')) {
+      setQuotaStorageFlag(30 * 60 * 1000);
+      void pauseFirestoreNetwork();
       return { ok: false, reason: 'quota' };
     }
     if (msg.includes('offline') || msg.includes('unavailable') || msg.includes('network') || msg.includes('deadline')) {
@@ -130,14 +216,24 @@ export async function checkFirestoreConnectivity(): Promise<{ ok: boolean; reaso
 }
 
 export async function testConnection() {
+  if (isQuotaStorageFlagActive()) {
+    void pauseFirestoreNetwork();
+    return;
+  }
   try {
     await getDocFromServer(doc(db, 'team_config', 'main_store'));
     console.log('Firebase Firestore connection active.');
   } catch (error) {
+    const msg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+    if (msg.includes('resource-exhausted') || msg.includes('quota')) {
+      setQuotaStorageFlag(30 * 60 * 1000);
+      void pauseFirestoreNetwork();
+      return;
+    }
     if (error instanceof Error && error.message.includes('the client is offline')) {
       console.error('Please check your Firebase configuration.');
     }
   }
 }
 
-testConnection();
+void testConnection();

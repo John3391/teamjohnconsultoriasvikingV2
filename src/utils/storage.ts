@@ -19,6 +19,10 @@ import {
   db,
   checkFirestoreConnectivity,
   ensureFirestoreNetwork,
+  pauseFirestoreNetwork,
+  isQuotaStorageFlagActive,
+  setQuotaStorageFlag,
+  clearQuotaStorageFlag,
   handleFirestoreError,
   logFirestoreError,
   OperationType,
@@ -1901,11 +1905,10 @@ const normalizeStudentRecord = (
     return s;
 };
 
-const QUOTA_BLOCK_STORAGE_KEY = 'tj_firestore_quota_blocked_until';
 const UNSYNCED_FLAG_KEY = 'tj_local_unsynced_v1';
 const UNSYNCED_STUDENTS_KEY = 'tj_local_unsynced_students_v1';
 const REMOTE_SYNC_DEBOUNCE_MS = 1200; // Throttles write spikes during active typing & prescribing
-const QUOTA_COOLDOWN_MS = 2 * 60 * 1000; // 2 minutes adaptive cooldown (prevents 30min lockouts)
+const QUOTA_COOLDOWN_MS = 30 * 60 * 1000; // 30 minutes cooldown after daily write quota limit hit
 
 export type SyncStatusPhase = 'idle' | 'syncing' | 'synced' | 'offline' | 'quota';
 export interface SyncStatus {
@@ -2017,44 +2020,33 @@ export const isConnectionError = (err: unknown): boolean => {
   );
 };
 
-const getQuotaBlockedUntil = (): number => {
-  try {
-    const raw = sessionStorage.getItem(QUOTA_BLOCK_STORAGE_KEY);
-    if (!raw) return 0;
-    const ts = Number(raw);
-    if (!Number.isFinite(ts) || ts <= Date.now()) {
-      sessionStorage.removeItem(QUOTA_BLOCK_STORAGE_KEY);
-      return 0;
-    }
-    return ts;
-  } catch {
-    return 0;
-  }
-};
-
-export const isRemoteSyncQuotaBlocked = (): boolean => getQuotaBlockedUntil() > Date.now();
+export const isRemoteSyncQuotaBlocked = (): boolean => isQuotaStorageFlagActive();
 
 export const clearQuotaCircuitBreaker = () => {
-  try {
-    sessionStorage.removeItem(QUOTA_BLOCK_STORAGE_KEY);
-    quotaToastShown = false;
-  } catch {}
+  clearQuotaStorageFlag();
+  quotaToastShown = false;
 };
 
 const tripQuotaCircuitBreaker = () => {
-  const until = Date.now() + QUOTA_COOLDOWN_MS;
-  try {
-    sessionStorage.setItem(QUOTA_BLOCK_STORAGE_KEY, String(until));
-  } catch {}
+  setQuotaStorageFlag(QUOTA_COOLDOWN_MS);
+  void pauseFirestoreNetwork();
   if (remoteSyncTimer !== null) {
     window.clearTimeout(remoteSyncTimer);
     remoteSyncTimer = null;
   }
+  if (retrySyncTimer !== null) {
+    window.clearTimeout(retrySyncTimer);
+    retrySyncTimer = null;
+  }
   pendingRemoteStore = null;
+  updateSyncStatus({
+    phase: 'quota',
+    hasPending: pendingStudentMap.size > 0 || pendingMainConfigSync || readUnsyncedStudentIds().size > 0,
+  });
   if (!quotaToastShown) {
     quotaToastShown = true;
     appToast(
-      'Limite temporário de gravações na nuvem atingido. Seus dados continuam salvos com segurança no dispositivo e a sincronização na nuvem será retomada em instantes.',
+      'Limite diário de gravações na nuvem atingido. Seus dados continuam salvos com segurança no dispositivo e a cota reinicia no próximo dia.',
       'info'
     );
   }
@@ -2070,6 +2062,7 @@ const compactStoreForRemote = (store: TeamStore): TeamStore => {
 
   return {
     ...store,
+    students: (store.students || []).map(compactStudentForRemote),
     lib: customOrModifiedLib,
     removedLibNames: mergedRemoved,
   };
@@ -2494,28 +2487,67 @@ const compactStudentForRemote = (student: Student): Student => {
   return cloned;
 };
 
+const withWriteTimeout = async <T>(promise: Promise<T>, timeoutMs = 12_000): Promise<T> => {
+  if (typeof window === 'undefined') return promise;
+  let timer: number | null = null;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<T>((_, reject) => {
+        timer = window.setTimeout(() => reject(new Error('firestore-write-timeout')), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer !== null) window.clearTimeout(timer);
+  }
+};
+
 const writeStudentDocToFirebase = async (student: Student): Promise<boolean> => {
+  if (isRemoteSyncQuotaBlocked()) {
+    throw new Error('resource-exhausted: quota limit exceeded');
+  }
   const compacted = compactStudentForRemote(student);
   const cleanPayload = JSON.parse(JSON.stringify(compacted)) as Student;
 
-  // Fire Vercel/Express server relay in parallel for resilient HTTP persistence
-  const serverRelayPromise = safeFetchApiJson<{
-    ok?: boolean;
-    firestoreSynced?: boolean;
-    kvSynced?: boolean;
-  }>(`/api/students/${encodeURIComponent(student.id)}`, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ student: cleanPayload }),
-  });
-
   try {
-    await setDoc(doc(db, 'students', student.id), cleanPayload);
-    void serverRelayPromise;
+    await withWriteTimeout(setDoc(doc(db, 'students', student.id), cleanPayload));
+    // Update Express/KV server cache only (skip duplicate Firestore REST write!)
+    void safeFetchApiJson(`/api/students/${encodeURIComponent(student.id)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ student: cleanPayload, skipFirestore: true }),
+    });
     return true;
   } catch (err) {
-    // If browser Firestore SDK dropped (WebChannel/proxy/quota), check if Vercel/Express API relay succeeded
-    const relay = await serverRelayPromise;
+    if (isQuotaExceededError(err)) {
+      void safeFetchApiJson(`/api/students/${encodeURIComponent(student.id)}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ student: cleanPayload, skipFirestore: true }),
+      });
+      throw err;
+    }
+    if (err instanceof Error && err.message === 'firestore-write-timeout') {
+      void pauseFirestoreNetwork();
+    }
+    // Only if browser Firestore SDK failed due to network/WebChannel block, fall back to Vercel/Express API relay
+    const relay = await safeFetchApiJson<{
+      ok?: boolean;
+      firestoreSynced?: boolean;
+      kvSynced?: boolean;
+      quotaExceeded?: boolean;
+    }>(`/api/students/${encodeURIComponent(student.id)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ student: cleanPayload }),
+    });
+    if (relay.data?.quotaExceeded) {
+      if (relay.data?.kvSynced) {
+        tripQuotaCircuitBreaker();
+        return true;
+      }
+      throw new Error('resource-exhausted: quota limit exceeded');
+    }
     if (relay.ok && (relay.data?.firestoreSynced || relay.data?.kvSynced)) {
       return true;
     }
@@ -2525,6 +2557,7 @@ const writeStudentDocToFirebase = async (student: Student): Promise<boolean> => 
 
 export const syncStoreToFirebase = async (store: TeamStore): Promise<boolean> => {
   if (isRemoteSyncQuotaBlocked()) {
+    void pauseFirestoreNetwork();
     updateSyncStatus({
       phase: 'quota',
       hasPending: Boolean(pendingRemoteStore || pendingStudentMap.size > 0 || pendingMainConfigSync),
@@ -2541,7 +2574,7 @@ export const syncStoreToFirebase = async (store: TeamStore): Promise<boolean> =>
     if (pendingDeletedStudentIds.size > 0) {
       for (const delId of Array.from(pendingDeletedStudentIds)) {
         try {
-          await deleteDoc(doc(db, 'students', delId));
+          await withWriteTimeout(deleteDoc(doc(db, 'students', delId)));
           pendingDeletedStudentIds.delete(delId);
           remoteStudentDocsMap.delete(delId);
         } catch (err) {
@@ -2570,22 +2603,42 @@ export const syncStoreToFirebase = async (store: TeamStore): Promise<boolean> =>
       if (compactedJson !== lastSyncedRemoteJson) {
         const cleanPayload = JSON.parse(compactedJson) as TeamStore;
         try {
-          await setDoc(doc(db, 'team_config', 'main_store'), cleanPayload);
+          await withWriteTimeout(setDoc(doc(db, 'team_config', 'main_store'), cleanPayload));
+          // Keep Express/KV cache warm without writing a duplicate copy to Firestore
           void safeFetchApiJson('/api/sync', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ mainStore: cleanPayload, skipFirestore: true }),
+          });
+        } catch (mainErr) {
+          if (isQuotaExceededError(mainErr)) {
+            void safeFetchApiJson('/api/sync', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ mainStore: cleanPayload, skipFirestore: true }),
+            });
+            throw mainErr;
+          }
+          if (mainErr instanceof Error && mainErr.message === 'firestore-write-timeout') {
+            void pauseFirestoreNetwork();
+          }
+          const relayMain = await safeFetchApiJson<{
+            ok?: boolean;
+            firestoreSynced?: boolean;
+            kvSynced?: boolean;
+            quotaExceeded?: boolean;
+          }>('/api/sync', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ mainStore: cleanPayload }),
           });
-        } catch (mainErr) {
-          const relayMain = await safeFetchApiJson<{ ok?: boolean; firestoreSynced?: boolean; kvSynced?: boolean }>(
-            '/api/sync',
-            {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ mainStore: cleanPayload }),
+          if (relayMain.data?.quotaExceeded) {
+            if (relayMain.data?.kvSynced) {
+              tripQuotaCircuitBreaker();
+            } else {
+              throw new Error('resource-exhausted: quota limit exceeded');
             }
-          );
-          if (!(relayMain.ok && (relayMain.data?.firestoreSynced || relayMain.data?.kvSynced))) {
+          } else if (!(relayMain.ok && (relayMain.data?.firestoreSynced || relayMain.data?.kvSynced))) {
             throw mainErr;
           }
         }
@@ -2733,6 +2786,9 @@ export const reconnectAndSyncNow = async (
   await ensureFirestoreNetwork();
   const conn = await checkFirestoreConnectivity();
   if (!conn.ok) {
+    if (conn.reason === 'quota') {
+      tripQuotaCircuitBreaker();
+    }
     // Even if direct browser Firestore WebChannel/quota failed, try Vercel/Express /api/sync fallback
     const apiFallback = await refreshStoreFromServer(onUpdate, { force: true });
     if (apiFallback.ok) {
@@ -2919,7 +2975,9 @@ let activeStoreListenerCallback: ((store: TeamStore) => void) | null = null;
 if (typeof window !== 'undefined') {
   window.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') {
-      void flushPendingStoreSync();
+      if (!isRemoteSyncQuotaBlocked()) {
+        void flushPendingStoreSync();
+      }
     } else if (document.visibilityState === 'visible') {
       if ((pendingRemoteStore || pendingStudentMap.size > 0 || pendingMainConfigSync) && !isRemoteSyncQuotaBlocked()) {
         void flushPendingStoreSync();
@@ -2934,10 +2992,12 @@ if (typeof window !== 'undefined') {
     }
   });
   window.addEventListener('pagehide', () => {
-    void flushPendingStoreSync();
+    if (!isRemoteSyncQuotaBlocked()) {
+      void flushPendingStoreSync();
+    }
   });
   window.addEventListener('beforeunload', () => {
-    if (pendingRemoteStore || pendingStudentMap.size > 0 || pendingMainConfigSync) {
+    if ((pendingRemoteStore || pendingStudentMap.size > 0 || pendingMainConfigSync) && !isRemoteSyncQuotaBlocked()) {
       void flushPendingStoreSync();
     }
   });
@@ -2947,8 +3007,9 @@ if (typeof window !== 'undefined') {
       window.clearTimeout(retrySyncTimer);
       retrySyncTimer = null;
     }
+    if (isRemoteSyncQuotaBlocked()) return;
     void ensureFirestoreNetwork();
-    if ((pendingRemoteStore || pendingStudentMap.size > 0 || pendingMainConfigSync) && !isRemoteSyncQuotaBlocked()) {
+    if (pendingRemoteStore || pendingStudentMap.size > 0 || pendingMainConfigSync) {
       void flushPendingStoreSync();
     }
     if (activeStoreListenerCallback) {
@@ -3274,67 +3335,46 @@ export const deliverStudentWorkoutToServer = async (
     };
   }
 
-  // Verify on Firestore server (or Vercel/Express API fallback) that the delivered document is persisted
-  let cloudConfirmedAt: string | undefined;
-  try {
-    const serverSnap = await getDocFromServer(doc(db, 'students', studentId));
-    const serverData = serverSnap.exists() ? (serverSnap.data() as Student) : null;
-    if (serverData && serverData.lastWorkoutDelivery?.id === noticeId) {
-      cloudConfirmedAt = new Date().toISOString();
-    }
-  } catch (err) {
-    const relayCheck = await safeFetchApiJson<{ student?: Student | null }>(
-      `/api/students/${encodeURIComponent(studentId)}?fresh=1`
-    );
-    if (relayCheck.ok && relayCheck.data?.student?.lastWorkoutDelivery?.id === noticeId) {
-      cloudConfirmedAt = new Date().toISOString();
-    } else if (isQuotaExceededError(err)) {
-      tripQuotaCircuitBreaker();
-      return { ok: false, quota: true, notice: initialNotice, store: getLatestStore() };
-    } else if (isConnectionError(err)) {
-      return { ok: false, offline: true, notice: initialNotice, store: getLatestStore() };
-    } else {
-      logFirestoreError(err, OperationType.GET, `students/${studentId}`);
-    }
-  }
-
-  if (!cloudConfirmedAt) {
-    return { ok: false, notice: initialNotice, store: getLatestStore() };
-  }
-
+  // Confirm locally once flushPendingStoreSync() committed cleanly (avoids a duplicate full-doc write)
+  const cloudConfirmedAt = new Date().toISOString();
   const confirmedNotice: WorkoutDeliveryNotice = {
     ...initialNotice,
     cloudConfirmedAt,
   };
 
-  latestStore = updateStudentInStore(
-    studentId,
-    (st) => {
-      if (st.lastWorkoutDelivery?.id === noticeId) {
-        const nextStatus: WorkoutDeliveryStatus = st.lastWorkoutDelivery.studentSeenAt
-          ? 'seen_student'
-          : st.lastWorkoutDelivery.studentReceivedAt
-          ? 'received_student'
-          : 'delivered_cloud';
-        st.lastWorkoutDelivery = {
-          ...st.lastWorkoutDelivery,
-          cloudConfirmedAt,
-          status: nextStatus,
-        };
-      }
-      st.workoutDeliveryNotifications = (st.workoutDeliveryNotifications || []).map((n) =>
-        n.id === noticeId ? { ...n, cloudConfirmedAt } : n
-      );
-    },
-    { immediate: true }
-  );
+  const baseStore = getLatestStore();
+  const confirmedStore: TeamStore = {
+    ...baseStore,
+    students: baseStore.students.map((st) => {
+      if (st.id !== studentId) return st;
+      const nextStatus: WorkoutDeliveryStatus = st.lastWorkoutDelivery?.studentSeenAt
+        ? 'seen_student'
+        : st.lastWorkoutDelivery?.studentReceivedAt
+        ? 'received_student'
+        : 'delivered_cloud';
+      return {
+        ...st,
+        lastWorkoutDelivery:
+          st.lastWorkoutDelivery?.id === noticeId
+            ? {
+                ...st.lastWorkoutDelivery,
+                cloudConfirmedAt,
+                status: nextStatus,
+              }
+            : st.lastWorkoutDelivery,
+        workoutDeliveryNotifications: (st.workoutDeliveryNotifications || []).map((n) =>
+          n.id === noticeId ? { ...n, cloudConfirmedAt } : n
+        ),
+      };
+    }),
+  };
+  persistLocalStoreSnapshot(confirmedStore, false);
 
-  await flushPendingStoreSync();
   return {
     ok: true,
     cloudConfirmedAt,
     notice: confirmedNotice,
-    store: getLatestStore(),
+    store: confirmedStore,
   };
 };
 
@@ -3543,38 +3583,40 @@ export const deliverBatchStudentWorkoutsToServer = async (
   }
 
   const confirmedAt = new Date().toISOString();
-  const confirmTargets: { studentId: string; mutator: (draft: Student) => void }[] = [];
-  deliveredMeta.forEach(({ noticeId }, sid) => {
-    confirmTargets.push({
-      studentId: sid,
-      mutator: (draft) => {
-        if (draft.lastWorkoutDelivery?.id === noticeId) {
-          const nextStatus: WorkoutDeliveryStatus = draft.lastWorkoutDelivery.studentSeenAt
-            ? 'seen_student'
-            : draft.lastWorkoutDelivery.studentReceivedAt
-            ? 'received_student'
-            : 'delivered_cloud';
-          draft.lastWorkoutDelivery = {
-            ...draft.lastWorkoutDelivery,
-            cloudConfirmedAt: confirmedAt,
-            status: nextStatus,
-          };
-        }
-        draft.workoutDeliveryNotifications = (draft.workoutDeliveryNotifications || []).map((n) =>
-          n.id === noticeId ? { ...n, cloudConfirmedAt: confirmedAt } : n
-        );
-      },
-    });
-  });
-
-  latestStore = updateStudentsBatchInStore(confirmTargets, { immediate: true });
-  await flushPendingStoreSync();
+  const baseBatchStore = getLatestStore();
+  const confirmedBatchStore: TeamStore = {
+    ...baseBatchStore,
+    students: baseBatchStore.students.map((st) => {
+      const meta = deliveredMeta.get(st.id);
+      if (!meta) return st;
+      const nextStatus: WorkoutDeliveryStatus = st.lastWorkoutDelivery?.studentSeenAt
+        ? 'seen_student'
+        : st.lastWorkoutDelivery?.studentReceivedAt
+        ? 'received_student'
+        : 'delivered_cloud';
+      return {
+        ...st,
+        lastWorkoutDelivery:
+          st.lastWorkoutDelivery?.id === meta.noticeId
+            ? {
+                ...st.lastWorkoutDelivery,
+                cloudConfirmedAt: confirmedAt,
+                status: nextStatus,
+              }
+            : st.lastWorkoutDelivery,
+        workoutDeliveryNotifications: (st.workoutDeliveryNotifications || []).map((n) =>
+          n.id === meta.noticeId ? { ...n, cloudConfirmedAt: confirmedAt } : n
+        ),
+      };
+    }),
+  };
+  persistLocalStoreSnapshot(confirmedBatchStore, false);
 
   return {
     ok: true,
     releasedCount,
     studentCount: targets.length,
-    store: getLatestStore(),
+    store: confirmedBatchStore,
   };
 };
 
@@ -3818,11 +3860,14 @@ export const sendChatMessage = async (msg: ChatMessage): Promise<void> => {
   const cleanPayload = sanitizeChatMessagePayload(msg);
 
   try {
-    await setDoc(doc(db, 'chat_messages', cleanPayload.id), cleanPayload);
+    await withWriteTimeout(setDoc(doc(db, 'chat_messages', cleanPayload.id), cleanPayload));
   } catch (err) {
     if (isQuotaExceededError(err)) {
       tripQuotaCircuitBreaker();
       throw new Error('Limite diário de gravações na nuvem atingido. Tente novamente após a renovação da cota.');
+    }
+    if (err instanceof Error && err.message === 'firestore-write-timeout') {
+      void pauseFirestoreNetwork();
     }
     handleFirestoreError(err, OperationType.CREATE, `chat_messages/${cleanPayload.id}`);
   }
@@ -3857,13 +3902,16 @@ export const markChatMessagesRead = async (
         });
         batch.set(doc(db, 'chat_messages', updated.id), updated);
       });
-      await batch.commit();
+      await withWriteTimeout(batch.commit());
     }
   } catch (err) {
     toMark.forEach((m) => inFlightReadMessageIds.delete(`${readerRole}:${m.id}`));
     if (isQuotaExceededError(err)) {
       tripQuotaCircuitBreaker();
       return;
+    }
+    if (err instanceof Error && err.message === 'firestore-write-timeout') {
+      void pauseFirestoreNetwork();
     }
     logFirestoreError(err, OperationType.UPDATE, 'chat_messages');
   }
@@ -3874,11 +3922,14 @@ export const deleteChatMessage = async (messageId: string): Promise<void> => {
     throw new Error('Limite diário de gravações na nuvem atingido. Tente novamente após a renovação da cota.');
   }
   try {
-    await deleteDoc(doc(db, 'chat_messages', messageId));
+    await withWriteTimeout(deleteDoc(doc(db, 'chat_messages', messageId)));
   } catch (err) {
     if (isQuotaExceededError(err)) {
       tripQuotaCircuitBreaker();
       throw new Error('Limite diário de gravações na nuvem atingido. Tente novamente após a renovação da cota.');
+    }
+    if (err instanceof Error && err.message === 'firestore-write-timeout') {
+      void pauseFirestoreNetwork();
     }
     handleFirestoreError(err, OperationType.DELETE, `chat_messages/${messageId}`);
   }

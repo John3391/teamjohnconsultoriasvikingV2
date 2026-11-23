@@ -1367,6 +1367,7 @@ ${
     let kvSynced = false;
     let quotaExceeded = false;
 
+    const skipFirestore = Boolean(req.body?.skipFirestore);
     for (const st of students) {
       if (!st || typeof st !== 'object' || !st.id) continue;
       localStore[st.id] = {
@@ -1374,7 +1375,7 @@ ${
         updatedAt: st.updatedAt || new Date().toISOString(),
       };
       syncedStudentIds.push(st.id);
-      const w = await writeDocWithCache('students', String(st.id), st);
+      const w = await writeDocWithCache('students', String(st.id), st, { skipFirestore });
       if (w.firestoreSynced) firestoreSynced = true;
       if (w.kvSynced) kvSynced = true;
       if (w.quotaExceeded) quotaExceeded = true;
@@ -1385,7 +1386,9 @@ ${
 
     let mainSynced = false;
     if (mainStore) {
-      const wMain = await writeDocWithCache('team_config', 'main_store', mainStore);
+      const wMain = await writeDocWithCache('team_config', 'main_store', mainStore, {
+        skipFirestore,
+      });
       mainSynced = true;
       if (wMain.firestoreSynced) firestoreSynced = true;
       if (wMain.kvSynced) kvSynced = true;
@@ -1444,7 +1447,8 @@ ${
       updatedAt: payload.updatedAt,
     };
     writeStudentsStore(store);
-    const writeRes = await writeDocWithCache('students', studentId, payload);
+    const skipFirestore = Boolean(req.body?.skipFirestore);
+    const writeRes = await writeDocWithCache('students', studentId, payload, { skipFirestore });
     res.json({
       ok: true,
       studentId,

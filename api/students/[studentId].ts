@@ -43,7 +43,8 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       updatedAt: incomingStudent.updatedAt || nowIso,
     };
 
-    const writeRes = await writeDocWithCache('students', studentId, payload);
+    const skipFirestore = Boolean(body?.skipFirestore);
+    const writeRes = await writeDocWithCache('students', studentId, payload, { skipFirestore });
     return sendJson(res, writeRes.ok ? 200 : 503, {
       ok: writeRes.ok,
       studentId,
