@@ -6,6 +6,7 @@ import {
   calculateDailyMacros,
   formatDateBR,
   iso,
+  suggestAutoMacroTargetsForStudent,
 } from '../utils/calc';
 import { saveStore, updateStudentInStore } from '../utils/storage';
 import { suggestDefaultFiberGoal } from '../utils/nutrition';
@@ -26,6 +27,12 @@ interface DietMacroCalculatorProps {
   onUpdateStore: (newStore: TeamStore) => void;
   onSaved?: () => void;
   onUseGoalAndMonitor?: () => void;
+  presetOverride?: {
+    bw: number;
+    objective: MacroObjective;
+    activityLevel: ActivityLevel;
+    nonce: number;
+  } | null;
 }
 
 export const DietMacroCalculator: React.FC<DietMacroCalculatorProps> = ({
@@ -34,24 +41,41 @@ export const DietMacroCalculator: React.FC<DietMacroCalculatorProps> = ({
   onUpdateStore,
   onSaved,
   onUseGoalAndMonitor,
+  presetOverride,
 }) => {
-  const [macroBw, setMacroBw] = useState<number>(() => student.macroGoal?.bw || student.bw || 75);
+  const autoDefaults = useMemo(() => suggestAutoMacroTargetsForStudent(student), [student]);
+
+  const [macroBw, setMacroBw] = useState<number>(
+    () => student.macroGoal?.bw || autoDefaults.currentBw
+  );
   const [macroActivity, setMacroActivity] = useState<ActivityLevel>(
-    () => student.macroGoal?.activityLevel || 'moderado'
+    () => student.macroGoal?.activityLevel || autoDefaults.activityLevel
   );
   const [macroObjective, setMacroObjective] = useState<MacroObjective>(
-    () => student.macroGoal?.objective || 'manutencao'
+    () => student.macroGoal?.objective || autoDefaults.inferredObjective
   );
   const [mealsPerDay, setMealsPerDay] = useState<number>(4);
   const [syncProfileBw, setSyncProfileBw] = useState<boolean>(true);
   const [macroSavedFeedback, setMacroSavedFeedback] = useState<boolean>(false);
 
   useEffect(() => {
-    setMacroBw(student.macroGoal?.bw || student.bw || 75);
-    setMacroActivity(student.macroGoal?.activityLevel || 'moderado');
-    setMacroObjective(student.macroGoal?.objective || 'manutencao');
+    if (presetOverride) {
+      setMacroBw(presetOverride.bw);
+      setMacroObjective(presetOverride.objective);
+      setMacroActivity(presetOverride.activityLevel);
+      setMacroSavedFeedback(false);
+      return;
+    }
+    setMacroBw(student.macroGoal?.bw || autoDefaults.currentBw);
+    setMacroActivity(student.macroGoal?.activityLevel || autoDefaults.activityLevel);
+    setMacroObjective(student.macroGoal?.objective || autoDefaults.inferredObjective);
     setMacroSavedFeedback(false);
-  }, [student.id, student.macroGoal?.updatedAt, student.macroGoal?.coachUpdatedAt]);
+  }, [
+    student.id,
+    student.macroGoal?.updatedAt,
+    student.macroGoal?.coachUpdatedAt,
+    presetOverride?.nonce,
+  ]);
 
   const macroResult = useMemo(
     () => calculateDailyMacros(macroBw, macroActivity, macroObjective),
@@ -80,6 +104,7 @@ export const DietMacroCalculator: React.FC<DietMacroCalculatorProps> = ({
         }
         s.bw = nextBw;
         s.bwLogs = nextBwLogs;
+        s.bwGoalType = macroResult.objective;
         s.macroGoal = {
           bw: macroResult.bw,
           activityLevel: macroResult.activityLevel,

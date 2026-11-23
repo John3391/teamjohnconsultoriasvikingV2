@@ -2718,6 +2718,126 @@ export const calculateDailyMacros = (
   };
 };
 
+export interface StudentAutoMacroSuggestion {
+  currentBw: number;
+  bwSource: 'bwLogs' | 'profile' | 'macroGoal' | 'default';
+  bwDate?: string;
+  inferredObjective: MacroObjective;
+  objectiveSource: 'bwGoalType' | 'bwTarget' | 'macroGoal' | 'anamnesis_tags' | 'default';
+  activityLevel: ActivityLevel;
+  result: MacroCalculationResult;
+  fiberG: number;
+  needsUpdate: boolean;
+  updateReason: string | null;
+}
+
+export const suggestAutoMacroTargetsForStudent = (
+  student: Student,
+  overrideObjective?: MacroObjective,
+  overrideActivity?: ActivityLevel,
+  overrideBw?: number
+): StudentAutoMacroSuggestion => {
+  const logs = student.bwLogs || [];
+  let latestLogBw = 0;
+  let latestLogDate: string | undefined;
+  if (logs.length > 0) {
+    const sorted = [...logs]
+      .filter((entry) => Number.isFinite(Number(entry?.bw)) && Number(entry.bw) > 0)
+      .sort((a, b) => (a.d < b.d ? 1 : a.d > b.d ? -1 : 0));
+    if (sorted[0]) {
+      latestLogBw = Math.round(Number(sorted[0].bw) * 10) / 10;
+      latestLogDate = sorted[0].d;
+    }
+  }
+
+  let currentBw = 75;
+  let bwSource: StudentAutoMacroSuggestion['bwSource'] = 'default';
+  if (overrideBw && overrideBw > 0) {
+    currentBw = Math.round(overrideBw * 10) / 10;
+    bwSource = 'profile';
+  } else if (latestLogBw > 0) {
+    currentBw = latestLogBw;
+    bwSource = 'bwLogs';
+  } else if (Number(student.bw) > 0) {
+    currentBw = Math.round(Number(student.bw) * 10) / 10;
+    bwSource = 'profile';
+  } else if (Number(student.macroGoal?.bw) > 0) {
+    currentBw = Math.round(Number(student.macroGoal!.bw) * 10) / 10;
+    bwSource = 'macroGoal';
+  }
+
+  let inferredObjective: MacroObjective = 'manutencao';
+  let objectiveSource: StudentAutoMacroSuggestion['objectiveSource'] = 'default';
+
+  if (student.bwGoalType) {
+    inferredObjective = student.bwGoalType;
+    objectiveSource = 'bwGoalType';
+  } else if (Number(student.bwTarget) > 0 && currentBw > 0) {
+    const target = Number(student.bwTarget);
+    if (target < currentBw - 0.5) {
+      inferredObjective = 'cutting';
+    } else if (target > currentBw + 0.5) {
+      inferredObjective = 'bulking';
+    } else {
+      inferredObjective = 'manutencao';
+    }
+    objectiveSource = 'bwTarget';
+  } else if (student.macroGoal?.objective) {
+    inferredObjective = student.macroGoal.objective;
+    objectiveSource = 'macroGoal';
+  } else {
+    const goalText = [
+      student.anamnesis?.data?.primaryObjective || '',
+      ...(student.tags || []),
+      ...(student.goals || []).map((g) => `${g.title} ${g.notes || ''}`),
+    ]
+      .join(' ')
+      .toLowerCase();
+    if (/cutting|emagrec|perda de gordura|secar|defini[çc][ãa]o|reduzir peso|bajar/i.test(goalText)) {
+      inferredObjective = 'cutting';
+      objectiveSource = 'anamnesis_tags';
+    } else if (/bulking|ganho de massa|hipertrof|ganhar peso|massa muscular|super[áa]vit/i.test(goalText)) {
+      inferredObjective = 'bulking';
+      objectiveSource = 'anamnesis_tags';
+    }
+  }
+
+  const effectiveObjective = overrideObjective || inferredObjective;
+  const effectiveActivity: ActivityLevel =
+    overrideActivity || student.macroGoal?.activityLevel || 'moderado';
+
+  const result = calculateDailyMacros(currentBw, effectiveActivity, effectiveObjective);
+  const fiberG = Math.max(25, Math.round((result.calories / 1000) * 14));
+
+  const savedGoal = student.macroGoal;
+  let needsUpdate = false;
+  let updateReason: string | null = null;
+
+  if (!savedGoal || !savedGoal.calories) {
+    needsUpdate = true;
+    updateReason = 'Nenhuma meta diária definida ainda';
+  } else if (savedGoal.objective !== effectiveObjective) {
+    needsUpdate = true;
+    updateReason = `Objetivo atual diferente da meta salva (${savedGoal.objective})`;
+  } else if (Math.abs((savedGoal.bw || currentBw) - currentBw) >= 0.8) {
+    needsUpdate = true;
+    updateReason = `Peso atual (${currentBw} kg) difere da meta salva (${savedGoal.bw} kg)`;
+  }
+
+  return {
+    currentBw,
+    bwSource,
+    bwDate: latestLogDate,
+    inferredObjective,
+    objectiveSource,
+    activityLevel: effectiveActivity,
+    result,
+    fiberG,
+    needsUpdate,
+    updateReason,
+  };
+};
+
 // Strip athlete execution logs when saving weeks into a reusable WorkoutTemplate
 export const sanitizeTemplateWeeks = (weeks: WeekPeriod[]): WeekPeriod[] => {
   return weeks.map((w) => ({

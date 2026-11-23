@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { X, Utensils, Calculator } from 'lucide-react';
-import { FoodItem, Student, TeamStore } from '../types';
+import { ActivityLevel, FoodItem, MacroObjective, Student, TeamStore } from '../types';
 import { DietMacroCalculator } from './DietMacroCalculator';
 import { MealMonitor } from './MealMonitor';
 import { SmartNutritionTips } from './SmartNutritionTips';
 import { MacroDistributionPieCard } from './MacroDistributionPieCard';
+import { AutoMacroSuggestionCard } from './AutoMacroSuggestionCard';
 import { getLocalDateISO, summarizeDayMeals } from '../utils/nutrition';
 
 interface MacroDietModalProps {
@@ -32,11 +33,18 @@ export const MacroDietModal: React.FC<MacroDietModalProps> = ({
     food: FoodItem;
     nonce: number;
   } | null>(null);
+  const [calculatorPreset, setCalculatorPreset] = useState<{
+    bw: number;
+    objective: MacroObjective;
+    activityLevel: ActivityLevel;
+    nonce: number;
+  } | null>(null);
 
   useEffect(() => {
     if (isOpen) {
       setSelectedDate(getLocalDateISO());
       setActiveTab('refeicoes');
+      setCalculatorPreset(null);
     }
   }, [isOpen]);
 
@@ -122,6 +130,19 @@ export const MacroDietModal: React.FC<MacroDietModalProps> = ({
 
         {/* Scrollable Body */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4">
+          {activeTab === 'refeicoes' && (
+            <AutoMacroSuggestionCard
+              store={store}
+              student={student}
+              readOnly={readOnly}
+              onUpdateStore={onUpdateStore}
+              onOpenCalculatorWithPreset={(preset) => {
+                setCalculatorPreset({ ...preset, nonce: Date.now() });
+                setActiveTab('calculadora');
+              }}
+            />
+          )}
+
           <SmartNutritionTips
             key={selectedDate}
             student={student}
@@ -155,6 +176,7 @@ export const MacroDietModal: React.FC<MacroDietModalProps> = ({
               student={student}
               onUpdateStore={onUpdateStore}
               onUseGoalAndMonitor={() => setActiveTab('refeicoes')}
+              presetOverride={calculatorPreset}
             />
           )}
         </div>
