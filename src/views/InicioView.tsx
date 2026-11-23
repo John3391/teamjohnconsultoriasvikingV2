@@ -17,7 +17,7 @@ import {
   findExerciseLibraryItem,
   findExerciseVideoItem,
 } from '../utils/calc';
-import { updateStudentInStore } from '../utils/storage';
+import { updateStudentInStore, markStudentWorkoutDeliverySeen } from '../utils/storage';
 import { exportWorkoutPDF } from '../utils/pdf';
 import { appToast } from '../components/AppDialogHost';
 import { DiarioBordo } from '../components/DiarioBordo';
@@ -79,9 +79,7 @@ export const InicioView: React.FC<InicioViewProps> = ({
   ).length;
 
   const handleMarkSeen = () => {
-    const committed = updateStudentInStore(student.id, (s) => {
-      s.seen = new Date().toISOString();
-    });
+    const committed = markStudentWorkoutDeliverySeen(student.id);
     onUpdateStore(committed);
   };
 
@@ -251,13 +249,45 @@ export const InicioView: React.FC<InicioViewProps> = ({
         <div className="space-y-4">
           <div className="card-viking p-4 sm:p-5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-3">
-                <h3 className="font-cinzel text-xl font-bold text-[#f2e8d2]">
-                  Semana {activeWeekIndex + 1}
-                </h3>
-                <span className="px-2.5 py-0.5 rounded-full text-sm font-semibold border border-[#d9ac3c] text-[#d9ac3c]">
-                  {activeWeek.ph}
-                </span>
+              <div className="space-y-0.5">
+                <div className="flex items-center gap-3 flex-wrap">
+                  <h3 className="font-cinzel text-xl font-bold text-[#f2e8d2]">
+                    Semana {activeWeekIndex + 1}
+                  </h3>
+                  <span className="px-2.5 py-0.5 rounded-full text-sm font-semibold border border-[#d9ac3c] text-[#d9ac3c]">
+                    {activeWeek.ph}
+                  </span>
+                </div>
+                {(activeWeek.firstPublishedAt || activeWeek.pub || activeWeek.firstDeliveredAt) && (
+                  <p className="text-[11px] text-[#ab9a86] tabular-nums">
+                    {(activeWeek.firstPublishedAt || activeWeek.pub) && (
+                      <>
+                        Publicado em{' '}
+                        <strong className="text-[#f2e8d2]">
+                          {new Date(activeWeek.firstPublishedAt || activeWeek.pub || '').toLocaleString('pt-BR', {
+                            day: '2-digit',
+                            month: '2-digit',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </strong>
+                      </>
+                    )}
+                    {activeWeek.firstDeliveredAt && (
+                      <>
+                        {' · '}Entregue em{' '}
+                        <strong className="text-emerald-300">
+                          {new Date(activeWeek.firstDeliveredAt).toLocaleString('pt-BR', {
+                            day: '2-digit',
+                            month: '2-digit',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </strong>
+                      </>
+                    )}
+                  </p>
+                )}
               </div>
               <div className="flex items-center gap-2">
                 <span className="text-xs text-[#ab9a86] font-semibold">

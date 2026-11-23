@@ -79,6 +79,9 @@ import {
   subscribeToSyncStatus,
   getSyncStatus,
   flushPendingStoreSync,
+  reconnectAndSyncNow,
+  deliverStudentWorkoutToServer,
+  recordWeekActivity,
   upsertAccessorySessionLog,
   SyncStatus,
 } from '../utils/storage';
@@ -133,6 +136,10 @@ import {
   Video,
   Image as ImageIcon,
   PenLine,
+  CloudCheck,
+  RefreshCw,
+  History,
+  WifiOff,
 } from 'lucide-react';
 
 interface PctInputProps {
@@ -439,9 +446,38 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
   const [calSchedNotes, setCalSchedNotes] = useState<string>('');
 
   const [syncStatus, setSyncStatus] = useState<SyncStatus>(getSyncStatus);
+  const [isDelivering, setIsDelivering] = useState<boolean>(false);
+  const [expandedLogWeeks, setExpandedLogWeeks] = useState<Record<number, boolean>>({});
   useEffect(() => {
     return subscribeToSyncStatus(setSyncStatus);
   }, []);
+
+  const formatDateTimeBR = (isoStr?: string | null): string => {
+    if (!isoStr) return '';
+    const d = new Date(isoStr);
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toLocaleString('pt-BR', {
+      day: '2-digit',
+      month: '2-digit',
+      year: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  };
+
+  const formatDateTimeSecondsBR = (isoStr?: string | null): string => {
+    if (!isoStr) return '';
+    const d = new Date(isoStr);
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toLocaleString('pt-BR', {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
+  };
 
   // Share / Repassar Semana modal state
   const [shareWeekIndex, setShareWeekIndex] = useState<number | null>(null);
@@ -1193,23 +1229,89 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
   };
 
   // State update helpers (strictly isolated to active student.id against latest authoritative store)
-  const updateStudent = (mutator: (st: Student) => void, options?: { immediate?: boolean }) => {
-    const updatedStore = updateStudentInStore(student.id, mutator, {
-      immediate: options?.immediate,
-    });
+  const updateStudent = (
+    mutator: (st: Student) => void,
+    options?: { immediate?: boolean; skipEditStamp?: boolean }
+  ) => {
+    const nowIso = new Date().toISOString();
+    const updatedStore = updateStudentInStore(
+      student.id,
+      (st) => {
+        mutator(st);
+        if (!readOnly && !options?.skipEditStamp) {
+          st.lastWorkoutEditedAt = nowIso;
+          if (activeWeekIndex !== null && st.weeks[activeWeekIndex]) {
+            recordWeekActivity(
+              st.weeks[activeWeekIndex],
+              'edited',
+              'Treino editado pelo treinador',
+              'c',
+              nowIso
+            );
+          }
+        }
+      },
+      {
+        immediate: options?.immediate,
+      }
+    );
     if (updatedStore) {
       onUpdateStore(updatedStore);
+    }
+  };
+
+  // Deliver workouts to Firestore + verify cloud persistence + create Notificações notice
+  const handleDeliverWorkout = async (targetWeekIndices?: number[] | null) => {
+    if (readOnly || isDelivering) return;
+    setIsDelivering(true);
+    try {
+      const res = await deliverStudentWorkoutToServer(student.id, {
+        weekIndices:
+          targetWeekIndices && targetWeekIndices.length > 0 ? targetWeekIndices : undefined,
+        activeWeekIndex,
+      });
+      if (!res) return;
+      onUpdateStore(res.store);
+      setNewlyPublishedWeekIndex(
+        res.notice.weekIndices.length === 1 ? res.notice.weekIndices[0] : -1
+      );
+      setShowNewPublicationBanner(true);
+      if (res.ok) {
+        appToast(
+          `Treino salvo e entregue na nuvem para ${student.name}! Aviso criado em Notificações.`,
+          'success'
+        );
+      } else if (res.offline) {
+        appToast(
+          'Treino salvo no computador/dispositivo! Sem internet no momento — será entregue na nuvem ao reconectar.',
+          'info'
+        );
+      } else if (res.quota) {
+        appToast(
+          'Treino salvo localmente com sucesso! Limite diário da nuvem atingido no momento.',
+          'info'
+        );
+      } else {
+        appToast(
+          'Treino salvo localmente e aviso criado em Notificações. Clique em Atualizar para reenviar para a nuvem.',
+          'info'
+        );
+      }
+    } finally {
+      setIsDelivering(false);
     }
   };
 
   // Week Operations
   const handleAddWeek = () => {
     const nextIdx = student.weeks.length;
+    const nowIso = new Date().toISOString();
     updateStudent(
       (st) => {
         const n = st.weeks.length;
         const w = genWeeks(1, st.rm, n, st.division || 'raw_joelheira', true)[0];
-        w.pub = w.pub || new Date().toISOString();
+        w.pub = w.pub || nowIso;
+        recordWeekActivity(w, 'published', 'Publicado pela primeira vez', 'c', w.pub);
         st.weeks.push(w);
       },
       { immediate: true }
@@ -1246,9 +1348,15 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
         { title: 'Gerar Novo Ciclo', confirmLabel: 'Substituir', danger: true }
       )
     ) {
+      const nowIso = new Date().toISOString();
       updateStudent(
         (st) => {
-          st.weeks = genWeeks(4, st.rm, 0, st.division || 'raw_joelheira', true);
+          const generated = genWeeks(4, st.rm, 0, st.division || 'raw_joelheira', true);
+          generated.forEach((w) => {
+            w.pub = w.pub || nowIso;
+            recordWeekActivity(w, 'published', 'Publicado pela primeira vez', 'c', w.pub);
+          });
+          st.weeks = generated;
         },
         { immediate: true }
       );
@@ -1277,6 +1385,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
         const nowIso = new Date().toISOString();
         newCycleWeeks.forEach((w) => {
           if (!w.pub) w.pub = nowIso;
+          recordWeekActivity(w, 'published', 'Publicado pela primeira vez', 'c', w.pub);
         });
         st.weeks.push(...newCycleWeeks);
       },
@@ -1289,10 +1398,17 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
   };
 
   const handlePublishWeek = (weekIndex: number, publish: boolean) => {
+    const nowIso = new Date().toISOString();
     updateStudent(
       (st) => {
-        if (!st.weeks[weekIndex]) return;
-        st.weeks[weekIndex].pub = publish ? new Date().toISOString() : null;
+        const w = st.weeks[weekIndex];
+        if (!w) return;
+        if (publish) {
+          w.pub = w.pub || nowIso;
+          recordWeekActivity(w, 'published', 'Publicado pela primeira vez', 'c', w.pub);
+        } else {
+          w.pub = null;
+        }
       },
       { immediate: true }
     );
@@ -1304,7 +1420,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
     }
     appToast(
       publish
-        ? `Semana ${weekIndex + 1} liberada e destacada no mapa da periodização!`
+        ? `Semana ${weekIndex + 1} liberada! Clique em "Salvar e Entregar" para notificar o aluno.`
         : `Semana ${weekIndex + 1} voltou para rascunho.`,
       publish ? 'success' : 'info'
     );
@@ -1314,7 +1430,10 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
     updateStudent(
       (st) => {
         const nowIso = new Date().toISOString();
-        st.weeks.forEach((w) => (w.pub = w.pub || nowIso));
+        st.weeks.forEach((w) => {
+          w.pub = w.pub || nowIso;
+          recordWeekActivity(w, 'published', 'Publicado pela primeira vez', 'c', w.pub);
+        });
       },
       { immediate: true }
     );
@@ -1333,9 +1452,11 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
       (st) => {
         const w = st.weeks[weekIndex];
         if (!w) return;
+        const nowIso = new Date().toISOString();
         const nextFin = w.fin ? null : iso(new Date());
         w.fin = nextFin;
         if (nextFin) {
+          recordWeekActivity(w, 'completed', 'Semana concluída pelo aluno', 'a', nowIso);
           st.workoutNotifications = st.workoutNotifications || [];
           st.workoutNotifications.unshift({
             id: uid(),
@@ -1343,7 +1464,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
             studentName: st.name,
             weekIndex,
             tab: 'Semana completa',
-            completedAt: new Date().toISOString(),
+            completedAt: nowIso,
             summary: `${(w.ex || []).length} exercícios`,
             readByCoach: false,
           });
@@ -1384,9 +1505,10 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
         } else {
           w.completedTabs.push(tabLabel);
           const now = new Date();
+          const nowIso = now.toISOString();
           const todayIso = iso(now);
           st.lastWorkoutDate = todayIso;
-          st.lastWorkoutTime = now.toISOString();
+          st.lastWorkoutTime = nowIso;
           st.activityDates = st.activityDates || [];
           if (!st.activityDates.includes(todayIso)) {
             st.activityDates.push(todayIso);
@@ -1399,7 +1521,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
             studentName: st.name,
             weekIndex,
             tab: tabLabel,
-            completedAt: now.toISOString(),
+            completedAt: nowIso,
             summary: `${tabExCount} exercício(s)`,
             readByCoach: false,
           });
@@ -1408,6 +1530,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
           if (allDone) {
             w.fin = todayIso;
             completedWholeWeek = true;
+            recordWeekActivity(w, 'completed', 'Semana concluída pelo aluno', 'a', nowIso);
             const nextUnfinishedIdx = st.weeks.findIndex(
               (wk, i) => i > weekIndex && !wk.fin && (!readOnly || !!wk.pub)
             );
@@ -2227,7 +2350,11 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
     updateStudent(
       (st) => {
         const w = st.weeks[activeWeekIndex];
-        if (!w.pub) w.pub = new Date().toISOString();
+        if (!w.pub) {
+          const pubIso = new Date().toISOString();
+          w.pub = pubIso;
+          recordWeekActivity(w, 'published', 'Publicado pela primeira vez', 'c', pubIso);
+        }
         insertedGlobalIdx = w.ex.length;
         w.ex.push({
           d: activeTab,
@@ -2300,7 +2427,11 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
     updateStudent(
       (st) => {
         const w = st.weeks[activeWeekIndex];
-        if (!w.pub) w.pub = new Date().toISOString();
+        if (!w.pub) {
+          const pubIso = new Date().toISOString();
+          w.pub = pubIso;
+          recordWeekActivity(w, 'published', 'Publicado pela primeira vez', 'c', pubIso);
+        }
         names.forEach((exerciseName) => {
           const isPwr = isPowerliftingExercise(exerciseName);
           const isOhp = isOhpExercise(exerciseName);
@@ -3870,25 +4001,14 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
               {!readOnly && (
                 <button
                   type="button"
-                  onClick={() => {
-                    if (syncStatus.hasPending) {
-                      void flushPendingStoreSync().then((ok) => {
-                        if (ok) {
-                          appToast('Prescrição entregue ao aluno em tempo real!', 'success');
-                        } else {
-                          appToast('Prescrição salva no dispositivo e aguardando sincronização.', 'info');
-                        }
-                      });
-                    } else {
-                      appToast('Todas as prescrições já estão entregues e atualizadas para o aluno!', 'success');
-                    }
-                  }}
-                  className="min-h-[32px] px-2.5 py-1 rounded-lg bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[11px] font-semibold text-[#ab9a86] hover:text-[#f2e8d2] flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
-                  title="Status da entrega na nuvem (toque para verificar ou enviar agora)"
+                  onClick={() => void handleDeliverWorkout()}
+                  disabled={isDelivering}
+                  className="min-h-[34px] px-3 py-1 rounded-lg bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[11px] font-semibold text-[#f2e8d2] flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap disabled:opacity-60"
+                  title="Salvar no computador/nuvem, entregar ao aluno e registrar em Notificações"
                 >
                   <Zap
                     className={`w-3.5 h-3.5 ${
-                      syncStatus.phase === 'syncing'
+                      isDelivering || syncStatus.phase === 'syncing'
                         ? 'text-[#d9ac3c] animate-pulse'
                         : syncStatus.phase === 'offline' || syncStatus.phase === 'quota'
                         ? 'text-amber-400'
@@ -3896,13 +4016,21 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                     }`}
                   />
                   <span>
-                    {syncStatus.phase === 'syncing'
-                      ? 'Entregando...'
+                    {isDelivering
+                      ? 'Salvando e Entregando...'
+                      : syncStatus.phase === 'syncing'
+                      ? 'Sincronizando...'
                       : syncStatus.phase === 'offline' || syncStatus.phase === 'quota'
-                      ? 'Salvo Localmente'
-                      : syncStatus.hasPending
-                      ? 'Entregar Agora'
-                      : 'Entrega Imediata Ativa'}
+                      ? 'Salvo no Computador · Reconectar'
+                      : syncStatus.hasPending ||
+                        student.weeks.some((w) => !w.pub) ||
+                        Boolean(
+                          student.lastWorkoutEditedAt &&
+                            (!student.lastWorkoutDelivery?.deliveredAt ||
+                              student.lastWorkoutEditedAt > student.lastWorkoutDelivery.deliveredAt)
+                        )
+                      ? 'Salvar e Entregar Pendente'
+                      : 'Nuvem & Entrega OK'}
                   </span>
                 </button>
               )}
@@ -3998,6 +4126,125 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
               </div>
             )}
           </div>
+
+          {/* Computer / Mobile Save, Connectivity & Delivery Confirmation Bar */}
+          {!readOnly && student.weeks.length > 0 && (() => {
+            const lastDelivery = student.lastWorkoutDelivery;
+            const hasUnpublished = student.weeks.some((w) => !w.pub);
+            const hasCoachEditsAfterDelivery = Boolean(
+              student.lastWorkoutEditedAt &&
+                (!lastDelivery?.deliveredAt ||
+                  student.lastWorkoutEditedAt > lastDelivery.deliveredAt)
+            );
+            const needsDelivery = hasUnpublished || hasCoachEditsAfterDelivery || syncStatus.hasPending;
+            const isOfflineState = syncStatus.phase === 'offline' || syncStatus.phase === 'quota';
+
+            return (
+              <div
+                className={`p-3.5 rounded-2xl border flex flex-col lg:flex-row lg:items-center justify-between gap-3 ${
+                  isOfflineState
+                    ? 'bg-[#251710] border-amber-500/60'
+                    : needsDelivery
+                    ? 'bg-[#21180b] border-[#d9ac3c]/70'
+                    : 'bg-[#121c15] border-emerald-500/45'
+                }`}
+              >
+                <div className="space-y-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2 text-xs font-bold">
+                    {isOfflineState ? (
+                      <>
+                        <WifiOff className="w-4 h-4 text-amber-400 shrink-0" />
+                        <span className="text-amber-300">
+                          Sem conexão — salvo com segurança no computador. Reconecte para entregar ao aluno.
+                        </span>
+                      </>
+                    ) : needsDelivery ? (
+                      <>
+                        <Clock className="w-4 h-4 text-[#d9ac3c] shrink-0" />
+                        <span className="text-[#f2e8d2]">
+                          Alterações salvas localmente — clique em <span className="text-[#d9ac3c]">Salvar e Entregar</span> para enviar e gerar aviso.
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <CloudCheck className="w-4 h-4 text-emerald-400 shrink-0" />
+                        <span className="text-emerald-300">
+                          Treino salvo na nuvem e entregue
+                          {lastDelivery?.cloudConfirmedAt
+                            ? ` em ${formatDateTimeBR(lastDelivery.cloudConfirmedAt)}`
+                            : ''}
+                        </span>
+                      </>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#ab9a86]">
+                    {lastDelivery ? (
+                      <>
+                        <span>
+                          Último envio: <strong className="text-[#f2e8d2]">{lastDelivery.summary}</strong> ({formatDateTimeBR(lastDelivery.deliveredAt)})
+                        </span>
+                        <span>·</span>
+                        {lastDelivery.studentSeenAt ? (
+                          <span className="text-emerald-300 font-semibold">
+                            ✔ Visualizado pelo aluno em {formatDateTimeBR(lastDelivery.studentSeenAt)}
+                          </span>
+                        ) : lastDelivery.studentReceivedAt ? (
+                          <span className="text-sky-300 font-semibold">
+                            ✓ Recebido no app do aluno em {formatDateTimeBR(lastDelivery.studentReceivedAt)}
+                          </span>
+                        ) : (
+                          <span className="text-[#d9ac3c] font-semibold">
+                            ⏳ Aguardando aluno atualizar / abrir
+                          </span>
+                        )}
+                      </>
+                    ) : (
+                      <span>Nenhuma entrega registrada ainda em Notificações para {student.name}.</span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={isDelivering}
+                    onClick={() => void handleDeliverWorkout()}
+                    className="min-h-[42px] px-4 py-2 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-xs hover:brightness-110 flex items-center justify-center gap-1.5 shadow-md cursor-pointer disabled:opacity-60 whitespace-nowrap"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    <span>{isDelivering ? 'Salvando e Entregando...' : 'Salvar e Entregar ao Aluno'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void reconnectAndSyncNow((remoteStore) => {
+                        onUpdateStore(remoteStore);
+                      }).then((res) => {
+                        if (res.ok) {
+                          appToast(
+                            res.flushedLocal || res.updated
+                              ? 'Status atualizado e sincronizado com o servidor!'
+                              : 'Conexão OK · Tudo sincronizado com a nuvem.',
+                            'success'
+                          );
+                        } else {
+                          appToast(
+                            'Sem conexão no momento. Alterações seguem protegidas neste dispositivo.',
+                            'info'
+                          );
+                        }
+                      });
+                    }}
+                    className="min-h-[42px] px-3 py-2 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#f2e8d2] text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
+                    title="Verificar conexão e atualizar status de entrega e recebimento do aluno"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5 text-[#d9ac3c]" />
+                    <span>Atualizar Status</span>
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
 
           {displayedWeekEntries.length === 0 && (
             <div className="card-viking p-6 sm:p-8 text-center space-y-3 border-dashed">
@@ -4172,6 +4419,114 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                       {!readOnly ? 'Prescrever ›' : 'Abrir Treino ›'}
                     </span>
                   </div>
+
+                  {/* Per-Week Activity Log (Visible to both Coach and Student) */}
+                  {(w.firstPublishedAt || w.pub || w.firstDeliveredAt || (w.activityLog && w.activityLog.length > 0)) && (() => {
+                    const firstPub = w.firstPublishedAt || w.pub;
+                    const logEntries = w.activityLog || [];
+                    const isLogExpanded = Boolean(expandedLogWeeks[originalIndex]);
+                    return (
+                      <div
+                        className="mt-2.5 pt-2 border-t border-[#3b1b18]/60 space-y-1.5"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[#ab9a86] tabular-nums">
+                            {firstPub && (
+                              <span className="inline-flex items-center gap-1">
+                                <History className="w-3 h-3 text-[#d9ac3c]" />
+                                <span>
+                                  1ª Publicação:{' '}
+                                  <strong className="text-[#f2e8d2]">
+                                    {formatDateTimeBR(firstPub)}
+                                  </strong>
+                                </span>
+                              </span>
+                            )}
+                            {w.firstDeliveredAt && (
+                              <span className="inline-flex items-center gap-1">
+                                <CloudCheck className="w-3 h-3 text-emerald-400" />
+                                <span>
+                                  1ª Entrega:{' '}
+                                  <strong className="text-emerald-300">
+                                    {formatDateTimeBR(w.firstDeliveredAt)}
+                                  </strong>
+                                </span>
+                              </span>
+                            )}
+                            {w.lastDeliveredAt && w.lastDeliveredAt !== w.firstDeliveredAt && (
+                              <span>
+                                Atualizado:{' '}
+                                <strong className="text-[#f2e8d2]">
+                                  {formatDateTimeBR(w.lastDeliveredAt)}
+                                </strong>
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex items-center gap-1.5">
+                            {!readOnly && (
+                              <button
+                                type="button"
+                                disabled={isDelivering}
+                                onClick={() => void handleDeliverWorkout([originalIndex])}
+                                className="px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-500/45 text-emerald-300 hover:bg-emerald-500/25 text-[10px] font-bold cursor-pointer"
+                                title="Salvar e entregar esta semana específica ao aluno"
+                              >
+                                Salvar e Entregar
+                              </button>
+                            )}
+                            {logEntries.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setExpandedLogWeeks((prev) => ({
+                                    ...prev,
+                                    [originalIndex]: !prev[originalIndex],
+                                  }))
+                                }
+                                className="px-2 py-0.5 rounded-md bg-[#160e0d] border border-[#3b1b18] hover:border-[#d9ac3c] text-[10px] font-semibold text-[#ab9a86] hover:text-[#d9ac3c] flex items-center gap-1 cursor-pointer"
+                              >
+                                <span>Log ({logEntries.length})</span>
+                                {isLogExpanded ? (
+                                  <ChevronUp className="w-3 h-3" />
+                                ) : (
+                                  <ChevronDown className="w-3 h-3" />
+                                )}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        {isLogExpanded && logEntries.length > 0 && (
+                          <div className="p-2.5 rounded-xl bg-[#120a0a] border border-[#3b1b18] space-y-1.5">
+                            {logEntries.map((ev) => (
+                              <div
+                                key={ev.id}
+                                className="flex flex-wrap items-center justify-between gap-2 text-[11px] tabular-nums"
+                              >
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <span
+                                    className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
+                                      ev.actorRole === 'a'
+                                        ? 'bg-sky-500/15 text-sky-300 border border-sky-500/30'
+                                        : 'bg-[#d9ac3c]/15 text-[#d9ac3c] border border-[#d9ac3c]/30'
+                                    }`}
+                                  >
+                                    {ev.actorRole === 'a' ? 'Aluno' : 'Treinador'}
+                                  </span>
+                                  <span className="text-[#f2e8d2] truncate">{ev.label}</span>
+                                </div>
+                                <span className="text-[10px] text-[#ab9a86] shrink-0">
+                                  {formatDateTimeSecondsBR(ev.timestamp)}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
               </React.Fragment>
             );
@@ -4453,17 +4808,32 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                     <span>Sem.</span>
                   </button>
                   {!readOnly && (
-                    <button
-                      type="button"
-                      onClick={() => handlePublishWeek(activeWeekIndex, !activeWeek.pub)}
-                      className={`min-h-[38px] px-2.5 py-1.5 rounded-xl text-[11px] font-bold border cursor-pointer transition-colors whitespace-nowrap ${
-                        activeWeek.pub
-                          ? 'bg-[#2a2008] border-[#d9ac3c] text-[#d9ac3c]'
-                          : 'bg-[#d9ac3c] border-[#d9ac3c] text-black'
-                      }`}
-                    >
-                      {activeWeek.pub ? '✔ Publicado' : '📤 Publicar'}
-                    </button>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={isDelivering}
+                        onClick={() => void handleDeliverWorkout([activeWeekIndex])}
+                        className="min-h-[38px] px-2.5 py-1.5 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-all hover:brightness-110 disabled:opacity-60 whitespace-nowrap"
+                        title="Salvar alterações, publicar esta semana e enviar aviso em Notificações"
+                      >
+                        <Send className="w-3.5 h-3.5" />
+                        <span className="hidden sm:inline">
+                          {isDelivering ? 'Entregando...' : 'Salvar e Entregar'}
+                        </span>
+                        <span className="sm:hidden">Entregar</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handlePublishWeek(activeWeekIndex, !activeWeek.pub)}
+                        className={`min-h-[38px] px-2.5 py-1.5 rounded-xl text-[11px] font-bold border cursor-pointer transition-colors whitespace-nowrap ${
+                          activeWeek.pub
+                            ? 'bg-[#2a2008] border-[#d9ac3c] text-[#d9ac3c]'
+                            : 'bg-[#150c0c] border-[#3b1b18] text-[#ab9a86]'
+                        }`}
+                      >
+                        {activeWeek.pub ? '✔ Publicado' : 'Rascunho'}
+                      </button>
+                    </div>
                   )}
                   <button
                     onClick={() => {
@@ -4485,6 +4855,87 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                     className="h-full bg-gradient-to-r from-[#c0261c] via-[#d9ac3c] to-[#e8c056] transition-all duration-300"
                     style={{ width: `${tabProgressPct}%` }}
                   />
+                </div>
+              )}
+              {(activeWeek.firstPublishedAt || activeWeek.pub || activeWeek.firstDeliveredAt || (activeWeek.activityLog && activeWeek.activityLog.length > 0)) && (
+                <div className="px-3.5 sm:px-6 py-1.5 bg-[#120a0a] border-t border-[#3b1b18]/60 flex flex-wrap items-center justify-between gap-2 text-[10px] sm:text-[11px] text-[#ab9a86] tabular-nums">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
+                    {(activeWeek.firstPublishedAt || activeWeek.pub) && (
+                      <span className="inline-flex items-center gap-1">
+                        <History className="w-3 h-3 text-[#d9ac3c]" />
+                        <span>
+                          1ª Publicação:{' '}
+                          <strong className="text-[#f2e8d2]">
+                            {formatDateTimeBR(activeWeek.firstPublishedAt || activeWeek.pub)}
+                          </strong>
+                        </span>
+                      </span>
+                    )}
+                    {activeWeek.firstDeliveredAt && (
+                      <span className="inline-flex items-center gap-1">
+                        <CloudCheck className="w-3 h-3 text-emerald-400" />
+                        <span>
+                          1ª Entrega:{' '}
+                          <strong className="text-emerald-300">
+                            {formatDateTimeBR(activeWeek.firstDeliveredAt)}
+                          </strong>
+                        </span>
+                      </span>
+                    )}
+                    {activeWeek.lastDeliveredAt && activeWeek.lastDeliveredAt !== activeWeek.firstDeliveredAt && (
+                      <span>
+                        Última Entrega:{' '}
+                        <strong className="text-[#f2e8d2]">
+                          {formatDateTimeBR(activeWeek.lastDeliveredAt)}
+                        </strong>
+                      </span>
+                    )}
+                  </div>
+                  {(activeWeek.activityLog?.length || 0) > 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExpandedLogWeeks((prev) => ({
+                          ...prev,
+                          [activeWeekIndex]: !prev[activeWeekIndex],
+                        }))
+                      }
+                      className="text-[#d9ac3c] hover:underline font-semibold flex items-center gap-1 cursor-pointer"
+                    >
+                      <span>Ver log ({activeWeek.activityLog?.length})</span>
+                      {expandedLogWeeks[activeWeekIndex] ? (
+                        <ChevronUp className="w-3 h-3" />
+                      ) : (
+                        <ChevronDown className="w-3 h-3" />
+                      )}
+                    </button>
+                  )}
+                </div>
+              )}
+              {expandedLogWeeks[activeWeekIndex] && (activeWeek.activityLog?.length || 0) > 0 && (
+                <div className="px-3.5 sm:px-6 py-2 bg-[#100808] border-t border-[#3b1b18] space-y-1 max-h-36 overflow-y-auto">
+                  {(activeWeek.activityLog || []).map((ev) => (
+                    <div
+                      key={ev.id}
+                      className="flex flex-wrap items-center justify-between gap-2 text-[11px] tabular-nums"
+                    >
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
+                            ev.actorRole === 'a'
+                              ? 'bg-sky-500/15 text-sky-300 border border-sky-500/30'
+                              : 'bg-[#d9ac3c]/15 text-[#d9ac3c] border border-[#d9ac3c]/30'
+                          }`}
+                        >
+                          {ev.actorRole === 'a' ? 'Aluno' : 'Treinador'}
+                        </span>
+                        <span className="text-[#f2e8d2] truncate">{ev.label}</span>
+                      </div>
+                      <span className="text-[10px] text-[#ab9a86] shrink-0">
+                        {formatDateTimeSecondsBR(ev.timestamp)}
+                      </span>
+                    </div>
+                  ))}
                 </div>
               )}
             </div>
@@ -9775,27 +10226,43 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                           + Adicionar Exercícios da Biblioteca (Individual ou Vários)
                         </button>
 
-                        <div className="flex items-center justify-between p-3 rounded-xl bg-[#211312] border border-[#3b1b18] text-xs">
-                          {activeWeek.pub ? (
-                            <div className="flex items-center gap-2">
-                              <span className="text-[#d9ac3c] font-semibold">
-                                📤 Publicado em {formatDateBR(activeWeek.pub.slice(0, 10))}
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3 rounded-xl bg-[#211312] border border-[#3b1b18] text-xs">
+                          <div className="space-y-0.5">
+                            {activeWeek.firstPublishedAt || activeWeek.pub ? (
+                              <span className="text-[#d9ac3c] font-semibold block">
+                                📤 1ª Publicação: {formatDateTimeBR(activeWeek.firstPublishedAt || activeWeek.pub)}
+                                {activeWeek.firstDeliveredAt
+                                  ? ` · 1ª Entrega: ${formatDateTimeBR(activeWeek.firstDeliveredAt)}`
+                                  : ''}
                               </span>
+                            ) : (
+                              <span className="text-[#ab9a86] block">
+                                Semana em rascunho — salve e entregue para liberar ao aluno.
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={isDelivering}
+                              onClick={() => void handleDeliverWorkout([activeWeekIndex])}
+                              className="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                            >
+                              <Send className="w-3.5 h-3.5" />
+                              <span>
+                                {isDelivering ? 'Entregando...' : 'Salvar e Entregar Semana ao Aluno'}
+                              </span>
+                            </button>
+                            {activeWeek.pub && (
                               <button
+                                type="button"
                                 onClick={() => handlePublishWeek(activeWeekIndex, false)}
-                                className="px-3 py-1 rounded bg-[#3b1b18] text-[#f2e8d2]"
+                                className="min-h-[38px] px-3 py-1.5 rounded-lg bg-[#3b1b18] text-[#f2e8d2] cursor-pointer"
                               >
                                 Despublicar
                               </button>
-                            </div>
-                          ) : (
-                            <button
-                              onClick={() => handlePublishWeek(activeWeekIndex, true)}
-                              className="w-full py-2 rounded bg-[#d9ac3c] text-black font-bold"
-                            >
-                              📤 Salvar e Postar para o Aluno
-                            </button>
-                          )}
+                            )}
+                          </div>
                         </div>
                       </div>
                     )}
@@ -9868,14 +10335,12 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
 
                     <button
                       type="button"
-                      onClick={() => handlePublishWeek(activeWeekIndex, !activeWeek.pub)}
-                      className={`min-h-[42px] py-2 px-3 rounded-xl text-xs font-bold border flex items-center justify-center gap-1 cursor-pointer flex-none ${
-                        activeWeek.pub
-                          ? 'bg-[#2a2008] border-[#d9ac3c] text-[#d9ac3c]'
-                          : 'bg-[#211312] border-[#3b1b18] text-[#f2e8d2]'
-                      }`}
+                      disabled={isDelivering}
+                      onClick={() => void handleDeliverWorkout([activeWeekIndex])}
+                      className="min-h-[42px] py-2 px-3 rounded-xl text-xs font-bold border border-emerald-400/70 bg-emerald-500/20 text-emerald-300 flex items-center justify-center gap-1 cursor-pointer flex-none disabled:opacity-60"
                     >
-                      <span>{activeWeek.pub ? '✔ Publicado' : '📤 Publicar'}</span>
+                      <Send className="w-3.5 h-3.5" />
+                      <span>{isDelivering ? 'Enviando...' : 'Entregar'}</span>
                     </button>
                   </div>
                 );

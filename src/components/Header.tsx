@@ -6,7 +6,6 @@ import {
   Eye,
   Sword,
   LogOut,
-  Bot,
   Bell,
   Check,
   X,
@@ -26,6 +25,7 @@ import {
   WorkoutCompletionNotification,
   WorkoutDeliveryNotice,
 } from '../types';
+import { SyncStatusPhase } from '../utils/storage';
 import { appConfirm } from './AppDialogHost';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -43,12 +43,13 @@ interface HeaderProps {
   unreadChatCount?: number;
   isSyncing?: boolean;
   hasPendingSync?: boolean;
+  syncPhase?: SyncStatusPhase;
   onToggleSidebar: () => void;
   onNavigateBack: () => void;
   onNavigateForward: () => void;
   onToggleReadOnly: () => void;
   onLogout: () => void;
-  onOpenAICoach: () => void;
+  onOpenAICoach?: () => void;
   onOpenChat: () => void;
   onOpen1RMCalculator: () => void;
   onOpenMacroDiet?: () => void;
@@ -88,12 +89,12 @@ export const Header: React.FC<HeaderProps> = ({
   unreadChatCount = 0,
   isSyncing = false,
   hasPendingSync = false,
+  syncPhase = 'synced',
   onToggleSidebar,
   onNavigateBack,
   onNavigateForward,
   onToggleReadOnly,
   onLogout,
-  onOpenAICoach,
   onOpenChat,
   onOpen1RMCalculator,
   onOpenMacroDiet,
@@ -565,19 +566,31 @@ export const Header: React.FC<HeaderProps> = ({
             onClick={onRefreshSync}
             disabled={isSyncing}
             className={`relative flex items-center gap-1.5 px-3 min-h-[40px] rounded-xl bg-[#211312] border text-[#f2e8d2] hover:border-[#d9ac3c] hover:text-[#d9ac3c] disabled:opacity-60 transition-colors text-xs font-semibold cursor-pointer whitespace-nowrap ${
-              hasPendingSync ? 'border-amber-400/70' : 'border-[#3b1b18]'
+              syncPhase === 'offline' || syncPhase === 'quota'
+                ? 'border-amber-500/80 text-amber-200'
+                : hasPendingSync
+                ? 'border-amber-400/70'
+                : 'border-[#3b1b18]'
             }`}
             title={
-              hasPendingSync
+              syncPhase === 'offline'
+                ? 'Conexão instável — clique para reconectar e salvar/atualizar treinos'
+                : hasPendingSync
                 ? 'Há alterações aguardando envio — clique para salvar e atualizar'
                 : 'Atualizar dados e treinos do servidor'
             }
           >
             <RefreshCw className={`w-4 h-4 text-[#d9ac3c] ${isSyncing ? 'animate-spin' : ''}`} />
             <span>
-              {isSyncing ? 'Atualizando...' : hasPendingSync ? 'Atualizar (Pendente)' : 'Atualizar'}
+              {isSyncing
+                ? 'Atualizando...'
+                : syncPhase === 'offline'
+                ? 'Reconectar'
+                : hasPendingSync
+                ? 'Atualizar (Enviar)'
+                : 'Atualizar'}
             </span>
-            {hasPendingSync && !isSyncing && (
+            {(hasPendingSync || syncPhase === 'offline') && !isSyncing && (
               <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
             )}
           </button>
@@ -692,10 +705,25 @@ export const Header: React.FC<HeaderProps> = ({
                   onRefreshSync();
                 }}
                 disabled={isSyncing}
-                className="w-full flex items-center gap-2.5 px-3 py-2.5 min-h-[44px] rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c] text-xs font-semibold cursor-pointer text-left"
+                className={`w-full flex items-center justify-between gap-2.5 px-3 py-2.5 min-h-[44px] rounded-xl bg-[#211312] border text-[#f2e8d2] hover:border-[#d9ac3c] text-xs font-semibold cursor-pointer text-left ${
+                  hasPendingSync || syncPhase === 'offline' ? 'border-amber-400/70' : 'border-[#3b1b18]'
+                }`}
               >
-                <RefreshCw className={`w-4 h-4 text-[#d9ac3c] shrink-0 ${isSyncing ? 'animate-spin' : ''}`} />
-                <span>{isSyncing ? 'Atualizando dados...' : 'Atualizar do Servidor'}</span>
+                <span className="flex items-center gap-2.5">
+                  <RefreshCw className={`w-4 h-4 text-[#d9ac3c] shrink-0 ${isSyncing ? 'animate-spin' : ''}`} />
+                  <span>
+                    {isSyncing
+                      ? 'Atualizando dados...'
+                      : syncPhase === 'offline'
+                      ? 'Reconectar e Atualizar'
+                      : hasPendingSync
+                      ? 'Atualizar (Enviar pendentes)'
+                      : 'Atualizar do Servidor'}
+                  </span>
+                </span>
+                {(hasPendingSync || syncPhase === 'offline') && !isSyncing && (
+                  <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse shrink-0" />
+                )}
               </button>
             )}
 

@@ -42,6 +42,14 @@ import {
   subscribeToChatMessages,
   refreshChatMessagesFromServer,
   refreshStoreFromServer,
+  reconnectAndSyncNow,
+  restoreIndexedDBBackupIfNeeded,
+  subscribeToSyncStatus,
+  getSyncStatus,
+  SyncStatus,
+  acknowledgeStudentWorkoutDelivery,
+  markStudentWorkoutDeliverySeen,
+  markCoachDeliveryNotificationRead,
   fetchStudentDocFromServer,
 } from './utils/storage';
 
@@ -116,6 +124,7 @@ export default function App() {
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>(loadCachedChatMessages);
   const [chatExerciseRef, setChatExerciseRef] = useState<string | null>(null);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>(getSyncStatus);
 
   const [pendingDirectAccess, setPendingDirectAccess] = useState<{
     studentId: string;
@@ -150,8 +159,15 @@ export default function App() {
   const [loginMessage, setLoginMessage] = useState<string | null>(null);
   const [hasSyncedServer, setHasSyncedServer] = useState<boolean>(false);
 
-  // Subscribe to real-time Firebase Firestore database updates & sync on mobile browser resume/reconnect
+  // Subscribe to real-time Firebase Firestore database updates, PC IndexedDB recovery & sync status
   useEffect(() => {
+    const unsubscribeStatus = subscribeToSyncStatus(setSyncStatus);
+    void restoreIndexedDBBackupIfNeeded().then((recovered) => {
+      if (recovered) {
+        setStore(recovered);
+      }
+    });
+
     const unsubscribe = subscribeToFirebaseStore((remoteStore) => {
       setStore(remoteStore);
       setHasSyncedServer(true);
@@ -181,6 +197,7 @@ export default function App() {
     window.addEventListener('online', triggerResumeSync);
 
     return () => {
+      unsubscribeStatus();
       unsubscribe();
       document.removeEventListener('visibilitychange', triggerResumeSync);
       window.removeEventListener('pageshow', triggerResumeSync);
@@ -463,7 +480,7 @@ export default function App() {
     setIsSyncing(true);
     try {
       const [result] = await Promise.all([
-        refreshStoreFromServer((remoteStore) => {
+        reconnectAndSyncNow((remoteStore) => {
           setStore(remoteStore);
         }),
         refreshChatMessagesFromServer((msgs) => {
@@ -471,14 +488,17 @@ export default function App() {
         }),
       ]);
       if (result.ok) {
-        appToast(
-          result.updated
-            ? 'Dados e treinos atualizados com sucesso!'
-            : 'Tudo já está atualizado com o servidor.',
-          'success'
-        );
+        if (result.flushedLocal && result.updated) {
+          appToast('Alterações salvas na nuvem e novos treinos recebidos!', 'success');
+        } else if (result.flushedLocal) {
+          appToast('Alterações locais salvas e entregues na nuvem com sucesso!', 'success');
+        } else if (result.updated) {
+          appToast('Dados e treinos atualizados com sucesso!', 'success');
+        } else {
+          appToast('Tudo já está atualizado com o servidor.', 'success');
+        }
       } else if (result.reason === 'offline') {
-        appToast('Sem conexão com o servidor no momento. Exibindo dados salvos no dispositivo.', 'error');
+        appToast('Sem conexão com o servidor no momento. Seus dados continuam salvos no computador/dispositivo.', 'error');
       } else if (result.reason === 'quota') {
         appToast('Limite diário da nuvem atingido. Exibindo dados salvos localmente.', 'info');
       } else {
@@ -601,35 +621,84 @@ export default function App() {
         .sort((a, b) => (a.completedAt < b.completedAt ? 1 : -1))
     : [];
 
-  // Browser Push notifications honoring student preferences (workout, chat, financial)
+  const coachDeliveryNotifications = !isStudentViewer
+    ? (store.students || [])
+        .flatMap((s) => s.workoutDeliveryNotifications || [])
+        .sort((a, b) => (a.deliveredAt < b.deliveredAt ? 1 : -1))
+    : [];
+
+  const studentDeliveryNotifications = isStudentViewer
+    ? [...(currentStudent.workoutDeliveryNotifications || [])].sort((a, b) =>
+        a.deliveredAt < b.deliveredAt ? 1 : -1
+      )
+    : [];
+
+  // Automatic receipt acknowledgement when student device receives a newly delivered workout
+  const ackedDeliveryIdsRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (session?.r !== 'a' || !currentStudent?.id) return;
+    const latestDelivery = currentStudent.lastWorkoutDelivery;
+    if (!latestDelivery?.id || latestDelivery.studentReceivedAt) return;
+    if (ackedDeliveryIdsRef.current.has(latestDelivery.id)) return;
+    ackedDeliveryIdsRef.current.add(latestDelivery.id);
+    void acknowledgeStudentWorkoutDelivery(currentStudent.id, latestDelivery.id).then(
+      (committed) => {
+        setStore(committed);
+      }
+    );
+  }, [session?.r, currentStudent?.id, currentStudent?.lastWorkoutDelivery?.id, currentStudent?.lastWorkoutDelivery?.studentReceivedAt]);
+
+  // Browser Push & In-App notifications honoring student preferences (workout delivery, chat, financial)
   const notifiedKeysRef = useRef<Set<string>>(new Set());
   useEffect(() => {
-    if (session?.r !== 'a' || typeof window === 'undefined' || typeof Notification === 'undefined') {
+    if (session?.r !== 'a' || typeof window === 'undefined') {
       return;
     }
-    if (Notification.permission !== 'granted') return;
 
     const prefs = getStudentNotificationPreferences(currentStudent);
+    const hasPermission =
+      typeof Notification !== 'undefined' && Notification.permission === 'granted';
 
     if (prefs.workout.push) {
-      const unseenPubs = (currentStudent.weeks || []).filter(
-        (w) => w.pub && w.pub > (currentStudent.seen || '')
+      const unreadDeliveries = (currentStudent.workoutDeliveryNotifications || []).filter(
+        (dn) => !dn.readByStudent
       );
-      if (unseenPubs.length > 0) {
-        const latestPub = unseenPubs[unseenPubs.length - 1].pub || '';
-        const key = `workout:${currentStudent.id}:${latestPub}`;
+      if (unreadDeliveries.length > 0) {
+        const newestDelivery = unreadDeliveries[0];
+        const key = `delivery:${currentStudent.id}:${newestDelivery.id}`;
         if (!notifiedKeysRef.current.has(key)) {
           notifiedKeysRef.current.add(key);
-          try {
-            new Notification('Novo Treino Publicado!', {
-              body: `Seu treinador publicou ${unseenPubs.length} nova(s) semana(s) no seu mapa.`,
-            });
-          } catch (e) {}
+          appToast(`Novo treino entregue: ${newestDelivery.summary}`, 'info');
+          if (hasPermission) {
+            void sendBrowserPushNotification(
+              'Novo Treino Entregue!',
+              `Seu treinador entregou: ${newestDelivery.summary}.`,
+              key
+            );
+          }
+        }
+      } else {
+        const unseenPubs = (currentStudent.weeks || []).filter(
+          (w) => w.pub && w.pub > (currentStudent.seen || '')
+        );
+        if (unseenPubs.length > 0) {
+          const latestPub = unseenPubs[unseenPubs.length - 1].pub || '';
+          const key = `workout:${currentStudent.id}:${latestPub}`;
+          if (!notifiedKeysRef.current.has(key)) {
+            notifiedKeysRef.current.add(key);
+            if (hasPermission) {
+              void sendBrowserPushNotification(
+                'Novo Treino Publicado!',
+                `Seu treinador publicou ${unseenPubs.length} nova(s) semana(s) no seu mapa.`,
+                key
+              );
+            }
+          }
         }
       }
     }
 
-    if (prefs.chat.push) {
+    if (hasPermission && prefs.chat.push) {
       const unreadCoachMsgs = chatMessages.filter(
         (m) => m.studentId === currentStudent.id && m.senderRole === 'c' && !m.readByStudent
       );
@@ -638,24 +707,20 @@ export default function App() {
         const key = `chat:${newest.id}`;
         if (!notifiedKeysRef.current.has(key)) {
           notifiedKeysRef.current.add(key);
-          try {
-            new Notification(`Mensagem de ${newest.senderName}`, {
-              body: newest.text || 'Você recebeu uma nova mensagem no chat.',
-            });
-          } catch (e) {}
+          void sendBrowserPushNotification(
+            `Mensagem de ${newest.senderName}`,
+            newest.text || 'Você recebeu uma nova mensagem no chat.',
+            key
+          );
         }
       }
     }
 
-    if (prefs.financial.push && currentStudent.overdueMessage) {
+    if (hasPermission && prefs.financial.push && currentStudent.overdueMessage) {
       const key = `fin:${currentStudent.id}:${currentStudent.overdueMessage}`;
       if (!notifiedKeysRef.current.has(key)) {
         notifiedKeysRef.current.add(key);
-        try {
-          new Notification('Aviso Financeiro', {
-            body: currentStudent.overdueMessage,
-          });
-        } catch (e) {}
+        void sendBrowserPushNotification('Aviso Financeiro', currentStudent.overdueMessage, key);
       }
     }
   }, [session?.r, currentStudent, chatMessages]);
@@ -941,8 +1006,13 @@ export default function App() {
           canNavigateForward={historyIndex < historyStack.length - 1}
           pendingStudents={store.pending}
           workoutNotifications={unreadWorkoutNotifications}
+          deliveryNotifications={coachDeliveryNotifications}
+          studentDeliveryNotifications={studentDeliveryNotifications}
+          studentOverdueMessage={isStudentViewer ? currentStudent.overdueMessage : undefined}
           unreadChatCount={unreadChatCount}
           isSyncing={isSyncing}
+          hasPendingSync={syncStatus.hasPending}
+          syncPhase={syncStatus.phase}
           onToggleSidebar={handleToggleSidebar}
           onNavigateBack={() => handleStepHistory(-1)}
           onNavigateForward={() => handleStepHistory(1)}
@@ -977,7 +1047,17 @@ export default function App() {
             );
             setStore(committed);
           }}
+          onMarkDeliveryNotificationRead={(studentId, noticeId) => {
+            const committed = isStudentViewer
+              ? markStudentWorkoutDeliverySeen(studentId, noticeId)
+              : markCoachDeliveryNotificationRead(studentId, noticeId);
+            setStore(committed);
+          }}
           onOpenStudentWorkout={(studentId, weekIdx, tab) => {
+            if (isStudentViewer) {
+              const committed = markStudentWorkoutDeliverySeen(studentId);
+              setStore(committed);
+            }
             setWorkoutSheetConfig({ weekIndex: weekIdx, tab });
             navigateTo('per', studentId);
           }}

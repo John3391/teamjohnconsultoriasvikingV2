@@ -1,4 +1,4 @@
-import { TeamStore, Student, ExerciseLibraryItem, UserSession, SavedStudentAccount, WorkoutTemplate, MuscleGroup, ChatMessage, HabitPillar, DailyHabitEntry, WorkoutDeliveryNotice, WorkoutDeliveryStatus } from '../types';
+import { TeamStore, Student, ExerciseLibraryItem, UserSession, SavedStudentAccount, WorkoutTemplate, MuscleGroup, ChatMessage, HabitPillar, DailyHabitEntry, WorkoutDeliveryNotice, WorkoutDeliveryStatus, WeekPeriod, WeekActivityLogAction, WeekActivityLogEntry } from '../types';
 import { e1, iso, uid, hashPassword, genWeeks, COACH_HASH, isPowerliftingExercise, getExerciseStandardDescription, getExerciseSetsCount } from './calc';
 import {
   Bytes,
@@ -14,7 +14,7 @@ import {
   onSnapshot,
   writeBatch,
 } from 'firebase/firestore';
-import { db, handleFirestoreError, logFirestoreError, OperationType } from './firebase';
+import { db, checkFirestoreConnectivity, handleFirestoreError, logFirestoreError, OperationType } from './firebase';
 import { appToast } from '../components/AppDialogHost';
 
 const STORAGE_KEY = 'teamjohn_v1';
@@ -1614,6 +1614,23 @@ export const normalizeStore = (raw: Partial<TeamStore> | null | undefined): Team
       Array.isArray(s.weeks) && s.weeks.length > 0
         ? s.weeks
         : genWeeks(4, s.rm || { Agachamento: 100, Supino: 70, Terra: 120 }, 0, s.division || 'raw_joelheira', true);
+    s.weeks.forEach((w) => {
+      if (w.pub && !w.firstPublishedAt) {
+        w.firstPublishedAt = w.pub;
+      }
+      if (!Array.isArray(w.activityLog)) {
+        w.activityLog = [];
+      }
+      if (w.pub && !w.activityLog.some((entry) => entry.action === 'published')) {
+        w.activityLog.unshift({
+          id: `legacy_pub_${uid()}`,
+          action: 'published',
+          timestamp: w.firstPublishedAt || w.pub,
+          actorRole: 'c',
+          label: 'Publicado pela primeira vez',
+        });
+      }
+    });
     s.logs = Array.isArray(s.logs) ? s.logs : [];
     s.rm = s.rm || { Agachamento: 100, Supino: 70, Terra: 120 };
     s.comps = s.comps || [];
@@ -1858,12 +1875,15 @@ const recentlyDeletedStudentIds = new Map<string, number>();
 let lastRemoteMainStoreRaw: Partial<TeamStore> | null = null;
 const remoteStudentDocsMap = new Map<string, Student>();
 let remoteSyncTimer: number | null = null;
+let retrySyncTimer: number | null = null;
+let retrySyncAttempt = 0;
 let remoteSyncInFlight = false;
 let inFlightSyncPromise: Promise<boolean> | null = null;
 let pendingHydratedFromLocal = false;
 let immediateSyncRequested = false;
 let quotaToastShown = false;
 let lastServerRefreshAt = 0;
+const RETRY_BACKOFF_MS = [4000, 8000, 15000, 30000, 30000];
 const inFlightReadMessageIds = new Set<string>();
 const syncStatusListeners = new Set<(status: SyncStatus) => void>();
 let currentSyncStatus: SyncStatus = {
@@ -2038,22 +2058,153 @@ const nonStudentConfigSignature = (store: TeamStore): string => {
   });
 };
 
+export const recordWeekActivity = (
+  week: WeekPeriod,
+  action: WeekActivityLogAction,
+  label: string,
+  actorRole: 'c' | 'a' = 'c',
+  timestampIso?: string
+) => {
+  const ts = timestampIso || new Date().toISOString();
+  if (!Array.isArray(week.activityLog)) {
+    week.activityLog = [];
+  }
+
+  if (action === 'published') {
+    week.pub = week.pub || ts;
+    if (!week.firstPublishedAt) {
+      week.firstPublishedAt = week.pub;
+    } else if (week.activityLog.some((e) => e.action === 'published')) {
+      return; // Preserve original first publication log
+    }
+  } else if (action === 'delivered') {
+    if (!week.firstDeliveredAt) {
+      week.firstDeliveredAt = ts;
+    }
+    week.lastDeliveredAt = ts;
+  } else if (action === 'edited') {
+    week.lastEditedAt = ts;
+    const latestEdit = week.activityLog[0];
+    if (latestEdit && latestEdit.action === 'edited') {
+      const elapsed = Math.abs(Date.parse(ts) - Date.parse(latestEdit.timestamp));
+      if (Number.isFinite(elapsed) && elapsed < 120_000) {
+        latestEdit.timestamp = ts;
+        latestEdit.label = label;
+        return;
+      }
+    }
+  }
+
+  const entry: WeekActivityLogEntry = {
+    id: `wlog_${uid()}`,
+    action,
+    timestamp: ts,
+    actorRole,
+    label,
+  };
+  week.activityLog = [entry, ...week.activityLog].slice(0, 25);
+};
+
+const STORE_IDB_NAME = 'tj_store_backup_idb_v1';
+const STORE_IDB_STORE = 'snapshots';
+
+const saveSnapshotToIndexedDB = async (jsonStr: string) => {
+  if (typeof indexedDB === 'undefined') return;
+  try {
+    const dbReq = indexedDB.open(STORE_IDB_NAME, 1);
+    dbReq.onupgradeneeded = () => {
+      const idb = dbReq.result;
+      if (!idb.objectStoreNames.contains(STORE_IDB_STORE)) {
+        idb.createObjectStore(STORE_IDB_STORE);
+      }
+    };
+    dbReq.onsuccess = () => {
+      try {
+        const idb = dbReq.result;
+        const tx = idb.transaction(STORE_IDB_STORE, 'readwrite');
+        tx.objectStore(STORE_IDB_STORE).put(jsonStr, 'latest');
+      } catch {}
+    };
+  } catch {}
+};
+
+export const restoreIndexedDBBackupIfNeeded = async (): Promise<TeamStore | null> => {
+  if (typeof indexedDB === 'undefined') return null;
+  try {
+    const hasLocal = Boolean(localStorage.getItem(STORAGE_KEY));
+    if (hasLocal) return null;
+    return await new Promise((resolve) => {
+      const req = indexedDB.open(STORE_IDB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const idb = req.result;
+        if (!idb.objectStoreNames.contains(STORE_IDB_STORE)) {
+          idb.createObjectStore(STORE_IDB_STORE);
+        }
+      };
+      req.onerror = () => resolve(null);
+      req.onsuccess = () => {
+        try {
+          const idb = req.result;
+          const tx = idb.transaction(STORE_IDB_STORE, 'readonly');
+          const getReq = tx.objectStore(STORE_IDB_STORE).get('latest');
+          getReq.onerror = () => resolve(null);
+          getReq.onsuccess = () => {
+            try {
+              const raw = typeof getReq.result === 'string' ? getReq.result : null;
+              if (!raw) return resolve(null);
+              const parsed = normalizeStore(JSON.parse(raw));
+              latestAuthoritativeStore = parsed;
+              resolve(parsed);
+            } catch {
+              resolve(null);
+            }
+          };
+        } catch {
+          resolve(null);
+        }
+      };
+    });
+  } catch {
+    return null;
+  }
+};
+
 const persistLocalStoreSnapshot = (store: TeamStore, markMainUnsynced: boolean, unsyncedStudentIds?: string[]) => {
   latestAuthoritativeStore = store;
-  try {
-    const jsonStr = JSON.stringify(store);
-    localStorage.setItem(STORAGE_KEY, jsonStr);
-    localStorage.setItem(STORAGE_BACKUP_KEY, jsonStr);
-    if (markMainUnsynced) {
+  // Always persist small dirty markers FIRST so quota pressure on large JSON never drops pending sync flags
+  if (markMainUnsynced) {
+    try {
       localStorage.setItem(UNSYNCED_FLAG_KEY, '1');
-    }
-    if (unsyncedStudentIds && unsyncedStudentIds.length > 0) {
+    } catch {}
+  }
+  if (unsyncedStudentIds && unsyncedStudentIds.length > 0) {
+    try {
       const existing = readUnsyncedStudentIds();
       unsyncedStudentIds.forEach((id) => existing.add(id));
       writeUnsyncedStudentIds(existing);
+    } catch {}
+  }
+  try {
+    const jsonStr = JSON.stringify(store);
+    try {
+      localStorage.setItem(STORAGE_KEY, jsonStr);
+    } catch (quotaErr) {
+      // On PC/Notebook if 5MB localStorage limit is tight, drop secondary backup and retry primary key
+      try {
+        localStorage.removeItem(STORAGE_BACKUP_KEY);
+        localStorage.setItem(STORAGE_KEY, jsonStr);
+      } catch {
+        console.error('localStorage quota exceeded for primary store; IndexedDB mirror active.', quotaErr);
+      }
     }
+    if (jsonStr.length <= 1_500_000) {
+      try {
+        localStorage.setItem(STORAGE_BACKUP_KEY, jsonStr);
+      } catch {}
+    }
+    void saveSnapshotToIndexedDB(jsonStr);
   } catch (e) {
-    console.error('Failed saving store to localStorage/backup:', e);
+    console.error('Failed saving store to localStorage/IndexedDB:', e);
   }
 };
 
@@ -2288,6 +2439,11 @@ export const syncStoreToFirebase = async (store: TeamStore): Promise<boolean> =>
         localStorage.removeItem(UNSYNCED_FLAG_KEY);
       } catch {}
     }
+    retrySyncAttempt = 0;
+    if (retrySyncTimer !== null) {
+      window.clearTimeout(retrySyncTimer);
+      retrySyncTimer = null;
+    }
     updateSyncStatus({
       phase: 'synced',
       lastSyncedAt: new Date().toISOString(),
@@ -2318,6 +2474,21 @@ export const syncStoreToFirebase = async (store: TeamStore): Promise<boolean> =>
   }
 };
 
+const scheduleRetryBackoffIfOnline = () => {
+  if (typeof window === 'undefined') return;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+  if (isRemoteSyncQuotaBlocked() || retrySyncTimer !== null) return;
+  if (retrySyncAttempt >= RETRY_BACKOFF_MS.length) return;
+  const delay = RETRY_BACKOFF_MS[retrySyncAttempt];
+  retrySyncAttempt += 1;
+  retrySyncTimer = window.setTimeout(() => {
+    retrySyncTimer = null;
+    if (pendingRemoteStore || pendingStudentMap.size > 0 || pendingMainConfigSync || pendingDeletedStudentIds.size > 0) {
+      void flushPendingStoreSync();
+    }
+  }, delay);
+};
+
 export const flushPendingStoreSync = async (): Promise<boolean> => {
   if (remoteSyncTimer !== null) {
     window.clearTimeout(remoteSyncTimer);
@@ -2334,6 +2505,7 @@ export const flushPendingStoreSync = async (): Promise<boolean> => {
   hydratePendingSyncFromLocalStorage(latest);
 
   if (!pendingRemoteStore && pendingStudentMap.size === 0 && !pendingMainConfigSync && pendingDeletedStudentIds.size === 0) {
+    retrySyncAttempt = 0;
     return true;
   }
   const storeToSync = pendingRemoteStore || latest;
@@ -2347,6 +2519,7 @@ export const flushPendingStoreSync = async (): Promise<boolean> => {
       if (!pendingRemoteStore && (pendingStudentMap.size > 0 || pendingMainConfigSync)) {
         pendingRemoteStore = storeToSync;
       }
+      scheduleRetryBackoffIfOnline();
     }
     return ok;
   };
@@ -2376,6 +2549,29 @@ export const flushPendingStoreSync = async (): Promise<boolean> => {
     }
   }
   return ok;
+};
+
+export const reconnectAndSyncNow = async (
+  onUpdate?: (store: TeamStore) => void
+): Promise<RefreshStoreResult> => {
+  retrySyncAttempt = 0;
+  if (retrySyncTimer !== null) {
+    window.clearTimeout(retrySyncTimer);
+    retrySyncTimer = null;
+  }
+  const conn = await checkFirestoreConnectivity();
+  if (!conn.ok) {
+    updateSyncStatus({
+      phase: conn.reason === 'quota' ? 'quota' : 'offline',
+      hasPending:
+        pendingStudentMap.size > 0 ||
+        pendingMainConfigSync ||
+        Boolean(pendingRemoteStore) ||
+        readUnsyncedStudentIds().size > 0,
+    });
+    return { ok: false, reason: conn.reason || 'offline' };
+  }
+  return refreshStoreFromServer(onUpdate);
 };
 
 export interface RefreshStoreResult {
@@ -2490,7 +2686,17 @@ if (typeof window !== 'undefined') {
   window.addEventListener('pagehide', () => {
     void flushPendingStoreSync();
   });
+  window.addEventListener('beforeunload', () => {
+    if (pendingRemoteStore || pendingStudentMap.size > 0 || pendingMainConfigSync) {
+      void flushPendingStoreSync();
+    }
+  });
   window.addEventListener('online', () => {
+    retrySyncAttempt = 0;
+    if (retrySyncTimer !== null) {
+      window.clearTimeout(retrySyncTimer);
+      retrySyncTimer = null;
+    }
     if ((pendingRemoteStore || pendingStudentMap.size > 0 || pendingMainConfigSync) && !isRemoteSyncQuotaBlocked()) {
       void flushPendingStoreSync();
     }
@@ -2724,9 +2930,27 @@ export const deliverStudentWorkoutToServer = async (
   let latestStore = updateStudentInStore(
     studentId,
     (st) => {
-      st.weeks = (st.weeks || []).map((w, idx) =>
-        targetIndices.includes(idx) && !w.pub ? { ...w, pub: nowIso } : w
-      );
+      st.weeks = (st.weeks || []).map((w, idx) => {
+        if (!targetIndices.includes(idx)) return w;
+        const cloneWeek: WeekPeriod = { ...w, activityLog: [...(w.activityLog || [])] };
+        const wasPublished = Boolean(cloneWeek.pub);
+        const wasDeliveredBefore = Boolean(cloneWeek.firstDeliveredAt);
+        if (!wasPublished) {
+          cloneWeek.pub = nowIso;
+          recordWeekActivity(cloneWeek, 'published', 'Publicado pela primeira vez', 'c', nowIso);
+        } else if (!cloneWeek.firstPublishedAt) {
+          cloneWeek.firstPublishedAt = cloneWeek.pub || nowIso;
+          recordWeekActivity(cloneWeek, 'published', 'Publicado pela primeira vez', 'c', cloneWeek.firstPublishedAt);
+        }
+        recordWeekActivity(
+          cloneWeek,
+          'delivered',
+          wasDeliveredBefore ? 'Treino atualizado e entregue' : 'Entregue ao aluno pela primeira vez',
+          'c',
+          nowIso
+        );
+        return cloneWeek;
+      });
       st.lastWorkoutEditedAt = nowIso;
       st.lastWorkoutDelivery = {
         id: noticeId,
@@ -2829,7 +3053,9 @@ export const acknowledgeStudentWorkoutDelivery = async (
   const committed = updateStudentInStore(
     studentId,
     (st) => {
+      let targetWeeks: number[] = [];
       if (st.lastWorkoutDelivery?.id === deliveryId && !st.lastWorkoutDelivery.studentReceivedAt) {
+        targetWeeks = st.lastWorkoutDelivery.weekIndices || [];
         const nextStatus: WorkoutDeliveryStatus = st.lastWorkoutDelivery.studentSeenAt
           ? 'seen_student'
           : 'received_student';
@@ -2839,9 +3065,21 @@ export const acknowledgeStudentWorkoutDelivery = async (
           status: nextStatus,
         };
       }
-      st.workoutDeliveryNotifications = (st.workoutDeliveryNotifications || []).map((n) =>
-        n.id === deliveryId && !n.studentReceivedAt ? { ...n, studentReceivedAt: nowIso } : n
-      );
+      st.workoutDeliveryNotifications = (st.workoutDeliveryNotifications || []).map((n) => {
+        if (n.id === deliveryId && !n.studentReceivedAt) {
+          if (targetWeeks.length === 0) targetWeeks = n.weekIndices || [];
+          return { ...n, studentReceivedAt: nowIso };
+        }
+        return n;
+      });
+      if (targetWeeks.length > 0) {
+        st.weeks = (st.weeks || []).map((w, idx) => {
+          if (!targetWeeks.includes(idx)) return w;
+          const cloneWeek: WeekPeriod = { ...w, activityLog: [...(w.activityLog || [])] };
+          recordWeekActivity(cloneWeek, 'received', 'Recebido no app do aluno', 'a', nowIso);
+          return cloneWeek;
+        });
+      }
     },
     { immediate: true }
   );
@@ -2934,7 +3172,19 @@ export const deliverBatchStudentWorkoutsToServer = async (
     targets.push({
       studentId: s.id,
       mutator: (draft) => {
-        draft.weeks = (draft.weeks || []).map((w) => (w.pub ? w : { ...w, pub: nowIso }));
+        draft.weeks = (draft.weeks || []).map((w) => {
+          if (w.pub) return w;
+          const cloneWeek: WeekPeriod = { ...w, activityLog: [...(w.activityLog || [])], pub: nowIso };
+          recordWeekActivity(cloneWeek, 'published', 'Publicado pela primeira vez', 'c', nowIso);
+          recordWeekActivity(
+            cloneWeek,
+            'delivered',
+            cloneWeek.firstDeliveredAt ? 'Treino atualizado e entregue' : 'Entregue ao aluno pela primeira vez',
+            'c',
+            nowIso
+          );
+          return cloneWeek;
+        });
         draft.lastWorkoutEditedAt = nowIso;
         draft.lastWorkoutDelivery = {
           id: noticeId,
@@ -4348,6 +4598,58 @@ export const exportBackupJSON = (store: TeamStore) => {
   const a = document.createElement('a');
   a.href = url;
   a.download = `backup_team_john_${dateStr}.json`;
+  a.style.display = 'none';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  window.setTimeout(() => {
+    URL.revokeObjectURL(url);
+  }, 60_000);
+};
+
+export const exportStudentBackupJSON = (
+  student: Student,
+  options?: { onlyPublishedWeeks?: boolean }
+) => {
+  const { ph: _ignoredPh, accessToken: _ignoredToken, ...restStudent } = student;
+  const exportWeeks = options?.onlyPublishedWeeks
+    ? (student.weeks || []).filter((w) => Boolean(w.pub))
+    : student.weeks || [];
+  const safeStudent = {
+    ...restStudent,
+    weeks: exportWeeks,
+  };
+  const payload = {
+    version: 1,
+    scope: 'student_backup' as const,
+    exportedAt: new Date().toISOString(),
+    summary: {
+      weeksCount: exportWeeks.length,
+      logsCount: (student.logs || []).length,
+      bwLogsCount: (student.bwLogs || []).length,
+      mealLogsCount: (student.mealLogs || []).length,
+      goalsCount: (student.goals || []).length,
+      badgesCount: (student.badges || []).length,
+    },
+    student: safeStudent,
+  };
+
+  const dataStr = JSON.stringify(payload, null, 2);
+  const blob = new Blob([dataStr], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+
+  const dateStr = iso(new Date());
+  const rawSlug = (student.name || student.user || 'atleta')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  const slug = rawSlug || 'atleta';
+
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `backup_progresso_${slug}_${dateStr}.json`;
   a.style.display = 'none';
   document.body.appendChild(a);
   a.click();

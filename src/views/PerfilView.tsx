@@ -9,7 +9,11 @@ import {
   REST_TIME_PRESETS,
   formatRestDuration,
 } from '../utils/calc';
-import { updateStudentInStore } from '../utils/storage';
+import {
+  updateStudentInStore,
+  exportBackupJSON,
+  exportStudentBackupJSON,
+} from '../utils/storage';
 import { IMAGE_ACCEPT_ATTR, compressImageToDataUrl } from '../utils/imageUpload';
 import { appConfirm, appToast } from '../components/AppDialogHost';
 import { DietMacroCalculator } from '../components/DietMacroCalculator';
@@ -42,6 +46,8 @@ import {
   Utensils,
   Trash2,
   Timer,
+  Download,
+  FileJson,
 } from 'lucide-react';
 
 interface PerfilViewProps {
@@ -74,6 +80,56 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
   // Bodyweight settings states
   const [profileBwInput, setProfileBwInput] = useState<string>(() => String(student.bw || ''));
   const [profileBwDate, setProfileBwDate] = useState<string>(() => iso(new Date()));
+  const [lastBackupAt, setLastBackupAt] = useState<string | null>(() => {
+    try {
+      return localStorage.getItem(`tj_last_manual_backup_${student.id}`) || null;
+    } catch {
+      return null;
+    }
+  });
+
+  useEffect(() => {
+    try {
+      setLastBackupAt(localStorage.getItem(`tj_last_manual_backup_${student.id}`) || null);
+    } catch {
+      setLastBackupAt(null);
+    }
+  }, [student.id]);
+
+  const recordLastBackupTimestamp = () => {
+    const nowIso = new Date().toISOString();
+    setLastBackupAt(nowIso);
+    try {
+      localStorage.setItem(`tj_last_manual_backup_${student.id}`, nowIso);
+    } catch {}
+  };
+
+  const handleExportStudentBackup = () => {
+    try {
+      exportStudentBackupJSON(student, {
+        onlyPublishedWeeks: effectiveViewerRole === 'a',
+      });
+      recordLastBackupTimestamp();
+      appToast(
+        effectiveViewerRole === 'c'
+          ? `Backup em JSON de ${student.name} baixado com sucesso!`
+          : 'Cópia local de todo o seu progresso e treinos (.json) baixada!',
+        'success'
+      );
+    } catch {
+      appToast('Não foi possível gerar o arquivo de backup no momento.', 'error');
+    }
+  };
+
+  const handleExportFullTeamBackup = () => {
+    try {
+      exportBackupJSON(store);
+      recordLastBackupTimestamp();
+      appToast('Backup completo da consultoria (.json) baixado com sucesso!', 'success');
+    } catch {
+      appToast('Não foi possível gerar o backup completo no momento.', 'error');
+    }
+  };
 
   const achievementSummary = useMemo(() => evaluateStudentBadges(student), [student]);
 
@@ -1048,6 +1104,103 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
             })}
           </div>
         )}
+      </div>
+
+      {/* Backup Manual e Exportação de Dados (JSON) */}
+      <div className="card-viking p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#3b1b18]">
+          <div className="flex items-center gap-2.5">
+            <span className="p-2 rounded-xl bg-[#d9ac3c]/15 text-[#d9ac3c] border border-[#d9ac3c]/40">
+              <FileJson className="w-5 h-5" />
+            </span>
+            <div>
+              <h3 className="font-cinzel text-base md:text-lg font-bold text-[#d9ac3c]">
+                Exportação de Dados & Backup Manual (JSON)
+              </h3>
+              <p className="text-xs text-[#ab9a86]">
+                {effectiveViewerRole === 'c'
+                  ? 'Baixe uma cópia local em arquivo .json com os treinos e histórico do aluno selecionado ou o backup completo da consultoria.'
+                  : 'Baixe uma cópia local em arquivo .json com todo o seu progresso, treinos, cargas, pesagens, medalhas e dieta.'}
+              </p>
+            </div>
+          </div>
+
+          {lastBackupAt && (
+            <span className="text-[11px] text-emerald-300 font-semibold tabular-nums">
+              Último backup:{' '}
+              {new Date(lastBackupAt).toLocaleString('pt-BR', {
+                day: '2-digit',
+                month: '2-digit',
+                year: '2-digit',
+                hour: '2-digit',
+                minute: '2-digit',
+              })}
+            </span>
+          )}
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
+          <div className="p-2.5 rounded-xl bg-[#160d0d] border border-[#3b1b18]">
+            <span className="text-[10px] uppercase tracking-wider text-[#ab9a86] block">
+              Semanas
+            </span>
+            <strong className="font-cinzel text-base text-[#f2e8d2] tabular-nums">
+              {effectiveViewerRole === 'a'
+                ? (student.weeks || []).filter((w) => Boolean(w.pub)).length
+                : (student.weeks || []).length}
+            </strong>
+          </div>
+          <div className="p-2.5 rounded-xl bg-[#160d0d] border border-[#3b1b18]">
+            <span className="text-[10px] uppercase tracking-wider text-[#ab9a86] block">
+              Registros
+            </span>
+            <strong className="font-cinzel text-base text-[#d9ac3c] tabular-nums">
+              {(student.logs || []).length}
+            </strong>
+          </div>
+          <div className="p-2.5 rounded-xl bg-[#160d0d] border border-[#3b1b18]">
+            <span className="text-[10px] uppercase tracking-wider text-[#ab9a86] block">
+              Pesagens
+            </span>
+            <strong className="font-cinzel text-base text-[#f2e8d2] tabular-nums">
+              {(student.bwLogs || []).length}
+            </strong>
+          </div>
+          <div className="p-2.5 rounded-xl bg-[#160d0d] border border-[#3b1b18]">
+            <span className="text-[10px] uppercase tracking-wider text-[#ab9a86] block">
+              Refeições
+            </span>
+            <strong className="font-cinzel text-base text-[#34d399] tabular-nums">
+              {(student.mealLogs || []).length}
+            </strong>
+          </div>
+        </div>
+
+        <div className="flex flex-col sm:flex-row gap-2.5">
+          <button
+            type="button"
+            onClick={handleExportStudentBackup}
+            className="flex-1 min-h-[46px] px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-xs hover:brightness-110 flex items-center justify-center gap-2 shadow-md transition-all cursor-pointer"
+          >
+            <Download className="w-4 h-4 shrink-0" />
+            <span>
+              {effectiveViewerRole === 'c'
+                ? `Baixar Backup de ${student.name.split(' ')[0]} (.json)`
+                : 'Baixar Meu Backup Completo (.json)'}
+            </span>
+          </button>
+
+          {effectiveViewerRole === 'c' && (
+            <button
+              type="button"
+              onClick={handleExportFullTeamBackup}
+              className="flex-1 min-h-[46px] px-4 py-2.5 rounded-xl bg-[#211312] border border-[#d9ac3c]/60 text-[#d9ac3c] hover:bg-[#d9ac3c] hover:text-[#17130a] font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer"
+            >
+              <Download className="w-4 h-4 shrink-0" />
+              <span>Baixar Backup Total da Equipe ({store.students.length} alunos)</span>
+            </button>
+          )}
+        </div>
       </div>
         </>
       ) : activeProfileTab === 'refeicoes' ? (

@@ -111,6 +111,22 @@ export interface ExerciseSetItem {
   } | null; // Coach progression suggestion sent to athlete
 }
 
+export type WeekActivityLogAction =
+  | 'created'
+  | 'published'
+  | 'delivered'
+  | 'edited'
+  | 'received'
+  | 'completed';
+
+export interface WeekActivityLogEntry {
+  id: string;
+  action: WeekActivityLogAction;
+  timestamp: string; // ISO timestamp
+  actorRole?: 'c' | 'a';
+  label: string;
+}
+
 export interface WeekPeriod {
   ph: PhaseType;
   p: number; // base % 1RM
@@ -123,6 +139,11 @@ export interface WeekPeriod {
   division?: PowerliftingDivision; // Powerlifting division used for this week ('raw_joelheira' | 'raw_faixa' | 'equipado')
   fin?: string | null; // ISO date completed
   pub?: string | null; // ISO date published
+  firstPublishedAt?: string | null; // First ISO timestamp when week was marked published
+  firstDeliveredAt?: string | null; // First ISO timestamp when week was marked delivered to student
+  lastDeliveredAt?: string | null; // Most recent delivery ISO timestamp
+  lastEditedAt?: string | null; // Most recent coach edit ISO timestamp
+  activityLog?: WeekActivityLogEntry[]; // Structured activity timestamps for coach & student
   completedTabs?: string[]; // Completed workout tabs e.g. ['A', 'B']
 }
 

@@ -87,6 +87,25 @@ export function handleFirestoreError(error: unknown, operationType: OperationTyp
   throw new Error(JSON.stringify(errInfo));
 }
 
+export async function checkFirestoreConnectivity(): Promise<{ ok: boolean; reason?: 'offline' | 'quota' | 'error' }> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return { ok: false, reason: 'offline' };
+  }
+  try {
+    await getDocFromServer(doc(db, 'team_config', 'main_store'));
+    return { ok: true };
+  } catch (error) {
+    const msg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+    if (msg.includes('resource-exhausted') || msg.includes('quota')) {
+      return { ok: false, reason: 'quota' };
+    }
+    if (msg.includes('offline') || msg.includes('unavailable') || msg.includes('network') || msg.includes('deadline')) {
+      return { ok: false, reason: 'offline' };
+    }
+    return { ok: false, reason: 'error' };
+  }
+}
+
 export async function testConnection() {
   try {
     await getDocFromServer(doc(db, 'team_config', 'main_store'));

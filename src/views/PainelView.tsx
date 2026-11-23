@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Student, TeamStore } from '../types';
 import { LIFTS, getPaymentStatus, formatDateBR, formatBRL, getExerciseSetsCount } from '../utils/calc';
-import { exportBackupJSON, updateStudentInStore, updateStudentsBatchInStore } from '../utils/storage';
+import { exportBackupJSON, updateStudentInStore, deliverBatchStudentWorkoutsToServer } from '../utils/storage';
 import { IMAGE_ACCEPT_ATTR } from '../utils/imageUpload';
 import { exportFinancialReportPDF } from '../utils/pdf';
 import { appToast } from '../components/AppDialogHost';
@@ -85,6 +85,7 @@ export const PainelView: React.FC<PainelViewProps> = ({
     }
   };
   const [isGeneratingPDF, setIsGeneratingPDF] = useState(false);
+  const [isReleasingBatch, setIsReleasingBatch] = useState(false);
   const [isMonthlyReportModalOpen, setIsMonthlyReportModalOpen] = useState(false);
   const [goalStudentFilter, setGoalStudentFilter] = useState<string>('all');
   const [paymentFilter, setPaymentFilter] = useState<'all' | 'ok' | 'atr' | 'ven' | 'sem'>('all');
@@ -183,31 +184,35 @@ export const PainelView: React.FC<PainelViewProps> = ({
   );
   const weekCompletionRate = totalWeeks > 0 ? Math.round((completedWeeks / totalWeeks) * 100) : 0;
 
-  const handleReleaseAllStudentsWeeks = () => {
-    const releaseIso = new Date().toISOString();
-    const targets: { studentId: string; mutator: (draft: Student) => void }[] = [];
-    let releasedCount = 0;
-
-    allStudents.forEach((s) => {
-      const pendingCount = (s.weeks || []).filter((w) => !w.pub).length;
-      if (pendingCount > 0) {
-        releasedCount += pendingCount;
-        targets.push({
-          studentId: s.id,
-          mutator: (draft) => {
-            draft.weeks = (draft.weeks || []).map((w) => (w.pub ? w : { ...w, pub: releaseIso }));
-          },
-        });
+  const handleReleaseAllStudentsWeeks = async () => {
+    if (isReleasingBatch) return;
+    setIsReleasingBatch(true);
+    try {
+      const targetIds = allStudents
+        .filter((s) => (s.weeks || []).some((w) => !w.pub))
+        .map((s) => s.id);
+      if (targetIds.length === 0) {
+        appToast('Todos os alunos já estão com suas semanas liberadas.', 'info');
+        return;
       }
-    });
-
-    if (releasedCount === 0 || targets.length === 0) {
-      appToast('Todos os alunos já estão com suas semanas liberadas.', 'info');
-      return;
+      const res = await deliverBatchStudentWorkoutsToServer(targetIds);
+      onUpdateStore?.(res.store);
+      if (res.releasedCount === 0) {
+        appToast('Todos os alunos já estão com suas semanas liberadas.', 'info');
+      } else if (res.ok) {
+        appToast(
+          `${res.releasedCount} semana(s) salva(s) na nuvem e entregue(s) para ${res.studentCount} aluno(s)! Avisos criados em Notificações.`,
+          'success'
+        );
+      } else {
+        appToast(
+          `${res.releasedCount} semana(s) liberada(s) e salva(s) localmente! A sincronização com a nuvem ocorrerá ao reconectar.`,
+          'info'
+        );
+      }
+    } finally {
+      setIsReleasingBatch(false);
     }
-    const committed = updateStudentsBatchInStore(targets, { immediate: true, bumpPubm: 2 });
-    onUpdateStore?.(committed);
-    appToast(`${releasedCount} semana(s) liberada(s) imediatamente para todos os alunos!`, 'success');
   };
 
   // Financial status & pendings
@@ -487,11 +492,16 @@ export const PainelView: React.FC<PainelViewProps> = ({
             {unpublishedWeeks > 0 && onUpdateStore && (
               <button
                 type="button"
-                onClick={handleReleaseAllStudentsWeeks}
-                className="min-h-[44px] px-3.5 py-2 rounded-xl bg-emerald-500/20 border border-emerald-400/60 text-emerald-300 hover:bg-emerald-500/30 font-bold text-xs flex items-center gap-2 shadow-md transition-all cursor-pointer whitespace-nowrap"
+                disabled={isReleasingBatch}
+                onClick={() => void handleReleaseAllStudentsWeeks()}
+                className="min-h-[44px] px-3.5 py-2 rounded-xl bg-emerald-500/20 border border-emerald-400/60 text-emerald-300 hover:bg-emerald-500/30 font-bold text-xs flex items-center gap-2 shadow-md transition-all cursor-pointer disabled:opacity-60 whitespace-nowrap"
               >
                 <Send className="w-4 h-4" />
-                <span>Liberar Semanas ({unpublishedWeeks})</span>
+                <span>
+                  {isReleasingBatch
+                    ? 'Entregando...'
+                    : `Salvar e Entregar (${unpublishedWeeks})`}
+                </span>
               </button>
             )}
 
@@ -1061,6 +1071,17 @@ export const PainelView: React.FC<PainelViewProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
             {students.map((s) => {
               const act = formatRelativeActivity(s.lastWorkoutTime, s.lastWorkoutDate);
+              const lastDel = s.lastWorkoutDelivery;
+              const hasDrafts = (s.weeks || []).some((w) => !w.pub);
+              const deliveryBadge = lastDel?.studentSeenAt
+                ? { text: 'Visualizado ✓', cls: 'text-emerald-300 border-emerald-500/40 bg-emerald-500/10' }
+                : lastDel?.studentReceivedAt
+                ? { text: 'Recebido ✓', cls: 'text-sky-300 border-sky-500/40 bg-sky-500/10' }
+                : lastDel?.cloudConfirmedAt
+                ? { text: 'Entregue ✓', cls: 'text-[#d9ac3c] border-[#d9ac3c]/40 bg-[#d9ac3c]/10' }
+                : hasDrafts
+                ? { text: 'Rascunho', cls: 'text-amber-300 border-amber-500/40 bg-amber-500/10' }
+                : null;
               return (
                 <div
                   key={s.id}
@@ -1086,6 +1107,13 @@ export const PainelView: React.FC<PainelViewProps> = ({
                       <span className={`text-[11px] font-semibold block truncate ${act.toneClass}`}>
                         {act.text}
                       </span>
+                      {deliveryBadge && (
+                        <span
+                          className={`inline-block mt-0.5 px-1.5 py-0.2 rounded border text-[9px] font-bold ${deliveryBadge.cls}`}
+                        >
+                          {deliveryBadge.text}
+                        </span>
+                      )}
                     </div>
                   </div>
 
