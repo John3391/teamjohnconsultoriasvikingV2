@@ -399,6 +399,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
 }) => {
   const [activeWeekIndex, setActiveWeekIndex] = useState<number | null>(null);
   const [activeTab, setActiveTab] = useState<string>('A');
+  const [chartSelectedWeekIndex, setChartSelectedWeekIndex] = useState<number | null>(null);
   const [newlyPublishedWeekIndex, setNewlyPublishedWeekIndex] = useState<number | null>(null);
   const [showNewPublicationBanner, setShowNewPublicationBanner] = useState<boolean>(true);
   const [showPicker, setShowPicker] = useState<boolean>(false);
@@ -1127,12 +1128,51 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
     appToast(`Modelo "${cleanName}" salvo na biblioteca de modelos!`, 'success');
   };
 
-  // Phase color map
+  // Phase options & color map
+  const PHASE_OPTIONS: PhaseType[] = [
+    'Acumulação',
+    'Intensificação',
+    'Realização',
+    'Deload',
+  ];
   const PHASE_COLORS: Record<string, string> = {
     Acumulação: '#6fa8bf',
     Intensificação: '#d9ac3c',
     Realização: '#c0261c',
     Deload: '#6b6258',
+  };
+  const PHASE_SHORT_LABELS: Record<string, string> = {
+    Acumulação: 'Acum.',
+    Intensificação: 'Intens.',
+    Realização: 'Realiz.',
+    Deload: 'Deload',
+  };
+
+  const getWeekPctMetrics = (w: WeekPeriod) => {
+    const basePct = Math.round((Number(w.p) || 0) * 10) / 10;
+    const pctItems = (w.ex || []).filter((x) => (Number(x.p) || 0) > 0);
+    if (pctItems.length === 0) {
+      return {
+        basePct,
+        effectivePct: basePct,
+        minPct: basePct,
+        maxPct: basePct,
+        hasRange: false,
+        pctItemsCount: 0,
+      };
+    }
+    const pcts = pctItems.map((x) => Number(x.p) || 0);
+    const avg = Math.round((pcts.reduce((sum, val) => sum + val, 0) / pcts.length) * 10) / 10;
+    const minPct = Math.min(...pcts);
+    const maxPct = Math.max(...pcts);
+    return {
+      basePct,
+      effectivePct: avg,
+      minPct,
+      maxPct,
+      hasRange: maxPct - minPct >= 1,
+      pctItemsCount: pctItems.length,
+    };
   };
 
   // Helper for exercise lookup in library (supports trimmed/case-insensitive & variation fallback)
@@ -1227,9 +1267,9 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
   const svgWidth = Math.max(600, mapWeeksCount * minSlotWidth + chartPlotStartX + chartPlotRightPad);
   const slotWidth = (svgWidth - chartPlotStartX - chartPlotRightPad) / mapWeeksCount;
   const barWidth = Math.min(46, Math.max(26, slotWidth - 14));
-  const svgHeight = 236;
+  const svgHeight = 252;
   const topPadding = 48;
-  const bottomPadding = 40;
+  const bottomPadding = 54;
 
   const getWeekIndexFromDate = (dateStr: string): number => {
     const d = new Date(dateStr + 'T12:00:00');
@@ -1448,6 +1488,46 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
     setNewlyPublishedWeekIndex(-1);
     setShowNewPublicationBanner(true);
     appToast(`Todas as semanas de ${student.name} foram liberadas no mapa da periodização!`, 'success');
+  };
+
+  const handleChangeWeekPhase = (weekIndex: number, nextPhase: PhaseType) => {
+    if (readOnly) return;
+    const currentWeek = student.weeks[weekIndex];
+    if (!currentWeek || currentWeek.ph === nextPhase) return;
+    updateStudent(
+      (st) => {
+        const w = st.weeks[weekIndex];
+        if (!w) return;
+        w.ph = nextPhase;
+        recordWeekActivity(w, 'edited', `Fase alterada para ${nextPhase}`, 'c');
+      },
+      { immediate: true }
+    );
+    appToast(`Semana ${weekIndex + 1} alterada para ${nextPhase}!`, 'success');
+  };
+
+  const handleChangeWeekBasePct = (weekIndex: number, rawPct: number) => {
+    if (readOnly || Number.isNaN(rawPct)) return;
+    const nextPct = Math.min(110, Math.max(40, Math.round(rawPct * 10) / 10));
+    updateStudent(
+      (st) => {
+        const w = st.weeks[weekIndex];
+        if (!w) return;
+        const prevBase = Number(w.p) || 0;
+        const delta = nextPct - prevBase;
+        w.p = nextPct;
+        if (delta !== 0) {
+          w.ex.forEach((x) => {
+            if ((Number(x.p) || 0) > 0) {
+              x.p = Math.min(110, Math.max(40, Math.round((Number(x.p) + delta) * 10) / 10));
+              if (!x.wlCustom) delete x.wl;
+            }
+          });
+        }
+        recordWeekActivity(w, 'edited', `Intensidade ajustada para ${nextPct}% 1RM`, 'c');
+      },
+      { immediate: true }
+    );
   };
 
   const handleFinishWeek = async (weekIndex: number) => {
@@ -3533,8 +3613,44 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
           <div className="p-6 text-center rounded-xl bg-[#150c0c] border border-[#3b1b18] text-xs text-[#ab9a86]">
             Nenhuma semana criada ainda para exibir o mapa da periodização.
           </div>
-        ) : (
-        <div className="space-y-1">
+        ) : (() => {
+          const chartMetrics = mapWeekEntries.map(({ w, originalIndex }) => ({
+            w,
+            originalIndex,
+            ...getWeekPctMetrics(w),
+          }));
+          const fallbackChartIdx =
+            activeWeekIndex !== null
+              ? activeWeekIndex
+              : currentWeekIndex >= 0
+              ? currentWeekIndex
+              : latestPublishedWeekIndex >= 0
+              ? latestPublishedWeekIndex
+              : 0;
+          const resolvedChartIdx =
+            chartSelectedWeekIndex !== null &&
+            student.weeks[chartSelectedWeekIndex] &&
+            (!readOnly || Boolean(student.weeks[chartSelectedWeekIndex]?.pub))
+              ? chartSelectedWeekIndex
+              : fallbackChartIdx;
+          const stripEntries = readOnly
+            ? chartMetrics.filter((entry) => Boolean(entry.w.pub))
+            : chartMetrics;
+          const focusedChartEntry =
+            chartMetrics.find((entry) => entry.originalIndex === resolvedChartIdx) ||
+            stripEntries[0] ||
+            chartMetrics[0];
+          const focusedPrevEntry =
+            focusedChartEntry && focusedChartEntry.originalIndex > 0
+              ? chartMetrics[focusedChartEntry.originalIndex - 1]
+              : null;
+          const focusedDelta =
+            focusedChartEntry && focusedPrevEntry
+              ? Math.round((focusedChartEntry.effectivePct - focusedPrevEntry.effectivePct) * 10) / 10
+              : null;
+
+          return (
+        <div className="space-y-3">
           <div className="overflow-x-auto no-scrollbar py-2">
             <svg viewBox={`0 0 ${svgWidth} ${svgHeight}`} className="w-full h-auto min-w-[540px]">
               <defs>
@@ -3576,11 +3692,11 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
               })}
 
               {/* Connecting intensity polyline */}
-              {mapWeekEntries.length > 1 && (
+              {chartMetrics.length > 1 && (
                 <path
-                  d={mapWeekEntries
-                    .map(({ w }, i) => {
-                      const pct = Math.min(Math.max(w.p, 10), 100);
+                  d={chartMetrics
+                    .map(({ effectivePct }, i) => {
+                      const pct = Math.min(Math.max(effectivePct, 10), 100);
                       const availableHeight = svgHeight - topPadding - bottomPadding;
                       const barHeight = availableHeight * (pct / 100);
                       const y = svgHeight - bottomPadding - barHeight;
@@ -3590,15 +3706,15 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                     .join(' ')}
                   fill="none"
                   stroke="#d9ac3c"
-                  strokeWidth="1.5"
+                  strokeWidth="1.8"
                   strokeDasharray="3 3"
-                  opacity="0.4"
+                  opacity="0.55"
                 />
               )}
 
               {/* Week Bars */}
-              {mapWeekEntries.map(({ w, originalIndex }, i) => {
-                const pct = Math.min(Math.max(w.p, 10), 100);
+              {chartMetrics.map(({ w, originalIndex, effectivePct, minPct, maxPct, hasRange }, i) => {
+                const pct = Math.min(Math.max(effectivePct, 10), 100);
                 const availableHeight = svgHeight - topPadding - bottomPadding;
                 const barHeight = availableHeight * (pct / 100);
                 const cx = chartPlotStartX + i * slotWidth + slotWidth / 2;
@@ -3613,10 +3729,15 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                     newlyPublishedWeekIndex === -1 ||
                     (readOnly && (!student.seen || (w.pub && w.pub > student.seen))));
                 const isFinished = Boolean(w.fin);
-                const isActive = originalIndex === activeWeekIndex || originalIndex === currentWeekIndex;
+                const isFocused = originalIndex === resolvedChartIdx;
+                const isActive =
+                  originalIndex === activeWeekIndex ||
+                  originalIndex === currentWeekIndex ||
+                  isFocused;
 
                 const handleWeekClick = () => {
                   if (isPublished || !readOnly) {
+                    setChartSelectedWeekIndex(originalIndex);
                     setActiveWeekIndex(originalIndex);
                     setActiveTab(w.tr[0] || 'A');
                     if (newlyPublishedWeekIndex === originalIndex) {
@@ -3637,7 +3758,9 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                     onClick={handleWeekClick}
                   >
                     <title>
-                      {`Semana ${originalIndex + 1}: ${w.ph} (${w.p}% 1RM) - ${
+                      {`Semana ${originalIndex + 1}: ${w.ph} (${effectivePct}% 1RM${
+                        hasRange ? ` · ${minPct}-${maxPct}%` : ''
+                      }) - ${
                         isNewlyPublished
                           ? '★ NOVA SEMANA PUBLICADA!'
                           : isPublished
@@ -3657,10 +3780,10 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                         height={svgHeight - topPadding - bottomPadding + 20}
                         rx="7"
                         fill="#d9ac3c"
-                        fillOpacity="0.08"
+                        fillOpacity={isFocused ? '0.12' : '0.07'}
                         stroke="#d9ac3c"
-                        strokeOpacity="0.45"
-                        strokeWidth="1"
+                        strokeOpacity={isFocused ? '0.65' : '0.4'}
+                        strokeWidth={isFocused ? '1.3' : '1'}
                       />
                     )}
 
@@ -3749,11 +3872,11 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                       x={cx}
                       y={barY - 6}
                       textAnchor="middle"
-                      fill={isNewlyPublished ? '#fde047' : isPublished ? '#f2e8d2' : '#8c7b6c'}
+                      fill={isNewlyPublished || isFocused ? '#fde047' : isPublished ? '#f2e8d2' : '#8c7b6c'}
                       fontSize="9.5"
                       fontWeight={isNewlyPublished || isActive ? '700' : '500'}
                     >
-                      {w.p}%
+                      {effectivePct}%
                     </text>
 
                     {/* Main Bar */}
@@ -3765,16 +3888,27 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                       rx="4"
                       fill={isNewlyPublished ? 'url(#new-gold-grad)' : phaseColor}
                       stroke={
-                        isNewlyPublished
-                          ? '#ffffff'
+                        isNewlyPublished || isFocused
+                          ? '#fde047'
                           : isPublished
                           ? phaseColor
                           : '#6d4c41'
                       }
-                      strokeWidth={isNewlyPublished ? 2 : isPublished ? 1 : 1.2}
+                      strokeWidth={isNewlyPublished ? 2 : isFocused ? 1.8 : isPublished ? 1 : 1.2}
                       strokeDasharray={!isPublished ? '3 3' : undefined}
-                      opacity={isFinished ? 0.5 : !isPublished ? 0.35 : 1}
+                      opacity={isFinished ? 0.55 : !isPublished ? 0.35 : 1}
                       filter={isNewlyPublished ? 'url(#glow-gold)' : undefined}
+                    />
+
+                    {/* Intensity line node */}
+                    <circle
+                      cx={cx}
+                      cy={barY}
+                      r={isFocused ? 3.5 : 2.5}
+                      fill={isFocused ? '#fde047' : '#d9ac3c'}
+                      stroke="#150c0c"
+                      strokeWidth="1"
+                      opacity={!isPublished ? 0.4 : 1}
                     />
 
                     {/* Finished checkmark on the bar if completed */}
@@ -3794,19 +3928,31 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                     {/* Week Number (S1, S2, etc.) */}
                     <text
                       x={cx}
-                      y={svgHeight - bottomPadding + 15}
+                      y={svgHeight - bottomPadding + 14}
                       textAnchor="middle"
-                      fill={isNewlyPublished ? '#d9ac3c' : isPublished ? '#f2e8d2' : '#736357'}
+                      fill={isNewlyPublished || isFocused ? '#d9ac3c' : isPublished ? '#f2e8d2' : '#736357'}
                       fontSize="10.5"
                       fontWeight={isNewlyPublished || isActive ? '700' : '600'}
                     >
                       S{originalIndex + 1}
                     </text>
 
+                    {/* Phase short label directly below week number */}
+                    <text
+                      x={cx}
+                      y={svgHeight - bottomPadding + 26}
+                      textAnchor="middle"
+                      fill={!isPublished && readOnly ? '#736357' : phaseColor}
+                      fontSize="7.5"
+                      fontWeight="700"
+                    >
+                      {PHASE_SHORT_LABELS[w.ph] || w.ph}
+                    </text>
+
                     {/* Publication status label */}
                     <text
                       x={cx}
-                      y={svgHeight - bottomPadding + 28}
+                      y={svgHeight - bottomPadding + 38}
                       textAnchor="middle"
                       fill={
                         isNewlyPublished
@@ -3837,7 +3983,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
               {/* Competition Markers */}
               {(student.comps || []).map((c) => {
                 const compWeekIdx = getWeekIndexFromDate(c.d);
-                if (compWeekIdx >= 0 && compWeekIdx < mapWeekEntries.length) {
+                if (compWeekIdx >= 0 && compWeekIdx < chartMetrics.length) {
                   const cx = chartPlotStartX + compWeekIdx * slotWidth + slotWidth / 2;
                   return (
                     <g key={c.id}>
@@ -3863,8 +4009,169 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
           <div className="sm:hidden text-[10px] text-[#ab9a86] text-center">
             Arraste lateralmente e toque em uma semana para abrir
           </div>
+
+          {/* Interactive Weekly % Progression Strip & Selected Week Readout */}
+          {stripEntries.length > 0 && focusedChartEntry && (() => {
+            const fw = focusedChartEntry.w;
+            const fwIdx = focusedChartEntry.originalIndex;
+            const fwPhaseColor = PHASE_COLORS[fw.ph] || '#d9ac3c';
+            const pctExercises = (fw.ex || []).filter((ex) => (Number(ex.p) || 0) > 0);
+            const activeDivForWeek = fw.division || student.division;
+
+            return (
+              <div className="rounded-xl bg-[#150c0c] border border-[#3b1b18] p-3 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold text-[#d9ac3c] uppercase tracking-wider">
+                    Acompanhamento das Porcentagens por Semana
+                  </span>
+                  <span className="text-[10px] text-[#ab9a86]">
+                    Toque em uma semana para comparar o % 1RM
+                  </span>
+                </div>
+
+                {/* Week selector strip */}
+                <div className="flex gap-1.5 overflow-x-auto no-scrollbar pb-1">
+                  {stripEntries.map((entry, idx) => {
+                    const prev = idx > 0 ? stripEntries[idx - 1] : null;
+                    const delta = prev
+                      ? Math.round((entry.effectivePct - prev.effectivePct) * 10) / 10
+                      : null;
+                    const selected = entry.originalIndex === fwIdx;
+                    const pColor = PHASE_COLORS[entry.w.ph] || '#d9ac3c';
+                    return (
+                      <button
+                        key={entry.originalIndex}
+                        type="button"
+                        onClick={() => setChartSelectedWeekIndex(entry.originalIndex)}
+                        className={`shrink-0 px-2.5 py-1.5 rounded-lg border text-left transition-all cursor-pointer ${
+                          selected
+                            ? 'bg-[#2a2008] border-[#d9ac3c] shadow-sm'
+                            : 'bg-[#211312] border-[#3b1b18] hover:border-[#d9ac3c]/60'
+                        }`}
+                      >
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className="w-2 h-2 rounded-full shrink-0"
+                            style={{ backgroundColor: pColor }}
+                          />
+                          <span className="text-[11px] font-bold text-[#f2e8d2] tabular-nums">
+                            S{entry.originalIndex + 1}
+                          </span>
+                          <span className="text-xs font-extrabold text-[#d9ac3c] tabular-nums">
+                            {entry.effectivePct}%
+                          </span>
+                          {delta !== null && delta !== 0 && (
+                            <span
+                              className={`text-[9px] font-bold tabular-nums ${
+                                delta > 0 ? 'text-[#4ade80]' : 'text-[#6fa8bf]'
+                              }`}
+                            >
+                              {delta > 0 ? `+${delta}%` : `${delta}%`}
+                            </span>
+                          )}
+                        </div>
+                        <div
+                          className="text-[9px] font-semibold mt-0.5 truncate max-w-[92px]"
+                          style={{ color: pColor }}
+                        >
+                          {entry.w.ph}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Focused Week Detail Breakdown */}
+                <div className="rounded-lg bg-[#211312]/80 border border-[#3b1b18]/80 p-2.5 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-cinzel text-xs font-bold text-[#f2e8d2]">
+                        Semana {fwIdx + 1}
+                      </span>
+                      <span
+                        className="px-2 py-0.5 rounded-full text-[10px] font-bold border"
+                        style={{
+                          backgroundColor: fwPhaseColor + '22',
+                          color: fwPhaseColor,
+                          borderColor: fwPhaseColor + '66',
+                        }}
+                      >
+                        {fw.ph}
+                      </span>
+                      <span className="text-xs font-extrabold text-[#d9ac3c] tabular-nums">
+                        {focusedChartEntry.effectivePct}% 1RM
+                        {focusedChartEntry.hasRange
+                          ? ` (${focusedChartEntry.minPct}–${focusedChartEntry.maxPct}%)`
+                          : ''}
+                      </span>
+                      {focusedDelta !== null && focusedDelta !== 0 && (
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-bold tabular-nums ${
+                            focusedDelta > 0
+                              ? 'bg-[#132c1b] text-[#4ade80]'
+                              : 'bg-[#172530] text-[#6fa8bf]'
+                          }`}
+                        >
+                          {focusedDelta > 0 ? `+${focusedDelta}%` : `${focusedDelta}%`} vs S{fwIdx}
+                        </span>
+                      )}
+                      <span className="text-[11px] text-[#ab9a86] tabular-nums">
+                        · RPE {fw.r}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveWeekIndex(fwIdx);
+                        setActiveTab(fw.tr[0] || 'A');
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-[#d9ac3c] text-black text-[11px] font-bold hover:brightness-110 cursor-pointer flex items-center gap-1"
+                    >
+                      <span>{readOnly ? 'Abrir Treino' : 'Editar Semana'}</span>
+                      <ChevronRight className="w-3 h-3" />
+                    </button>
+                  </div>
+
+                  {pctExercises.length > 0 ? (
+                    <div className="flex flex-wrap gap-1.5">
+                      {pctExercises.slice(0, 6).map((ex, exIdx) => {
+                        const estLoad = getExerciseLoad(
+                          activeDivForWeek && activeDivForWeek !== student.division
+                            ? { ...student, division: activeDivForWeek }
+                            : student,
+                          ex
+                        );
+                        return (
+                          <span
+                            key={`${ex.d}-${ex.n}-${exIdx}`}
+                            className="px-2 py-0.5 rounded-md bg-[#150c0c] border border-[#3b1b18] text-[10px] text-[#f2e8d2] tabular-nums"
+                          >
+                            <span className="text-[#ab9a86]">{ex.d}:</span> {ex.n}{' '}
+                            <b className="text-[#d9ac3c]">{ex.p}%</b>
+                            {estLoad > 0 ? (
+                              <span className="text-[#ab9a86]"> ({estLoad} kg)</span>
+                            ) : null}
+                          </span>
+                        );
+                      })}
+                      {pctExercises.length > 6 && (
+                        <span className="px-2 py-0.5 text-[10px] text-[#ab9a86]">
+                          +{pctExercises.length - 6} exerc.
+                        </span>
+                      )}
+                    </div>
+                  ) : (
+                    <p className="text-[10px] text-[#ab9a86]">
+                      Intensidade de referência da semana: {focusedChartEntry.basePct}% 1RM (exercícios com carga direta em kg).
+                    </p>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
         </div>
-        )}
+          );
+        })()}
 
         {/* Legend */}
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-[#ab9a86] pt-3 border-t border-[#3b1b18]">
@@ -4616,16 +4923,53 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                         </button>
                       )}
 
-                      <span
-                        className="px-2.5 py-0.5 rounded-full text-xs font-semibold"
-                        style={{
-                          backgroundColor: (PHASE_COLORS[w.ph] || '#d9ac3c') + '22',
-                          color: PHASE_COLORS[w.ph] || '#d9ac3c',
-                          borderColor: PHASE_COLORS[w.ph] || '#d9ac3c',
-                        }}
-                      >
-                        {w.ph}
-                      </span>
+                      {!readOnly ? (
+                        <div
+                          className="relative inline-flex items-center"
+                          onClick={(e) => e.stopPropagation()}
+                          onMouseDown={(e) => e.stopPropagation()}
+                        >
+                          <select
+                            value={w.ph}
+                            onChange={(e) =>
+                              handleChangeWeekPhase(originalIndex, e.target.value as PhaseType)
+                            }
+                            aria-label={`Trocar fase da Semana ${originalIndex + 1}`}
+                            title="Clique para trocar a fase desta semana"
+                            className="appearance-none min-h-[28px] pl-2.5 pr-6 py-0.5 rounded-full text-xs font-semibold border cursor-pointer focus:outline-none transition-colors"
+                            style={{
+                              backgroundColor: (PHASE_COLORS[w.ph] || '#d9ac3c') + '22',
+                              color: PHASE_COLORS[w.ph] || '#d9ac3c',
+                              borderColor: (PHASE_COLORS[w.ph] || '#d9ac3c') + '88',
+                            }}
+                          >
+                            {PHASE_OPTIONS.map((ph) => (
+                              <option
+                                key={ph}
+                                value={ph}
+                                className="bg-[#150c0c] text-[#f2e8d2]"
+                              >
+                                {ph}
+                              </option>
+                            ))}
+                          </select>
+                          <ChevronDown
+                            className="w-3 h-3 pointer-events-none absolute right-2"
+                            style={{ color: PHASE_COLORS[w.ph] || '#d9ac3c' }}
+                          />
+                        </div>
+                      ) : (
+                        <span
+                          className="px-2.5 py-0.5 rounded-full text-xs font-semibold border"
+                          style={{
+                            backgroundColor: (PHASE_COLORS[w.ph] || '#d9ac3c') + '22',
+                            color: PHASE_COLORS[w.ph] || '#d9ac3c',
+                            borderColor: (PHASE_COLORS[w.ph] || '#d9ac3c') + '66',
+                          }}
+                        >
+                          {w.ph}
+                        </span>
+                      )}
 
                       {weekDivMeta && (
                         <span
@@ -4638,9 +4982,15 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                     </div>
 
                     <div className="flex items-center justify-between sm:justify-end gap-2.5 flex-wrap">
-                      <span className="text-xs text-[#ab9a86] tabular-nums">
-                        {w.p}% · RPE {w.r}
-                      </span>
+                      {(() => {
+                        const wkPct = getWeekPctMetrics(w);
+                        return (
+                          <span className="text-xs text-[#ab9a86] tabular-nums">
+                            <b className="text-[#f2e8d2]">{wkPct.effectivePct}%</b>
+                            {wkPct.hasRange ? ` (${wkPct.minPct}–${wkPct.maxPct}%)` : ''} · RPE {w.r}
+                          </span>
+                        );
+                      })()}
                       <div className="flex items-center gap-1.5 flex-wrap" onClick={(e) => e.stopPropagation()}>
                         <button
                           type="button"
@@ -5027,8 +5377,51 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
                     <h2 className="font-cinzel text-base md:text-lg font-bold text-[#d9ac3c] truncate">
-                      Semana {activeWeekIndex + 1} · {activeWeek.ph}
+                      Semana {activeWeekIndex + 1}
                     </h2>
+                    {!readOnly ? (
+                      <div className="relative inline-flex items-center">
+                        <select
+                          value={activeWeek.ph}
+                          onChange={(e) =>
+                            handleChangeWeekPhase(activeWeekIndex, e.target.value as PhaseType)
+                          }
+                          aria-label="Fase da semana"
+                          title="Trocar a fase desta semana"
+                          className="appearance-none pl-2.5 pr-6 py-0.5 rounded-full border text-[11px] font-bold focus:outline-none cursor-pointer transition-colors"
+                          style={{
+                            backgroundColor: (PHASE_COLORS[activeWeek.ph] || '#d9ac3c') + '22',
+                            color: PHASE_COLORS[activeWeek.ph] || '#d9ac3c',
+                            borderColor: (PHASE_COLORS[activeWeek.ph] || '#d9ac3c') + '88',
+                          }}
+                        >
+                          {PHASE_OPTIONS.map((ph) => (
+                            <option
+                              key={ph}
+                              value={ph}
+                              className="bg-[#150c0c] text-[#f2e8d2]"
+                            >
+                              {ph}
+                            </option>
+                          ))}
+                        </select>
+                        <ChevronDown
+                          className="w-3 h-3 pointer-events-none absolute right-2"
+                          style={{ color: PHASE_COLORS[activeWeek.ph] || '#d9ac3c' }}
+                        />
+                      </div>
+                    ) : (
+                      <span
+                        className="px-2 py-0.5 rounded-full text-[11px] font-bold border"
+                        style={{
+                          backgroundColor: (PHASE_COLORS[activeWeek.ph] || '#d9ac3c') + '22',
+                          color: PHASE_COLORS[activeWeek.ph] || '#d9ac3c',
+                          borderColor: (PHASE_COLORS[activeWeek.ph] || '#d9ac3c') + '66',
+                        }}
+                      >
+                        {activeWeek.ph}
+                      </span>
+                    )}
                     {(student.mod === 'Powerlifting' || activeWeek.division) && (() => {
                       const activeWkDiv = getDivisionMeta(activeWeek.division || student.division);
                       return !readOnly ? (
@@ -5064,10 +5457,30 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                       </span>
                     )}
                   </div>
-                  <span className="text-[11px] sm:text-xs text-[#ab9a86] block truncate tabular-nums">
-                    Treino {activeTab}: {tabCompletedExercises}/{tabExercises.length} exerc. ·{' '}
-                    {tabDoneSets}/{tabTotalSets} séries · Base {activeWeek.p}% · RPE {activeWeek.r}
-                  </span>
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] sm:text-xs text-[#ab9a86] tabular-nums mt-0.5">
+                    <span className="truncate">
+                      Treino {activeTab}: {tabCompletedExercises}/{tabExercises.length} exerc. ·{' '}
+                      {tabDoneSets}/{tabTotalSets} séries ·{' '}
+                      {getWeekPctMetrics(activeWeek).effectivePct}% 1RM · RPE {activeWeek.r}
+                    </span>
+                    {!readOnly && (
+                      <label className="inline-flex items-center gap-1 text-[10px] text-[#ab9a86]">
+                        <span>Base %:</span>
+                        <input
+                          type="number"
+                          min={40}
+                          max={110}
+                          step={2.5}
+                          value={activeWeek.p || ''}
+                          onChange={(e) =>
+                            handleChangeWeekBasePct(activeWeekIndex, parseFloat(e.target.value))
+                          }
+                          className="w-14 bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded px-1.5 py-0.5 text-[11px] font-bold text-[#d9ac3c] text-center focus:outline-none"
+                          title="Ajustar porcentagem base da semana (atualiza o gráfico e ajusta os % 1RM)"
+                        />
+                      </label>
+                    )}
+                  </div>
                 </div>
 
                 <div className="flex items-center gap-1.5 flex-none">

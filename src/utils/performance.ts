@@ -395,11 +395,21 @@ export const calculateStudentVolumeSummary = (
         ? Math.round((weekRpeValues.reduce((a, b) => a + b, 0) / weekRpeValues.length) * 10) / 10
         : null;
 
+    const pctExercises = (w.ex || []).filter((item) => (Number(item.p) || 0) > 0);
+    const effectiveIntensityPct =
+      pctExercises.length > 0
+        ? Math.round(
+            (pctExercises.reduce((sum, item) => sum + (Number(item.p) || 0), 0) /
+              pctExercises.length) *
+              10
+          ) / 10
+        : w.p || 0;
+
     return {
       weekIndex: wIdx,
       weekLabel: `Sem ${wIdx + 1}`,
       phase: w.ph || 'Acumulação',
-      intensityPct: w.p || 0,
+      intensityPct: effectiveIntensityPct,
       prescribedVolumeKg: Math.round(weekPrescribedKg),
       executedVolumeKg: Math.round(weekExecutedKg),
       prescribedTons: +(weekPrescribedKg / 1000).toFixed(2),
