@@ -127,6 +127,25 @@ export async function ensureFirestoreNetwork(): Promise<void> {
   }
 }
 
+export async function resetFirestoreNetwork(): Promise<void> {
+  if (isQuotaStorageFlagActive()) {
+    await pauseFirestoreNetwork();
+    return;
+  }
+  try {
+    await disableNetwork(db);
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  } catch {
+    // Ignore
+  }
+  firestoreNetworkPaused = false;
+  try {
+    await enableNetwork(db);
+  } catch {
+    // Ignore
+  }
+}
+
 export function isFirestoreNetworkPaused(): boolean {
   return firestoreNetworkPaused || isQuotaStorageFlagActive();
 }
@@ -191,6 +210,21 @@ export function handleFirestoreError(error: unknown, operationType: OperationTyp
   throw new Error(JSON.stringify(errInfo));
 }
 
+const withConnectivityTimeout = async <T>(promise: Promise<T>, timeoutMs = 6500): Promise<T> => {
+  if (typeof window === 'undefined') return promise;
+  let timer: number | null = null;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<T>((_, reject) => {
+        timer = window.setTimeout(() => reject(new Error('firestore-connectivity-timeout')), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer !== null) window.clearTimeout(timer);
+  }
+};
+
 export async function checkFirestoreConnectivity(): Promise<{ ok: boolean; reason?: 'offline' | 'quota' | 'error' }> {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     return { ok: false, reason: 'offline' };
@@ -199,7 +233,7 @@ export async function checkFirestoreConnectivity(): Promise<{ ok: boolean; reaso
     return { ok: false, reason: 'quota' };
   }
   try {
-    await getDocFromServer(doc(db, 'team_config', 'main_store'));
+    await withConnectivityTimeout(getDocFromServer(doc(db, 'team_config', 'main_store')));
     return { ok: true };
   } catch (error) {
     const msg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
@@ -208,7 +242,13 @@ export async function checkFirestoreConnectivity(): Promise<{ ok: boolean; reaso
       void pauseFirestoreNetwork();
       return { ok: false, reason: 'quota' };
     }
-    if (msg.includes('offline') || msg.includes('unavailable') || msg.includes('network') || msg.includes('deadline')) {
+    if (
+      msg.includes('offline') ||
+      msg.includes('unavailable') ||
+      msg.includes('network') ||
+      msg.includes('deadline') ||
+      msg.includes('timeout')
+    ) {
       return { ok: false, reason: 'offline' };
     }
     return { ok: false, reason: 'error' };
@@ -221,7 +261,7 @@ export async function testConnection() {
     return;
   }
   try {
-    await getDocFromServer(doc(db, 'team_config', 'main_store'));
+    await withConnectivityTimeout(getDocFromServer(doc(db, 'team_config', 'main_store')), 8000);
     console.log('Firebase Firestore connection active.');
   } catch (error) {
     const msg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();

@@ -20,13 +20,37 @@ service cloud.firestore {
       allow read, write: if true;
     }
 
+    function isValidPendingStudent(data) {
+      return data.keys().hasAll(['id', 'name', 'user', 'ph', 'mod', 'rm']) &&
+        data.keys().hasOnly([
+          'id', 'name', 'user', 'ph', 'mod', 'division', 'tags', 'rm', 'photo', 'createdAt'
+        ]) &&
+        data.id is string && data.id.size() > 0 && data.id.size() <= 128 &&
+        data.name is string && data.name.size() > 0 && data.name.size() <= 100 &&
+        data.user is string && data.user.size() > 0 && data.user.size() <= 50 &&
+        data.ph is string && data.ph.size() > 0 && data.ph.size() <= 128 &&
+        data.mod is string && data.mod.size() > 0 && data.mod.size() <= 50 &&
+        data.rm is map &&
+        (!('division' in data) || data.division == null || (data.division is string && data.division.size() <= 30)) &&
+        (!('tags' in data) || data.tags == null || data.tags is list) &&
+        (!('photo' in data) || data.photo == null || (data.photo is string && data.photo.size() <= 350000)) &&
+        (!('createdAt' in data) || data.createdAt == null || (data.createdAt is string && data.createdAt.size() <= 64));
+    }
+
     // Pending students collection
     match /pending_students/{pendingId} {
-      allow read, write: if true;
+      allow read: if true;
+      allow create, update: if isValidId(pendingId) && isValidPendingStudent(request.resource.data);
+      allow delete: if isValidId(pendingId);
     }
 
     // Exercise library collection
     match /exercise_library/{exerciseId} {
+      allow read, write: if true;
+    }
+
+    // Workout templates collection
+    match /workout_templates/{templateId} {
       allow read, write: if true;
     }
 

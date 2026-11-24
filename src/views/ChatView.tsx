@@ -28,8 +28,10 @@ import {
   Loader2,
   MessageSquare,
   PlayCircle,
+  Clock,
 } from 'lucide-react';
 import { VideoTechniqueFeedbackPanel } from '../components/VideoTechniqueFeedbackPanel';
+import { appToast } from '../components/AppDialogHost';
 
 interface ChatViewProps {
   store: TeamStore;
@@ -521,7 +523,13 @@ export const ChatView: React.FC<ChatViewProps> = ({
         readByStudent: viewerRole === 'a',
       };
 
-      await sendChatMessage(newMsg);
+      const sendResult = await sendChatMessage(newMsg);
+      if (sendResult?.queued) {
+        appToast(
+          'Sem conexão — mensagem salva na fila e será enviada automaticamente.',
+          'info'
+        );
+      }
 
       setText('');
       setLinkUrl('');
@@ -1226,7 +1234,14 @@ export const ChatView: React.FC<ChatViewProps> = ({
                       <div className="flex items-center justify-end gap-1 text-[10px] text-[#ab9a86]">
                         <span>{formatTimeShort(msg.createdAt)}</span>
                         {isMine &&
-                          (isRead ? (
+                          (msg.pendingSync ? (
+                            <span
+                              title="Aguardando conexão para envio automático"
+                              className="inline-flex items-center gap-0.5 text-amber-400"
+                            >
+                              <Clock className="w-3 h-3" />
+                            </span>
+                          ) : isRead ? (
                             <CheckCheck className="w-3.5 h-3.5 text-[#d9ac3c]" />
                           ) : (
                             <Check className="w-3.5 h-3.5 text-[#ab9a86]" />

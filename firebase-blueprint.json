@@ -185,6 +185,10 @@
           "type": "string",
           "maxLength": 50
         },
+        "ph": {
+          "type": "string",
+          "maxLength": 128
+        },
         "mod": {
           "type": "string",
           "maxLength": 50
@@ -201,9 +205,13 @@
         },
         "photo": {
           "type": "string"
+        },
+        "createdAt": {
+          "type": "string",
+          "maxLength": 64
         }
       },
-      "required": ["id", "name", "user", "mod", "rm"]
+      "required": ["id", "name", "user", "ph", "mod", "rm"]
     },
     "ExerciseLibraryItem": {
       "title": "ExerciseLibraryItem",
@@ -311,6 +319,9 @@
         },
         "logo": {
           "type": "string"
+        },
+        "allowSelfRegistration": {
+          "type": "boolean"
         },
         "pubm": {
           "type": "number"

@@ -10,7 +10,7 @@ export default defineConfig(() => {
       react(),
       tailwindcss(),
       VitePWA({
-        registerType: 'autoUpdate',
+        registerType: 'prompt',
         includeAssets: [
           'icon.svg',
           'apple-touch-icon.png',
@@ -137,7 +137,6 @@ export default defineConfig(() => {
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           cleanupOutdatedCaches: true,
           clientsClaim: true,
-          skipWaiting: true,
           // Precache critical app shell, stylesheets, core vendor chunks and fonts only;
           // icons are handled by includeAssets and heavy on-demand chunks are cached at runtime.
           globPatterns: ['index.html', 'assets/*.{js,css,woff2}'],

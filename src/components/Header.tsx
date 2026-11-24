@@ -18,6 +18,8 @@ import {
   Send,
   CloudCheck,
   Clock,
+  BellRing,
+  Sparkles,
 } from 'lucide-react';
 import {
   UserSession,
@@ -43,7 +45,11 @@ interface HeaderProps {
   unreadChatCount?: number;
   isSyncing?: boolean;
   hasPendingSync?: boolean;
+  pendingSyncCount?: number;
+  lastSyncedAt?: string | null;
   syncPhase?: SyncStatusPhase;
+  updateAvailable?: boolean;
+  applyingUpdate?: boolean;
   onToggleSidebar: () => void;
   onNavigateBack: () => void;
   onNavigateForward: () => void;
@@ -55,6 +61,7 @@ interface HeaderProps {
   onOpenMacroDiet?: () => void;
   onOpenCoachDiet?: () => void;
   onRefreshSync?: () => void;
+  onApplyAppUpdate?: () => void;
   onAcceptPending: (id: string) => void;
   onRejectPending: (id: string) => void;
   onMarkWorkoutNotificationRead?: (studentId: string, notifId: string) => void;
@@ -89,7 +96,11 @@ export const Header: React.FC<HeaderProps> = ({
   unreadChatCount = 0,
   isSyncing = false,
   hasPendingSync = false,
+  pendingSyncCount = 0,
+  lastSyncedAt = null,
   syncPhase = 'synced',
+  updateAvailable = false,
+  applyingUpdate = false,
   onToggleSidebar,
   onNavigateBack,
   onNavigateForward,
@@ -100,6 +111,7 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenMacroDiet,
   onOpenCoachDiet,
   onRefreshSync,
+  onApplyAppUpdate,
   onAcceptPending,
   onRejectPending,
   onMarkWorkoutNotificationRead,
@@ -110,8 +122,22 @@ export const Header: React.FC<HeaderProps> = ({
   const isStudent = session?.r === 'a';
   const [showNotifications, setShowNotifications] = useState(false);
   const [showToolsMenu, setShowToolsMenu] = useState(false);
+  const [browserNotifPerm, setBrowserNotifPerm] = useState<NotificationPermission | 'unsupported'>(() => {
+    if (typeof Notification === 'undefined') return 'unsupported';
+    return Notification.permission;
+  });
   const popoverRef = useRef<HTMLDivElement>(null);
   const toolsPopoverRef = useRef<HTMLDivElement>(null);
+
+  const handleRequestCoachBrowserNotifs = async () => {
+    if (typeof Notification === 'undefined') return;
+    try {
+      const result = await Notification.requestPermission();
+      setBrowserNotifPerm(result);
+    } catch {
+      // Ignore permission errors in restricted environments
+    }
+  };
 
   // Close dropdowns on outside click
   useEffect(() => {
@@ -326,7 +352,121 @@ export const Header: React.FC<HeaderProps> = ({
                 )}
               </div>
             ) : (
-              <>
+              <div className="space-y-3 max-h-[68vh] overflow-y-auto pr-1 no-scrollbar">
+                {browserNotifPerm === 'default' && (
+                  <button
+                    type="button"
+                    onClick={() => void handleRequestCoachBrowserNotifs()}
+                    className="w-full min-h-[38px] px-3 py-2 rounded-xl bg-[#211510] border border-[#d9ac3c]/60 hover:border-[#d9ac3c] text-[#d9ac3c] text-xs font-bold flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                  >
+                    <BellRing className="w-3.5 h-3.5 shrink-0" />
+                    <span>Ativar alertas de aluno novo no navegador</span>
+                  </button>
+                )}
+
+                {pendingCount > 0 && (
+                  <div className="space-y-2">
+                    <span className="text-[11px] uppercase tracking-wider font-bold text-[#d9ac3c] flex items-center gap-1.5">
+                      <UserPlus className="w-3.5 h-3.5" />
+                      <span>Novos Alunos · Cadastro ({pendingCount})</span>
+                    </span>
+                    <div className="space-y-2 max-h-56 overflow-y-auto pr-1 no-scrollbar">
+                      {pendingStudents.map((p) => (
+                        <div
+                          key={p.id}
+                          className="p-3 rounded-xl bg-[#211312] border border-[#d9ac3c]/60 space-y-2"
+                        >
+                          <div className="flex items-center gap-3">
+                            <div className="w-10 h-10 rounded-full border border-[#d9ac3c] bg-[#150c0c] overflow-hidden flex items-center justify-center font-cinzel text-sm font-bold text-[#d9ac3c] flex-none">
+                              {p.photo ? (
+                                <img src={p.photo} alt={p.name} className="w-full h-full object-cover" />
+                              ) : (
+                                p.name[0] || '?'
+                              )}
+                            </div>
+                            <div className="flex-1 min-w-0">
+                              <strong className="text-xs text-[#f2e8d2] font-bold block truncate">
+                                {p.name}
+                              </strong>
+                              <span className="text-[10px] text-[#ab9a86] block truncate">
+                                {p.mod} · @{p.user}
+                              </span>
+                              {p.createdAt && (
+                                <span className="text-[10px] text-[#d9ac3c]/80 block">
+                                  Solicitado em {formatShortDateTime(p.createdAt)}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="flex gap-2 pt-1 border-t border-[#3b1b18]/60">
+                            <button
+                              type="button"
+                              onClick={() => onAcceptPending(p.id)}
+                              className="flex-1 min-h-[38px] py-1.5 rounded-lg bg-[#d9ac3c] text-black font-bold text-xs flex items-center justify-center gap-1 hover:brightness-110 cursor-pointer"
+                            >
+                              <Check className="w-3.5 h-3.5" /> Aceitar
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onRejectPending(p.id)}
+                              className="flex-1 min-h-[38px] py-1.5 rounded-lg bg-[#c0261c] text-white font-bold text-xs flex items-center justify-center gap-1 hover:bg-[#a01f17] cursor-pointer"
+                            >
+                              <X className="w-3.5 h-3.5" /> Recusar
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {unreadWorkoutCount > 0 && (
+                  <div className="space-y-2 max-h-44 overflow-y-auto pr-1 no-scrollbar">
+                    <span className="text-[11px] uppercase tracking-wider font-bold text-[#d9ac3c] block">
+                      Treinos Finalizados ({unreadWorkoutCount})
+                    </span>
+                    {workoutNotifications.slice(0, 5).map((wn) => (
+                      <div
+                        key={wn.id}
+                        className="p-2.5 rounded-xl bg-[#211312] border border-[#d9ac3c]/40 space-y-1.5"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <strong className="text-xs text-[#f2e8d2] font-bold block truncate">
+                              {wn.studentName} · Treino {wn.tab}
+                            </strong>
+                            <span className="text-[11px] text-[#ab9a86] block">
+                              Semana {wn.weekIndex + 1} concluída
+                            </span>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowNotifications(false);
+                              onMarkWorkoutNotificationRead?.(wn.studentId, wn.id);
+                              onOpenStudentWorkout?.(wn.studentId, wn.weekIndex, wn.tab);
+                            }}
+                            className="flex-1 min-h-[36px] py-1 rounded-lg bg-[#d9ac3c] text-black font-bold text-xs cursor-pointer"
+                          >
+                            Abrir Treino
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onMarkWorkoutNotificationRead?.(wn.studentId, wn.id)}
+                            className="min-h-[36px] px-2.5 py-1 rounded-lg bg-[#150c0c] border border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2] text-xs cursor-pointer"
+                            title="Marcar como lida"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
                 {deliveryNotifications.length > 0 && (
                   <div className="space-y-2 max-h-48 overflow-y-auto pr-1 no-scrollbar">
                     <span className="text-[11px] uppercase tracking-wider font-bold text-emerald-400 flex items-center gap-1.5">
@@ -415,101 +555,11 @@ export const Header: React.FC<HeaderProps> = ({
                   </div>
                 )}
 
-                {unreadWorkoutCount > 0 && (
-                  <div className="space-y-2 max-h-44 overflow-y-auto pr-1 no-scrollbar">
-                    <span className="text-[11px] uppercase tracking-wider font-bold text-[#d9ac3c] block">
-                      Treinos Finalizados ({unreadWorkoutCount})
-                    </span>
-                    {workoutNotifications.slice(0, 5).map((wn) => (
-                      <div
-                        key={wn.id}
-                        className="p-2.5 rounded-xl bg-[#211312] border border-[#d9ac3c]/40 space-y-1.5"
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="min-w-0">
-                            <strong className="text-xs text-[#f2e8d2] font-bold block truncate">
-                              {wn.studentName} · Treino {wn.tab}
-                            </strong>
-                            <span className="text-[11px] text-[#ab9a86] block">
-                              Semana {wn.weekIndex + 1} concluída
-                            </span>
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setShowNotifications(false);
-                              onMarkWorkoutNotificationRead?.(wn.studentId, wn.id);
-                              onOpenStudentWorkout?.(wn.studentId, wn.weekIndex, wn.tab);
-                            }}
-                            className="flex-1 min-h-[36px] py-1 rounded-lg bg-[#d9ac3c] text-black font-bold text-xs cursor-pointer"
-                          >
-                            Abrir Treino
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onMarkWorkoutNotificationRead?.(wn.studentId, wn.id)}
-                            className="min-h-[36px] px-2.5 py-1 rounded-lg bg-[#150c0c] border border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2] text-xs cursor-pointer"
-                            title="Marcar como lida"
-                          >
-                            <Check className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                {pendingCount > 0 ? (
-                  <div className="space-y-2.5 max-h-48 overflow-y-auto pr-1 no-scrollbar">
-                    {pendingStudents.map((p) => (
-                      <div
-                        key={p.id}
-                        className="p-3 rounded-xl bg-[#211312] border border-[#3b1b18] space-y-2"
-                      >
-                        <div className="flex items-center gap-3">
-                          <div className="w-10 h-10 rounded-full border border-[#d9ac3c] bg-[#150c0c] overflow-hidden flex items-center justify-center font-cinzel text-sm font-bold text-[#d9ac3c] flex-none">
-                            {p.photo ? (
-                              <img src={p.photo} alt={p.name} className="w-full h-full object-cover" />
-                            ) : (
-                              p.name[0] || '?'
-                            )}
-                          </div>
-                          <div className="flex-1 min-w-0">
-                            <strong className="text-xs text-[#f2e8d2] font-bold block truncate">
-                              {p.name}
-                            </strong>
-                            <span className="text-[10px] text-[#ab9a86] block truncate">
-                              {p.mod} · @{p.user}
-                            </span>
-                          </div>
-                        </div>
-
-                        <div className="flex gap-2 pt-1 border-t border-[#3b1b18]/60">
-                          <button
-                            type="button"
-                            onClick={() => onAcceptPending(p.id)}
-                            className="flex-1 min-h-[38px] py-1.5 rounded-lg bg-[#d9ac3c] text-black font-bold text-xs flex items-center justify-center gap-1 hover:brightness-110 cursor-pointer"
-                          >
-                            <Check className="w-3.5 h-3.5" /> Aceitar
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onRejectPending(p.id)}
-                            className="flex-1 min-h-[38px] py-1.5 rounded-lg bg-[#c0261c] text-white font-bold text-xs flex items-center justify-center gap-1 hover:bg-[#a01f17] cursor-pointer"
-                          >
-                            <X className="w-3.5 h-3.5" /> Recusar
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                ) : unreadWorkoutCount === 0 && deliveryNotifications.length === 0 ? (
+                {pendingCount === 0 && unreadWorkoutCount === 0 && deliveryNotifications.length === 0 && (
                   <div className="py-6 text-center text-xs text-[#ab9a86] italic">
                     Nenhuma notificação pendente no momento.
                   </div>
-                ) : null}
+                )}
 
                 {totalBellCount > 0 && (
                   <button
@@ -523,7 +573,7 @@ export const Header: React.FC<HeaderProps> = ({
                     Ver no Painel do Treinador →
                   </button>
                 )}
-              </>
+              </div>
             )}
           </div>
         )}
@@ -560,6 +610,19 @@ export const Header: React.FC<HeaderProps> = ({
       <div className="hidden lg:flex items-center gap-2 shrink-0">
         <PWAInstallButton variant="compact" />
 
+        {updateAvailable && onApplyAppUpdate && (
+          <button
+            type="button"
+            onClick={onApplyAppUpdate}
+            disabled={applyingUpdate}
+            className="flex items-center gap-1.5 px-3 min-h-[40px] rounded-xl bg-[#d9ac3c] text-black hover:brightness-110 disabled:opacity-60 transition-all text-xs font-bold cursor-pointer whitespace-nowrap shadow-md"
+            title="Aplicar nova versão disponível do aplicativo"
+          >
+            <Sparkles className={`w-4 h-4 ${applyingUpdate ? 'animate-spin' : ''}`} />
+            <span>{applyingUpdate ? 'Atualizando App...' : 'Atualizar App'}</span>
+          </button>
+        )}
+
         {onRefreshSync && (
           <button
             type="button"
@@ -574,10 +637,10 @@ export const Header: React.FC<HeaderProps> = ({
             }`}
             title={
               syncPhase === 'offline'
-                ? 'Conexão instável — clique para reconectar e salvar/atualizar treinos'
+                ? `Conexão instável — clique para reconectar e salvar/atualizar${lastSyncedAt ? ` (Última sinc.: ${formatShortDateTime(lastSyncedAt)})` : ''}`
                 : hasPendingSync
-                ? 'Há alterações aguardando envio — clique para salvar e atualizar'
-                : 'Atualizar dados e treinos do servidor'
+                ? `${pendingSyncCount || 1} alteração(ões) aguardando envio — clique para sincronizar`
+                : `Sincronizar dados com o servidor${lastSyncedAt ? ` · Última: ${formatShortDateTime(lastSyncedAt)}` : ''}`
             }
           >
             <RefreshCw className={`w-4 h-4 text-[#d9ac3c] ${isSyncing ? 'animate-spin' : ''}`} />
@@ -587,12 +650,14 @@ export const Header: React.FC<HeaderProps> = ({
                 : syncPhase === 'offline'
                 ? 'Reconectar'
                 : hasPendingSync
-                ? 'Atualizar (Enviar)'
+                ? `Enviar (${pendingSyncCount || 1})`
                 : 'Atualizar'}
             </span>
-            {(hasPendingSync || syncPhase === 'offline') && !isSyncing && (
+            {(hasPendingSync || syncPhase === 'offline') && !isSyncing ? (
               <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
-            )}
+            ) : syncPhase === 'synced' && !isSyncing ? (
+              <span className="w-2 h-2 rounded-full bg-emerald-400" />
+            ) : null}
           </button>
         )}
 
@@ -669,9 +734,11 @@ export const Header: React.FC<HeaderProps> = ({
             setShowNotifications(false);
             setShowToolsMenu((prev) => !prev);
           }}
-          className={`flex items-center justify-center gap-1.5 px-2.5 h-10 rounded-xl border transition-colors text-xs font-semibold cursor-pointer ${
+          className={`relative flex items-center justify-center gap-1.5 px-2.5 h-10 rounded-xl border transition-colors text-xs font-semibold cursor-pointer ${
             showToolsMenu
               ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
+              : updateAvailable
+              ? 'bg-[#211312] border-[#d9ac3c] text-[#d9ac3c]'
               : 'bg-[#211312] border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c]'
           }`}
           title="Ferramentas e opções rápidas"
@@ -679,6 +746,13 @@ export const Header: React.FC<HeaderProps> = ({
         >
           <SlidersHorizontal className="w-4 h-4" />
           <span className="hidden sm:inline">Ferramentas</span>
+          {(updateAvailable || hasPendingSync || syncPhase === 'offline') && !showToolsMenu && (
+            <span
+              className={`absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full border border-[#0a0505] ${
+                updateAvailable ? 'bg-[#d9ac3c]' : 'bg-amber-400 animate-pulse'
+              }`}
+            />
+          )}
         </button>
 
         {showToolsMenu && (
@@ -697,6 +771,23 @@ export const Header: React.FC<HeaderProps> = ({
               </button>
             </div>
 
+            {updateAvailable && onApplyAppUpdate && (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowToolsMenu(false);
+                  onApplyAppUpdate();
+                }}
+                disabled={applyingUpdate}
+                className="w-full flex items-center justify-between gap-2.5 px-3 py-2.5 min-h-[44px] rounded-xl bg-[#d9ac3c] text-black font-bold text-xs cursor-pointer text-left hover:brightness-110 disabled:opacity-60"
+              >
+                <span className="flex items-center gap-2.5">
+                  <Sparkles className={`w-4 h-4 shrink-0 ${applyingUpdate ? 'animate-spin' : ''}`} />
+                  <span>{applyingUpdate ? 'Atualizando Aplicativo...' : 'Nova Versão · Atualizar App'}</span>
+                </span>
+              </button>
+            )}
+
             {onRefreshSync && (
               <button
                 type="button"
@@ -709,21 +800,23 @@ export const Header: React.FC<HeaderProps> = ({
                   hasPendingSync || syncPhase === 'offline' ? 'border-amber-400/70' : 'border-[#3b1b18]'
                 }`}
               >
-                <span className="flex items-center gap-2.5">
+                <span className="flex items-center gap-2.5 min-w-0">
                   <RefreshCw className={`w-4 h-4 text-[#d9ac3c] shrink-0 ${isSyncing ? 'animate-spin' : ''}`} />
-                  <span>
+                  <span className="truncate">
                     {isSyncing
                       ? 'Atualizando dados...'
                       : syncPhase === 'offline'
                       ? 'Reconectar e Atualizar'
                       : hasPendingSync
-                      ? 'Atualizar (Enviar pendentes)'
+                      ? `Enviar Pendentes (${pendingSyncCount || 1})`
                       : 'Atualizar do Servidor'}
                   </span>
                 </span>
-                {(hasPendingSync || syncPhase === 'offline') && !isSyncing && (
+                {(hasPendingSync || syncPhase === 'offline') && !isSyncing ? (
                   <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse shrink-0" />
-                )}
+                ) : syncPhase === 'synced' && !isSyncing ? (
+                  <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
+                ) : null}
               </button>
             )}
 

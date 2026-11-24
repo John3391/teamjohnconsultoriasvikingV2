@@ -1,4 +1,4 @@
-import { TeamStore, Student, ExerciseLibraryItem, UserSession, SavedStudentAccount, WorkoutTemplate, MuscleGroup, ChatMessage, HabitPillar, DailyHabitEntry, WorkoutDeliveryNotice, WorkoutDeliveryStatus, WeekPeriod, WeekActivityLogAction, WeekActivityLogEntry, StudentDietPlan } from '../types';
+import { TeamStore, Student, PendingStudent, ExerciseLibraryItem, UserSession, SavedStudentAccount, WorkoutTemplate, MuscleGroup, ChatMessage, HabitPillar, DailyHabitEntry, WorkoutDeliveryNotice, WorkoutDeliveryStatus, WeekPeriod, WeekActivityLogAction, WeekActivityLogEntry, StudentDietPlan } from '../types';
 import { e1, iso, uid, hashPassword, genWeeks, COACH_HASH, isPowerliftingExercise, getExerciseStandardDescription, getExerciseSetsCount } from './calc';
 import {
   Bytes,
@@ -19,6 +19,7 @@ import {
   db,
   checkFirestoreConnectivity,
   ensureFirestoreNetwork,
+  resetFirestoreNetwork,
   pauseFirestoreNetwork,
   isQuotaStorageFlagActive,
   setQuotaStorageFlag,
@@ -1589,6 +1590,7 @@ export const normalizeStore = (raw: Partial<TeamStore> | null | undefined): Team
       ? [...raw.favoriteDietTemplateIds]
       : [],
     customDietTemplates: Array.isArray(raw.customDietTemplates) ? [...raw.customDietTemplates] : [],
+    allowSelfRegistration: raw.allowSelfRegistration !== false,
     pubm: CURRENT_PUB_MIGRATION,
   };
 
@@ -1907,6 +1909,7 @@ const normalizeStudentRecord = (
 
 const UNSYNCED_FLAG_KEY = 'tj_local_unsynced_v1';
 const UNSYNCED_STUDENTS_KEY = 'tj_local_unsynced_students_v1';
+const CHAT_OUTBOX_KEY = 'tj_chat_outbox_v1';
 const REMOTE_SYNC_DEBOUNCE_MS = 1200; // Throttles write spikes during active typing & prescribing
 const QUOTA_COOLDOWN_MS = 30 * 60 * 1000; // 30 minutes cooldown after daily write quota limit hit
 
@@ -1915,6 +1918,8 @@ export interface SyncStatus {
   phase: SyncStatusPhase;
   lastSyncedAt: string | null;
   hasPending: boolean;
+  pendingCount: number;
+  connectionSource?: 'firestore' | 'server-fallback' | 'local';
 }
 
 let latestAuthoritativeStore: TeamStore | null = null;
@@ -1925,8 +1930,12 @@ let pendingMainConfigSync = false;
 const pendingStudentMap = new Map<string, Student>();
 const pendingDeletedStudentIds = new Set<string>();
 const recentlyDeletedStudentIds = new Map<string, number>();
+const pendingDeletedPendingIds = new Set<string>();
+const recentlyProcessedPendingIds = new Map<string, number>();
 let lastRemoteMainStoreRaw: Partial<TeamStore> | null = null;
 const remoteStudentDocsMap = new Map<string, Student>();
+const remotePendingDocsMap = new Map<string, PendingStudent>();
+const localPendingRegisterMap = new Map<string, PendingStudent>();
 let remoteSyncTimer: number | null = null;
 let retrySyncTimer: number | null = null;
 let retrySyncAttempt = 0;
@@ -1940,18 +1949,48 @@ let quotaToastShown = false;
 let lastServerRefreshAt = 0;
 let lastSnapshotSuccessAt = 0;
 let activeFilterStudentId: string | null = null;
-const AUTO_REFRESH_MIN_INTERVAL_MS = 60_000;
-const RETRY_BACKOFF_MS = [4000, 8000, 15000, 30000, 30000];
+const AUTO_REFRESH_MIN_INTERVAL_MS = 20_000;
+const RETRY_BACKOFF_MS = [3000, 6000, 12000, 25000, 45000];
 const inFlightReadMessageIds = new Set<string>();
 const syncStatusListeners = new Set<(status: SyncStatus) => void>();
 let currentSyncStatus: SyncStatus = {
-  phase: 'idle',
+  phase: typeof navigator !== 'undefined' && navigator.onLine === false ? 'offline' : 'idle',
   lastSyncedAt: null,
   hasPending: false,
+  pendingCount: 0,
+  connectionSource: 'local',
 };
 
+const readChatOutboxIdsCount = (): number => {
+  try {
+    const raw = localStorage.getItem(CHAT_OUTBOX_KEY);
+    if (!raw) return 0;
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.length : 0;
+  } catch {
+    return 0;
+  }
+};
+
+export const getPendingSyncCount = (): number => {
+  const count =
+    pendingStudentMap.size +
+    (pendingMainConfigSync ? 1 : 0) +
+    pendingDeletedStudentIds.size +
+    pendingDeletedPendingIds.size +
+    readChatOutboxIdsCount();
+  if (count > 0) return count;
+  return pendingRemoteStore ? 1 : 0;
+};
+
+const hasPendingSyncWork = (): boolean => getPendingSyncCount() > 0;
+
 const updateSyncStatus = (patch: Partial<SyncStatus>) => {
-  currentSyncStatus = { ...currentSyncStatus, ...patch };
+  const pendingCount =
+    typeof patch.pendingCount === 'number' ? patch.pendingCount : getPendingSyncCount();
+  const hasPending =
+    typeof patch.hasPending === 'boolean' ? patch.hasPending : pendingCount > 0;
+  currentSyncStatus = { ...currentSyncStatus, ...patch, pendingCount, hasPending };
   syncStatusListeners.forEach((cb) => {
     try {
       cb(currentSyncStatus);
@@ -2109,6 +2148,7 @@ const nonStudentConfigSignature = (store: TeamStore): string => {
     customFoods: compacted.customFoods,
     favoriteDietTemplateIds: compacted.favoriteDietTemplateIds,
     customDietTemplates: compacted.customDietTemplates,
+    allowSelfRegistration: compacted.allowSelfRegistration !== false,
     pubm: compacted.pubm,
   });
 };
@@ -2385,6 +2425,9 @@ const pruneExpiredDeletions = () => {
   recentlyDeletedStudentIds.forEach((ts, id) => {
     if (ts < cutoff) recentlyDeletedStudentIds.delete(id);
   });
+  recentlyProcessedPendingIds.forEach((ts, id) => {
+    if (ts < cutoff) recentlyProcessedPendingIds.delete(id);
+  });
 };
 
 const buildMergedRemoteStore = (
@@ -2465,9 +2508,22 @@ const buildMergedRemoteStore = (
     if (!orderedIds.includes(id)) orderedIds.push(id);
   });
 
+  // Merge pending registrations from main_store (legacy), isolated /pending_students docs, and local newly submitted entries
+  const mergedPendingMap = new Map<string, PendingStudent>();
+  const addPendingIfActive = (p?: PendingStudent | null) => {
+    if (!p || !p.id) return;
+    if (pendingDeletedPendingIds.has(p.id) || recentlyProcessedPendingIds.has(p.id)) return;
+    if (mergedStudentsMap.has(p.id)) return;
+    mergedPendingMap.set(p.id, p);
+  };
+  (baseNormalized.pending || []).forEach(addPendingIfActive);
+  remotePendingDocsMap.forEach((p) => addPendingIfActive(p));
+  localPendingRegisterMap.forEach((p) => addPendingIfActive(p));
+
   return {
     ...baseNormalized,
     students: orderedIds.map((id) => mergedStudentsMap.get(id)!).filter(Boolean),
+    pending: Array.from(mergedPendingMap.values()),
   };
 };
 
@@ -2527,10 +2583,7 @@ const writeStudentDocToFirebase = async (student: Student): Promise<boolean> => 
       });
       throw err;
     }
-    if (err instanceof Error && err.message === 'firestore-write-timeout') {
-      void pauseFirestoreNetwork();
-    }
-    // Only if browser Firestore SDK failed due to network/WebChannel block, fall back to Vercel/Express API relay
+    // Fall back to Vercel/Express API relay without disabling live onSnapshot listeners
     const relay = await safeFetchApiJson<{
       ok?: boolean;
       firestoreSynced?: boolean;
@@ -2584,6 +2637,34 @@ export const syncStoreToFirebase = async (store: TeamStore): Promise<boolean> =>
       }
     }
 
+    // 1b. Delete any processed (accepted/rejected) pending_students docs
+    if (pendingDeletedPendingIds.size > 0) {
+      for (const delPendingId of Array.from(pendingDeletedPendingIds)) {
+        try {
+          await withWriteTimeout(deleteDoc(doc(db, 'pending_students', delPendingId)));
+          void safeFetchApiJson(`/api/pending-students?id=${encodeURIComponent(delPendingId)}&skipFirestore=1`, {
+            method: 'DELETE',
+          });
+          pendingDeletedPendingIds.delete(delPendingId);
+          remotePendingDocsMap.delete(delPendingId);
+          localPendingRegisterMap.delete(delPendingId);
+        } catch (err) {
+          if (isQuotaExceededError(err)) throw err;
+          const delRelay = await safeFetchApiJson<{ ok?: boolean }>(
+            `/api/pending-students?id=${encodeURIComponent(delPendingId)}`,
+            { method: 'DELETE' }
+          );
+          if (delRelay.ok) {
+            pendingDeletedPendingIds.delete(delPendingId);
+            remotePendingDocsMap.delete(delPendingId);
+            localPendingRegisterMap.delete(delPendingId);
+          } else {
+            logFirestoreError(err, OperationType.DELETE, `pending_students/${delPendingId}`);
+          }
+        }
+      }
+    }
+
     // 2. Write ONLY dirty students to isolated /students/{studentId} docs
     if (pendingStudentMap.size > 0) {
       const entries = Array.from(pendingStudentMap.entries());
@@ -2619,9 +2700,6 @@ export const syncStoreToFirebase = async (store: TeamStore): Promise<boolean> =>
             });
             throw mainErr;
           }
-          if (mainErr instanceof Error && mainErr.message === 'firestore-write-timeout') {
-            void pauseFirestoreNetwork();
-          }
           const relayMain = await safeFetchApiJson<{
             ok?: boolean;
             firestoreSynced?: boolean;
@@ -2656,7 +2734,7 @@ export const syncStoreToFirebase = async (store: TeamStore): Promise<boolean> =>
       writeUnsyncedStudentIds(unsynced);
     }
 
-    const stillPending = pendingStudentMap.size > 0 || pendingMainConfigSync || Boolean(pendingRemoteStore);
+    const stillPending = hasPendingSyncWork();
     if (!stillPending) {
       try {
         localStorage.removeItem(UNSYNCED_FLAG_KEY);
@@ -2668,9 +2746,10 @@ export const syncStoreToFirebase = async (store: TeamStore): Promise<boolean> =>
       retrySyncTimer = null;
     }
     updateSyncStatus({
-      phase: 'synced',
+      phase: stillPending ? 'syncing' : 'synced',
       lastSyncedAt: new Date().toISOString(),
       hasPending: stillPending,
+      connectionSource: 'firestore',
     });
     return true;
   } catch (err) {
@@ -2681,11 +2760,11 @@ export const syncStoreToFirebase = async (store: TeamStore): Promise<boolean> =>
     }
     if (isQuotaExceededError(err)) {
       tripQuotaCircuitBreaker();
-      updateSyncStatus({ phase: 'quota', hasPending: false });
+      updateSyncStatus({ phase: 'quota', hasPending: false, connectionSource: 'local' });
       console.warn('Firestore daily write quota exceeded; remote sync paused (local backup active).');
       return false;
     }
-    updateSyncStatus({ phase: 'offline', hasPending: true });
+    updateSyncStatus({ phase: 'offline', hasPending: true, connectionSource: 'local' });
     const code = typeof err === 'object' && err !== null ? String((err as any).code || '') : '';
     if (code === 'permission-denied') {
       handleFirestoreError(err, OperationType.WRITE, 'students');
@@ -2701,13 +2780,15 @@ const scheduleRetryBackoffIfOnline = () => {
   if (typeof window === 'undefined') return;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
   if (isRemoteSyncQuotaBlocked() || retrySyncTimer !== null) return;
-  if (retrySyncAttempt >= RETRY_BACKOFF_MS.length) return;
-  const delay = RETRY_BACKOFF_MS[retrySyncAttempt];
+  if (!hasPendingSyncWork()) return;
+  const delay = RETRY_BACKOFF_MS[Math.min(retrySyncAttempt, RETRY_BACKOFF_MS.length - 1)];
   retrySyncAttempt += 1;
   retrySyncTimer = window.setTimeout(() => {
     retrySyncTimer = null;
-    if (pendingRemoteStore || pendingStudentMap.size > 0 || pendingMainConfigSync || pendingDeletedStudentIds.size > 0) {
+    if (hasPendingSyncWork()) {
+      void ensureFirestoreNetwork();
       void flushPendingStoreSync();
+      void flushPendingChatOutbox();
     }
   }, delay);
 };
@@ -2727,9 +2808,17 @@ export const flushPendingStoreSync = async (): Promise<boolean> => {
   const latest = getLatestStore();
   hydratePendingSyncFromLocalStorage(latest);
 
-  if (!pendingRemoteStore && pendingStudentMap.size === 0 && !pendingMainConfigSync && pendingDeletedStudentIds.size === 0) {
+  const hasStorePending =
+    Boolean(pendingRemoteStore) ||
+    pendingStudentMap.size > 0 ||
+    pendingMainConfigSync ||
+    pendingDeletedStudentIds.size > 0 ||
+    pendingDeletedPendingIds.size > 0;
+
+  if (!hasStorePending) {
     retrySyncAttempt = 0;
-    return true;
+    const chatOk = await flushPendingChatOutbox();
+    return chatOk;
   }
   const storeToSync = pendingRemoteStore || latest;
   pendingRemoteStore = null;
@@ -2738,8 +2827,9 @@ export const flushPendingStoreSync = async (): Promise<boolean> => {
 
   const runSync = async (): Promise<boolean> => {
     const ok = await syncStoreToFirebase(storeToSync);
+    await flushPendingChatOutbox();
     if (!ok && !isRemoteSyncQuotaBlocked()) {
-      if (!pendingRemoteStore && (pendingStudentMap.size > 0 || pendingMainConfigSync)) {
+      if (!pendingRemoteStore && hasPendingSyncWork()) {
         pendingRemoteStore = storeToSync;
       }
       scheduleRetryBackoffIfOnline();
@@ -2756,7 +2846,7 @@ export const flushPendingStoreSync = async (): Promise<boolean> => {
   }
 
   if (
-    (pendingRemoteStore || pendingStudentMap.size > 0 || pendingMainConfigSync) &&
+    hasPendingSyncWork() &&
     ok &&
     !isRemoteSyncQuotaBlocked() &&
     remoteSyncTimer === null
@@ -2775,16 +2865,26 @@ export const flushPendingStoreSync = async (): Promise<boolean> => {
 };
 
 export const reconnectAndSyncNow = async (
-  onUpdate?: (store: TeamStore) => void
+  onUpdate?: (store: TeamStore) => void,
+  options?: { manual?: boolean }
 ): Promise<RefreshStoreResult> => {
-  clearQuotaCircuitBreaker();
+  const isManual = options?.manual !== false;
+  if (isManual) {
+    clearQuotaCircuitBreaker();
+  } else if (isRemoteSyncQuotaBlocked()) {
+    return { ok: false, reason: 'quota' };
+  }
   retrySyncAttempt = 0;
   if (retrySyncTimer !== null) {
     window.clearTimeout(retrySyncTimer);
     retrySyncTimer = null;
   }
   await ensureFirestoreNetwork();
-  const conn = await checkFirestoreConnectivity();
+  let conn = await checkFirestoreConnectivity();
+  if (!conn.ok && conn.reason === 'offline' && typeof navigator !== 'undefined' && navigator.onLine !== false) {
+    await resetFirestoreNetwork();
+    conn = await checkFirestoreConnectivity();
+  }
   if (!conn.ok) {
     if (conn.reason === 'quota') {
       tripQuotaCircuitBreaker();
@@ -2796,11 +2896,7 @@ export const reconnectAndSyncNow = async (
     }
     updateSyncStatus({
       phase: conn.reason === 'quota' ? 'quota' : 'offline',
-      hasPending:
-        pendingStudentMap.size > 0 ||
-        pendingMainConfigSync ||
-        Boolean(pendingRemoteStore) ||
-        readUnsyncedStudentIds().size > 0,
+      connectionSource: 'local',
     });
     return { ok: false, reason: conn.reason || 'offline' };
   }
@@ -2821,6 +2917,7 @@ export const refreshStoreFromServer = async (
   options?: { force?: boolean; filterStudentId?: string | null }
 ): Promise<RefreshStoreResult> => {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    updateSyncStatus({ phase: 'offline', connectionSource: 'local' });
     return { ok: false, reason: 'offline' };
   }
 
@@ -2839,9 +2936,13 @@ export const refreshStoreFromServer = async (
     studentsList: Student[],
     flushedLocal: boolean,
     source: 'firestore' | 'vercel-api',
-    replaceStudentsMap: boolean
+    replaceStudentsMap: boolean,
+    pendingList?: PendingStudent[]
   ): RefreshStoreResult => {
     lastServerRefreshAt = Date.now();
+    if (source === 'firestore') {
+      lastSnapshotSuccessAt = lastServerRefreshAt;
+    }
     if (mainRaw) {
       lastRemoteMainStoreRaw = mainRaw;
     }
@@ -2853,8 +2954,16 @@ export const refreshStoreFromServer = async (
         remoteStudentDocsMap.set(stData.id, stData);
       }
     });
+    if (Array.isArray(pendingList)) {
+      remotePendingDocsMap.clear();
+      pendingList.forEach((pData) => {
+        if (pData && pData.id) {
+          remotePendingDocsMap.set(pData.id, pData);
+        }
+      });
+    }
 
-    if (!mainRaw && remoteStudentDocsMap.size === 0) {
+    if (!mainRaw && remoteStudentDocsMap.size === 0 && remotePendingDocsMap.size === 0) {
       return { ok: true, updated: false, source };
     }
 
@@ -2869,11 +2978,12 @@ export const refreshStoreFromServer = async (
       lastSyncedRemoteJson = null;
     }
 
-    const stillPending = pendingStudentMap.size > 0 || pendingMainConfigSync || Boolean(pendingRemoteStore);
+    const stillPending = hasPendingSyncWork();
     updateSyncStatus({
-      phase: 'synced',
+      phase: stillPending ? 'syncing' : 'synced',
       lastSyncedAt: new Date().toISOString(),
       hasPending: stillPending,
+      connectionSource: source === 'vercel-api' ? 'server-fallback' : 'firestore',
     });
 
     if (!stillPending && remoteSyncTimer === null) {
@@ -2901,15 +3011,17 @@ export const refreshStoreFromServer = async (
       ok?: boolean;
       mainStore?: Partial<TeamStore> | null;
       students?: Student[];
+      pendingStudents?: PendingStudent[];
       quotaExceeded?: boolean;
     }>(`/api/sync${qs ? `?${qs}` : ''}`);
 
     if (!res.ok || !res.data?.ok) return null;
     const studentsList = Array.isArray(res.data.students) ? res.data.students : [];
+    const pendingList = Array.isArray(res.data.pendingStudents) ? res.data.pendingStudents : undefined;
     const mainRaw = res.data.mainStore || null;
-    if (!mainRaw && studentsList.length === 0) return null;
+    if (!mainRaw && studentsList.length === 0 && (!pendingList || pendingList.length === 0)) return null;
 
-    return applyFetchedData(mainRaw, studentsList, flushedLocal, 'vercel-api', !scopedStudentId);
+    return applyFetchedData(mainRaw, studentsList, flushedLocal, 'vercel-api', !scopedStudentId, pendingList);
   };
 
   const runRefresh = async (): Promise<RefreshStoreResult> => {
@@ -2917,10 +3029,7 @@ export const refreshStoreFromServer = async (
 
     let flushedLocal = false;
     // First flush any unsaved local changes and wait for any active upload to finish before reading server
-    if (
-      (pendingRemoteStore || pendingStudentMap.size > 0 || pendingMainConfigSync || pendingDeletedStudentIds.size > 0 || inFlightSyncPromise) &&
-      !isRemoteSyncQuotaBlocked()
-    ) {
+    if ((hasPendingSyncWork() || inFlightSyncPromise) && !isRemoteSyncQuotaBlocked()) {
       flushedLocal = await flushPendingStoreSync();
     }
 
@@ -2935,9 +3044,10 @@ export const refreshStoreFromServer = async (
         return applyFetchedData(mainRaw, studentsList, flushedLocal, 'firestore', false);
       }
 
-      const [mainSnap, studentsSnap] = await Promise.all([
+      const [mainSnap, studentsSnap, pendingSnap] = await Promise.all([
         getDocFromServer(doc(db, 'team_config', 'main_store')),
         getDocsFromServer(collection(db, 'students')),
+        getDocsFromServer(collection(db, 'pending_students')),
       ]);
       const mainRaw = mainSnap.exists() ? (mainSnap.data() as Partial<TeamStore>) : null;
       const studentsList: Student[] = [];
@@ -2945,7 +3055,12 @@ export const refreshStoreFromServer = async (
         const stData = d.data() as Student;
         if (stData && stData.id) studentsList.push(stData);
       });
-      return applyFetchedData(mainRaw, studentsList, flushedLocal, 'firestore', true);
+      const pendingList: PendingStudent[] = [];
+      pendingSnap.forEach((d) => {
+        const pData = d.data() as PendingStudent;
+        if (pData && pData.id) pendingList.push(pData);
+      });
+      return applyFetchedData(mainRaw, studentsList, flushedLocal, 'firestore', true, pendingList);
     } catch (err) {
       const apiRecovered = await tryVercelApiSyncFallback(flushedLocal);
       if (apiRecovered) {
@@ -2957,6 +3072,7 @@ export const refreshStoreFromServer = async (
         return { ok: false, reason: 'quota' };
       }
       if (isConnectionError(err)) {
+        updateSyncStatus({ phase: 'offline', connectionSource: 'local' });
         return { ok: false, reason: 'offline' };
       }
       logFirestoreError(err, OperationType.GET, 'team_config/main_store');
@@ -2973,33 +3089,47 @@ export const refreshStoreFromServer = async (
 let activeStoreListenerCallback: ((store: TeamStore) => void) | null = null;
 
 if (typeof window !== 'undefined') {
+  const triggerForegroundRecovery = (forceRefresh = false) => {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+    if (isRemoteSyncQuotaBlocked()) return;
+    void ensureFirestoreNetwork();
+    if (hasPendingSyncWork()) {
+      void flushPendingStoreSync();
+    }
+    if (
+      activeStoreListenerCallback &&
+      (forceRefresh ||
+        (Date.now() - lastServerRefreshAt > AUTO_REFRESH_MIN_INTERVAL_MS &&
+          Date.now() - lastSnapshotSuccessAt > AUTO_REFRESH_MIN_INTERVAL_MS))
+    ) {
+      void refreshStoreFromServer(activeStoreListenerCallback, { force: forceRefresh });
+    }
+  };
+
   window.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') {
-      if (!isRemoteSyncQuotaBlocked()) {
+      if (!isRemoteSyncQuotaBlocked() && hasPendingSyncWork()) {
         void flushPendingStoreSync();
       }
     } else if (document.visibilityState === 'visible') {
-      if ((pendingRemoteStore || pendingStudentMap.size > 0 || pendingMainConfigSync) && !isRemoteSyncQuotaBlocked()) {
-        void flushPendingStoreSync();
-      } else if (
-        activeStoreListenerCallback &&
-        Date.now() - lastServerRefreshAt > AUTO_REFRESH_MIN_INTERVAL_MS &&
-        Date.now() - lastSnapshotSuccessAt > AUTO_REFRESH_MIN_INTERVAL_MS &&
-        !isRemoteSyncQuotaBlocked()
-      ) {
-        void refreshStoreFromServer(activeStoreListenerCallback);
-      }
+      triggerForegroundRecovery(false);
     }
   });
+  window.addEventListener('focus', () => {
+    triggerForegroundRecovery(false);
+  });
   window.addEventListener('pagehide', () => {
-    if (!isRemoteSyncQuotaBlocked()) {
+    if (!isRemoteSyncQuotaBlocked() && hasPendingSyncWork()) {
       void flushPendingStoreSync();
     }
   });
   window.addEventListener('beforeunload', () => {
-    if ((pendingRemoteStore || pendingStudentMap.size > 0 || pendingMainConfigSync) && !isRemoteSyncQuotaBlocked()) {
+    if (hasPendingSyncWork() && !isRemoteSyncQuotaBlocked()) {
       void flushPendingStoreSync();
     }
+  });
+  window.addEventListener('offline', () => {
+    updateSyncStatus({ phase: 'offline', connectionSource: 'local' });
   });
   window.addEventListener('online', () => {
     retrySyncAttempt = 0;
@@ -3009,11 +3139,14 @@ if (typeof window !== 'undefined') {
     }
     if (isRemoteSyncQuotaBlocked()) return;
     void ensureFirestoreNetwork();
-    if (pendingRemoteStore || pendingStudentMap.size > 0 || pendingMainConfigSync) {
+    if (hasPendingSyncWork()) {
       void flushPendingStoreSync();
     }
     if (activeStoreListenerCallback) {
       void refreshStoreFromServer(activeStoreListenerCallback, { force: true });
+    }
+    if (activeChatListenerCallback) {
+      void refreshChatMessagesFromServer(activeChatListenerCallback, activeChatFilterStudentId);
     }
   });
 }
@@ -3028,21 +3161,18 @@ export const subscribeToFirebaseStore = (
   const emitMergedFromRemote = () => {
     lastSnapshotSuccessAt = Date.now();
     const merged = buildMergedRemoteStore(lastRemoteMainStoreRaw, remoteStudentDocsMap);
-    const stillPending =
-      pendingRemoteStore !== null || pendingStudentMap.size > 0 || pendingMainConfigSync || remoteSyncTimer !== null;
+    const stillPending = hasPendingSyncWork() || remoteSyncTimer !== null;
 
     updateSyncStatus({
-      phase: 'synced',
+      phase: stillPending
+        ? currentSyncStatus.phase === 'offline'
+          ? 'offline'
+          : 'syncing'
+        : 'synced',
       lastSyncedAt: new Date().toISOString(),
       hasPending: stillPending,
+      connectionSource: 'firestore',
     });
-
-    if (stillPending) return;
-    try {
-      if (isRemoteSyncQuotaBlocked() && localStorage.getItem(UNSYNCED_FLAG_KEY) === '1') {
-        return;
-      }
-    } catch {}
 
     const prevJson = lastPersistedStoreJson ?? JSON.stringify(getLatestStore());
     const nextJson = JSON.stringify(merged);
@@ -3051,7 +3181,9 @@ export const subscribeToFirebaseStore = (
       return;
     }
 
-    persistLocalStoreSnapshot(merged, false);
+    // buildMergedRemoteStore already preserves dirty local students and dirty main config,
+    // so emitting incoming remote updates for other docs never clobbers unsaved local edits.
+    persistLocalStoreSnapshot(merged, pendingMainConfigSync);
     onUpdate(merged);
   };
 
@@ -3134,6 +3266,32 @@ export const subscribeToFirebaseStore = (
         }
       );
 
+  const unsubPending = !filterStudentId
+    ? onSnapshot(
+        collection(db, 'pending_students'),
+        (snapshot) => {
+          if (snapshot.metadata.hasPendingWrites) return;
+          remotePendingDocsMap.clear();
+          snapshot.forEach((d) => {
+            const pData = d.data() as PendingStudent;
+            if (pData && pData.id) {
+              remotePendingDocsMap.set(pData.id, pData);
+            }
+          });
+          emitMergedFromRemote();
+        },
+        (error) => {
+          if (isQuotaExceededError(error)) {
+            tripQuotaCircuitBreaker();
+            return;
+          }
+          if (!isConnectionError(error)) {
+            logFirestoreError(error, OperationType.LIST, 'pending_students');
+          }
+        }
+      )
+    : () => {};
+
   return () => {
     if (activeStoreListenerCallback === onUpdate) {
       activeStoreListenerCallback = null;
@@ -3141,6 +3299,7 @@ export const subscribeToFirebaseStore = (
     }
     unsubMain();
     unsubStudents();
+    unsubPending();
   };
 };
 
@@ -3680,6 +3839,296 @@ export const deleteStudentFromStore = (studentId: string): TeamStore => {
   return nextStore;
 };
 
+const sanitizePendingStudentPayload = (p: PendingStudent): PendingStudent => {
+  const cleanRm: Record<string, number> = {};
+  Object.entries(p.rm || {}).forEach(([k, v]) => {
+    const num = Number(v);
+    if (Number.isFinite(num) && num >= 0) {
+      cleanRm[String(k).slice(0, 40)] = num;
+    }
+  });
+  const payload: PendingStudent = {
+    id: String(p.id || uid()).slice(0, 128),
+    name: String(p.name || '').trim().slice(0, 100),
+    user: String(p.user || '').trim().toLowerCase().slice(0, 50),
+    ph: String(p.ph || '').slice(0, 128),
+    mod: (String(p.mod || 'Powerlifting').slice(0, 50) as PendingStudent['mod']),
+    rm: cleanRm,
+    photo: typeof p.photo === 'string' && p.photo.length <= 340000 ? p.photo : null,
+    createdAt: String(p.createdAt || new Date().toISOString()).slice(0, 64),
+  };
+  if (p.division) {
+    payload.division = String(p.division).slice(0, 30) as PendingStudent['division'];
+  }
+  if (Array.isArray(p.tags) && p.tags.length > 0) {
+    payload.tags = p.tags.slice(0, 15).map((t) => String(t).slice(0, 32));
+  }
+  return payload;
+};
+
+export interface PendingRegisterResult {
+  ok: boolean;
+  store: TeamStore;
+  error?: string;
+  quotaExceeded?: boolean;
+  blocked?: boolean;
+  duplicate?: boolean;
+}
+
+export const registerPendingStudent = async (
+  rawPending: PendingStudent
+): Promise<PendingRegisterResult> => {
+  const cleanPayload = sanitizePendingStudentPayload(rawPending);
+
+  // Refresh latest server state before checking duplicate usernames & registration permission
+  try {
+    await refreshStoreFromServer(undefined, { force: true, filterStudentId: null });
+  } catch {}
+
+  const currentStore = getLatestStore();
+  if (currentStore.allowSelfRegistration === false) {
+    return {
+      ok: false,
+      store: currentStore,
+      blocked: true,
+      error: 'O treinador desativou novos cadastros no momento. Entre em contato diretamente com ele.',
+    };
+  }
+
+  const usernameLower = cleanPayload.user.toLowerCase();
+  const existsInStudents = currentStore.students.some(
+    (s) => s.user.trim().toLowerCase() === usernameLower
+  );
+  const existsInPending = currentStore.pending.some(
+    (p) => p.user.trim().toLowerCase() === usernameLower
+  );
+  if (existsInStudents || existsInPending) {
+    return {
+      ok: false,
+      store: currentStore,
+      duplicate: true,
+      error: 'Este nome de usuário já está cadastrado.',
+    };
+  }
+
+  if (isRemoteSyncQuotaBlocked()) {
+    const relay = await safeFetchApiJson<{
+      ok?: boolean;
+      blocked?: boolean;
+      duplicate?: boolean;
+      quotaExceeded?: boolean;
+      kvSynced?: boolean;
+      error?: string;
+    }>('/api/pending-students', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pending: cleanPayload }),
+    });
+    if (relay.data?.blocked) {
+      return { ok: false, store: currentStore, blocked: true, error: relay.data.error };
+    }
+    if (relay.data?.duplicate) {
+      return { ok: false, store: currentStore, duplicate: true, error: relay.data.error };
+    }
+    if (!relay.ok && !relay.data?.kvSynced) {
+      return {
+        ok: false,
+        store: currentStore,
+        quotaExceeded: true,
+        error: 'Limite diário da nuvem atingido no momento. Peça ao treinador para criar seu acesso ou tente mais tarde.',
+      };
+    }
+  } else {
+    try {
+      await withWriteTimeout(setDoc(doc(db, 'pending_students', cleanPayload.id), cleanPayload));
+      // Warm Express/KV cache without duplicating Firestore write
+      void safeFetchApiJson('/api/pending-students', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pending: cleanPayload, skipFirestore: true }),
+      });
+    } catch (err) {
+      if (isQuotaExceededError(err)) {
+        const relayKv = await safeFetchApiJson<{ ok?: boolean; kvSynced?: boolean }>(
+          '/api/pending-students',
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ pending: cleanPayload, skipFirestore: true }),
+          }
+        );
+        if (!relayKv.data?.kvSynced) {
+          tripQuotaCircuitBreaker();
+          return {
+            ok: false,
+            store: currentStore,
+            quotaExceeded: true,
+            error: 'Limite diário da nuvem atingido. Peça ao treinador para liberar ou criar seu acesso.',
+          };
+        }
+      } else {
+        const relay = await safeFetchApiJson<{
+          ok?: boolean;
+          blocked?: boolean;
+          duplicate?: boolean;
+          firestoreSynced?: boolean;
+          kvSynced?: boolean;
+          quotaExceeded?: boolean;
+          error?: string;
+        }>('/api/pending-students', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ pending: cleanPayload }),
+        });
+
+        if (relay.data?.blocked) {
+          return { ok: false, store: currentStore, blocked: true, error: relay.data.error };
+        }
+        if (relay.data?.duplicate) {
+          return { ok: false, store: currentStore, duplicate: true, error: relay.data.error };
+        }
+        if (!relay.ok && !(relay.data?.firestoreSynced || relay.data?.kvSynced)) {
+          const code = typeof err === 'object' && err !== null ? String((err as any).code || '') : '';
+          logFirestoreError(err, OperationType.CREATE, `pending_students/${cleanPayload.id}`);
+          return {
+            ok: false,
+            store: currentStore,
+            error:
+              code === 'permission-denied'
+                ? 'Sem permissão no servidor para enviar o cadastro. Avise o treinador.'
+                : 'Não foi possível enviar o cadastro agora. Verifique sua internet e tente novamente.',
+          };
+        }
+      }
+    }
+  }
+
+  remotePendingDocsMap.set(cleanPayload.id, cleanPayload);
+  localPendingRegisterMap.set(cleanPayload.id, cleanPayload);
+
+  const latestAfter = getLatestStore();
+  const nextPending = [
+    ...latestAfter.pending.filter((p) => p.id !== cleanPayload.id),
+    cleanPayload,
+  ];
+  const nextStore: TeamStore = {
+    ...latestAfter,
+    pending: nextPending,
+  };
+  // Persist locally without triggering main_store overwrite from unauthenticated browser
+  persistLocalStoreSnapshot(nextStore, false);
+  return { ok: true, store: nextStore };
+};
+
+export const acceptPendingStudentInStore = async (
+  pendingId: string
+): Promise<{ ok: boolean; store: TeamStore; student?: Student }> => {
+  const latest = getLatestStore();
+  const p = latest.pending.find((x) => x.id === pendingId) || remotePendingDocsMap.get(pendingId);
+  if (!p) {
+    return { ok: false, store: latest };
+  }
+
+  recentlyProcessedPendingIds.set(pendingId, Date.now());
+  pendingDeletedPendingIds.add(pendingId);
+  remotePendingDocsMap.delete(pendingId);
+  localPendingRegisterMap.delete(pendingId);
+
+  const today = iso(new Date());
+  const division = p.mod === 'Powerlifting' ? p.division || 'raw_joelheira' : undefined;
+  const newStudent: Student = {
+    id: p.id,
+    name: p.name,
+    user: p.user,
+    ph: p.ph,
+    photo: p.photo,
+    mod: p.mod,
+    ...(division ? { division } : {}),
+    tags: p.tags || [],
+    bw: 80,
+    rm: { ...p.rm },
+    rmTargets: {
+      Agachamento: Math.round(((p.rm?.Agachamento || 100) * 1.1) / 2.5) * 2.5,
+      Supino: Math.round(((p.rm?.Supino || 70) * 1.1) / 2.5) * 2.5,
+      Terra: Math.round(((p.rm?.Terra || 120) * 1.1) / 2.5) * 2.5,
+    },
+    weeks: genWeeks(4, p.rm, 0, division || 'raw_joelheira'),
+    logs: [],
+    bwLogs: [],
+    comps: [],
+    goals: [],
+    ps: today,
+    accessToken: generateStudentAccessToken(),
+    updatedAt: new Date().toISOString(),
+    pay: {
+      plan: 'Mensal',
+      val: 200,
+      due: today,
+      start: today,
+      hist: [],
+    },
+  };
+
+  const updatedPending = latest.pending.filter((x) => x.id !== pendingId);
+  const nextStore: TeamStore = {
+    ...latest,
+    pending: updatedPending,
+    students: [...latest.students.filter((s) => s.id !== newStudent.id), newStudent],
+  };
+
+  const existedInRemoteMainPending = Boolean(
+    Array.isArray(lastRemoteMainStoreRaw?.pending) &&
+      lastRemoteMainStoreRaw!.pending.some((x) => x.id === pendingId)
+  );
+  pendingStudentMap.set(newStudent.id, newStudent);
+  if (existedInRemoteMainPending) {
+    pendingMainConfigSync = true;
+    pendingRemoteStore = nextStore;
+  }
+
+  persistLocalStoreSnapshot(nextStore, existedInRemoteMainPending, [newStudent.id]);
+  scheduleRemoteFlush(true);
+  void flushPendingStoreSync();
+
+  return { ok: true, store: nextStore, student: newStudent };
+};
+
+export const rejectPendingStudentInStore = async (
+  pendingId: string
+): Promise<{ ok: boolean; store: TeamStore }> => {
+  const latest = getLatestStore();
+  recentlyProcessedPendingIds.set(pendingId, Date.now());
+  pendingDeletedPendingIds.add(pendingId);
+  remotePendingDocsMap.delete(pendingId);
+  localPendingRegisterMap.delete(pendingId);
+
+  const updatedPending = latest.pending.filter((x) => x.id !== pendingId);
+  const nextStore: TeamStore = {
+    ...latest,
+    pending: updatedPending,
+  };
+
+  const existedInRemoteMainPending = Boolean(
+    Array.isArray(lastRemoteMainStoreRaw?.pending) &&
+      lastRemoteMainStoreRaw!.pending.some((x) => x.id === pendingId)
+  );
+  if (existedInRemoteMainPending) {
+    pendingMainConfigSync = true;
+    pendingRemoteStore = nextStore;
+  }
+
+  persistLocalStoreSnapshot(nextStore, existedInRemoteMainPending);
+  scheduleRemoteFlush(true);
+  void flushPendingStoreSync();
+
+  return { ok: true, store: nextStore };
+};
+
+export const setAllowSelfRegistration = (allowed: boolean): TeamStore => {
+  const latest = getLatestStore();
+  return saveStore({ ...latest, allowSelfRegistration: allowed }, { immediate: true });
+};
+
 // Diff-aware saveStore: automatically isolates student-only edits onto /students/{id} and prevents stale closure clobbering
 export const saveStore = (store: TeamStore, options?: { immediate?: boolean }): TeamStore => {
   const prevStore = getLatestStore();
@@ -3754,20 +4203,76 @@ export const saveStore = (store: TeamStore, options?: { immediate?: boolean }): 
   return finalStore;
 };
 
+let activeChatListenerCallback: ((messages: ChatMessage[]) => void) | null = null;
+let activeChatFilterStudentId: string | null = null;
+let lastKnownServerChatMessages: ChatMessage[] = [];
+let chatOutboxFlushInFlight: Promise<boolean> | null = null;
+
+const readChatOutbox = (): ChatMessage[] => {
+  try {
+    const raw = localStorage.getItem(CHAT_OUTBOX_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((m): m is ChatMessage => Boolean(m && typeof m.id === 'string' && typeof m.studentId === 'string'))
+      : [];
+  } catch {
+    return [];
+  }
+};
+
+const writeChatOutbox = (items: ChatMessage[]) => {
+  try {
+    if (items.length === 0) {
+      localStorage.removeItem(CHAT_OUTBOX_KEY);
+    } else {
+      localStorage.setItem(CHAT_OUTBOX_KEY, JSON.stringify(items.slice(-50)));
+    }
+  } catch {}
+};
+
+const mergeChatWithOutbox = (
+  serverMsgs: ChatMessage[],
+  filterStudentId?: string | null
+): ChatMessage[] => {
+  const outbox = readChatOutbox().filter(
+    (m) => !filterStudentId || m.studentId === filterStudentId
+  );
+  const mergedMap = new Map<string, ChatMessage>();
+  serverMsgs.forEach((m) => {
+    if (m?.id) {
+      mergedMap.set(m.id, { ...m, pendingSync: false });
+    }
+  });
+  outbox.forEach((m) => {
+    if (m?.id && !mergedMap.has(m.id)) {
+      mergedMap.set(m.id, { ...m, pendingSync: true });
+    }
+  });
+  return Array.from(mergedMap.values()).sort((a, b) =>
+    (a.createdAt || '').localeCompare(b.createdAt || '')
+  );
+};
+
 export const loadCachedChatMessages = (): ChatMessage[] => {
   try {
     const raw = localStorage.getItem(CHAT_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) return parsed;
+      if (Array.isArray(parsed)) {
+        lastKnownServerChatMessages = parsed;
+        return mergeChatWithOutbox(parsed);
+      }
     }
   } catch (e) {}
-  return [];
+  return mergeChatWithOutbox([]);
 };
 
 export const saveCachedChatMessages = (messages: ChatMessage[]) => {
   try {
-    localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(messages.slice(-300)));
+    const clean = messages.filter((m) => !m.pendingSync).slice(-300);
+    lastKnownServerChatMessages = clean;
+    localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(clean));
   } catch (e) {}
 };
 
@@ -3775,10 +4280,13 @@ export const subscribeToChatMessages = (
   onUpdate: (messages: ChatMessage[]) => void,
   filterStudentId?: string | null
 ) => {
+  activeChatListenerCallback = onUpdate;
+  activeChatFilterStudentId = filterStudentId ?? null;
+
   const q = filterStudentId
     ? query(collection(db, 'chat_messages'), where('studentId', '==', filterStudentId))
     : query(collection(db, 'chat_messages'), orderBy('createdAt', 'asc'));
-  return onSnapshot(
+  const unsub = onSnapshot(
     q,
     (snapshot) => {
       const msgs: ChatMessage[] = [];
@@ -3788,8 +4296,15 @@ export const subscribeToChatMessages = (
       if (filterStudentId) {
         msgs.sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || ''));
       }
+      // Clean outbox entries that have now landed on the server
+      const serverIds = new Set(msgs.map((m) => m.id));
+      const existingOutbox = readChatOutbox();
+      const remainingOutbox = existingOutbox.filter((m) => !serverIds.has(m.id));
+      if (remainingOutbox.length !== existingOutbox.length) {
+        writeChatOutbox(remainingOutbox);
+      }
       saveCachedChatMessages(msgs);
-      onUpdate(msgs);
+      onUpdate(mergeChatWithOutbox(msgs, filterStudentId));
     },
     (error) => {
       if (isQuotaExceededError(error)) {
@@ -3801,6 +4316,13 @@ export const subscribeToChatMessages = (
       }
     }
   );
+  return () => {
+    if (activeChatListenerCallback === onUpdate) {
+      activeChatListenerCallback = null;
+      activeChatFilterStudentId = null;
+    }
+    unsub();
+  };
 };
 
 export const refreshChatMessagesFromServer = async (
@@ -3822,9 +4344,16 @@ export const refreshChatMessagesFromServer = async (
     if (filterStudentId) {
       msgs.sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || ''));
     }
+    const serverIds = new Set(msgs.map((m) => m.id));
+    const existingOutbox = readChatOutbox();
+    const remainingOutbox = existingOutbox.filter((m) => !serverIds.has(m.id));
+    if (remainingOutbox.length !== existingOutbox.length) {
+      writeChatOutbox(remainingOutbox);
+    }
     saveCachedChatMessages(msgs);
-    onUpdate(msgs);
-    return { ok: true, count: msgs.length };
+    const merged = mergeChatWithOutbox(msgs, filterStudentId);
+    onUpdate(merged);
+    return { ok: true, count: merged.length };
   } catch (error) {
     if (isQuotaExceededError(error)) {
       tripQuotaCircuitBreaker();
@@ -3853,23 +4382,99 @@ const sanitizeChatMessagePayload = (
   ...(msg.exerciseRef ? { exerciseRef: String(msg.exerciseRef).slice(0, 200) } : {}),
 });
 
-export const sendChatMessage = async (msg: ChatMessage): Promise<void> => {
+export const flushPendingChatOutbox = async (): Promise<boolean> => {
+  if (chatOutboxFlushInFlight) return chatOutboxFlushInFlight;
+  const outbox = readChatOutbox();
+  if (outbox.length === 0) return true;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
+  if (isRemoteSyncQuotaBlocked()) return false;
+
+  const job = (async (): Promise<boolean> => {
+    const remaining: ChatMessage[] = [];
+    for (let i = 0; i < outbox.length; i++) {
+      const item = sanitizeChatMessagePayload(outbox[i]);
+      try {
+        await withWriteTimeout(setDoc(doc(db, 'chat_messages', item.id), item));
+      } catch (err) {
+        if (isQuotaExceededError(err)) {
+          tripQuotaCircuitBreaker();
+          remaining.push(...outbox.slice(i));
+          break;
+        }
+        const code = typeof err === 'object' && err !== null ? String((err as any).code || '') : '';
+        if (code === 'permission-denied') {
+          logFirestoreError(err, OperationType.CREATE, `chat_messages/${item.id}`);
+          continue;
+        }
+        remaining.push(...outbox.slice(i));
+        break;
+      }
+    }
+    writeChatOutbox(remaining);
+    if (activeChatListenerCallback) {
+      const baseMsgs =
+        lastKnownServerChatMessages.length > 0
+          ? lastKnownServerChatMessages
+          : loadCachedChatMessages();
+      activeChatListenerCallback(mergeChatWithOutbox(baseMsgs, activeChatFilterStudentId));
+    }
+    updateSyncStatus({
+      phase: remaining.length > 0 ? 'offline' : hasPendingSyncWork() ? 'syncing' : 'synced',
+      hasPending: hasPendingSyncWork(),
+    });
+    return remaining.length === 0;
+  })();
+
+  chatOutboxFlushInFlight = job.finally(() => {
+    chatOutboxFlushInFlight = null;
+  });
+  return chatOutboxFlushInFlight;
+};
+
+export const sendChatMessage = async (msg: ChatMessage): Promise<{ queued?: boolean }> => {
   if (isRemoteSyncQuotaBlocked()) {
     throw new Error('Limite diário de gravações na nuvem atingido. Tente novamente após a renovação da cota.');
   }
   const cleanPayload = sanitizeChatMessagePayload(msg);
 
+  const queueLocally = () => {
+    const existing = readChatOutbox().filter((m) => m.id !== cleanPayload.id);
+    const nextOutbox = [...existing, cleanPayload];
+    writeChatOutbox(nextOutbox);
+    if (activeChatListenerCallback) {
+      const baseMsgs =
+        lastKnownServerChatMessages.length > 0
+          ? lastKnownServerChatMessages
+          : loadCachedChatMessages();
+      activeChatListenerCallback(mergeChatWithOutbox(baseMsgs, activeChatFilterStudentId));
+    }
+    updateSyncStatus({ phase: 'offline', hasPending: true, connectionSource: 'local' });
+    scheduleRetryBackoffIfOnline();
+  };
+
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    queueLocally();
+    return { queued: true };
+  }
+
   try {
     await withWriteTimeout(setDoc(doc(db, 'chat_messages', cleanPayload.id), cleanPayload));
+    if (readChatOutbox().length > 0) {
+      void flushPendingChatOutbox();
+    }
+    return { queued: false };
   } catch (err) {
     if (isQuotaExceededError(err)) {
       tripQuotaCircuitBreaker();
       throw new Error('Limite diário de gravações na nuvem atingido. Tente novamente após a renovação da cota.');
     }
-    if (err instanceof Error && err.message === 'firestore-write-timeout') {
-      void pauseFirestoreNetwork();
+    const code = typeof err === 'object' && err !== null ? String((err as any).code || '') : '';
+    if (code === 'permission-denied') {
+      handleFirestoreError(err, OperationType.CREATE, `chat_messages/${cleanPayload.id}`);
     }
-    handleFirestoreError(err, OperationType.CREATE, `chat_messages/${cleanPayload.id}`);
+    // Transient network / WebChannel / timeout failure: preserve in chat outbox for automatic retry
+    queueLocally();
+    return { queued: true };
   }
 };
 
@@ -3881,7 +4486,7 @@ export const markChatMessagesRead = async (
   if (isRemoteSyncQuotaBlocked()) return;
 
   const toMark = messages.filter((m) => {
-    if (!m.id || m.studentId !== studentId) return false;
+    if (!m.id || m.pendingSync || m.studentId !== studentId) return false;
     const key = `${readerRole}:${m.id}`;
     if (inFlightReadMessageIds.has(key)) return false;
     if (readerRole === 'c') return m.senderRole === 'a' && !m.readByCoach;
@@ -3910,14 +4515,25 @@ export const markChatMessagesRead = async (
       tripQuotaCircuitBreaker();
       return;
     }
-    if (err instanceof Error && err.message === 'firestore-write-timeout') {
-      void pauseFirestoreNetwork();
-    }
     logFirestoreError(err, OperationType.UPDATE, 'chat_messages');
   }
 };
 
 export const deleteChatMessage = async (messageId: string): Promise<void> => {
+  const existingOutbox = readChatOutbox();
+  if (existingOutbox.some((m) => m.id === messageId)) {
+    writeChatOutbox(existingOutbox.filter((m) => m.id !== messageId));
+    if (activeChatListenerCallback) {
+      const baseMsgs =
+        lastKnownServerChatMessages.length > 0
+          ? lastKnownServerChatMessages
+          : loadCachedChatMessages();
+      activeChatListenerCallback(mergeChatWithOutbox(baseMsgs, activeChatFilterStudentId));
+    }
+    updateSyncStatus({ hasPending: hasPendingSyncWork() });
+    return;
+  }
+
   if (isRemoteSyncQuotaBlocked()) {
     throw new Error('Limite diário de gravações na nuvem atingido. Tente novamente após a renovação da cota.');
   }
@@ -3927,9 +4543,6 @@ export const deleteChatMessage = async (messageId: string): Promise<void> => {
     if (isQuotaExceededError(err)) {
       tripQuotaCircuitBreaker();
       throw new Error('Limite diário de gravações na nuvem atingido. Tente novamente após a renovação da cota.');
-    }
-    if (err instanceof Error && err.message === 'firestore-write-timeout') {
-      void pauseFirestoreNetwork();
     }
     handleFirestoreError(err, OperationType.DELETE, `chat_messages/${messageId}`);
   }

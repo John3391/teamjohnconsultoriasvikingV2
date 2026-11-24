@@ -34,15 +34,21 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       });
     }
 
-    const studentsRes = await listCollectionWithCache<Record<string, any>>('students', {
-      bypassMemory: fresh,
-    });
-    return sendJson(res, mainRes.ok || studentsRes.ok ? 200 : 503, {
-      ok: mainRes.ok || studentsRes.ok,
+    const [studentsRes, pendingRes] = await Promise.all([
+      listCollectionWithCache<Record<string, any>>('students', {
+        bypassMemory: fresh,
+      }),
+      listCollectionWithCache<Record<string, any>>('pending_students', {
+        bypassMemory: fresh,
+      }),
+    ]);
+    return sendJson(res, mainRes.ok || studentsRes.ok || pendingRes.ok ? 200 : 503, {
+      ok: mainRes.ok || studentsRes.ok || pendingRes.ok,
       mainStore: mainRes.data || null,
       students: studentsRes.data || [],
+      pendingStudents: pendingRes.data || [],
       source: studentsRes.source !== 'none' ? studentsRes.source : mainRes.source,
-      quotaExceeded: Boolean(mainRes.quotaExceeded || studentsRes.quotaExceeded),
+      quotaExceeded: Boolean(mainRes.quotaExceeded || studentsRes.quotaExceeded || pendingRes.quotaExceeded),
       syncedAt: new Date().toISOString(),
     });
   }

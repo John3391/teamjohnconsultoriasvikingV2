@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Student, TeamStore } from '../types';
 import { LIFTS, getPaymentStatus, formatDateBR, formatBRL, getExerciseSetsCount } from '../utils/calc';
-import { exportBackupJSON, updateStudentInStore, deliverBatchStudentWorkoutsToServer } from '../utils/storage';
+import { exportBackupJSON, updateStudentInStore, deliverBatchStudentWorkoutsToServer, setAllowSelfRegistration } from '../utils/storage';
 import { IMAGE_ACCEPT_ATTR } from '../utils/imageUpload';
 import { exportFinancialReportPDF } from '../utils/pdf';
 import { appToast } from '../components/AppDialogHost';
@@ -31,6 +31,9 @@ import {
   RotateCcw,
   LayoutDashboard,
   Utensils,
+  UserPlus,
+  Lock,
+  Unlock,
 } from 'lucide-react';
 import { MonthlyPerformanceReportModal } from '../components/MonthlyPerformanceReportModal';
 import { TrainingCalendar } from '../components/TrainingCalendar';
@@ -476,6 +479,70 @@ export const PainelView: React.FC<PainelViewProps> = ({
         </div>
       ) : (
         <>
+      {/* 0a. Pending Registrations & Self-Registration Permission */}
+      {pending.length > 0 && (
+        <div className="card-viking p-5 border-[#d9ac3c] bg-gradient-to-br from-[#231311] to-[#130a0a]">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <h3 className="font-cinzel text-base md:text-lg font-bold text-[#d9ac3c] flex items-center gap-2 tabular-nums">
+              <UserPlus className="w-5 h-5 text-[#d9ac3c]" />
+              <span>Novos Alunos · Solicitações de Cadastro ({pending.length})</span>
+            </h3>
+          </div>
+          <div className="space-y-3">
+            {pending.map((p) => (
+              <div
+                key={p.id}
+                className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl bg-[#211312] border border-[#d9ac3c]/40"
+              >
+                <div className="flex items-center gap-3">
+                  <div className="w-11 h-11 rounded-full border-2 border-[#d9ac3c] bg-[#150c0c] overflow-hidden flex items-center justify-center font-cinzel text-lg font-bold text-[#d9ac3c] flex-none">
+                    {p.photo ? (
+                      <img src={p.photo} alt={p.name} className="w-full h-full object-cover" />
+                    ) : (
+                      p.name[0] || '?'
+                    )}
+                  </div>
+                  <div>
+                    <strong className="text-[#f2e8d2] text-sm block">{p.name}</strong>
+                    <span className="text-xs text-[#ab9a86] block">
+                      {p.mod} · @{p.user}
+                    </span>
+                    {p.createdAt && (
+                      <span className="text-[11px] text-[#d9ac3c]/80 block">
+                        Solicitado em{' '}
+                        {new Date(p.createdAt).toLocaleString('pt-BR', {
+                          day: '2-digit',
+                          month: '2-digit',
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => onAcceptPending(p.id)}
+                    className="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-[#d9ac3c] text-black font-semibold text-xs flex items-center gap-1 hover:brightness-110 cursor-pointer"
+                  >
+                    <Check className="w-4 h-4" /> Aceitar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onRejectPending(p.id)}
+                    className="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-[#c0261c] text-white font-semibold text-xs flex items-center gap-1 hover:bg-[#a01f17] cursor-pointer"
+                  >
+                    <X className="w-4 h-4" /> Recusar
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* 0. Executive Performance & Business Summary Widgets */}
       <section className="space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -489,6 +556,41 @@ export const PainelView: React.FC<PainelViewProps> = ({
           </div>
 
           <div className="flex flex-wrap gap-2">
+            {onUpdateStore && (
+              <button
+                type="button"
+                onClick={() => {
+                  const nextAllowed = store.allowSelfRegistration === false;
+                  const committed = setAllowSelfRegistration(nextAllowed);
+                  onUpdateStore(committed);
+                  appToast(
+                    nextAllowed
+                      ? 'Auto-cadastro de novos alunos liberado na tela de login.'
+                      : 'Auto-cadastro de novos alunos pausado na tela de login.',
+                    'info'
+                  );
+                }}
+                className={`min-h-[44px] px-3.5 py-2 rounded-xl border font-bold text-xs flex items-center gap-2 transition-all cursor-pointer whitespace-nowrap ${
+                  store.allowSelfRegistration === false
+                    ? 'bg-[#c0261c]/15 border-[#c0261c] text-[#f87171] hover:bg-[#c0261c]/25'
+                    : 'bg-emerald-500/15 border-emerald-500/50 text-emerald-300 hover:bg-emerald-500/25'
+                }`}
+                title="Controla se novos alunos podem se cadastrar pela tela de login"
+              >
+                {store.allowSelfRegistration === false ? (
+                  <>
+                    <Lock className="w-4 h-4" />
+                    <span>Cadastro: Bloqueado</span>
+                  </>
+                ) : (
+                  <>
+                    <Unlock className="w-4 h-4" />
+                    <span>Cadastro: Liberado</span>
+                  </>
+                )}
+              </button>
+            )}
+
             {unpublishedWeeks > 0 && onUpdateStore && (
               <button
                 type="button"
@@ -828,54 +930,6 @@ export const PainelView: React.FC<PainelViewProps> = ({
           onOpenDietPrescription={() => setPainelTab('dieta')}
         />
       </section>
-
-      {/* 1. Pending Registrations */}
-      {pending.length > 0 && (
-        <div className="card-viking p-5 border-[#d9ac3c]">
-          <h3 className="font-cinzel text-base md:text-lg font-bold text-[#d9ac3c] mb-3 tabular-nums">
-            Solicitações de Cadastro ({pending.length})
-          </h3>
-          <div className="space-y-3">
-            {pending.map((p) => (
-              <div
-                key={p.id}
-                className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl bg-[#211312] border border-[#3b1b18]"
-              >
-                <div className="flex items-center gap-3">
-                  <div className="w-11 h-11 rounded-full border-2 border-[#d9ac3c] bg-[#150c0c] overflow-hidden flex items-center justify-center font-cinzel text-lg font-bold text-[#d9ac3c] flex-none">
-                    {p.photo ? (
-                      <img src={p.photo} alt={p.name} className="w-full h-full object-cover" />
-                    ) : (
-                      p.name[0] || '?'
-                    )}
-                  </div>
-                  <div>
-                    <strong className="text-[#f2e8d2] text-sm block">{p.name}</strong>
-                    <span className="text-xs text-[#ab9a86]">
-                      {p.mod} · @{p.user}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="flex gap-2">
-                  <button
-                    onClick={() => onAcceptPending(p.id)}
-                    className="px-3.5 py-1.5 rounded-lg bg-[#d9ac3c] text-black font-semibold text-xs flex items-center gap-1 hover:brightness-110 cursor-pointer"
-                  >
-                    <Check className="w-4 h-4" /> Aceitar
-                  </button>
-                  <button
-                    onClick={() => onRejectPending(p.id)}
-                    className="px-3.5 py-1.5 rounded-lg bg-[#c0261c] text-white font-semibold text-xs flex items-center gap-1 hover:bg-[#a01f17] cursor-pointer"
-                  >
-                    <X className="w-4 h-4" /> Recusar
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
 
       {/* 2. Unread Student Feedbacks Inbox (Synced with HTML prototype) */}
       {unreadFeedbacks.length > 0 && (

@@ -98,6 +98,8 @@ export interface ExerciseSetItem {
   wlCustom?: boolean; // true if coach manually edited/added warmup loads or reps
   dn?: Record<string, boolean>; // Done status per set key ('s0', 'w0', 'b0')
   dnPairs?: Record<string, boolean>; // Done status per paired exercise set key ('p0_s0', 'p1_s1', etc.)
+  actualRestSec?: Record<string, number>; // Actual measured rest time in seconds per paired set key
+  lastSetTimestamp?: number; // Last set completion timestamp in ms
   rpe?: Record<string, number>; // Registered perceived RPE per set key ('s0': 8.5, 'w0': 6, etc.)
   fp?: number | null; // Failed set index
   fl?: SetFailure | null;
@@ -730,6 +732,7 @@ export interface PendingStudent {
   tags?: string[];
   rm: Record<string, number>;
   photo: string | null;
+  createdAt?: string;
 }
 
 export interface ExerciseLibraryItem {
@@ -786,6 +789,7 @@ export interface TeamStore {
   customFoods?: FoodItem[];
   favoriteDietTemplateIds?: string[];
   customDietTemplates?: ReadyDietPlanTemplate[];
+  allowSelfRegistration?: boolean;
   pubm?: number;
 }
 
@@ -819,5 +823,6 @@ export interface ChatMessage {
   createdAt: string; // ISO timestamp
   readByCoach?: boolean;
   readByStudent?: boolean;
+  pendingSync?: boolean;
 }
 

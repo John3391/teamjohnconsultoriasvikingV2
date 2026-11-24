@@ -404,8 +404,8 @@ export async function writeDocWithCache(
   let kvSynced = false;
   if (hasKvConfigured()) {
     kvSynced = await kvSetJson(cacheKey, data);
-    if (collectionName === 'students') {
-      const colKey = 'col:students';
+    if (collectionName === 'students' || collectionName === 'pending_students') {
+      const colKey = `col:${collectionName}`;
       const existingList = (await kvGetJson<Record<string, any>[]>(colKey)) || [];
       const idx = existingList.findIndex((s) => s?.id === docId);
       const nextList =
@@ -417,8 +417,8 @@ export async function writeDocWithCache(
   }
 
   // Update warm memory collection cache too if present
-  if (collectionName === 'students') {
-    const colKey = 'col:students';
+  if (collectionName === 'students' || collectionName === 'pending_students') {
+    const colKey = `col:${collectionName}`;
     const staleCol = getStaleMemory<Record<string, any>[]>(colKey);
     if (Array.isArray(staleCol)) {
       const idx = staleCol.findIndex((s) => s?.id === docId);
@@ -503,6 +503,110 @@ export async function writeDocWithCache(
       firestoreSynced: false,
       kvSynced,
       error: err?.message || 'Erro de rede ao gravar no Firestore.',
+    };
+  }
+}
+
+export async function deleteDocWithCache(
+  collectionName: string,
+  docId: string,
+  options?: { skipFirestore?: boolean }
+): Promise<FirestoreWriteResult> {
+  const cacheKey = `doc:${collectionName}:${docId}`;
+  memoryCache.delete(cacheKey);
+
+  if (collectionName === 'students' || collectionName === 'pending_students') {
+    const colKey = `col:${collectionName}`;
+    const staleCol = getStaleMemory<Record<string, any>[]>(colKey);
+    if (Array.isArray(staleCol)) {
+      setMemory(
+        colKey,
+        staleCol.filter((s) => s?.id !== docId)
+      );
+    }
+  }
+
+  let kvSynced = false;
+  if (hasKvConfigured()) {
+    const kv = getKvCredentials();
+    if (kv) {
+      try {
+        const res = await fetch(`${kv.url}/del/${encodeURIComponent(cacheKey)}`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${kv.token}` },
+        });
+        kvSynced = res.ok;
+      } catch {}
+    }
+    if (collectionName === 'students' || collectionName === 'pending_students') {
+      const colKey = `col:${collectionName}`;
+      const existingList = (await kvGetJson<Record<string, any>[]>(colKey)) || [];
+      void kvSetJson(
+        colKey,
+        existingList.filter((s) => s?.id !== docId)
+      );
+    }
+  }
+
+  if (options?.skipFirestore) {
+    return { ok: true, firestoreSynced: false, kvSynced };
+  }
+
+  if (isServerFirestoreQuotaBlocked()) {
+    return {
+      ok: kvSynced,
+      firestoreSynced: false,
+      kvSynced,
+      quotaExceeded: true,
+      error: 'Cota diária do Firestore excedida.',
+    };
+  }
+
+  const cfg = getFirebaseRestConfig();
+  if (!cfg.projectId || !cfg.apiKey) {
+    return {
+      ok: kvSynced,
+      firestoreSynced: false,
+      kvSynced,
+      error: 'Configuração do Firestore ausente.',
+    };
+  }
+
+  const url = `${getFirestoreBaseUrl()}/${encodeURIComponent(collectionName)}/${encodeURIComponent(
+    docId
+  )}?key=${encodeURIComponent(cfg.apiKey)}`;
+
+  try {
+    const res = await fetch(url, { method: 'DELETE' });
+    if (res.status === 404) {
+      return { ok: true, firestoreSynced: true, kvSynced };
+    }
+    if (res.status === 429) {
+      markServerFirestoreQuotaBlocked();
+      return {
+        ok: kvSynced,
+        firestoreSynced: false,
+        kvSynced,
+        quotaExceeded: true,
+        error: 'Cota diária do Firestore excedida.',
+      };
+    }
+    if (!res.ok) {
+      const txt = await res.text();
+      return {
+        ok: kvSynced,
+        firestoreSynced: false,
+        kvSynced,
+        error: txt.slice(0, 300),
+      };
+    }
+    return { ok: true, firestoreSynced: true, kvSynced };
+  } catch (err: any) {
+    return {
+      ok: kvSynced,
+      firestoreSynced: false,
+      kvSynced,
+      error: err?.message || 'Erro de rede ao excluir no Firestore.',
     };
   }
 }

@@ -18,6 +18,7 @@ import {
 } from './src/utils/nutrition';
 import { DietaryRestrictionTag, FoodItem, MealEntry, MealPeriod, StudentDietPlan } from './src/types';
 import {
+  deleteDocWithCache,
   getFirebaseRestConfig,
   hasKvConfigured,
   listCollectionWithCache,
@@ -34,6 +35,7 @@ const NUTRITION_STORE_FILE = path.resolve(process.cwd(), 'uploads', 'nutrition_m
 const CUSTOM_FOODS_FILE = path.resolve(process.cwd(), 'uploads', 'custom_foods.json');
 const DIET_PLANS_FILE = path.resolve(process.cwd(), 'uploads', 'diet_plans.json');
 const STUDENTS_STORE_FILE = path.resolve(process.cwd(), 'uploads', 'students_cache.json');
+const PENDING_STUDENTS_STORE_FILE = path.resolve(process.cwd(), 'uploads', 'pending_students_cache.json');
 const UPLOADS_BACKUPS_DIR = path.resolve(process.cwd(), 'uploads', 'backups');
 fs.mkdirSync(CHAT_UPLOADS_DIR, { recursive: true });
 fs.mkdirSync(UPLOADS_BACKUPS_DIR, { recursive: true });
@@ -1276,6 +1278,24 @@ ${
     }
   };
 
+  const readPendingStudentsStore = (): Record<string, any> => {
+    try {
+      if (fs.existsSync(PENDING_STUDENTS_STORE_FILE)) {
+        const raw = fs.readFileSync(PENDING_STUDENTS_STORE_FILE, 'utf-8');
+        return JSON.parse(raw);
+      }
+    } catch {}
+    return {};
+  };
+
+  const writePendingStudentsStore = (data: Record<string, any>) => {
+    try {
+      fs.writeFileSync(PENDING_STUDENTS_STORE_FILE, JSON.stringify(data, null, 2));
+    } catch (e) {
+      console.error('Failed persisting pending_students_cache.json:', e);
+    }
+  };
+
   app.get('/api/health', async (_req, res) => {
     const cfg = getFirebaseRestConfig();
     const mainCheck = await readDocWithCache('team_config', 'main_store');
@@ -1325,9 +1345,14 @@ ${
       });
     }
 
-    const studentsRes = await listCollectionWithCache<Record<string, any>>('students', {
-      bypassMemory: fresh,
-    });
+    const [studentsRes, pendingRes] = await Promise.all([
+      listCollectionWithCache<Record<string, any>>('students', {
+        bypassMemory: fresh,
+      }),
+      listCollectionWithCache<Record<string, any>>('pending_students', {
+        bypassMemory: fresh,
+      }),
+    ]);
     const mergedMap = new Map<string, any>();
     (studentsRes.data || []).forEach((st) => {
       if (st?.id) mergedMap.set(st.id, st);
@@ -1341,18 +1366,139 @@ ${
       }
     });
 
+    const localPendingMap = readPendingStudentsStore();
+    const mergedPendingMap = new Map<string, any>();
+    (pendingRes.data || []).forEach((p) => {
+      if (p?.id) mergedPendingMap.set(p.id, p);
+    });
+    Object.values(localPendingMap).forEach((p: any) => {
+      if (p?.id && !mergedPendingMap.has(p.id)) {
+        mergedPendingMap.set(p.id, p);
+      }
+    });
+
     return res.json({
-      ok: Boolean(mainRes.ok || studentsRes.ok || mergedMap.size > 0),
+      ok: Boolean(mainRes.ok || studentsRes.ok || pendingRes.ok || mergedMap.size > 0 || mergedPendingMap.size > 0),
       mainStore: mainRes.data || null,
       students: Array.from(mergedMap.values()),
+      pendingStudents: Array.from(mergedPendingMap.values()),
       source:
         studentsRes.source !== 'none'
           ? studentsRes.source
           : mergedMap.size > 0
           ? 'express-cache'
           : mainRes.source,
-      quotaExceeded: Boolean(mainRes.quotaExceeded || studentsRes.quotaExceeded),
+      quotaExceeded: Boolean(mainRes.quotaExceeded || studentsRes.quotaExceeded || pendingRes.quotaExceeded),
       syncedAt: new Date().toISOString(),
+    });
+  });
+
+  app.get('/api/pending-students', async (req, res) => {
+    const fresh = String(req.query.fresh || '') === '1';
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    const [pendingRes, mainRes] = await Promise.all([
+      listCollectionWithCache<Record<string, any>>('pending_students', { bypassMemory: fresh }),
+      readDocWithCache<Record<string, any>>('team_config', 'main_store', { bypassMemory: fresh }),
+    ]);
+    const localPendingMap = readPendingStudentsStore();
+    const mergedPendingMap = new Map<string, any>();
+    (pendingRes.data || []).forEach((p) => {
+      if (p?.id) mergedPendingMap.set(p.id, p);
+    });
+    Object.values(localPendingMap).forEach((p: any) => {
+      if (p?.id && !mergedPendingMap.has(p.id)) {
+        mergedPendingMap.set(p.id, p);
+      }
+    });
+    res.json({
+      ok: Boolean(pendingRes.ok || mainRes.ok || mergedPendingMap.size > 0),
+      pendingStudents: Array.from(mergedPendingMap.values()),
+      allowSelfRegistration: mainRes.data?.allowSelfRegistration !== false,
+      quotaExceeded: Boolean(pendingRes.quotaExceeded || mainRes.quotaExceeded),
+    });
+  });
+
+  app.post('/api/pending-students', async (req, res) => {
+    const pending = req.body?.pending || (req.body?.id && req.body?.user ? req.body : null);
+    if (!pending || typeof pending !== 'object' || !pending.id || !pending.user || !pending.ph) {
+      return res.status(400).json({ error: 'Dados de cadastro inválidos.' });
+    }
+    const skipFirestore = Boolean(req.body?.skipFirestore);
+    if (!skipFirestore) {
+      const [mainRes, studentsRes, pendingRes] = await Promise.all([
+        readDocWithCache<Record<string, any>>('team_config', 'main_store', { bypassMemory: true }),
+        listCollectionWithCache<Record<string, any>>('students', { bypassMemory: true }),
+        listCollectionWithCache<Record<string, any>>('pending_students', { bypassMemory: true }),
+      ]);
+      if (mainRes.data?.allowSelfRegistration === false) {
+        return res.status(403).json({
+          ok: false,
+          blocked: true,
+          error: 'O treinador desativou novos cadastros no momento. Entre em contato diretamente com ele.',
+        });
+      }
+      const usernameLower = String(pending.user).trim().toLowerCase();
+      const takenInStudents =
+        (studentsRes.data || []).some((s) => String(s?.user || '').trim().toLowerCase() === usernameLower) ||
+        (Array.isArray(mainRes.data?.students) &&
+          mainRes.data.students.some((s: any) => String(s?.user || '').trim().toLowerCase() === usernameLower));
+      const takenInPending =
+        (pendingRes.data || []).some(
+          (p) => p?.id !== pending.id && String(p?.user || '').trim().toLowerCase() === usernameLower
+        ) ||
+        (Array.isArray(mainRes.data?.pending) &&
+          mainRes.data.pending.some(
+            (p: any) => p?.id !== pending.id && String(p?.user || '').trim().toLowerCase() === usernameLower
+          ));
+      if (takenInStudents || takenInPending) {
+        return res.status(409).json({
+          ok: false,
+          duplicate: true,
+          error: 'Este nome de usuário já está cadastrado.',
+        });
+      }
+    }
+    const payload = {
+      ...pending,
+      id: String(pending.id).slice(0, 128),
+      name: String(pending.name || '').trim().slice(0, 100),
+      user: String(pending.user || '').trim().toLowerCase().slice(0, 50),
+      ph: String(pending.ph || '').slice(0, 128),
+      mod: String(pending.mod || 'Powerlifting').slice(0, 50),
+      createdAt: String(pending.createdAt || new Date().toISOString()).slice(0, 64),
+    };
+    const localPendingMap = readPendingStudentsStore();
+    localPendingMap[payload.id] = payload;
+    writePendingStudentsStore(localPendingMap);
+    const writeRes = await writeDocWithCache('pending_students', payload.id, payload, { skipFirestore });
+    res.json({
+      ok: true,
+      pending: payload,
+      firestoreSynced: writeRes.firestoreSynced,
+      kvSynced: writeRes.kvSynced,
+      quotaExceeded: Boolean(writeRes.quotaExceeded),
+      error: writeRes.error,
+    });
+  });
+
+  app.delete('/api/pending-students', async (req, res) => {
+    const id = String(req.query.id || '').trim();
+    if (!id) {
+      return res.status(400).json({ error: 'id é obrigatório.' });
+    }
+    const localPendingMap = readPendingStudentsStore();
+    if (localPendingMap[id]) {
+      delete localPendingMap[id];
+      writePendingStudentsStore(localPendingMap);
+    }
+    const skipFirestore = String(req.query.skipFirestore || '') === '1';
+    const delRes = await deleteDocWithCache('pending_students', id, { skipFirestore });
+    res.json({
+      ok: true,
+      id,
+      firestoreSynced: delRes.firestoreSynced,
+      kvSynced: delRes.kvSynced,
+      quotaExceeded: Boolean(delRes.quotaExceeded),
     });
   });
 

@@ -7,7 +7,6 @@ import React, { useState, useEffect, useRef, lazy, Suspense } from 'react';
 import { TeamStore, UserSession, Student, ExerciseLibraryItem, ChatMessage } from './types';
 import {
   genWeeks,
-  iso,
   getStudentNotificationPreferences,
   findExerciseLibraryItem,
   findExerciseVideoItem,
@@ -34,7 +33,6 @@ import {
   saveSession,
   saveLastLoginTab,
   saveStudentAccountLogin,
-  generateStudentAccessToken,
   loadSidebarCollapsed,
   saveSidebarCollapsed,
   subscribeToFirebaseStore,
@@ -43,6 +41,9 @@ import {
   refreshChatMessagesFromServer,
   refreshStoreFromServer,
   reconnectAndSyncNow,
+  flushPendingStoreSync,
+  flushPendingChatOutbox,
+  getPendingSyncCount,
   restoreIndexedDBBackupIfNeeded,
   subscribeToSyncStatus,
   getSyncStatus,
@@ -51,7 +52,16 @@ import {
   markStudentWorkoutDeliverySeen,
   markCoachDeliveryNotificationRead,
   fetchStudentDocFromServer,
+  acceptPendingStudentInStore,
+  rejectPendingStudentInStore,
 } from './utils/storage';
+import {
+  subscribeToAppUpdateState,
+  checkForAppUpdate,
+  applyAppUpdate,
+  getAppUpdateState,
+  AppUpdateState,
+} from './utils/appUpdater';
 
 import { Header } from './components/Header';
 import { Sidebar, type ViewType } from './components/Sidebar';
@@ -170,6 +180,7 @@ export default function App() {
   const [chatExerciseRef, setChatExerciseRef] = useState<string | null>(null);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [syncStatus, setSyncStatus] = useState<SyncStatus>(getSyncStatus);
+  const [appUpdate, setAppUpdate] = useState<AppUpdateState>(getAppUpdateState);
 
   const [pendingDirectAccess, setPendingDirectAccess] = useState<{
     studentId: string;
@@ -204,9 +215,10 @@ export default function App() {
   const [loginMessage, setLoginMessage] = useState<string | null>(null);
   const [hasSyncedServer, setHasSyncedServer] = useState<boolean>(false);
 
-  // Subscribe to real-time Firebase Firestore database updates, PC IndexedDB recovery & sync status
+  // Subscribe to real-time Firebase Firestore database updates, PC IndexedDB recovery, sync & app update status
   useEffect(() => {
     const unsubscribeStatus = subscribeToSyncStatus(setSyncStatus);
+    const unsubscribeAppUpdate = subscribeToAppUpdateState(setAppUpdate);
     void restoreIndexedDBBackupIfNeeded().then((recovered) => {
       if (recovered) {
         setStore(recovered);
@@ -243,17 +255,10 @@ export default function App() {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
       const now = Date.now();
-      if (now - lastResumeSyncAt < 60_000) return;
+      if (now - lastResumeSyncAt < 20_000) return;
       lastResumeSyncAt = now;
-      void refreshChatMessagesFromServer((msgs) => {
-        setChatMessages(msgs);
-      }, filterStudentId);
-    };
-    const triggerPageShowSync = () => {
-      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
-      const now = Date.now();
-      if (now - lastResumeSyncAt < 60_000) return;
-      lastResumeSyncAt = now;
+      void flushPendingStoreSync();
+      void flushPendingChatOutbox();
       void refreshStoreFromServer(
         (remoteStore) => {
           setStore(remoteStore);
@@ -263,19 +268,58 @@ export default function App() {
       void refreshChatMessagesFromServer((msgs) => {
         setChatMessages(msgs);
       }, filterStudentId);
+      void checkForAppUpdate(false);
     };
 
+    const triggerOnlineReconnect = () => {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      lastResumeSyncAt = Date.now();
+      void reconnectAndSyncNow(
+        (remoteStore) => {
+          setStore(remoteStore);
+        },
+        { manual: false }
+      );
+      void flushPendingChatOutbox();
+      void refreshChatMessagesFromServer((msgs) => {
+        setChatMessages(msgs);
+      }, filterStudentId);
+      void checkForAppUpdate(false);
+    };
+
+    const heartbeatTimer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      if (getPendingSyncCount() > 0) {
+        void flushPendingStoreSync();
+        void flushPendingChatOutbox();
+      }
+      void refreshStoreFromServer(
+        (remoteStore) => {
+          setStore(remoteStore);
+        },
+        { filterStudentId }
+      );
+      void refreshChatMessagesFromServer((msgs) => {
+        setChatMessages(msgs);
+      }, filterStudentId);
+    }, 60_000);
+
     document.addEventListener('visibilitychange', triggerResumeSync);
-    window.addEventListener('pageshow', triggerPageShowSync);
-    window.addEventListener('online', triggerPageShowSync);
+    window.addEventListener('focus', triggerResumeSync);
+    window.addEventListener('pageshow', triggerResumeSync);
+    window.addEventListener('online', triggerOnlineReconnect);
 
     return () => {
       window.clearTimeout(initialFallbackTimer);
+      window.clearInterval(heartbeatTimer);
       unsubscribeStatus();
+      unsubscribeAppUpdate();
       unsubscribe();
       document.removeEventListener('visibilitychange', triggerResumeSync);
-      window.removeEventListener('pageshow', triggerPageShowSync);
-      window.removeEventListener('online', triggerPageShowSync);
+      window.removeEventListener('focus', triggerResumeSync);
+      window.removeEventListener('pageshow', triggerResumeSync);
+      window.removeEventListener('online', triggerOnlineReconnect);
     };
   }, [session?.r, session?.id]);
 
@@ -552,14 +596,25 @@ export default function App() {
     setIsSyncing(true);
     try {
       const filterStudentId = session?.r === 'a' ? session.id : null;
-      const [result] = await Promise.all([
-        reconnectAndSyncNow((remoteStore) => {
-          setStore(remoteStore);
-        }),
+      const [result, , , hasAppUpdate] = await Promise.all([
+        reconnectAndSyncNow(
+          (remoteStore) => {
+            setStore(remoteStore);
+          },
+          { manual: true }
+        ),
+        flushPendingChatOutbox(),
         refreshChatMessagesFromServer((msgs) => {
           setChatMessages(msgs);
         }, filterStudentId),
+        checkForAppUpdate(true),
       ]);
+      if (hasAppUpdate) {
+        appToast(
+          'Nova atualização do aplicativo encontrada! Toque em "Atualizar App" para aplicar.',
+          'info'
+        );
+      }
       if (result.ok) {
         if (result.flushedLocal && result.updated) {
           appToast('Alterações salvas na nuvem e novos treinos recebidos!', 'success');
@@ -620,60 +675,21 @@ export default function App() {
   };
 
   const handleAcceptPendingStudent = (id: string) => {
-    const latest = getLatestStore();
-    const p = latest.pending.find((x) => x.id === id);
-    if (!p) return;
-    const updatedPending = latest.pending.filter((x) => x.id !== id);
-    const today = iso(new Date());
-    const division = p.mod === 'Powerlifting' ? p.division || 'raw_joelheira' : undefined;
-    const newStudent: Student = {
-      id: p.id,
-      name: p.name,
-      user: p.user,
-      ph: p.ph,
-      photo: p.photo,
-      mod: p.mod,
-      ...(division ? { division } : {}),
-      tags: p.tags || [],
-      bw: 80,
-      rm: { ...p.rm },
-      rmTargets: {
-        Agachamento: Math.round(((p.rm?.Agachamento || 100) * 1.1) / 2.5) * 2.5,
-        Supino: Math.round(((p.rm?.Supino || 70) * 1.1) / 2.5) * 2.5,
-        Terra: Math.round(((p.rm?.Terra || 120) * 1.1) / 2.5) * 2.5,
-      },
-      weeks: genWeeks(4, p.rm, 0, division || 'raw_joelheira'),
-      logs: [],
-      bwLogs: [],
-      comps: [],
-      goals: [],
-      ps: today,
-      accessToken: generateStudentAccessToken(),
-      updatedAt: new Date().toISOString(),
-      pay: {
-        plan: 'Mensal',
-        val: 200,
-        due: today,
-        start: today,
-        hist: [],
-      },
-    };
-    const committed = saveStore(
-      {
-        ...latest,
-        pending: updatedPending,
-        students: [...latest.students, newStudent],
-      },
-      { immediate: true }
-    );
-    setStore(committed);
+    void acceptPendingStudentInStore(id).then((res) => {
+      setStore(res.store);
+      if (res.ok && res.student) {
+        appToast(`Aluno "${res.student.name}" aprovado e adicionado ao time!`, 'success');
+      }
+    });
   };
 
   const handleRejectPendingStudent = (id: string) => {
-    const latest = getLatestStore();
-    const updatedPending = latest.pending.filter((x) => x.id !== id);
-    const committed = saveStore({ ...latest, pending: updatedPending }, { immediate: true });
-    setStore(committed);
+    void rejectPendingStudentInStore(id).then((res) => {
+      setStore(res.store);
+      if (res.ok) {
+        appToast('Solicitação de cadastro recusada.', 'info');
+      }
+    });
   };
 
   // Unread chat count & workout completion notifications for current viewer
@@ -813,6 +829,47 @@ export default function App() {
       }
     }
   }, [session?.r, currentStudent, chatMessages]);
+
+  // Real-time Coach notifications for new student registration requests & finished workouts
+  useEffect(() => {
+    if (session?.r !== 'c' || typeof window === 'undefined') {
+      return;
+    }
+
+    const pendingList = store.pending || [];
+    const newlyArrivedPending = pendingList.filter(
+      (p) => p?.id && !notifiedKeysRef.current.has(`coach_pending:${p.id}`)
+    );
+
+    if (newlyArrivedPending.length > 0) {
+      newlyArrivedPending.forEach((p) => {
+        notifiedKeysRef.current.add(`coach_pending:${p.id}`);
+      });
+
+      if (newlyArrivedPending.length === 1) {
+        const p = newlyArrivedPending[0];
+        appToast(
+          `Novo aluno solicitou cadastro: ${p.name} (${p.mod}). Aprove no sino de Notificações ou no Painel!`,
+          'info'
+        );
+      } else {
+        appToast(
+          `${newlyArrivedPending.length} novas solicitações de cadastro de alunos aguardando aprovação!`,
+          'info'
+        );
+      }
+
+      if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+        newlyArrivedPending.forEach((p) => {
+          void sendBrowserPushNotification(
+            'Novo Cadastro de Aluno!',
+            `${p.name} (@${p.user}) solicitou cadastro em ${p.mod}. Toque para aprovar.`,
+            `pending:${p.id}`
+          );
+        });
+      }
+    }
+  }, [session?.r, store.pending]);
 
   // Scheduled daily meal, water & supplement push notifications
   useEffect(() => {
@@ -1103,7 +1160,11 @@ export default function App() {
           unreadChatCount={unreadChatCount}
           isSyncing={isSyncing}
           hasPendingSync={syncStatus.hasPending}
+          pendingSyncCount={syncStatus.pendingCount}
+          lastSyncedAt={syncStatus.lastSyncedAt}
           syncPhase={syncStatus.phase}
+          updateAvailable={appUpdate.updateAvailable}
+          applyingUpdate={appUpdate.applyingUpdate}
           onToggleSidebar={handleToggleSidebar}
           onNavigateBack={() => handleStepHistory(-1)}
           onNavigateForward={() => handleStepHistory(1)}
@@ -1124,6 +1185,11 @@ export default function App() {
             navigateTo('dieta');
           }}
           onRefreshSync={handleRefreshSync}
+          onApplyAppUpdate={() =>
+            void applyAppUpdate(async () => {
+              await Promise.all([flushPendingStoreSync(), flushPendingChatOutbox()]);
+            })
+          }
           onAcceptPending={handleAcceptPendingStudent}
           onRejectPending={handleRejectPendingStudent}
           onMarkWorkoutNotificationRead={(studentId, notifId) => {

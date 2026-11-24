@@ -2095,9 +2095,21 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
 
       x.dnPairs = x.dnPairs || {};
       const compoundKey = `p${pairIndex}_${setKey}`;
-      x.dnPairs[compoundKey] = !x.dnPairs[compoundKey];
+      const wasDone = Boolean(x.dnPairs[compoundKey]);
+      x.dnPairs[compoundKey] = !wasDone;
 
-      if (x.dnPairs[compoundKey]) {
+      if (!wasDone) {
+        const nowTime = Date.now();
+        x.actualRestSec = x.actualRestSec || {};
+        const lastTs = x.lastSetTimestamp || (x.ku ? new Date(x.ku).getTime() : 0);
+        if (lastTs > 0) {
+          const elapsed = Math.round((nowTime - lastTs) / 1000);
+          if (elapsed > 0 && elapsed < 3600) {
+            x.actualRestSec[compoundKey] = elapsed;
+          }
+        }
+        x.lastSetTimestamp = nowTime;
+
         const now = new Date();
         const todayIso = iso(now);
         st.lastWorkoutDate = todayIso;

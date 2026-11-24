@@ -9,7 +9,7 @@ import {
 } from '../types';
 import { hashPassword, COACH_HASH, uid, POWERLIFTING_DIVISIONS } from '../utils/calc';
 import {
-  saveStore,
+  registerPendingStudent,
   loadLastLoginTab,
   saveLastLoginTab,
   loadSavedStudentAccounts,
@@ -17,7 +17,7 @@ import {
 } from '../utils/storage';
 import { IMAGE_ACCEPT_ATTR, compressImageToDataUrl } from '../utils/imageUpload';
 import { PWAInstallButton } from '../components/PWAInstallButton';
-import { ArrowRight, Check, KeyRound, X } from 'lucide-react';
+import { ArrowRight, Check, KeyRound, Loader2, Lock, X } from 'lucide-react';
 
 interface LoginViewProps {
   store: TeamStore;
@@ -52,7 +52,9 @@ export const LoginView: React.FC<LoginViewProps> = ({
     Terra: 120,
   });
   const [regPhoto, setRegPhoto] = useState<string | null>(null);
+  const [isRegistering, setIsRegistering] = useState(false);
   const [message, setMessage] = useState(initialMessage || '');
+  const allowSelfRegistration = store.allowSelfRegistration !== false;
 
   useEffect(() => {
     if (initialMessage) {
@@ -79,13 +81,17 @@ export const LoginView: React.FC<LoginViewProps> = ({
     } else {
       const u = user.trim().toLowerCase();
       const ph = hashPassword(password);
-      const student = store.students.find((s) => s.user === u && s.ph === ph);
+      const student = store.students.find(
+        (s) => s.user.trim().toLowerCase() === u && s.ph === ph
+      );
 
       if (student) {
         saveLastLoginTab('a');
         onLoginSuccess({ r: 'a', id: student.id }, rememberMe);
       } else {
-        const isPending = store.pending.some((p) => p.user === u && p.ph === ph);
+        const isPending = store.pending.some(
+          (p) => p.user.trim().toLowerCase() === u && p.ph === ph
+        );
         setMessage(
           isPending
             ? 'Seu cadastro aguarda aprovação do treinador.'
@@ -122,9 +128,15 @@ export const LoginView: React.FC<LoginViewProps> = ({
     setSavedAccounts(next);
   };
 
-  const handleRegister = (e: React.FormEvent) => {
+  const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isRegistering) return;
     setMessage('');
+
+    if (!allowSelfRegistration) {
+      setMessage('O treinador desativou novos cadastros no momento. Entre em contato diretamente com ele.');
+      return;
+    }
 
     const n = regName.trim();
     const u = user.trim().toLowerCase();
@@ -140,8 +152,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
       return;
     }
 
-    const existsInStudents = store.students.some((s) => s.user === u);
-    const existsInPending = store.pending.some((p) => p.user === u);
+    const existsInStudents = store.students.some((s) => s.user.trim().toLowerCase() === u);
+    const existsInPending = store.pending.some((item) => item.user.trim().toLowerCase() === u);
 
     if (existsInStudents || existsInPending) {
       setMessage('Este nome de usuário já está cadastrado.');
@@ -157,21 +169,27 @@ export const LoginView: React.FC<LoginViewProps> = ({
       ...(regMod === 'Powerlifting' ? { division: regDivision } : {}),
       rm: { ...regRm },
       photo: regPhoto,
+      createdAt: new Date().toISOString(),
     };
 
-    const updatedStore = {
-      ...store,
-      pending: [...store.pending, newPending],
-    };
+    setIsRegistering(true);
+    try {
+      const result = await registerPendingStudent(newPending);
+      onUpdateStore(result.store);
 
-    saveStore(updatedStore);
-    onUpdateStore(updatedStore);
+      if (!result.ok) {
+        setMessage(result.error || 'Não foi possível enviar o cadastro. Tente novamente.');
+        return;
+      }
 
-    setTab('a');
-    setMessage('✔ Cadastro enviado! Aguarde a aprovação do seu treinador.');
-    setPassword('');
-    setRegName('');
-    setRegPhoto(null);
+      setTab('a');
+      setMessage('✔ Cadastro enviado! O treinador foi notificado e aprovará seu acesso em breve.');
+      setPassword('');
+      setRegName('');
+      setRegPhoto(null);
+    } finally {
+      setIsRegistering(false);
+    }
   };
 
   const processImageUpload = async (file: File) => {
@@ -480,7 +498,33 @@ export const LoginView: React.FC<LoginViewProps> = ({
           </div>
         )}
 
-        {tab === 'n' && (
+        {tab === 'n' && !allowSelfRegistration && (
+          <div className="p-4 rounded-xl bg-[#211312] border border-[#c0261c]/70 text-center space-y-3">
+            <div className="w-10 h-10 mx-auto rounded-full bg-[#c0261c]/20 border border-[#c0261c] flex items-center justify-center">
+              <Lock className="w-5 h-5 text-[#f87171]" />
+            </div>
+            <div className="space-y-1">
+              <h3 className="font-cinzel text-sm font-bold text-[#d9ac3c]">
+                Novos Cadastros Pausados
+              </h3>
+              <p className="text-xs text-[#ab9a86] leading-relaxed">
+                O treinador desativou o auto-cadastro no momento. Solicite seu usuário e senha diretamente ao treinador para acessar seus treinos.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setTab('a');
+                setMessage('');
+              }}
+              className="w-full min-h-[44px] py-2.5 rounded-xl bg-[#150c0c] border border-[#3b1b18] hover:border-[#d9ac3c] text-xs font-bold text-[#d9ac3c] cursor-pointer transition-colors"
+            >
+              Voltar para Login do Aluno
+            </button>
+          </div>
+        )}
+
+        {tab === 'n' && allowSelfRegistration && (
           <form onSubmit={handleRegister} className="space-y-3.5">
             <div>
               <label className="block text-xs text-[#ab9a86] mb-1 font-medium">Nome completo</label>
@@ -613,9 +657,17 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
             <button
               type="submit"
-              className="w-full min-h-[48px] py-3 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-sm hover:brightness-110 transition-all shadow-md mt-2 cursor-pointer"
+              disabled={isRegistering}
+              className="w-full min-h-[48px] py-3 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-sm hover:brightness-110 disabled:opacity-60 transition-all shadow-md mt-2 cursor-pointer flex items-center justify-center gap-2"
             >
-              Solicitar Cadastro
+              {isRegistering ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Enviando cadastro...</span>
+                </>
+              ) : (
+                <span>Solicitar Cadastro</span>
+              )}
             </button>
           </form>
         )}
