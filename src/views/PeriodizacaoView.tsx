@@ -2088,10 +2088,41 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
 
   const handleTogglePairSet = (weekIdx: number, exIdx: number, pairIndex: number, setKey: string, customRestSec?: number) => {
     if (!readOnly) return;
+
+    const getEffectiveSets = (item: ExerciseSetItem) => {
+      const base = getExerciseSetsCount(item, store.lib);
+      const parsed = parseExercisePrescription(
+        item.sr,
+        isCardioExercise(item.n, store.lib),
+        (item.mobilityMode || getLibItem(item.n)?.mobilityMode) === 'isometria'
+      );
+      return !parsed.isDuration && item.actualSets && item.actualSets > 0 ? item.actualSets : base;
+    };
+
+    const isSessionAllExercisesDone = (exercises: ExerciseSetItem[], tabLabel: string) => {
+      const tabExs = exercises.filter((item) => item.d === tabLabel);
+      if (tabExs.length === 0) return false;
+      return tabExs.every((item) => {
+        const total = getEffectiveSets(item);
+        const dn = item.dn || {};
+        const done = Object.keys(dn).filter((k) => k.startsWith('s') && dn[k]).length;
+        const dnPairs = item.dnPairs || {};
+        const pairsCount = item.methodPairs?.length || 0;
+        const totalPairSets = (pairsCount + 1) * total;
+        const donePairSets = Object.keys(dnPairs).filter((k) => dnPairs[k]).length;
+        return total > 0 && (done >= total || donePairSets >= totalPairSets);
+      });
+    };
+
+    let completedTabNow: string | null = null;
+
     updateStudent((st) => {
       const week = st.weeks[weekIdx];
       const x = week?.ex[exIdx];
       if (!week || !x) return;
+
+      const tabLabel = x.d;
+      const wasAllDoneBefore = isSessionAllExercisesDone(week.ex, tabLabel);
 
       x.dnPairs = x.dnPairs || {};
       const compoundKey = `p${pairIndex}_${setKey}`;
@@ -2121,8 +2152,18 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
         x.ku = now.toISOString();
         const timerSeconds = customRestSec || getRecommendedRestSeconds(x, getLibItem(x.n), st.defaultRestSec, 's');
         onTriggerRestTimer(timerSeconds);
+
+        const isAllDoneAfter = isSessionAllExercisesDone(week.ex, tabLabel);
+        if (!wasAllDoneBefore && isAllDoneAfter) {
+          completedTabNow = tabLabel;
+        }
       }
     });
+
+    if (completedTabNow) {
+      triggerWorkoutConfetti(`${student.id}:${weekIdx}:${completedTabNow}`, true);
+      appToast(`Parabéns! Todos os exercícios do Treino ${completedTabNow} concluídos!`, 'success');
+    }
   };
 
   const handleAdjustExerciseRest = (weekIdx: number, exIdx: number, nextSeconds: number) => {

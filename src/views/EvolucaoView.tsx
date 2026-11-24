@@ -36,6 +36,7 @@ import {
   Medal,
   Award,
   Layers,
+  Dumbbell,
 } from 'lucide-react';
 import { WeeklyReportModal } from '../components/WeeklyReportModal';
 import {
@@ -553,6 +554,73 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
     };
   }, [unifiedSessions, periodFilter, compareExA, compareExB]);
 
+  // Last 4 weeks main lifts volume summary (séries x repetições x carga)
+  const mainLiftsVolumeLast4Weeks = useMemo(() => {
+    const mainLiftNames = ['Agachamento', 'Supino', 'Terra'];
+    const now = new Date();
+    const fourWeeksAgo = new Date(now.getTime() - 28 * 24 * 60 * 60 * 1000);
+    const fourWeeksAgoStr = iso(fourWeeksAgo);
+
+    const recentMainLiftSessions = unifiedSessions.filter(
+      (sess) =>
+        mainLiftNames.some((l) => sess.liftName.toLowerCase().includes(l.toLowerCase())) &&
+        sess.dateISO >= fourWeeksAgoStr
+    );
+
+    let totalVolumeKg = 0;
+    let totalSets = 0;
+    let totalReps = 0;
+    const weeklyMap: Record<string, { volumeKg: number; sets: number; reps: number }> = {};
+
+    recentMainLiftSessions.forEach((sess) => {
+      const vol = sess.tonnageKg || sess.weight * sess.reps * (sess.sets || 1);
+      totalVolumeKg += vol;
+      totalSets += sess.sets || 1;
+      totalReps += (sess.reps || 1) * (sess.sets || 1);
+
+      const dt = new Date(sess.dateISO + 'T12:00:00');
+      const weekKey = getISOWeek(dt);
+      if (!weeklyMap[weekKey]) {
+        weeklyMap[weekKey] = { volumeKg: 0, sets: 0, reps: 0 };
+      }
+      weeklyMap[weekKey].volumeKg += vol;
+      weeklyMap[weekKey].sets += sess.sets || 1;
+      weeklyMap[weekKey].reps += (sess.reps || 1) * (sess.sets || 1);
+    });
+
+    const sortedWeeks = Object.entries(weeklyMap)
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .slice(-4);
+
+    const weeksData = sortedWeeks.map(([wk, data]) => ({
+      week: wk,
+      label: 'S' + wk.slice(-2),
+      volumeKg: Math.round(data.volumeKg),
+      volumeTons: +(data.volumeKg / 1000).toFixed(2),
+      sets: data.sets,
+      reps: data.reps,
+    }));
+
+    let trendPct = 0;
+    if (weeksData.length >= 2) {
+      const firstVol = weeksData[0].volumeKg;
+      const lastVol = weeksData[weeksData.length - 1].volumeKg;
+      if (firstVol > 0) {
+        trendPct = Math.round(((lastVol - firstVol) / firstVol) * 1000) / 10;
+      }
+    }
+
+    return {
+      totalVolumeKg: Math.round(totalVolumeKg),
+      totalVolumeTons: +(totalVolumeKg / 1000).toFixed(2),
+      totalSets,
+      totalReps,
+      weeksData,
+      trendPct,
+      sessionsCount: recentMainLiftSessions.length,
+    };
+  }, [unifiedSessions]);
+
   useEffect(() => {
     const list = comparisonModel.availableExercises;
     if (list.length === 0) return;
@@ -888,6 +956,124 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
               </div>
             );
           })}
+        </div>
+
+        {/* Resumo de Volume dos Levantamentos Principais (Últimas 4 Semanas) */}
+        <div className="card-viking p-5 space-y-4 border-[#d9ac3c]">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <div className="p-2.5 rounded-xl bg-[#d9ac3c]/15 text-[#d9ac3c] border border-[#d9ac3c]/40">
+                <Dumbbell className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="font-cinzel text-base md:text-lg font-bold text-[#d9ac3c]">
+                  Volume dos Levantamentos Principais (Últimas 4 Semanas)
+                </h3>
+                <p className="text-xs text-[#ab9a86]">
+                  Soma de séries × repetições × carga (Agachamento, Supino e Terra) para identificar tendências de progressão
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              {mainLiftsVolumeLast4Weeks.trendPct !== 0 && (
+                <span
+                  className={`inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-bold tabular-nums border ${
+                    mainLiftsVolumeLast4Weeks.trendPct >= 0
+                      ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
+                      : 'bg-[#c0261c]/15 text-[#f87171] border-[#c0261c]/30'
+                  }`}
+                >
+                  <TrendingUp className="w-3.5 h-3.5" />
+                  <span>
+                    {mainLiftsVolumeLast4Weeks.trendPct >= 0 ? '+' : ''}
+                    {mainLiftsVolumeLast4Weeks.trendPct}% tendência
+                  </span>
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div className="p-3.5 rounded-xl bg-[#150c0c] border border-[#3b1b18] space-y-1">
+              <span className="text-[11px] text-[#ab9a86] block uppercase tracking-wider">Volume Total</span>
+              <strong className="font-cinzel text-xl sm:text-2xl font-bold text-[#d9ac3c] block tabular-nums">
+                {mainLiftsVolumeLast4Weeks.totalVolumeTons} t
+              </strong>
+              <span className="text-[11px] text-[#ab9a86] tabular-nums">
+                ({mainLiftsVolumeLast4Weeks.totalVolumeKg.toLocaleString('pt-BR')} kg)
+              </span>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-[#150c0c] border border-[#3b1b18] space-y-1">
+              <span className="text-[11px] text-[#ab9a86] block uppercase tracking-wider">Séries Executadas</span>
+              <strong className="font-cinzel text-xl sm:text-2xl font-bold text-[#f2e8d2] block tabular-nums">
+                {mainLiftsVolumeLast4Weeks.totalSets}
+              </strong>
+              <span className="text-[11px] text-[#ab9a86] tabular-nums">
+                nos lifts principais
+              </span>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-[#150c0c] border border-[#3b1b18] space-y-1">
+              <span className="text-[11px] text-[#ab9a86] block uppercase tracking-wider">Repetições Totais</span>
+              <strong className="font-cinzel text-xl sm:text-2xl font-bold text-[#f2e8d2] block tabular-nums">
+                {mainLiftsVolumeLast4Weeks.totalReps}
+              </strong>
+              <span className="text-[11px] text-[#ab9a86] tabular-nums">
+                acumuladas
+              </span>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-[#150c0c] border border-[#3b1b18] space-y-1">
+              <span className="text-[11px] text-[#ab9a86] block uppercase tracking-wider">Sessões Registradas</span>
+              <strong className="font-cinzel text-xl sm:text-2xl font-bold text-[#34d399] block tabular-nums">
+                {mainLiftsVolumeLast4Weeks.sessionsCount}
+              </strong>
+              <span className="text-[11px] text-[#ab9a86] tabular-nums">
+                nos últimos 28 dias
+              </span>
+            </div>
+          </div>
+
+          {mainLiftsVolumeLast4Weeks.weeksData.length > 0 && (
+            <div className="space-y-2 pt-1 border-t border-[#3b1b18]">
+              <span className="text-xs font-bold text-[#ab9a86] uppercase tracking-wider block">
+                Progresso Semanal (Últimas 4 Semanas)
+              </span>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                {mainLiftsVolumeLast4Weeks.weeksData.map((w) => {
+                  const maxVol = Math.max(
+                    ...mainLiftsVolumeLast4Weeks.weeksData.map((x) => x.volumeKg),
+                    1
+                  );
+                  const fillPct = Math.round((w.volumeKg / maxVol) * 100);
+                  return (
+                    <div
+                      key={w.week}
+                      className="p-3 rounded-xl bg-[#211312] border border-[#3b1b18] space-y-1.5"
+                    >
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-bold text-[#f2e8d2]">{w.label}</span>
+                        <span className="text-[#d9ac3c] font-bold tabular-nums">
+                          {w.volumeTons} t
+                        </span>
+                      </div>
+                      <div className="w-full h-2 bg-[#150c0c] rounded-full overflow-hidden border border-[#3b1b18]">
+                        <div
+                          className="h-full bg-gradient-to-r from-[#e8c056] to-[#b88a22] rounded-full transition-all"
+                          style={{ width: `${Math.max(6, fillPct)}%` }}
+                        />
+                      </div>
+                      <span className="text-[10px] text-[#ab9a86] block tabular-nums">
+                        {w.sets} séries · {w.reps} reps
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Interactive Recharts Line Chart - Last 12 Weeks SBD Load Progression */}
