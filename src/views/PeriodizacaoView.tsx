@@ -17,6 +17,7 @@ import {
   StretchType,
   RpgChain,
   LoadRoundingStep,
+  WorkoutDeliveryNotice,
 } from '../types';
 import {
   LIFTS,
@@ -600,8 +601,14 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
       setBatchSelectedEx([]);
     } else if (activeWeekIndex >= student.weeks.length) {
       setActiveWeekIndex(null);
+    } else {
+      const wk = student.weeks[activeWeekIndex];
+      if (wk && Array.isArray(wk.tr) && wk.tr.length > 0 && !wk.tr.includes(activeTab)) {
+        setActiveTab(wk.tr[0]);
+        setCurrentExIndex(0);
+      }
     }
-  }, [activeWeekIndex, student.weeks.length]);
+  }, [activeWeekIndex, student.weeks, activeTab]);
 
   const studentRoundingStep = getStudentLoadRoundingStep(student);
   const ohpBaseInfo = getStudentOhpBaseRM(student);
@@ -660,19 +667,55 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
         studentId,
         mutator: (targetSt: Student) => {
           const cleanWeek = sanitizeTemplateWeeks([sourceWeek])[0];
-          cleanWeek.pub = sharePublish ? nowIso : undefined;
+          if (sourceWeek.cy) cleanWeek.cy = sourceWeek.cy;
+          cleanWeek.pub = sharePublish ? nowIso : null;
           cleanWeek.fin = null;
           cleanWeek.completedTabs = [];
+          cleanWeek.activityLog = [];
+          if (sharePublish) {
+            recordWeekActivity(cleanWeek, 'published', 'Publicado pela primeira vez', 'c', nowIso);
+            recordWeekActivity(cleanWeek, 'delivered', 'Entregue ao aluno pela primeira vez', 'c', nowIso);
+          }
           // Keep % 1RM exercises dynamically computed from the target student's 1RM
           cleanWeek.ex = cleanWeek.ex.map((ex) => ({
             ...ex,
             k: ex.p > 0 ? 0 : ex.k,
           }));
 
+          let deliveredWeekIndex: number;
           if (shareMode === 'replace' && targetSt.weeks.length > 0) {
-            targetSt.weeks[targetSt.weeks.length - 1] = cleanWeek;
+            deliveredWeekIndex = targetSt.weeks.length - 1;
+            targetSt.weeks[deliveredWeekIndex] = cleanWeek;
           } else {
+            deliveredWeekIndex = targetSt.weeks.length;
             targetSt.weeks.push(cleanWeek);
+          }
+          targetSt.lastWorkoutEditedAt = nowIso;
+          if (sharePublish) {
+            const tabs = (cleanWeek.tr || []).join(', ');
+            const summary = `Semana ${deliveredWeekIndex + 1}${tabs ? ` (Treinos ${tabs})` : ''} · ${(cleanWeek.ex || []).length} exercício(s)`;
+            const noticeId = `del_${uid()}`;
+            targetSt.lastWorkoutDelivery = {
+              id: noticeId,
+              deliveredAt: nowIso,
+              weekIndices: [deliveredWeekIndex],
+              summary,
+              status: 'pending_cloud',
+            };
+            const notice: WorkoutDeliveryNotice = {
+              id: noticeId,
+              studentId: targetSt.id,
+              studentName: targetSt.name,
+              weekIndices: [deliveredWeekIndex],
+              summary,
+              deliveredAt: nowIso,
+              readByStudent: false,
+              readByCoach: false,
+            };
+            targetSt.workoutDeliveryNotifications = [
+              notice,
+              ...(targetSt.workoutDeliveryNotifications || []).filter((n) => n.id !== noticeId),
+            ].slice(0, 20);
           }
           updatedCount += 1;
         },
@@ -681,10 +724,19 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
     );
 
     onUpdateStore(committed);
+    if (sharePublish) {
+      void flushPendingStoreSync()
+        .then((ok) => {
+          if (ok) onUpdateStore(getLatestStore());
+        })
+        .catch(() => {});
+    }
     setShareWeekIndex(null);
     setShareTargetStudentIds([]);
     appToast(
-      `Semana ${shareWeekIndex + 1} repassada individualmente para ${updatedCount} aluno(s)!`,
+      sharePublish
+        ? `Semana ${shareWeekIndex + 1} repassada e entregue para ${updatedCount} aluno(s)!`
+        : `Semana ${shareWeekIndex + 1} salva em rascunho para ${updatedCount} aluno(s)!`,
       'success'
     );
   };
@@ -760,10 +812,15 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
     targetStudentId: string,
     sourceStudentId?: string
   ): WeekPeriod => {
+    const nowIso = new Date().toISOString();
     const clean = sanitizeTemplateWeeks([sourceWeek])[0];
-    clean.pub = new Date().toISOString();
+    if (sourceWeek.cy) clean.cy = sourceWeek.cy;
+    clean.pub = nowIso;
+    clean.firstPublishedAt = nowIso;
     clean.fin = null;
     clean.completedTabs = [];
+    clean.activityLog = [];
+    recordWeekActivity(clean, 'published', 'Publicado pela primeira vez', 'c', nowIso);
     // If pasted across different students, clear stale fixed k values on % 1RM exercises so target student's 1RM calculates load
     if (!sourceStudentId || sourceStudentId !== targetStudentId) {
       clean.ex = clean.ex.map((ex) => ({
@@ -775,10 +832,12 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
   };
 
   const handleCopyWeek = (week: WeekPeriod) => {
+    const cleanCopy = sanitizeTemplateWeeks([week])[0];
+    if (week.cy) cleanCopy.cy = week.cy;
     const payload: CopiedWeekPayload = {
       sourceStudentId: student.id,
       sourceStudentName: student.name,
-      week: sanitizeTemplateWeeks([week])[0],
+      week: cleanCopy,
     };
     setCopiedWeekPayload(payload);
     try {
@@ -803,8 +862,8 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
     );
     appToast(
       isCrossStudent
-        ? `Semana colada e adaptada para ${student.name}!`
-        : 'Semana colada e liberada imediatamente ao final!',
+        ? `Semana colada e adaptada para ${student.name}! Clique em "Salvar e Entregar" para notificar o aluno.`
+        : 'Semana colada e liberada no mapa! Clique em "Salvar e Entregar" para notificar o aluno.',
       'success'
     );
   };
@@ -829,7 +888,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
         },
         { immediate: true }
       );
-      appToast(`Semana ${index + 1} de ${student.name} substituída e entregue com sucesso!`, 'success');
+      appToast(`Semana ${index + 1} de ${student.name} substituída! Clique em "Salvar e Entregar" para notificar o aluno.`, 'success');
     }
   };
   const [workoutViewMode, setWorkoutViewMode] = useState<'focus' | 'accordion' | 'list'>(() => {

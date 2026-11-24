@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Student, TeamStore } from '../types';
 import {
   LIFTS,
@@ -173,12 +173,22 @@ export const InicioView: React.FC<InicioViewProps> = ({
     };
   }, []);
 
+  const lastSavedSnapshotSigRef = useRef<string>('');
+
   // Load any previously cached snapshot (CacheFirst) on mount / student switch
   useEffect(() => {
     let active = true;
     void loadOfflineWeekSnapshot(student.id).then(({ snapshot, source }) => {
       if (!active) return;
       if (snapshot) {
+        lastSavedSnapshotSigRef.current = JSON.stringify({
+          studentId: snapshot.studentId,
+          studentName: snapshot.studentName,
+          weekIndex: snapshot.weekIndex,
+          week: snapshot.week,
+          rm: snapshot.rm || {},
+          techniqueNotes: snapshot.techniqueNotes || {},
+        });
         setOfflineSnapshot(snapshot);
         setOfflineCacheSource(source);
       }
@@ -188,9 +198,19 @@ export const InicioView: React.FC<InicioViewProps> = ({
     };
   }, [student.id]);
 
-  // Keep current active week mirrored in Cache Storage + localStorage automatically
+  // Keep current active week mirrored in Cache Storage + localStorage automatically only when content actually changes
   useEffect(() => {
     if (!activeWeek || activeWeekIndex < 0) return;
+    const contentSig = JSON.stringify({
+      studentId: student.id,
+      studentName: student.name,
+      weekIndex: activeWeekIndex,
+      week: activeWeek,
+      rm: student.rm || {},
+      techniqueNotes: student.techniqueNotes || {},
+    });
+    if (contentSig === lastSavedSnapshotSigRef.current) return;
+    lastSavedSnapshotSigRef.current = contentSig;
     const nextSnapshot: OfflineWeekSnapshot = {
       studentId: student.id,
       studentName: student.name,

@@ -623,10 +623,18 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
             onUpdateStore={onUpdateStore}
           />
 
-          {/* Preferências de Notificações (Treino, Chat e Financeiro · Push & E-mail) */}
+          {/* Preferências de Notificações (Treino, Dieta, Chat e Financeiro · Push & E-mail) */}
           <NotificationPreferencesPanel
             student={student}
             onUpdateStore={onUpdateStore}
+          />
+
+          {/* Configurações de Lembretes de Saúde (Hidratação & Suplementação · Push) */}
+          <ReminderPreferencesPanel
+            id="health-reminders-section"
+            student={student}
+            onUpdateStore={onUpdateStore}
+            readOnly={effectiveViewerRole === 'c' && readOnly}
           />
 
           {/* Notificações de Refeições (Horários diários de Push conforme plano do treinador) */}
@@ -634,13 +642,6 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
             student={student}
             onUpdateStore={onUpdateStore}
             onOpenMeals={() => setActiveProfileTab('refeicoes')}
-          />
-
-          {/* Preferências de Lembrete (Consumo de Água & Suplementação integrados com Push) */}
-          <ReminderPreferencesPanel
-            student={student}
-            onUpdateStore={onUpdateStore}
-            readOnly={readOnly}
           />
 
           {/* 1RM Lift Cards */}

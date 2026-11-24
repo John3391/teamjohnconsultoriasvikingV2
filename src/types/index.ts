@@ -578,6 +578,7 @@ export interface WaterReminderSlot {
 export interface StudentHydrationReminderSettings {
   enabled: boolean;
   defaultDoseMl?: number;
+  onlyIfBelowTarget?: boolean;
   reminders: WaterReminderSlot[];
   updatedAt?: string;
 }
@@ -586,6 +587,7 @@ export interface SupplementReminderSlot {
   id: string;
   name: string;
   dosage?: string;
+  notes?: string;
   time: string; // HH:mm in student local time
   enabled: boolean;
 }

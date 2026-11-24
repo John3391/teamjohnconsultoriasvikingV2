@@ -1,7 +1,12 @@
 import React, { useState, useEffect } from 'react';
-import { TeamStore, WorkoutTemplate } from '../types';
-import { instantiateTemplateWeeks } from '../utils/calc';
-import { updateStudentsBatchInStore } from '../utils/storage';
+import { TeamStore, WorkoutDeliveryNotice, WorkoutTemplate } from '../types';
+import { instantiateTemplateWeeks, uid } from '../utils/calc';
+import {
+  updateStudentsBatchInStore,
+  recordWeekActivity,
+  flushPendingStoreSync,
+  getLatestStore,
+} from '../utils/storage';
 import { X, Layers, Check, Users, CalendarPlus, RefreshCw, Send, Search } from 'lucide-react';
 
 interface ApplyTemplateModalProps {
@@ -95,6 +100,7 @@ export const ApplyTemplateModal: React.FC<ApplyTemplateModalProps> = ({
 
     const chosenCycleName = cycleName.trim() || activeTemplate.name;
     let weeksAddedCount = activeTemplate.weeks.length;
+    const nowIso = new Date().toISOString();
 
     // Instantiate independently for each selected student so 1RM, logs, and weeks stay strictly isolated
     const batchTargets = validTargets.map((targetStudent) => ({
@@ -105,6 +111,15 @@ export const ApplyTemplateModal: React.FC<ApplyTemplateModalProps> = ({
           autoPublish,
         });
         weeksAddedCount = generatedWeeks.length;
+        const startIdx = applyMode === 'replace' ? 0 : (draft.weeks || []).length;
+        const addedIndices = generatedWeeks.map((_, idx) => startIdx + idx);
+
+        if (autoPublish) {
+          generatedWeeks.forEach((wk) => {
+            recordWeekActivity(wk, 'delivered', 'Entregue ao aluno pela primeira vez', 'c', nowIso);
+          });
+        }
+
         if (applyMode === 'replace') {
           draft.weeks = generatedWeeks;
         } else {
@@ -113,11 +128,48 @@ export const ApplyTemplateModal: React.FC<ApplyTemplateModalProps> = ({
           );
           draft.weeks = [...existingWeeks, ...generatedWeeks];
         }
+
+        draft.lastWorkoutEditedAt = nowIso;
+        if (autoPublish && addedIndices.length > 0) {
+          const weekLabels = addedIndices.map((idx) => `S${idx + 1}`).slice(0, 4).join(', ');
+          const suffix = addedIndices.length > 4 ? ` +${addedIndices.length - 4}` : '';
+          const totalEx = generatedWeeks.reduce((acc, w) => acc + (w.ex || []).length, 0);
+          const summary = `${generatedWeeks.length} semana(s) (${weekLabels}${suffix}) · ${totalEx} exercício(s)`;
+          const noticeId = `del_${uid()}`;
+          draft.lastWorkoutDelivery = {
+            id: noticeId,
+            deliveredAt: nowIso,
+            weekIndices: addedIndices,
+            summary,
+            status: 'pending_cloud',
+          };
+          const notice: WorkoutDeliveryNotice = {
+            id: noticeId,
+            studentId: draft.id,
+            studentName: draft.name,
+            weekIndices: addedIndices,
+            summary,
+            deliveredAt: nowIso,
+            readByStudent: false,
+            readByCoach: false,
+          };
+          draft.workoutDeliveryNotifications = [
+            notice,
+            ...(draft.workoutDeliveryNotifications || []).filter((n) => n.id !== noticeId),
+          ].slice(0, 20);
+        }
       },
     }));
 
     const committedStore = updateStudentsBatchInStore(batchTargets, { immediate: true });
     onUpdateStore(committedStore);
+    if (autoPublish) {
+      void flushPendingStoreSync()
+        .then((ok) => {
+          if (ok) onUpdateStore(getLatestStore());
+        })
+        .catch(() => {});
+    }
     onApplied?.(validTargets[0].id, applyMode, weeksAddedCount, validTargets.length);
     onClose();
   };

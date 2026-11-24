@@ -280,7 +280,9 @@ export default function App() {
 
     const triggerOnlineReconnect = () => {
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
-      lastResumeSyncAt = Date.now();
+      const now = Date.now();
+      if (now - lastResumeSyncAt < 15_000) return;
+      lastResumeSyncAt = now;
       if (getPendingSyncCount() > 0) {
         void flushPendingStoreSync();
         void flushPendingChatOutbox();
@@ -756,11 +758,11 @@ export default function App() {
     if (!latestDelivery?.id || latestDelivery.studentReceivedAt) return;
     if (ackedDeliveryIdsRef.current.has(latestDelivery.id)) return;
     ackedDeliveryIdsRef.current.add(latestDelivery.id);
-    void acknowledgeStudentWorkoutDelivery(currentStudent.id, latestDelivery.id).then(
-      (committed) => {
-        setStore(committed);
-      }
-    );
+    void acknowledgeStudentWorkoutDelivery(currentStudent.id, latestDelivery.id)
+      .then((committed) => {
+        setStore((prev) => (prev === committed ? prev : committed));
+      })
+      .catch(() => {});
   }, [session?.r, currentStudent?.id, currentStudent?.lastWorkoutDelivery?.id, currentStudent?.lastWorkoutDelivery?.studentReceivedAt]);
 
   // Browser Push & In-App notifications honoring student preferences (workout delivery, chat, financial)
@@ -1014,8 +1016,12 @@ export default function App() {
       }
 
       if (hasAnyWater) {
+        const waterTargetMl = Number(currentStudent.waterTargetMl || 3000);
+        const consumedWaterMl = Number(currentStudent.waterLogs?.[todayISO] || 0);
+        const goalReached = waterTargetMl > 0 && consumedWaterMl >= waterTargetMl;
         waterSettings.reminders.forEach((slot) => {
           if (!slot.enabled || !isTimeDueNow(slot.time, nowMinutes)) return;
+          if (waterSettings.onlyIfBelowTarget && goalReached) return;
           const storageKey = `jc_water_push_${currentStudent.id}_${todayISO}_${slot.id}_${slot.time}`;
           const payload = buildWaterReminderNotificationPayload(currentStudent, slot, todayISO);
           dispatchDueNotification(storageKey, nowIso, payload);

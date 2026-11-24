@@ -140,13 +140,29 @@ export function hasKvConfigured(): boolean {
   return Boolean(getKvCredentials());
 }
 
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit = {},
+  timeoutMs = 8000
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function kvGetJson<T = any>(key: string): Promise<T | null> {
   const kv = getKvCredentials();
   if (!kv) return null;
   try {
-    const res = await fetch(`${kv.url}/get/${encodeURIComponent(key)}`, {
-      headers: { Authorization: `Bearer ${kv.token}` },
-    });
+    const res = await fetchWithTimeout(
+      `${kv.url}/get/${encodeURIComponent(key)}`,
+      { headers: { Authorization: `Bearer ${kv.token}` } },
+      5000
+    );
     if (!res.ok) return null;
     const data = (await res.json()) as { result?: string | null };
     if (!data?.result) return null;
@@ -161,14 +177,18 @@ async function kvSetJson(key: string, value: unknown): Promise<boolean> {
   if (!kv) return false;
   try {
     const serialized = JSON.stringify(value);
-    const res = await fetch(`${kv.url}/set/${encodeURIComponent(key)}`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${kv.token}`,
-        'Content-Type': 'application/json',
+    const res = await fetchWithTimeout(
+      `${kv.url}/set/${encodeURIComponent(key)}`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${kv.token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(serialized),
       },
-      body: JSON.stringify(serialized),
-    });
+      5000
+    );
     return res.ok;
   } catch {
     return false;
@@ -181,6 +201,8 @@ interface MemoryEntry {
   updatedAt: number;
 }
 const memoryCache = new Map<string, MemoryEntry>();
+const inFlightReadPromises = new Map<string, Promise<FirestoreReadResult<any>>>();
+const inFlightListPromises = new Map<string, Promise<FirestoreReadResult<any[]>>>();
 const MEMORY_TTL_MS = 12_000;
 let serverFirestoreQuotaBlockedUntil = 0;
 const SERVER_QUOTA_COOLDOWN_MS = 10 * 60 * 1000;
@@ -224,16 +246,7 @@ export async function readDocWithCache<T = Record<string, any>>(
 ): Promise<FirestoreReadResult<T>> {
   const cacheKey = `doc:${collectionName}:${docId}`;
 
-  // 1. Check Vercel KV / Upstash Redis first if configured (ultra-fast, zero Firestore quota cost)
-  if (hasKvConfigured()) {
-    const kvData = await kvGetJson<T>(cacheKey);
-    if (kvData) {
-      setMemory(cacheKey, kvData);
-      return { ok: true, data: kvData, source: 'vercel-kv' };
-    }
-  }
-
-  // 2. Check warm-instance memory cache unless forced bypass
+  // 1. Check warm-instance memory cache unless forced bypass
   if (!options?.bypassMemory) {
     const mem = getFreshMemory<T>(cacheKey);
     if (mem) {
@@ -241,29 +254,25 @@ export async function readDocWithCache<T = Record<string, any>>(
     }
   }
 
-  // 3. Read directly from Firestore REST API
-  const cfg = getFirebaseRestConfig();
-  if (!cfg.projectId || !cfg.apiKey) {
-    const fallback = getStaleMemory<T>(cacheKey);
-    return {
-      ok: Boolean(fallback),
-      data: fallback,
-      source: fallback ? 'memory-cache' : 'none',
-      error: 'Configuração do Firestore ausente.',
-    };
+  // Coalesce concurrent identical doc reads so multiple tabs/clients never stampede Firestore
+  const flightKey = `${cacheKey}:${options?.bypassMemory ? '1' : '0'}`;
+  const existingFlight = inFlightReadPromises.get(flightKey);
+  if (existingFlight) {
+    return existingFlight as Promise<FirestoreReadResult<T>>;
   }
 
-  const url = `${getFirestoreBaseUrl()}/${encodeURIComponent(collectionName)}/${encodeURIComponent(
-    docId
-  )}?key=${encodeURIComponent(cfg.apiKey)}`;
-
-  try {
-    const res = await fetch(url, { cache: 'no-store' });
-    if (res.status === 404) {
-      return { ok: true, data: null, source: 'firestore' };
+  const job = (async (): Promise<FirestoreReadResult<T>> => {
+    // 2. Check Vercel KV / Upstash Redis first if configured (ultra-fast, zero Firestore quota cost)
+    if (hasKvConfigured()) {
+      const kvData = await kvGetJson<T>(cacheKey);
+      if (kvData) {
+        setMemory(cacheKey, kvData);
+        return { ok: true, data: kvData, source: 'vercel-kv' };
+      }
     }
-    if (res.status === 429) {
-      markServerFirestoreQuotaBlocked();
+
+    // 3. Respect active quota cooldown before hitting Firestore REST API
+    if (isServerFirestoreQuotaBlocked()) {
       const stale = getStaleMemory<T>(cacheKey);
       return {
         ok: Boolean(stale),
@@ -273,36 +282,78 @@ export async function readDocWithCache<T = Record<string, any>>(
         error: 'Cota diária do Firestore temporariamente excedida.',
       };
     }
-    if (!res.ok) {
-      const txt = await res.text();
-      const isQuota = txt.toLowerCase().includes('quota') || txt.toLowerCase().includes('resource_exhausted');
+
+    // 4. Read directly from Firestore REST API
+    const cfg = getFirebaseRestConfig();
+    if (!cfg.projectId || !cfg.apiKey) {
+      const fallback = getStaleMemory<T>(cacheKey);
+      return {
+        ok: Boolean(fallback),
+        data: fallback,
+        source: fallback ? 'memory-cache' : 'none',
+        error: 'Configuração do Firestore ausente.',
+      };
+    }
+
+    const url = `${getFirestoreBaseUrl()}/${encodeURIComponent(collectionName)}/${encodeURIComponent(
+      docId
+    )}?key=${encodeURIComponent(cfg.apiKey)}`;
+
+    try {
+      const res = await fetchWithTimeout(url, { cache: 'no-store' }, 8000);
+      if (res.status === 404) {
+        return { ok: true, data: null, source: 'firestore' };
+      }
+      if (res.status === 429) {
+        markServerFirestoreQuotaBlocked();
+        const stale = getStaleMemory<T>(cacheKey);
+        return {
+          ok: Boolean(stale),
+          data: stale,
+          source: stale ? 'memory-cache' : 'none',
+          quotaExceeded: true,
+          error: 'Cota diária do Firestore temporariamente excedida.',
+        };
+      }
+      if (!res.ok) {
+        const txt = await res.text();
+        const isQuota = txt.toLowerCase().includes('quota') || txt.toLowerCase().includes('resource_exhausted');
+        if (isQuota) {
+          markServerFirestoreQuotaBlocked();
+        }
+        const stale = getStaleMemory<T>(cacheKey);
+        return {
+          ok: Boolean(stale),
+          data: stale,
+          source: stale ? 'memory-cache' : 'none',
+          quotaExceeded: isQuota,
+          error: txt.slice(0, 300),
+        };
+      }
+      const json = await res.json();
+      const decoded = fromFirestoreDocument(json) as T | null;
+      if (decoded) {
+        setMemory(cacheKey, decoded);
+        if (hasKvConfigured()) {
+          void kvSetJson(cacheKey, decoded);
+        }
+      }
+      return { ok: true, data: decoded, source: 'firestore' };
+    } catch (err: any) {
       const stale = getStaleMemory<T>(cacheKey);
       return {
         ok: Boolean(stale),
         data: stale,
         source: stale ? 'memory-cache' : 'none',
-        quotaExceeded: isQuota,
-        error: txt.slice(0, 300),
+        error: err?.message || 'Erro de conexão com o Firestore.',
       };
     }
-    const json = await res.json();
-    const decoded = fromFirestoreDocument(json) as T | null;
-    if (decoded) {
-      setMemory(cacheKey, decoded);
-      if (hasKvConfigured()) {
-        void kvSetJson(cacheKey, decoded);
-      }
-    }
-    return { ok: true, data: decoded, source: 'firestore' };
-  } catch (err: any) {
-    const stale = getStaleMemory<T>(cacheKey);
-    return {
-      ok: Boolean(stale),
-      data: stale,
-      source: stale ? 'memory-cache' : 'none',
-      error: err?.message || 'Erro de conexão com o Firestore.',
-    };
-  }
+  })().finally(() => {
+    inFlightReadPromises.delete(flightKey);
+  });
+
+  inFlightReadPromises.set(flightKey, job);
+  return job;
 }
 
 export async function listCollectionWithCache<T = Record<string, any>>(
@@ -311,14 +362,6 @@ export async function listCollectionWithCache<T = Record<string, any>>(
 ): Promise<FirestoreReadResult<T[]>> {
   const cacheKey = `col:${collectionName}`;
 
-  if (hasKvConfigured()) {
-    const kvData = await kvGetJson<T[]>(cacheKey);
-    if (Array.isArray(kvData) && kvData.length > 0) {
-      setMemory(cacheKey, kvData);
-      return { ok: true, data: kvData, source: 'vercel-kv' };
-    }
-  }
-
   if (!options?.bypassMemory) {
     const mem = getFreshMemory<T[]>(cacheKey);
     if (mem) {
@@ -326,24 +369,23 @@ export async function listCollectionWithCache<T = Record<string, any>>(
     }
   }
 
-  const cfg = getFirebaseRestConfig();
-  if (!cfg.projectId || !cfg.apiKey) {
-    const stale = getStaleMemory<T[]>(cacheKey);
-    return {
-      ok: Boolean(stale),
-      data: stale,
-      source: stale ? 'memory-cache' : 'none',
-    };
+  const pageSize = options?.pageSize || 200;
+  const flightKey = `${cacheKey}:${pageSize}:${options?.bypassMemory ? '1' : '0'}`;
+  const existingFlight = inFlightListPromises.get(flightKey);
+  if (existingFlight) {
+    return existingFlight as Promise<FirestoreReadResult<T[]>>;
   }
 
-  const pageSize = options?.pageSize || 200;
-  const url = `${getFirestoreBaseUrl()}/${encodeURIComponent(
-    collectionName
-  )}?pageSize=${pageSize}&key=${encodeURIComponent(cfg.apiKey)}`;
+  const job = (async (): Promise<FirestoreReadResult<T[]>> => {
+    if (hasKvConfigured()) {
+      const kvData = await kvGetJson<T[]>(cacheKey);
+      if (Array.isArray(kvData) && kvData.length > 0) {
+        setMemory(cacheKey, kvData);
+        return { ok: true, data: kvData, source: 'vercel-kv' };
+      }
+    }
 
-  try {
-    const res = await fetch(url, { cache: 'no-store' });
-    if (res.status === 429) {
+    if (isServerFirestoreQuotaBlocked()) {
       const stale = getStaleMemory<T[]>(cacheKey);
       return {
         ok: Boolean(stale),
@@ -353,35 +395,73 @@ export async function listCollectionWithCache<T = Record<string, any>>(
         error: 'Cota diária do Firestore excedida.',
       };
     }
-    if (!res.ok) {
-      const txt = await res.text();
+
+    const cfg = getFirebaseRestConfig();
+    if (!cfg.projectId || !cfg.apiKey) {
       const stale = getStaleMemory<T[]>(cacheKey);
       return {
         ok: Boolean(stale),
         data: stale,
         source: stale ? 'memory-cache' : 'none',
-        quotaExceeded: txt.toLowerCase().includes('quota'),
-        error: txt.slice(0, 300),
       };
     }
-    const json = (await res.json()) as { documents?: any[] };
-    const docs = Array.isArray(json?.documents)
-      ? (json.documents.map((d) => fromFirestoreDocument(d)).filter(Boolean) as T[])
-      : [];
-    setMemory(cacheKey, docs);
-    if (hasKvConfigured()) {
-      void kvSetJson(cacheKey, docs);
+
+    const url = `${getFirestoreBaseUrl()}/${encodeURIComponent(
+      collectionName
+    )}?pageSize=${pageSize}&key=${encodeURIComponent(cfg.apiKey)}`;
+
+    try {
+      const res = await fetchWithTimeout(url, { cache: 'no-store' }, 8000);
+      if (res.status === 429) {
+        markServerFirestoreQuotaBlocked();
+        const stale = getStaleMemory<T[]>(cacheKey);
+        return {
+          ok: Boolean(stale),
+          data: stale,
+          source: stale ? 'memory-cache' : 'none',
+          quotaExceeded: true,
+          error: 'Cota diária do Firestore excedida.',
+        };
+      }
+      if (!res.ok) {
+        const txt = await res.text();
+        const isQuota = txt.toLowerCase().includes('quota') || txt.toLowerCase().includes('resource_exhausted');
+        if (isQuota) {
+          markServerFirestoreQuotaBlocked();
+        }
+        const stale = getStaleMemory<T[]>(cacheKey);
+        return {
+          ok: Boolean(stale),
+          data: stale,
+          source: stale ? 'memory-cache' : 'none',
+          quotaExceeded: isQuota,
+          error: txt.slice(0, 300),
+        };
+      }
+      const json = (await res.json()) as { documents?: any[] };
+      const docs = Array.isArray(json?.documents)
+        ? (json.documents.map((d) => fromFirestoreDocument(d)).filter(Boolean) as T[])
+        : [];
+      setMemory(cacheKey, docs);
+      if (hasKvConfigured()) {
+        void kvSetJson(cacheKey, docs);
+      }
+      return { ok: true, data: docs, source: 'firestore' };
+    } catch (err: any) {
+      const stale = getStaleMemory<T[]>(cacheKey);
+      return {
+        ok: Boolean(stale),
+        data: stale,
+        source: stale ? 'memory-cache' : 'none',
+        error: err?.message || 'Erro ao listar coleção.',
+      };
     }
-    return { ok: true, data: docs, source: 'firestore' };
-  } catch (err: any) {
-    const stale = getStaleMemory<T[]>(cacheKey);
-    return {
-      ok: Boolean(stale),
-      data: stale,
-      source: stale ? 'memory-cache' : 'none',
-      error: err?.message || 'Erro ao listar coleção.',
-    };
-  }
+  })().finally(() => {
+    inFlightListPromises.delete(flightKey);
+  });
+
+  inFlightListPromises.set(flightKey, job);
+  return job;
 }
 
 export interface FirestoreWriteResult {
@@ -462,11 +542,15 @@ export async function writeDocWithCache(
 
   try {
     const body = JSON.stringify(toFirestoreDocumentFields(data));
-    const res = await fetch(url, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body,
-    });
+    const res = await fetchWithTimeout(
+      url,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body,
+      },
+      10_000
+    );
     if (res.status === 429) {
       markServerFirestoreQuotaBlocked();
       return {
@@ -577,7 +661,7 @@ export async function deleteDocWithCache(
   )}?key=${encodeURIComponent(cfg.apiKey)}`;
 
   try {
-    const res = await fetch(url, { method: 'DELETE' });
+    const res = await fetchWithTimeout(url, { method: 'DELETE' }, 8000);
     if (res.status === 404) {
       return { ok: true, firestoreSynced: true, kvSynced };
     }

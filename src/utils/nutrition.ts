@@ -3843,6 +3843,40 @@ export const createDefaultSupplementReminders = (): SupplementReminderSlot[] => 
   },
 ];
 
+export const generateHydrationIntervalSlots = (
+  startTime: string,
+  endTime: string,
+  intervalMinutes: number,
+  doseMl: number
+): WaterReminderSlot[] => {
+  if (!isValidHHmm(startTime) || !isValidHHmm(endTime)) {
+    return createDefaultWaterReminders();
+  }
+  const [sh, sm] = startTime.split(':').map(Number);
+  const [eh, em] = endTime.split(':').map(Number);
+  const startMin = sh * 60 + sm;
+  const endMin = eh * 60 + em;
+  const step = Math.max(30, Math.min(360, Math.round(Number(intervalMinutes) || 120)));
+  const clampedDose = Math.max(50, Math.min(1500, Math.round(Number(doseMl) || 350)));
+
+  if (endMin < startMin) {
+    return createDefaultWaterReminders();
+  }
+
+  const slots: WaterReminderSlot[] = [];
+  for (let m = startMin; m <= endMin && slots.length < 16; m += step) {
+    const hh = String(Math.floor(m / 60)).padStart(2, '0');
+    const mm = String(m % 60).padStart(2, '0');
+    slots.push({
+      id: `water_${hh}${mm}`,
+      time: `${hh}:${mm}`,
+      amountMl: clampedDose,
+      enabled: true,
+    });
+  }
+  return slots.length > 0 ? slots : createDefaultWaterReminders();
+};
+
 export const getStudentWaterReminderSettings = (
   student: Student
 ): StudentHydrationReminderSettings => {
@@ -3854,12 +3888,13 @@ export const getStudentWaterReminderSettings = (
 
   return {
     enabled: Boolean(saved?.enabled),
-    defaultDoseMl: Math.max(100, Math.min(1000, Math.round(Number(saved?.defaultDoseMl) || 350))),
+    defaultDoseMl: Math.max(50, Math.min(1500, Math.round(Number(saved?.defaultDoseMl) || 350))),
+    onlyIfBelowTarget: Boolean(saved?.onlyIfBelowTarget),
     reminders: rawList
       .map((slot) => ({
         id: slot.id || `water_${uid()}`,
         time: isValidHHmm(slot.time || '') ? slot.time.trim() : '10:00',
-        amountMl: Math.max(100, Math.min(1000, Math.round(Number(slot.amountMl) || 350))),
+        amountMl: Math.max(50, Math.min(1500, Math.round(Number(slot.amountMl) || 350))),
         enabled: slot.enabled !== false,
       }))
       .sort((a, b) => a.time.localeCompare(b.time)),
@@ -3883,6 +3918,7 @@ export const getStudentSupplementReminderSettings = (
         id: slot.id || `supp_${uid()}`,
         name: (slot.name || 'Suplemento').trim(),
         dosage: slot.dosage?.trim() || '',
+        notes: slot.notes?.trim() || '',
         time: isValidHHmm(slot.time || '') ? slot.time.trim() : '12:00',
         enabled: slot.enabled !== false,
       }))
@@ -3920,9 +3956,10 @@ export const buildSupplementReminderNotificationPayload = (
   dateISO: string = getLocalDateISO()
 ): { title: string; body: string; tag: string } => {
   const dosagePart = slot.dosage?.trim() ? ` (${slot.dosage.trim()})` : '';
+  const notesPart = slot.notes?.trim() ? ` · ${slot.notes.trim()}` : '';
   return {
     title: `Suplementação: ${slot.name}${dosagePart}`,
-    body: `Lembrete programado para ${slot.time}. Mantenha a constância na sua suplementação diária.`,
+    body: `Lembrete programado para ${slot.time}${notesPart}. Mantenha a constância na sua suplementação diária.`,
     tag: `supplement-reminder-${student.id}-${dateISO}-${slot.id}`,
   };
 };

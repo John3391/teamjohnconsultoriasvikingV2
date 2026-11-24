@@ -2920,17 +2920,17 @@ export const suggestAutoMacroTargetsForStudent = (
 
 // Strip athlete execution logs when saving weeks into a reusable WorkoutTemplate
 export const sanitizeTemplateWeeks = (weeks: WeekPeriod[]): WeekPeriod[] => {
-  return weeks.map((w) => ({
-    ph: w.ph || 'Acumulação',
-    p: Number(w.p) || 70,
-    r: Number(w.r) || 8,
-    tr: w.tr && w.tr.length > 0 ? [...w.tr] : ['A', 'B', 'C'],
-    ...(w.notes && Object.keys(w.notes).length > 0 ? { notes: { ...w.notes } } : {}),
-    ...(w.ct ? { ct: w.ct } : {}),
-    ...(w.division ? { division: w.division } : {}),
-    ex: (w.ex || []).map((x) => {
+  return weeks.map((w) => {
+    const baseTabs = w.tr && w.tr.length > 0 ? [...w.tr] : ['A', 'B', 'C'];
+    const tabSet = new Set(baseTabs);
+    const cleanExercises = (w.ex || []).map((x) => {
+      const dayLabel = x.d || baseTabs[0] || 'A';
+      if (!tabSet.has(dayLabel)) {
+        tabSet.add(dayLabel);
+        baseTabs.push(dayLabel);
+      }
       const cleanEx: ExerciseSetItem = {
-        d: x.d || 'A',
+        d: dayLabel,
         n: x.n,
         sr: x.sr || '3x10',
         p: Number(x.p) || 0,
@@ -2953,9 +2953,31 @@ export const sanitizeTemplateWeeks = (weeks: WeekPeriod[]): WeekPeriod[] => {
         }));
       }
       if (x.progression) cleanEx.progression = x.progression;
+      if (x.mobilityMode) cleanEx.mobilityMode = x.mobilityMode;
+      if (x.stretchType) cleanEx.stretchType = x.stretchType;
+      if (x.rpgChain) cleanEx.rpgChain = x.rpgChain;
+      if (typeof x.restSec === 'number' && x.restSec > 0) cleanEx.restSec = x.restSec;
+      if (typeof x.targetLoadGoal === 'number' && x.targetLoadGoal > 0) {
+        cleanEx.targetLoadGoal = x.targetLoadGoal;
+      }
+      if (x.wlCustom && Array.isArray(x.wl) && x.wl.length > 0) {
+        cleanEx.wl = x.wl.map(([kg, reps]) => [Number(kg) || 0, Math.max(1, Number(reps) || 1)]);
+        cleanEx.wlCustom = true;
+      }
       return cleanEx;
-    }),
-  }));
+    });
+
+    return {
+      ph: w.ph || 'Acumulação',
+      p: Number(w.p) || 70,
+      r: Number(w.r) || 8,
+      tr: baseTabs,
+      ...(w.notes && Object.keys(w.notes).length > 0 ? { notes: { ...w.notes } } : {}),
+      ...(w.ct ? { ct: w.ct } : {}),
+      ...(w.division ? { division: w.division } : {}),
+      ex: cleanExercises,
+    };
+  });
 };
 
 // Instantiate a saved WorkoutTemplate into clean student WeekPeriod[] items
@@ -2972,14 +2994,32 @@ export const instantiateTemplateWeeks = (
   const pubTimestamp = shouldPublish ? new Date().toISOString() : null;
   const cleanSource = sanitizeTemplateWeeks(template.weeks || []);
 
-  return cleanSource.map((w) => ({
+  return cleanSource.map((w, idx) => ({
     ...w,
     cy: cycleLabel,
     ...(template.objective ? { ct: template.objective } : w.ct ? { ct: w.ct } : {}),
     ...(template.division ? { division: template.division } : w.division ? { division: w.division } : {}),
     fin: null,
+    completedTabs: [],
     pub: pubTimestamp,
-    ex: w.ex.map((x) => ({ ...x })),
+    ...(pubTimestamp
+      ? {
+          firstPublishedAt: pubTimestamp,
+          activityLog: [
+            {
+              id: `tpl_pub_${Date.now()}_${idx}`,
+              action: 'published' as const,
+              timestamp: pubTimestamp,
+              actorRole: 'c' as const,
+              label: 'Publicado pela primeira vez',
+            },
+          ],
+        }
+      : { activityLog: [] }),
+    ex: w.ex.map((x) => ({
+      ...x,
+      k: x.p > 0 ? 0 : x.k,
+    })),
     ...(w.notes ? { notes: { ...w.notes } } : {}),
   }));
 };

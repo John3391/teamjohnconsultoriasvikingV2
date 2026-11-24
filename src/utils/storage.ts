@@ -1658,9 +1658,8 @@ export const normalizeStore = (raw: Partial<TeamStore> | null | undefined): Team
   // Clean up removedLibNames to only contain names that are truly absent from parsed.lib
   parsed.removedLibNames = Array.from(removedSet).filter((name) => !existingNames.has(name));
 
-  const weekReleaseIso = new Date().toISOString();
   parsed.students.forEach((s) => {
-    normalizeStudentRecord(s, needsPubReleaseMigration, weekReleaseIso);
+    normalizeStudentRecord(s, needsPubReleaseMigration);
   });
 
   return parsed;
@@ -1668,249 +1667,251 @@ export const normalizeStore = (raw: Partial<TeamStore> | null | undefined): Team
 
 const normalizeStudentRecord = (
   s: Student,
-  needsPubReleaseMigration: boolean,
-  weekReleaseIso: string
+  needsPubReleaseMigration: boolean
 ): Student => {
   s.user = s.user || (s.name || 'atleta').split(' ')[0].toLowerCase();
   s.ph = s.ph || hashPassword('1234');
-  s.ps = s.ps || iso(new Date());
-    s.weeks =
-      Array.isArray(s.weeks) && s.weeks.length > 0
-        ? s.weeks
-        : genWeeks(4, s.rm || { Agachamento: 100, Supino: 70, Terra: 120 }, 0, s.division || 'raw_joelheira', true);
-    s.weeks.forEach((w, wIdx) => {
-      if (w.pub && !w.firstPublishedAt) {
-        w.firstPublishedAt = w.pub;
-      }
-      if (!Array.isArray(w.activityLog)) {
-        w.activityLog = [];
-      }
-      if (w.pub && !w.activityLog.some((entry) => entry.action === 'published')) {
-        w.activityLog.unshift({
-          id: `legacy_pub_${s.id}_${wIdx}`,
-          action: 'published',
-          timestamp: w.firstPublishedAt || w.pub,
-          actorRole: 'c',
-          label: 'Publicado pela primeira vez',
-        });
-      }
-    });
-    s.logs = Array.isArray(s.logs) ? s.logs : [];
-    s.rm = s.rm || { Agachamento: 100, Supino: 70, Terra: 120 };
-    s.comps = s.comps || [];
-    s.bwLogs = s.bwLogs || [];
-    s.goals = s.goals || [];
-    if (!Array.isArray(s.tags)) {
-      if (s.name.includes('Ragnar')) s.tags = ['Powerlifting', 'Força', 'Competidor'];
-      else if (s.name.includes('Freya')) s.tags = ['Hipertrofia', 'Recomposição'];
-      else s.tags = [];
+  const stableBaseDate = s.ps || '2026-01-01';
+  s.ps = stableBaseDate;
+  const baseMs = Date.parse(`${stableBaseDate}T12:00:00.000Z`) || Date.UTC(2026, 0, 1);
+  const baseDateObj = new Date(baseMs);
+  s.weeks =
+    Array.isArray(s.weeks) && s.weeks.length > 0
+      ? s.weeks
+      : genWeeks(4, s.rm || { Agachamento: 100, Supino: 70, Terra: 120 }, 0, s.division || 'raw_joelheira', true);
+  s.weeks.forEach((w, wIdx) => {
+    if (w.pub && !w.firstPublishedAt) {
+      w.firstPublishedAt = w.pub;
     }
-    if (s.goals.length === 0) {
-      const now = new Date();
-      const endOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).toISOString().slice(0, 10);
-      const isPwr = s.mod === 'Powerlifting';
-      const liftName = isPwr ? 'Supino' : 'Agachamento';
-      const currentRm = s.rm[liftName] || (isPwr ? 80 : 70);
-      s.goals = [
-        {
-          id: uid(),
-          title: isPwr ? 'Bater recorde de 1RM no supino até o fim do mês' : `Superar 1RM no ${liftName} até o fim do mês`,
-          term: 'curto',
-          type: '1rm',
-          targetLift: liftName,
-          startVal: currentRm,
-          currentVal: currentRm,
-          targetVal: currentRm + 5,
-          unit: 'kg',
-          deadline: endOfMonth,
-          createdAt: iso(now),
-          status: 'em_andamento',
-          notes: isPwr ? 'Foco em pausa no peito de 2s e overshooting controlado na semana 4.' : 'Trabalho de aceleração e consistência técnica na base.',
-        },
-        {
-          id: uid(),
-          title: isPwr ? 'Alcançar Total de 400kg no Powerlifting (SBD)' : 'Consolidar evolução e peso corporal estável',
-          term: 'longo',
-          type: isPwr ? 'outro' : 'peso_corporal',
-          startVal: isPwr ? 340 : (s.bw || 65),
-          currentVal: isPwr ? 365 : (s.bw || 65),
-          targetVal: isPwr ? 400 : ((s.bw || 65) + 3),
-          unit: 'kg',
-          deadline: new Date(now.getTime() + 150 * 864e5).toISOString().slice(0, 10),
-          createdAt: iso(now),
-          status: 'em_andamento',
-          notes: isPwr ? 'Preparação direcionada para o Campeonato Estadual do clã.' : 'Foco em hipertrofia de membros inferiores e retenção de força.',
-        },
-      ];
+    if (!Array.isArray(w.activityLog)) {
+      w.activityLog = [];
     }
-    if (s.bwLogs.length === 0 && s.bw) {
-      s.bwLogs.push({ d: s.ps || iso(new Date()), bw: s.bw });
-    }
-
-    s.rmTargets = s.rmTargets || {};
-    s.rmGoals = s.rmGoals || {};
-    const LIFTS_LIST = ['Agachamento', 'Supino', 'Terra'];
-    LIFTS_LIST.forEach((L) => {
-      if (!s.rmTargets![L]) {
-        const cur = s.rm[L] || (L === 'Agachamento' ? 100 : L === 'Supino' ? 70 : 120);
-        s.rmTargets![L] = Math.round((cur * 1.1) / 2.5) * 2.5;
-      }
-      if (!s.rmGoals![L]) {
-        s.rmGoals![L] = {
-          target: s.rmTargets![L],
-          deadline: new Date(Date.now() + 60 * 864e5).toISOString().slice(0, 10),
-          notes: 'Progresso focado em sobrecarga progressiva e técnica sólida',
-        };
-      }
-    });
-
-    if (!s.lastWorkoutTime) {
-      const isRagnar = s.name.toLowerCase().includes('ragnar');
-      s.lastWorkoutTime = isRagnar
-        ? new Date(Date.now() - 2 * 3600 * 1000).toISOString()
-        : new Date(Date.now() - 5 * 864e5).toISOString();
-      s.lastWorkoutDate = s.lastWorkoutTime.slice(0, 10);
-    }
-    s.pay = s.pay || {
-      plan: 'Mensal',
-      val: 200,
-      due: iso(new Date()),
-      start: iso(new Date()),
-      hist: [],
-    };
-
-    if (!s.activityDates) {
-      s.activityDates = s.name.toLowerCase().includes('ragnar')
-        ? Array.from({ length: 7 }).map((_, idx) =>
-            new Date(Date.now() - (6 - idx) * 864e5).toISOString().slice(0, 10)
-          )
-        : s.lastWorkoutDate
-        ? [s.lastWorkoutDate]
-        : [];
-    }
-    s.badges = s.badges || [];
-    if (!Array.isArray(s.habitPillars) || s.habitPillars.length === 0) {
-      s.habitPillars = DEFAULT_HABIT_PILLARS.map((p) => ({ ...p }));
-    }
-    if (!Array.isArray(s.habitLogs)) {
-      s.habitLogs =
-        s.name.includes('Ragnar') || s.name.includes('Freya')
-          ? createSeedHabitLogs(s.name.includes('Ragnar'))
-          : [];
-    }
-
-    if (!s.techniqueNotes) {
-      s.techniqueNotes =
-        s.name.includes('Ragnar') || s.name.includes('Freya')
-          ? {
-              Agachamento: 'Foco em profundidade abaixo da paralela e bracing abdominal forte.',
-              Supino: 'Travar escápulas no banco, peito alto e leg drive firme.',
-              Terra: 'Dorsais travadas antes de tirar a barra do chão; manter barra rente à canela.',
-              'Tríceps corda': 'Cotovelos fixos ao lado do tronco e extensão completa no final.',
-            }
-          : {};
-    }
-
-    let hasAnyRpe = false;
-    let hasAnyMethod = false;
-    let hasTricepsExample = false;
-    const studentHasNoPublishedWeek =
-      s.weeks.length > 0 && !s.weeks.some((wk) => Boolean(wk.pub));
-    s.weeks.forEach((w) => {
-      w.tr = w.tr || ['A', 'B', 'C'];
-      w.ex = w.ex || [];
-      if (needsPubReleaseMigration || studentHasNoPublishedWeek || w.pub === undefined) {
-        if (!w.pub) {
-          w.pub = weekReleaseIso;
-        }
-      }
-      w.ex.forEach((x) => {
-        if (x.wu == null) x.wu = isPowerliftingExercise(x.n) ? 1 : 0;
-        if (x.rpe && Object.keys(x.rpe).length > 0) hasAnyRpe = true;
-        if (x.method && x.method !== 'Tradicional') hasAnyMethod = true;
-        if (x.n === 'Tríceps corda') hasTricepsExample = true;
+    if (w.pub && !w.activityLog.some((entry) => entry.action === 'published')) {
+      w.activityLog.unshift({
+        id: `legacy_pub_${s.id}_${wIdx}`,
+        action: 'published',
+        timestamp: w.firstPublishedAt || w.pub,
+        actorRole: 'c',
+        label: 'Publicado pela primeira vez',
       });
-    });
+    }
+  });
+  s.logs = Array.isArray(s.logs) ? s.logs : [];
+  s.rm = s.rm || { Agachamento: 100, Supino: 70, Terra: 120 };
+  s.comps = s.comps || [];
+  s.bwLogs = s.bwLogs || [];
+  s.goals = s.goals || [];
+  if (!Array.isArray(s.tags)) {
+    if (s.name.includes('Ragnar')) s.tags = ['Powerlifting', 'Força', 'Competidor'];
+    else if (s.name.includes('Freya')) s.tags = ['Hipertrofia', 'Recomposição'];
+    else s.tags = [];
+  }
+  if (s.goals.length === 0) {
+    const endOfMonth = new Date(Date.UTC(baseDateObj.getUTCFullYear(), baseDateObj.getUTCMonth() + 1, 0))
+      .toISOString()
+      .slice(0, 10);
+    const isPwr = s.mod === 'Powerlifting';
+    const liftName = isPwr ? 'Supino' : 'Agachamento';
+    const currentRm = s.rm[liftName] || (isPwr ? 80 : 70);
+    s.goals = [
+      {
+        id: `goal_short_${s.id}`,
+        title: isPwr ? 'Bater recorde de 1RM no supino até o fim do mês' : `Superar 1RM no ${liftName} até o fim do mês`,
+        term: 'curto',
+        type: '1rm',
+        targetLift: liftName,
+        startVal: currentRm,
+        currentVal: currentRm,
+        targetVal: currentRm + 5,
+        unit: 'kg',
+        deadline: endOfMonth,
+        createdAt: stableBaseDate,
+        status: 'em_andamento',
+        notes: isPwr ? 'Foco em pausa no peito de 2s e overshooting controlado na semana 4.' : 'Trabalho de aceleração e consistência técnica na base.',
+      },
+      {
+        id: `goal_long_${s.id}`,
+        title: isPwr ? 'Alcançar Total de 400kg no Powerlifting (SBD)' : 'Consolidar evolução e peso corporal estável',
+        term: 'longo',
+        type: isPwr ? 'outro' : 'peso_corporal',
+        startVal: isPwr ? 340 : (s.bw || 65),
+        currentVal: isPwr ? 365 : (s.bw || 65),
+        targetVal: isPwr ? 400 : ((s.bw || 65) + 3),
+        unit: 'kg',
+        deadline: new Date(baseMs + 150 * 864e5).toISOString().slice(0, 10),
+        createdAt: stableBaseDate,
+        status: 'em_andamento',
+        notes: isPwr ? 'Preparação direcionada para o Campeonato Estadual do clã.' : 'Foco em hipertrofia de membros inferiores e retenção de força.',
+      },
+    ];
+  }
+  if (s.bwLogs.length === 0 && s.bw) {
+    s.bwLogs.push({ d: stableBaseDate, bw: s.bw });
+  }
 
-    if (
-      !hasAnyMethod &&
-      !hasTricepsExample &&
-      !s.updatedAt &&
-      s.weeks.length >= 8 &&
-      (s.name.includes('Ragnar') || s.name.includes('Freya'))
-    ) {
-      s.weeks.forEach((w) => {
-        w.ex.forEach((x) => {
-          if (x.n === 'Remada curvada' && !x.method) {
-            x.k = x.k || 60;
-            x.r = x.r || 8;
-            x.method = 'Cluster Set';
-            x.methodDetail = 'Blocos de 4+3+3 reps com 15s de pausa intra-série.';
+  s.rmTargets = s.rmTargets || {};
+  s.rmGoals = s.rmGoals || {};
+  const LIFTS_LIST = ['Agachamento', 'Supino', 'Terra'];
+  const defaultGoalDeadline = new Date(baseMs + 60 * 864e5).toISOString().slice(0, 10);
+  LIFTS_LIST.forEach((L) => {
+    if (!s.rmTargets![L]) {
+      const cur = s.rm[L] || (L === 'Agachamento' ? 100 : L === 'Supino' ? 70 : 120);
+      s.rmTargets![L] = Math.round((cur * 1.1) / 2.5) * 2.5;
+    }
+    if (!s.rmGoals![L]) {
+      s.rmGoals![L] = {
+        target: s.rmTargets![L],
+        deadline: defaultGoalDeadline,
+        notes: 'Progresso focado em sobrecarga progressiva e técnica sólida',
+      };
+    }
+  });
+
+  if (!s.lastWorkoutTime) {
+    const isRagnar = s.name.toLowerCase().includes('ragnar');
+    s.lastWorkoutTime = isRagnar
+      ? new Date(baseMs - 2 * 3600 * 1000).toISOString()
+      : new Date(baseMs - 5 * 864e5).toISOString();
+    s.lastWorkoutDate = s.lastWorkoutTime.slice(0, 10);
+  }
+  s.pay = s.pay || {
+    plan: 'Mensal',
+    val: 200,
+    due: stableBaseDate,
+    start: stableBaseDate,
+    hist: [],
+  };
+
+  if (!s.activityDates) {
+    s.activityDates = s.name.toLowerCase().includes('ragnar')
+      ? Array.from({ length: 7 }).map((_, idx) =>
+          new Date(baseMs - (6 - idx) * 864e5).toISOString().slice(0, 10)
+        )
+      : s.lastWorkoutDate
+      ? [s.lastWorkoutDate]
+      : [];
+  }
+  s.badges = s.badges || [];
+  if (!Array.isArray(s.habitPillars) || s.habitPillars.length === 0) {
+    s.habitPillars = DEFAULT_HABIT_PILLARS.map((p) => ({ ...p }));
+  }
+  if (!Array.isArray(s.habitLogs)) {
+    s.habitLogs =
+      s.name.includes('Ragnar') || s.name.includes('Freya')
+        ? createSeedHabitLogs(s.name.includes('Ragnar'))
+        : [];
+  }
+
+  if (!s.techniqueNotes) {
+    s.techniqueNotes =
+      s.name.includes('Ragnar') || s.name.includes('Freya')
+        ? {
+            Agachamento: 'Foco em profundidade abaixo da paralela e bracing abdominal forte.',
+            Supino: 'Travar escápulas no banco, peito alto e leg drive firme.',
+            Terra: 'Dorsais travadas antes de tirar a barra do chão; manter barra rente à canela.',
+            'Tríceps corda': 'Cotovelos fixos ao lado do tronco e extensão completa no final.',
           }
+        : {};
+  }
+
+  let hasAnyRpe = false;
+  let hasAnyMethod = false;
+  let hasTricepsExample = false;
+  s.weeks.forEach((w) => {
+    w.tr = w.tr || ['A', 'B', 'C'];
+    w.ex = w.ex || [];
+    if (w.pub === undefined) {
+      w.pub = needsPubReleaseMigration
+        ? w.firstPublishedAt || `${stableBaseDate}T12:00:00.000Z`
+        : null;
+    }
+    w.ex.forEach((x) => {
+      if (x.wu == null) x.wu = isPowerliftingExercise(x.n) ? 1 : 0;
+      if (x.rpe && Object.keys(x.rpe).length > 0) hasAnyRpe = true;
+      if (x.method && x.method !== 'Tradicional') hasAnyMethod = true;
+      if (x.n === 'Tríceps corda') hasTricepsExample = true;
+    });
+  });
+
+  if (
+    !hasAnyMethod &&
+    !hasTricepsExample &&
+    !s.updatedAt &&
+    s.weeks.length >= 8 &&
+    (s.name.includes('Ragnar') || s.name.includes('Freya'))
+  ) {
+    s.weeks.forEach((w) => {
+      w.ex.forEach((x) => {
+        if (x.n === 'Remada curvada' && !x.method) {
+          x.k = x.k || 60;
+          x.r = x.r || 8;
+          x.method = 'Cluster Set';
+          x.methodDetail = 'Blocos de 4+3+3 reps com 15s de pausa intra-série.';
+        }
+      });
+      if (w.tr.includes('A') && !w.ex.some((x) => x.d === 'A' && x.n === 'Tríceps corda')) {
+        w.ex.push({
+          d: 'A',
+          n: 'Tríceps corda',
+          sr: '3x12',
+          p: 0,
+          k: 25,
+          r: 8.5,
+          wu: 0,
+          method: 'Drop Set',
+          methodDetail: 'Última série com 2 reduções de -20% na carga até a falha sem descanso.',
         });
-        if (w.tr.includes('A') && !w.ex.some((x) => x.d === 'A' && x.n === 'Tríceps corda')) {
-          w.ex.push({
-            d: 'A',
+      }
+      if (w.tr.includes('C') && !w.ex.some((x) => x.d === 'C' && x.n === 'Tríceps corda')) {
+        w.ex.push(
+          {
+            d: 'C',
+            n: 'Rosca direta',
+            sr: '3x12',
+            p: 0,
+            k: 25,
+            r: 8,
+            wu: 0,
+            method: 'Bi-Set / Super-Set',
+            methodPair: 'Tríceps corda',
+            methodDetail: 'Executar em sequência direta com Tríceps corda sem descanso entre eles.',
+          },
+          {
+            d: 'C',
             n: 'Tríceps corda',
             sr: '3x12',
             p: 0,
             k: 25,
             r: 8.5,
             wu: 0,
-            method: 'Drop Set',
-            methodDetail: 'Última série com 2 reduções de -20% na carga até a falha sem descanso.',
-          });
-        }
-        if (w.tr.includes('C') && !w.ex.some((x) => x.d === 'C' && x.n === 'Tríceps corda')) {
-          w.ex.push(
-            {
-              d: 'C',
-              n: 'Rosca direta',
-              sr: '3x12',
-              p: 0,
-              k: 25,
-              r: 8,
-              wu: 0,
-              method: 'Bi-Set / Super-Set',
-              methodPair: 'Tríceps corda',
-              methodDetail: 'Executar em sequência direta com Tríceps corda sem descanso entre eles.',
-            },
-            {
-              d: 'C',
-              n: 'Tríceps corda',
-              sr: '3x12',
-              p: 0,
-              k: 25,
-              r: 8.5,
-              wu: 0,
-              method: 'Bi-Set / Super-Set',
-              methodPair: 'Rosca direta',
-              methodDetail: 'Super-set antagonista imediatamente após Rosca direta; descansar 90s ao fim.',
-            }
-          );
-        }
-      });
-    }
+            method: 'Bi-Set / Super-Set',
+            methodPair: 'Rosca direta',
+            methodDetail: 'Super-set antagonista imediatamente após Rosca direta; descansar 90s ao fim.',
+          }
+        );
+      }
+    });
+  }
 
-    // Keep seed RPE auto-fill only on unedited starter students if none present (never on real student workouts)
-    if (!hasAnyRpe && !s.updatedAt && s.weeks.length >= 8 && (s.name.includes('Ragnar') || s.name.includes('Freya'))) {
-      s.weeks.slice(0, 2).forEach((w, wIdx) => {
-        w.ex.forEach((x, exIdx) => {
-          const numSets = getExerciseSetsCount(x);
-          x.dn = x.dn || {};
-          x.rpe = x.rpe || {};
-          for (let st = 0; st < numSets; st++) {
-            x.dn[`s${st}`] = true;
-            const rpeVal = Math.min(10, Math.max(6.5, (x.r || 8) + (st * 0.5) - (exIdx % 2 === 0 ? 0 : 0.5)));
-            x.rpe[`s${st}`] = Math.round(rpeVal * 2) / 2;
-          }
-          if (!x.ku) {
-            x.ku = new Date(Date.now() - (2 - wIdx) * 864e5 * 7 + (exIdx % 3) * 864e5).toISOString().slice(0, 10);
-          }
-        });
+  // Keep seed RPE auto-fill only on unedited starter students if none present (never on real student workouts)
+  if (!hasAnyRpe && !s.updatedAt && s.weeks.length >= 8 && (s.name.includes('Ragnar') || s.name.includes('Freya'))) {
+    s.weeks.slice(0, 2).forEach((w, wIdx) => {
+      w.ex.forEach((x, exIdx) => {
+        const numSets = getExerciseSetsCount(x);
+        x.dn = x.dn || {};
+        x.rpe = x.rpe || {};
+        for (let st = 0; st < numSets; st++) {
+          x.dn[`s${st}`] = true;
+          const rpeVal = Math.min(10, Math.max(6.5, (x.r || 8) + (st * 0.5) - (exIdx % 2 === 0 ? 0 : 0.5)));
+          x.rpe[`s${st}`] = Math.round(rpeVal * 2) / 2;
+        }
+        if (!x.ku) {
+          x.ku = new Date(baseMs - (2 - wIdx) * 864e5 * 7 + (exIdx % 3) * 864e5).toISOString().slice(0, 10);
+        }
       });
-    }
-    return s;
+    });
+  }
+  return s;
 };
 
 const UNSYNCED_FLAG_KEY = 'tj_local_unsynced_v1';
@@ -2488,10 +2489,9 @@ const buildMergedRemoteStore = (
   });
 
   // 2. Overlay per-student isolated docs whenever newer or missing updatedAt in main_store
-  const mergeWeekIso = new Date().toISOString();
   studentDocs.forEach((docStudent, id) => {
     if (pendingDeletedStudentIds.has(id) || recentlyDeletedStudentIds.has(id)) return;
-    const normalizedDoc = normalizeStudentRecord({ ...docStudent }, false, mergeWeekIso);
+    const normalizedDoc = normalizeStudentRecord({ ...docStudent }, false);
     if (!normalizedDoc) return;
     const existing = mergedStudentsMap.get(id);
     if (!existing) {
@@ -2582,12 +2582,34 @@ const withWriteTimeout = async <T>(promise: Promise<T>, timeoutMs = 12_000): Pro
   }
 };
 
-const writeStudentDocToFirebase = async (student: Student): Promise<boolean> => {
+const writeStudentDocToFirebase = async (student: Student): Promise<Student> => {
   if (isRemoteSyncQuotaBlocked()) {
     throw new Error('resource-exhausted: quota limit exceeded');
   }
   const compacted = compactStudentForRemote(student);
   const cleanPayload = JSON.parse(JSON.stringify(compacted)) as Student;
+
+  // Stamp cloud confirmation directly into outgoing payload so Firestore + local stay 100% in sync in 1 write
+  if (cleanPayload.lastWorkoutDelivery?.status === 'pending_cloud') {
+    const deliveryId = cleanPayload.lastWorkoutDelivery.id;
+    const cloudConfirmedAt =
+      cleanPayload.lastWorkoutDelivery.cloudConfirmedAt || new Date().toISOString();
+    const nextStatus: WorkoutDeliveryStatus = cleanPayload.lastWorkoutDelivery.studentSeenAt
+      ? 'seen_student'
+      : cleanPayload.lastWorkoutDelivery.studentReceivedAt
+      ? 'received_student'
+      : 'delivered_cloud';
+    cleanPayload.lastWorkoutDelivery = {
+      ...cleanPayload.lastWorkoutDelivery,
+      cloudConfirmedAt,
+      status: nextStatus,
+    };
+    if (Array.isArray(cleanPayload.workoutDeliveryNotifications)) {
+      cleanPayload.workoutDeliveryNotifications = cleanPayload.workoutDeliveryNotifications.map((n) =>
+        n.id === deliveryId ? { ...n, cloudConfirmedAt: n.cloudConfirmedAt || cloudConfirmedAt } : n
+      );
+    }
+  }
 
   if (!isFirestoreSdkUnavailable()) {
     try {
@@ -2598,7 +2620,7 @@ const writeStudentDocToFirebase = async (student: Student): Promise<boolean> => 
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ student: cleanPayload, skipFirestore: true }),
       });
-      return true;
+      return cleanPayload;
     } catch (err) {
       if (isFirestoreInternalAssertionError(err)) {
         void reportFirestoreInternalFailure(err);
@@ -2628,12 +2650,12 @@ const writeStudentDocToFirebase = async (student: Student): Promise<boolean> => 
   if (relay.data?.quotaExceeded) {
     if (relay.data?.kvSynced) {
       tripQuotaCircuitBreaker();
-      return true;
+      return cleanPayload;
     }
     throw new Error('resource-exhausted: quota limit exceeded');
   }
   if (relay.ok && (relay.data?.firestoreSynced || relay.data?.kvSynced)) {
-    return true;
+    return cleanPayload;
   }
   throw new Error('sync-relay-failed');
 };
@@ -2735,11 +2757,26 @@ export const syncStoreToFirebase = async (store: TeamStore): Promise<boolean> =>
     if (pendingStudentMap.size > 0) {
       const entries = Array.from(pendingStudentMap.entries());
       for (const [id, st] of entries) {
-        await writeStudentDocToFirebase(st);
-        remoteStudentDocsMap.set(id, st);
+        const syncedStudent = await writeStudentDocToFirebase(st);
+        remoteStudentDocsMap.set(id, syncedStudent);
         if (pendingStudentMap.get(id) === st) {
           pendingStudentMap.delete(id);
           syncedStudentIds.push(id);
+        }
+        if (latestAuthoritativeStore && syncedStudent.lastWorkoutDelivery?.cloudConfirmedAt) {
+          const idx = latestAuthoritativeStore.students.findIndex((item) => item.id === id);
+          if (idx >= 0 && latestAuthoritativeStore.students[idx] === st) {
+            const nextStudents = [...latestAuthoritativeStore.students];
+            nextStudents[idx] = {
+              ...latestAuthoritativeStore.students[idx],
+              lastWorkoutDelivery: syncedStudent.lastWorkoutDelivery,
+              workoutDeliveryNotifications: syncedStudent.workoutDeliveryNotifications,
+            };
+            persistLocalStoreSnapshot(
+              { ...latestAuthoritativeStore, students: nextStudents },
+              pendingMainConfigSync
+            );
+          }
         }
       }
     }
@@ -2860,6 +2897,7 @@ export const syncStoreToFirebase = async (store: TeamStore): Promise<boolean> =>
     updateSyncStatus({ phase: 'offline', hasPending: true, connectionSource: 'local' });
     const code = typeof err === 'object' && err !== null ? String((err as any).code || '') : '';
     if (code === 'permission-denied') {
+      retrySyncAttempt = RETRY_BACKOFF_MS.length; // Stop endless retries on fatal permission errors
       handleFirestoreError(err, OperationType.WRITE, 'students');
     }
     logFirestoreError(err, OperationType.WRITE, 'students');
@@ -2869,11 +2907,14 @@ export const syncStoreToFirebase = async (store: TeamStore): Promise<boolean> =>
   }
 };
 
+const MAX_SYNC_RETRIES = RETRY_BACKOFF_MS.length;
+
 const scheduleRetryBackoffIfOnline = () => {
   if (typeof window === 'undefined') return;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
   if (isRemoteSyncQuotaBlocked() || retrySyncTimer !== null) return;
   if (!hasPendingSyncWork()) return;
+  if (retrySyncAttempt >= MAX_SYNC_RETRIES) return;
   const delay = RETRY_BACKOFF_MS[Math.min(retrySyncAttempt, RETRY_BACKOFF_MS.length - 1)];
   retrySyncAttempt += 1;
   retrySyncTimer = window.setTimeout(() => {
@@ -3207,34 +3248,12 @@ export const refreshStoreFromServer = async (
 let activeStoreListenerCallback: ((store: TeamStore) => void) | null = null;
 
 if (typeof window !== 'undefined') {
-  const triggerForegroundRecovery = (forceRefresh = false) => {
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
-    if (isRemoteSyncQuotaBlocked()) return;
-    void ensureFirestoreNetwork();
-    if (hasPendingStoreWork() && !inFlightSyncPromise) {
-      void flushPendingStoreSync();
-    }
-    if (
-      activeStoreListenerCallback &&
-      (forceRefresh ||
-        (Date.now() - lastServerRefreshAt > AUTO_REFRESH_MIN_INTERVAL_MS &&
-          Date.now() - lastSnapshotSuccessAt > AUTO_REFRESH_MIN_INTERVAL_MS))
-    ) {
-      void refreshStoreFromServer(activeStoreListenerCallback, { force: forceRefresh });
-    }
-  };
-
   window.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') {
       if (!isRemoteSyncQuotaBlocked() && hasPendingSyncWork()) {
         void flushPendingStoreSync();
       }
-    } else if (document.visibilityState === 'visible') {
-      triggerForegroundRecovery(false);
     }
-  });
-  window.addEventListener('focus', () => {
-    triggerForegroundRecovery(false);
   });
   window.addEventListener('pagehide', () => {
     if (!isRemoteSyncQuotaBlocked() && hasPendingSyncWork()) {
@@ -3259,12 +3278,6 @@ if (typeof window !== 'undefined') {
     void ensureFirestoreNetwork();
     if (hasPendingSyncWork()) {
       void flushPendingStoreSync();
-    }
-    if (activeStoreListenerCallback) {
-      void refreshStoreFromServer(activeStoreListenerCallback, { force: false });
-    }
-    if (activeChatListenerCallback) {
-      void refreshChatMessagesFromServer(activeChatListenerCallback, activeChatFilterStudentId);
     }
   });
 }
@@ -3779,46 +3792,59 @@ export const deliverStudentWorkoutToServer = async (
     };
   }
 
-  // Confirm locally once flushPendingStoreSync() committed cleanly (avoids a duplicate full-doc write)
-  const cloudConfirmedAt = new Date().toISOString();
+  const baseStore = getLatestStore();
+  const syncedStudent = baseStore.students.find((st) => st.id === studentId);
+  const cloudConfirmedAt =
+    syncedStudent?.lastWorkoutDelivery?.id === noticeId && syncedStudent.lastWorkoutDelivery.cloudConfirmedAt
+      ? syncedStudent.lastWorkoutDelivery.cloudConfirmedAt
+      : new Date().toISOString();
   const confirmedNotice: WorkoutDeliveryNotice = {
     ...initialNotice,
     cloudConfirmedAt,
   };
 
-  const baseStore = getLatestStore();
-  const confirmedStore: TeamStore = {
-    ...baseStore,
-    students: baseStore.students.map((st) => {
-      if (st.id !== studentId) return st;
-      const nextStatus: WorkoutDeliveryStatus = st.lastWorkoutDelivery?.studentSeenAt
-        ? 'seen_student'
-        : st.lastWorkoutDelivery?.studentReceivedAt
-        ? 'received_student'
-        : 'delivered_cloud';
-      return {
-        ...st,
-        lastWorkoutDelivery:
-          st.lastWorkoutDelivery?.id === noticeId
-            ? {
-                ...st.lastWorkoutDelivery,
-                cloudConfirmedAt,
-                status: nextStatus,
-              }
-            : st.lastWorkoutDelivery,
-        workoutDeliveryNotifications: (st.workoutDeliveryNotifications || []).map((n) =>
-          n.id === noticeId ? { ...n, cloudConfirmedAt } : n
-        ),
-      };
-    }),
-  };
-  persistLocalStoreSnapshot(confirmedStore, false);
+  const needsLocalPatch =
+    syncedStudent?.lastWorkoutDelivery?.id === noticeId &&
+    (!syncedStudent.lastWorkoutDelivery.cloudConfirmedAt ||
+      syncedStudent.lastWorkoutDelivery.status === 'pending_cloud');
+
+  let finalStore = baseStore;
+  if (needsLocalPatch) {
+    finalStore = {
+      ...baseStore,
+      students: baseStore.students.map((st) => {
+        if (st.id !== studentId) return st;
+        const nextStatus: WorkoutDeliveryStatus = st.lastWorkoutDelivery?.studentSeenAt
+          ? 'seen_student'
+          : st.lastWorkoutDelivery?.studentReceivedAt
+          ? 'received_student'
+          : 'delivered_cloud';
+        const patched: Student = {
+          ...st,
+          lastWorkoutDelivery:
+            st.lastWorkoutDelivery?.id === noticeId
+              ? {
+                  ...st.lastWorkoutDelivery,
+                  cloudConfirmedAt,
+                  status: nextStatus,
+                }
+              : st.lastWorkoutDelivery,
+          workoutDeliveryNotifications: (st.workoutDeliveryNotifications || []).map((n) =>
+            n.id === noticeId ? { ...n, cloudConfirmedAt } : n
+          ),
+        };
+        remoteStudentDocsMap.set(studentId, patched);
+        return patched;
+      }),
+    };
+    persistLocalStoreSnapshot(finalStore, false);
+  }
 
   return {
     ok: true,
     cloudConfirmedAt,
     notice: confirmedNotice,
-    store: confirmedStore,
+    store: finalStore,
   };
 };
 
@@ -3827,6 +3853,15 @@ export const acknowledgeStudentWorkoutDelivery = async (
   studentId: string,
   deliveryId: string
 ): Promise<TeamStore> => {
+  const current = getLatestStore();
+  const target = current.students.find((s) => s.id === studentId);
+  if (
+    !target ||
+    (target.lastWorkoutDelivery?.id === deliveryId && target.lastWorkoutDelivery.studentReceivedAt)
+  ) {
+    return current;
+  }
+
   const nowIso = new Date().toISOString();
   const committed = updateStudentInStore(
     studentId,
@@ -3859,10 +3894,16 @@ export const acknowledgeStudentWorkoutDelivery = async (
         });
       }
     },
-    { immediate: true }
+    { immediate: false }
   );
-  await flushPendingStoreSync();
-  return committed;
+  if (
+    !isRemoteSyncQuotaBlocked() &&
+    (typeof navigator === 'undefined' || navigator.onLine !== false) &&
+    hasPendingStoreWork()
+  ) {
+    await flushPendingStoreSync();
+  }
+  return getLatestStore() || committed;
 };
 
 // Called when the student opens a workout or dismisses a delivery notification
@@ -4028,39 +4069,53 @@ export const deliverBatchStudentWorkoutsToServer = async (
 
   const confirmedAt = new Date().toISOString();
   const baseBatchStore = getLatestStore();
-  const confirmedBatchStore: TeamStore = {
-    ...baseBatchStore,
-    students: baseBatchStore.students.map((st) => {
-      const meta = deliveredMeta.get(st.id);
-      if (!meta) return st;
-      const nextStatus: WorkoutDeliveryStatus = st.lastWorkoutDelivery?.studentSeenAt
-        ? 'seen_student'
-        : st.lastWorkoutDelivery?.studentReceivedAt
-        ? 'received_student'
-        : 'delivered_cloud';
-      return {
-        ...st,
-        lastWorkoutDelivery:
-          st.lastWorkoutDelivery?.id === meta.noticeId
-            ? {
-                ...st.lastWorkoutDelivery,
-                cloudConfirmedAt: confirmedAt,
-                status: nextStatus,
-              }
-            : st.lastWorkoutDelivery,
-        workoutDeliveryNotifications: (st.workoutDeliveryNotifications || []).map((n) =>
-          n.id === meta.noticeId ? { ...n, cloudConfirmedAt: confirmedAt } : n
-        ),
-      };
-    }),
-  };
-  persistLocalStoreSnapshot(confirmedBatchStore, false);
+  let needsBatchLocalPatch = false;
+  const patchedStudents = baseBatchStore.students.map((st) => {
+    const meta = deliveredMeta.get(st.id);
+    if (!meta) return st;
+    if (
+      st.lastWorkoutDelivery?.id === meta.noticeId &&
+      st.lastWorkoutDelivery.cloudConfirmedAt &&
+      st.lastWorkoutDelivery.status !== 'pending_cloud'
+    ) {
+      return st;
+    }
+    needsBatchLocalPatch = true;
+    const nextStatus: WorkoutDeliveryStatus = st.lastWorkoutDelivery?.studentSeenAt
+      ? 'seen_student'
+      : st.lastWorkoutDelivery?.studentReceivedAt
+      ? 'received_student'
+      : 'delivered_cloud';
+    const patched: Student = {
+      ...st,
+      lastWorkoutDelivery:
+        st.lastWorkoutDelivery?.id === meta.noticeId
+          ? {
+              ...st.lastWorkoutDelivery,
+              cloudConfirmedAt: st.lastWorkoutDelivery.cloudConfirmedAt || confirmedAt,
+              status: nextStatus,
+            }
+          : st.lastWorkoutDelivery,
+      workoutDeliveryNotifications: (st.workoutDeliveryNotifications || []).map((n) =>
+        n.id === meta.noticeId ? { ...n, cloudConfirmedAt: n.cloudConfirmedAt || confirmedAt } : n
+      ),
+    };
+    remoteStudentDocsMap.set(st.id, patched);
+    return patched;
+  });
+
+  const finalBatchStore = needsBatchLocalPatch
+    ? { ...baseBatchStore, students: patchedStudents }
+    : baseBatchStore;
+  if (needsBatchLocalPatch) {
+    persistLocalStoreSnapshot(finalBatchStore, false);
+  }
 
   return {
     ok: true,
     releasedCount,
     studentCount: targets.length,
-    store: confirmedBatchStore,
+    store: finalBatchStore,
   };
 };
 
@@ -6397,13 +6452,15 @@ export const checkAndRunDailyAutoBackup = async (store: TeamStore) => {
 
     if (lastBackup !== todayStr && currentHour >= 3) {
       localStorage.setItem(AUTO_BACKUP_DATE_KEY, todayStr);
-      try {
-        void fetch('/api/backups/auto', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(store),
-        });
-      } catch {}
+      if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+        try {
+          void fetch('/api/backups/auto', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(store),
+          });
+        } catch {}
+      }
       saveSnapshotToIndexedDB(JSON.stringify(store));
     }
   } catch {}
