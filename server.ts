@@ -1614,6 +1614,25 @@ ${
     });
   });
 
+  app.delete('/api/students/:studentId', async (req, res) => {
+    const studentId = String(req.params.studentId || '').trim();
+    if (!studentId) return res.status(400).json({ error: 'studentId é obrigatório.' });
+    const store = readStudentsStore();
+    if (store[studentId]) {
+      delete store[studentId];
+      writeStudentsStore(store);
+    }
+    const skipFirestore = String(req.query.skipFirestore || '') === '1';
+    const delRes = await deleteDocWithCache('students', studentId, { skipFirestore });
+    res.json({
+      ok: true,
+      studentId,
+      firestoreSynced: delRes.firestoreSynced,
+      kvSynced: delRes.kvSynced,
+      quotaExceeded: Boolean(delRes.quotaExceeded),
+    });
+  });
+
   app.get('/api/dietas/:studentId', (req, res) => {
     const studentId = String(req.params.studentId || '').trim();
     const actorRole = String(req.headers['x-actor-role'] || req.query.role || '').trim();

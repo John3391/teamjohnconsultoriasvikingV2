@@ -147,7 +147,10 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
     void registerPushNotificationServiceWorker();
     void fetchStudentDietFromServer(student.id).then((serverDiet) => {
       if (!active || !serverDiet) return;
-      if (serverDiet.published) {
+      if (
+        serverDiet.published &&
+        JSON.stringify(student.dietPlan || null) !== JSON.stringify(serverDiet)
+      ) {
         const committed = updateStudentInStore(student.id, (st) => {
           st.dietPlan = serverDiet;
         });

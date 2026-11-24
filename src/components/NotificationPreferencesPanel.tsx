@@ -13,6 +13,7 @@ import {
   Mail,
   Smartphone,
   Dumbbell,
+  Utensils,
   MessageSquare,
   Wallet,
   Check,
@@ -24,7 +25,7 @@ interface NotificationPreferencesPanelProps {
   onUpdateStore: (newStore: TeamStore) => void;
 }
 
-type CategoryKey = 'workout' | 'chat' | 'financial';
+type CategoryKey = 'workout' | 'diet' | 'chat' | 'financial';
 
 interface CategoryConfig {
   key: CategoryKey;
@@ -36,9 +37,15 @@ interface CategoryConfig {
 const NOTIFICATION_CATEGORIES: CategoryConfig[] = [
   {
     key: 'workout',
-    title: 'Treinos e Periodização',
-    description: 'Novos treinos publicados, ajustes de carga e lembretes de sessão.',
+    title: 'Novos Treinos Publicados',
+    description: 'Novos treinos publicados, entregas do treinador, ajustes de carga e lembretes de sessão.',
     Icon: Dumbbell,
+  },
+  {
+    key: 'diet',
+    title: 'Dieta e Prazos Alimentares',
+    description: 'Novos planos alimentares publicados, prazos de vigência da dieta e avisos de revisão.',
+    Icon: Utensils,
   },
   {
     key: 'chat',
@@ -74,28 +81,34 @@ export const NotificationPreferencesPanel: React.FC<NotificationPreferencesPanel
     setEmailDraft(next.emailAddress || '');
   }, [student]);
 
+  const dietPrefs = prefs.diet ?? { push: true, email: true };
+
   const activeChannelsCount =
     (prefs.workout.push ? 1 : 0) +
     (prefs.workout.email ? 1 : 0) +
+    (dietPrefs.push ? 1 : 0) +
+    (dietPrefs.email ? 1 : 0) +
     (prefs.chat.push ? 1 : 0) +
     (prefs.chat.email ? 1 : 0) +
     (prefs.financial.push ? 1 : 0) +
     (prefs.financial.email ? 1 : 0);
 
   const anyEmailEnabled =
-    prefs.workout.email || prefs.chat.email || prefs.financial.email;
+    prefs.workout.email || dietPrefs.email || prefs.chat.email || prefs.financial.email;
   const anyPushEnabled =
-    prefs.workout.push || prefs.chat.push || prefs.financial.push;
+    prefs.workout.push || dietPrefs.push || prefs.chat.push || prefs.financial.push;
 
   const persistPrefs = (
     nextPrefs: StudentNotificationPreferences,
     toastMessage?: string
   ) => {
     const cleanEmail = (nextPrefs.emailAddress ?? emailDraft).trim();
+    const resolvedDiet = nextPrefs.diet ?? { push: true, email: true };
     const payload: StudentNotificationPreferences = {
       ...(student.notificationPreferences || {}),
       emailAddress: cleanEmail || undefined,
       workout: { ...nextPrefs.workout },
+      diet: { ...resolvedDiet },
       chat: { ...nextPrefs.chat },
       financial: { ...nextPrefs.financial },
       updatedAt: new Date().toISOString(),
@@ -157,14 +170,15 @@ export const NotificationPreferencesPanel: React.FC<NotificationPreferencesPanel
     category: CategoryKey,
     channel: 'push' | 'email'
   ) => {
-    const nextValue = !prefs[category][channel];
+    const currentCat = prefs[category] ?? { push: true, email: true };
+    const nextValue = !currentCat[channel];
     if (channel === 'push' && nextValue && pushPermission === 'default') {
       await requestPushPermissionIfNeeded();
     }
     const nextPrefs: StudentNotificationPreferences = {
       ...prefs,
       [category]: {
-        ...prefs[category],
+        ...currentCat,
         [channel]: nextValue,
       },
     };
@@ -178,6 +192,10 @@ export const NotificationPreferencesPanel: React.FC<NotificationPreferencesPanel
     const nextPrefs: StudentNotificationPreferences = {
       ...prefs,
       workout: {
+        push: mode !== 'mute',
+        email: mode === 'all',
+      },
+      diet: {
         push: mode !== 'mute',
         email: mode === 'all',
       },
@@ -228,10 +246,10 @@ export const NotificationPreferencesPanel: React.FC<NotificationPreferencesPanel
           </span>
           <div>
             <h3 className="font-cinzel text-sm md:text-base font-bold text-[#d9ac3c]">
-              Preferências de Notificações
+              Preferências de Notificação
             </h3>
             <p className="text-xs text-[#ab9a86]">
-              Escolha quais alertas de treino, chat e financeiro deseja receber via Push ou E-mail.
+              Escolha quais avisos receber via Push ou E-mail, como novos treinos publicados, prazos de dieta, chat e financeiro.
             </p>
           </div>
         </div>
@@ -242,7 +260,7 @@ export const NotificationPreferencesPanel: React.FC<NotificationPreferencesPanel
               : 'bg-[#150c0c] border-[#3b1b18] text-[#ab9a86]'
           }`}
         >
-          {activeChannelsCount}/6 canais ativos
+          {activeChannelsCount}/8 canais ativos
         </span>
       </div>
 
@@ -332,7 +350,7 @@ export const NotificationPreferencesPanel: React.FC<NotificationPreferencesPanel
         </div>
 
         {NOTIFICATION_CATEGORIES.map(({ key, title, description, Icon }) => {
-          const catPrefs = prefs[key];
+          const catPrefs = prefs[key] ?? { push: true, email: true };
           return (
             <div
               key={key}

@@ -3339,6 +3339,7 @@ export const findExerciseVideoItem = (
 
 export const DEFAULT_STUDENT_NOTIFICATION_PREFS: StudentNotificationPreferences = {
   workout: { push: true, email: true },
+  diet: { push: true, email: true },
   chat: { push: true, email: true },
   financial: { push: true, email: true },
 };
@@ -3352,6 +3353,10 @@ export const getStudentNotificationPreferences = (
     workout: {
       push: saved?.workout?.push ?? DEFAULT_STUDENT_NOTIFICATION_PREFS.workout.push,
       email: saved?.workout?.email ?? DEFAULT_STUDENT_NOTIFICATION_PREFS.workout.email,
+    },
+    diet: {
+      push: saved?.diet?.push ?? DEFAULT_STUDENT_NOTIFICATION_PREFS.diet!.push,
+      email: saved?.diet?.email ?? DEFAULT_STUDENT_NOTIFICATION_PREFS.diet!.email,
     },
     chat: {
       push: saved?.chat?.push ?? DEFAULT_STUDENT_NOTIFICATION_PREFS.chat.push,

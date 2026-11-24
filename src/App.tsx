@@ -797,7 +797,13 @@ export default function App() {
     }
 
     const dietPlan = currentStudent.dietPlan;
-    if (dietPlan?.published && dietPlan.publishedAt && dietPlan.publishedAt !== currentStudent.dietPlanSeenAt) {
+    const dietPushEnabled = prefs.diet?.push ?? true;
+    if (
+      dietPushEnabled &&
+      dietPlan?.published &&
+      dietPlan.publishedAt &&
+      dietPlan.publishedAt !== currentStudent.dietPlanSeenAt
+    ) {
       const key = `diet:${currentStudent.id}:${dietPlan.publishedAt}`;
       if (!notifiedKeysRef.current.has(key)) {
         notifiedKeysRef.current.add(key);
@@ -808,6 +814,33 @@ export default function App() {
             `Seu treinador publicou um novo plano alimentar: ${dietPlan.title || 'Dieta'}. Toque para conferir.`,
             key
           );
+        }
+      }
+    }
+
+    if (dietPushEnabled && dietPlan?.published && dietPlan.endDate) {
+      const todayIso = new Date().toISOString().slice(0, 10);
+      const endMs = Date.parse(`${dietPlan.endDate}T12:00:00`);
+      const todayMs = Date.parse(`${todayIso}T12:00:00`);
+      if (Number.isFinite(endMs) && Number.isFinite(todayMs)) {
+        const daysRemaining = Math.round((endMs - todayMs) / 86400000);
+        if (daysRemaining >= 0 && daysRemaining <= 3) {
+          const deadlineKey = `diet_deadline:${currentStudent.id}:${dietPlan.endDate}:${todayIso}`;
+          if (!notifiedKeysRef.current.has(deadlineKey)) {
+            notifiedKeysRef.current.add(deadlineKey);
+            const deadlineMsg =
+              daysRemaining === 0
+                ? `O prazo do seu plano alimentar "${dietPlan.title || 'Dieta'}" encerra hoje.`
+                : `Faltam ${daysRemaining} dia(s) para o prazo do seu plano alimentar "${dietPlan.title || 'Dieta'}".`;
+            appToast(deadlineMsg, 'info');
+            if (hasPermission) {
+              void sendBrowserPushNotification(
+                daysRemaining === 0 ? 'Prazo da Dieta Vence Hoje' : 'Prazo da Dieta se Aproximando',
+                deadlineMsg,
+                deadlineKey
+              );
+            }
+          }
         }
       }
     }

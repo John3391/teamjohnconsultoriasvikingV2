@@ -1678,7 +1678,7 @@ const normalizeStudentRecord = (
       Array.isArray(s.weeks) && s.weeks.length > 0
         ? s.weeks
         : genWeeks(4, s.rm || { Agachamento: 100, Supino: 70, Terra: 120 }, 0, s.division || 'raw_joelheira', true);
-    s.weeks.forEach((w) => {
+    s.weeks.forEach((w, wIdx) => {
       if (w.pub && !w.firstPublishedAt) {
         w.firstPublishedAt = w.pub;
       }
@@ -1687,7 +1687,7 @@ const normalizeStudentRecord = (
       }
       if (w.pub && !w.activityLog.some((entry) => entry.action === 'published')) {
         w.activityLog.unshift({
-          id: `legacy_pub_${uid()}`,
+          id: `legacy_pub_${s.id}_${wIdx}`,
           action: 'published',
           timestamp: w.firstPublishedAt || w.pub,
           actorRole: 'c',
@@ -1951,6 +1951,7 @@ let inFlightServerRefreshPromise: Promise<RefreshStoreResult> | null = null;
 let idbSnapshotTimer: number | null = null;
 let pendingHydratedFromLocal = false;
 let immediateSyncRequested = false;
+let storeMutationSeq = 0;
 let quotaToastShown = false;
 let lastServerRefreshAt = 0;
 let lastSnapshotSuccessAt = 0;
@@ -1977,6 +1978,13 @@ const readChatOutboxIdsCount = (): number => {
     return 0;
   }
 };
+
+const hasPendingStoreWork = (): boolean =>
+  pendingStudentMap.size > 0 ||
+  pendingMainConfigSync ||
+  pendingDeletedStudentIds.size > 0 ||
+  pendingDeletedPendingIds.size > 0 ||
+  Boolean(pendingRemoteStore);
 
 export const getPendingSyncCount = (): number => {
   const count =
@@ -2360,25 +2368,33 @@ const persistLocalStoreSnapshot = (store: TeamStore, markMainUnsynced: boolean, 
 const hydratePendingSyncFromLocalStorage = (storeSnapshot: TeamStore) => {
   try {
     const unsyncedIds = readUnsyncedStudentIds();
-    unsyncedIds.forEach((id) => {
-      if (!pendingStudentMap.has(id)) {
-        const found = storeSnapshot.students.find((s) => s.id === id);
-        if (found) {
-          pendingStudentMap.set(id, found);
+    if (unsyncedIds.size > 0) {
+      let pruned = false;
+      const validIds = new Set(storeSnapshot.students.map((s) => s.id));
+      Array.from(unsyncedIds).forEach((id) => {
+        if (!validIds.has(id) || pendingDeletedStudentIds.has(id) || recentlyDeletedStudentIds.has(id)) {
+          unsyncedIds.delete(id);
+          pruned = true;
+          return;
         }
+        if (!pendingStudentMap.has(id)) {
+          const found = storeSnapshot.students.find((s) => s.id === id);
+          if (found) {
+            pendingStudentMap.set(id, found);
+          }
+        }
+      });
+      if (pruned) {
+        writeUnsyncedStudentIds(unsyncedIds);
       }
-    });
+    }
     if (localStorage.getItem(UNSYNCED_FLAG_KEY) === '1' && !pendingMainConfigSync) {
       pendingMainConfigSync = true;
       if (!pendingRemoteStore) {
         pendingRemoteStore = storeSnapshot;
       }
     }
-    const hasPending =
-      pendingStudentMap.size > 0 ||
-      pendingMainConfigSync ||
-      Boolean(pendingRemoteStore) ||
-      pendingDeletedStudentIds.size > 0;
+    const hasPending = hasPendingStoreWork();
     if (hasPending) {
       updateSyncStatus({ hasPending: true });
     }
@@ -2634,21 +2650,43 @@ export const syncStoreToFirebase = async (store: TeamStore): Promise<boolean> =>
   updateSyncStatus({ phase: 'syncing', hasPending: true });
 
   const syncedStudentIds: string[] = [];
+  let hadPartialFailure = false;
   try {
-    // 1. Delete any removed student docs
-    if (pendingDeletedStudentIds.size > 0 && !isFirestoreSdkUnavailable()) {
+    // 1. Delete any removed student docs (SDK + Express/KV relay fallback)
+    if (pendingDeletedStudentIds.size > 0) {
       for (const delId of Array.from(pendingDeletedStudentIds)) {
-        try {
-          await withWriteTimeout(deleteDoc(doc(getDb(), 'students', delId)));
+        let deleted = false;
+        if (!isFirestoreSdkUnavailable()) {
+          try {
+            await withWriteTimeout(deleteDoc(doc(getDb(), 'students', delId)));
+            void safeFetchApiJson(`/api/students/${encodeURIComponent(delId)}?skipFirestore=1`, {
+              method: 'DELETE',
+            });
+            deleted = true;
+          } catch (err) {
+            if (isFirestoreInternalAssertionError(err)) {
+              void reportFirestoreInternalFailure(err);
+            } else if (isQuotaExceededError(err)) {
+              throw err;
+            } else {
+              logFirestoreError(err, OperationType.DELETE, `students/${delId}`);
+            }
+          }
+        }
+        if (!deleted) {
+          const delRelay = await safeFetchApiJson<{ ok?: boolean }>(
+            `/api/students/${encodeURIComponent(delId)}`,
+            { method: 'DELETE' }
+          );
+          if (delRelay.ok) {
+            deleted = true;
+          }
+        }
+        if (deleted) {
           pendingDeletedStudentIds.delete(delId);
           remoteStudentDocsMap.delete(delId);
-        } catch (err) {
-          if (isFirestoreInternalAssertionError(err)) {
-            void reportFirestoreInternalFailure(err);
-            break;
-          }
-          if (isQuotaExceededError(err)) throw err;
-          logFirestoreError(err, OperationType.DELETE, `students/${delId}`);
+        } else {
+          hadPartialFailure = true;
         }
       }
     }
@@ -2656,16 +2694,14 @@ export const syncStoreToFirebase = async (store: TeamStore): Promise<boolean> =>
     // 1b. Delete any processed (accepted/rejected) pending_students docs
     if (pendingDeletedPendingIds.size > 0) {
       for (const delPendingId of Array.from(pendingDeletedPendingIds)) {
+        let deletedPending = false;
         if (!isFirestoreSdkUnavailable()) {
           try {
             await withWriteTimeout(deleteDoc(doc(getDb(), 'pending_students', delPendingId)));
             void safeFetchApiJson(`/api/pending-students?id=${encodeURIComponent(delPendingId)}&skipFirestore=1`, {
               method: 'DELETE',
             });
-            pendingDeletedPendingIds.delete(delPendingId);
-            remotePendingDocsMap.delete(delPendingId);
-            localPendingRegisterMap.delete(delPendingId);
-            continue;
+            deletedPending = true;
           } catch (err) {
             if (isFirestoreInternalAssertionError(err)) {
               void reportFirestoreInternalFailure(err);
@@ -2674,14 +2710,21 @@ export const syncStoreToFirebase = async (store: TeamStore): Promise<boolean> =>
             }
           }
         }
-        const delRelay = await safeFetchApiJson<{ ok?: boolean }>(
-          `/api/pending-students?id=${encodeURIComponent(delPendingId)}`,
-          { method: 'DELETE' }
-        );
-        if (delRelay.ok) {
+        if (!deletedPending) {
+          const delRelay = await safeFetchApiJson<{ ok?: boolean }>(
+            `/api/pending-students?id=${encodeURIComponent(delPendingId)}`,
+            { method: 'DELETE' }
+          );
+          if (delRelay.ok) {
+            deletedPending = true;
+          }
+        }
+        if (deletedPending) {
           pendingDeletedPendingIds.delete(delPendingId);
           remotePendingDocsMap.delete(delPendingId);
           localPendingRegisterMap.delete(delPendingId);
+        } else {
+          hadPartialFailure = true;
         }
       }
     }
@@ -2692,8 +2735,10 @@ export const syncStoreToFirebase = async (store: TeamStore): Promise<boolean> =>
       for (const [id, st] of entries) {
         await writeStudentDocToFirebase(st);
         remoteStudentDocsMap.set(id, st);
-        pendingStudentMap.delete(id);
-        syncedStudentIds.push(id);
+        if (pendingStudentMap.get(id) === st) {
+          pendingStudentMap.delete(id);
+          syncedStudentIds.push(id);
+        }
       }
     }
 
@@ -2753,9 +2798,12 @@ export const syncStoreToFirebase = async (store: TeamStore): Promise<boolean> =>
         lastSyncedRemoteJson = compactedJson;
       }
       pendingMainConfigSync = false;
+      pendingRemoteStore = null;
       try {
         localStorage.removeItem(UNSYNCED_FLAG_KEY);
       } catch {}
+    } else {
+      pendingRemoteStore = null;
     }
 
     if (syncedStudentIds.length > 0) {
@@ -2765,10 +2813,18 @@ export const syncStoreToFirebase = async (store: TeamStore): Promise<boolean> =>
     }
 
     const stillPending = hasPendingSyncWork();
-    if (!stillPending) {
+    if (!pendingMainConfigSync) {
       try {
         localStorage.removeItem(UNSYNCED_FLAG_KEY);
       } catch {}
+    }
+    if (hadPartialFailure) {
+      updateSyncStatus({
+        phase: 'offline',
+        hasPending: stillPending,
+        connectionSource: isFirestoreSdkUnavailable() ? 'server-fallback' : 'firestore',
+      });
+      return false;
     }
     retrySyncAttempt = 0;
     if (retrySyncTimer !== null) {
@@ -2820,9 +2876,11 @@ const scheduleRetryBackoffIfOnline = () => {
   retrySyncAttempt += 1;
   retrySyncTimer = window.setTimeout(() => {
     retrySyncTimer = null;
-    if (hasPendingSyncWork()) {
+    if (hasPendingStoreWork()) {
       void ensureFirestoreNetwork();
       void flushPendingStoreSync();
+    } else if (readChatOutboxIdsCount() > 0) {
+      void ensureFirestoreNetwork();
       void flushPendingChatOutbox();
     }
   }, delay);
@@ -2843,30 +2901,25 @@ export const flushPendingStoreSync = async (): Promise<boolean> => {
   const latest = getLatestStore();
   hydratePendingSyncFromLocalStorage(latest);
 
-  const hasStorePending =
-    Boolean(pendingRemoteStore) ||
-    pendingStudentMap.size > 0 ||
-    pendingMainConfigSync ||
-    pendingDeletedStudentIds.size > 0 ||
-    pendingDeletedPendingIds.size > 0;
-
-  if (!hasStorePending) {
+  if (!hasPendingStoreWork()) {
     retrySyncAttempt = 0;
-    const chatOk = await flushPendingChatOutbox();
-    return chatOk;
+    if (readChatOutboxIdsCount() > 0) {
+      return flushPendingChatOutbox();
+    }
+    return true;
   }
+
+  const seqAtStart = storeMutationSeq;
   const storeToSync = pendingRemoteStore || latest;
   pendingRemoteStore = null;
-  const shouldFollowUpImmediately = immediateSyncRequested;
   immediateSyncRequested = false;
 
   const runSync = async (): Promise<boolean> => {
     const ok = await syncStoreToFirebase(storeToSync);
-    await flushPendingChatOutbox();
+    if (readChatOutboxIdsCount() > 0) {
+      await flushPendingChatOutbox();
+    }
     if (!ok && !isRemoteSyncQuotaBlocked()) {
-      if (!pendingRemoteStore && hasPendingSyncWork()) {
-        pendingRemoteStore = storeToSync;
-      }
       scheduleRetryBackoffIfOnline();
     }
     return ok;
@@ -2880,21 +2933,19 @@ export const flushPendingStoreSync = async (): Promise<boolean> => {
     inFlightSyncPromise = null;
   }
 
+  // Only schedule ONE debounced follow-up if genuine NEW mutations arrived while this sync was in flight
   if (
-    hasPendingSyncWork() &&
     ok &&
+    hasPendingStoreWork() &&
+    storeMutationSeq !== seqAtStart &&
     !isRemoteSyncQuotaBlocked() &&
     remoteSyncTimer === null
   ) {
-    if (shouldFollowUpImmediately || immediateSyncRequested) {
-      immediateSyncRequested = false;
-      return flushPendingStoreSync();
-    } else {
-      remoteSyncTimer = window.setTimeout(() => {
-        remoteSyncTimer = null;
-        void flushPendingStoreSync();
-      }, REMOTE_SYNC_DEBOUNCE_MS);
-    }
+    immediateSyncRequested = false;
+    remoteSyncTimer = window.setTimeout(() => {
+      remoteSyncTimer = null;
+      void flushPendingStoreSync();
+    }, REMOTE_SYNC_DEBOUNCE_MS);
   }
   return ok;
 };
@@ -3147,7 +3198,7 @@ if (typeof window !== 'undefined') {
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
     if (isRemoteSyncQuotaBlocked()) return;
     void ensureFirestoreNetwork();
-    if (hasPendingSyncWork()) {
+    if (hasPendingStoreWork() && !inFlightSyncPromise) {
       void flushPendingStoreSync();
     }
     if (
@@ -3555,6 +3606,9 @@ export const updateStudentInStore = (
     const clone: Student = JSON.parse(JSON.stringify(s));
     const result = mutator(clone);
     const finalStudent = (result || clone) as Student;
+    if (studentSignatureWithoutTimestamp(s) === studentSignatureWithoutTimestamp(finalStudent)) {
+      return s;
+    }
     finalStudent.updatedAt = nowIso;
     updatedStudent = finalStudent;
     return finalStudent;
@@ -3567,6 +3621,7 @@ export const updateStudentInStore = (
     students: updatedStudents,
   };
 
+  storeMutationSeq += 1;
   pendingStudentMap.set(studentId, updatedStudent);
   persistLocalStoreSnapshot(nextStore, false, [studentId]);
   scheduleRemoteFlush(options?.immediate);
@@ -4010,13 +4065,17 @@ export const updateStudentsBatchInStore = (
     const clone: Student = JSON.parse(JSON.stringify(s));
     const result = mut(clone);
     const finalStudent = (result || clone) as Student;
+    if (studentSignatureWithoutTimestamp(s) === studentSignatureWithoutTimestamp(finalStudent)) {
+      return s;
+    }
     finalStudent.updatedAt = nowIso;
     pendingStudentMap.set(s.id, finalStudent);
     changedIds.push(s.id);
     return finalStudent;
   });
 
-  if (changedIds.length === 0) return prevStore;
+  const configChanged = typeof options?.bumpPubm === 'number' && options.bumpPubm !== prevStore.pubm;
+  if (changedIds.length === 0 && !configChanged) return prevStore;
 
   const nextStore: TeamStore = {
     ...prevStore,
@@ -4024,7 +4083,7 @@ export const updateStudentsBatchInStore = (
     students: updatedStudents,
   };
 
-  const configChanged = typeof options?.bumpPubm === 'number' && options.bumpPubm !== prevStore.pubm;
+  storeMutationSeq += 1;
   if (configChanged) {
     pendingMainConfigSync = true;
   }
@@ -4039,6 +4098,7 @@ export const deleteStudentFromStore = (studentId: string): TeamStore => {
   const updatedStudents = prevStore.students.filter((s) => s.id !== studentId);
   const nextStore: TeamStore = { ...prevStore, students: updatedStudents };
 
+  storeMutationSeq += 1;
   pendingStudentMap.delete(studentId);
   pendingDeletedStudentIds.add(studentId);
   recentlyDeletedStudentIds.set(studentId, Date.now());
@@ -4402,6 +4462,12 @@ export const saveStore = (store: TeamStore, options?: { immediate?: boolean }): 
   };
 
   const changedIds = Array.from(modifiedStudents.keys());
+  const needsMainSync = configChanged || rosterChanged;
+  if (changedIds.length === 0 && !needsMainSync && removedIds.length === 0) {
+    return prevStore;
+  }
+
+  storeMutationSeq += 1;
   modifiedStudents.forEach((st, id) => {
     pendingStudentMap.set(id, st);
   });
@@ -4411,17 +4477,13 @@ export const saveStore = (store: TeamStore, options?: { immediate?: boolean }): 
     recentlyDeletedStudentIds.set(id, Date.now());
   });
 
-  const needsMainSync = configChanged || rosterChanged;
   if (needsMainSync) {
     pendingMainConfigSync = true;
     pendingRemoteStore = finalStore;
   }
 
   persistLocalStoreSnapshot(finalStore, needsMainSync, changedIds);
-
-  if (changedIds.length > 0 || needsMainSync || removedIds.length > 0) {
-    scheduleRemoteFlush(options?.immediate);
-  }
+  scheduleRemoteFlush(options?.immediate);
   return finalStore;
 };
 
@@ -6285,10 +6347,11 @@ export const fetchStudentDietFromServer = async (
     if (st) {
       const localUpdated = st.dietPlan?.updatedAt || '';
       const serverUpdated = res.data.dietPlan.updatedAt || res.data.updatedAt || '';
-      if (serverUpdated >= localUpdated || !st.dietPlan?.published) {
+      const dietDiffers =
+        JSON.stringify(st.dietPlan || null) !== JSON.stringify(res.data.dietPlan);
+      if (dietDiffers && (serverUpdated > localUpdated || !st.dietPlan?.published)) {
         updateStudentInStore(studentId, (draft) => {
           draft.dietPlan = res.data!.dietPlan!;
-          if (res.data!.updatedAt) draft.updatedAt = res.data!.updatedAt;
         });
         return res.data.dietPlan;
       }

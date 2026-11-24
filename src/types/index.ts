@@ -598,6 +598,7 @@ export interface StudentSupplementReminderSettings {
 export interface StudentNotificationPreferences {
   emailAddress?: string;
   workout: NotificationChannelPrefs;
+  diet?: NotificationChannelPrefs;
   chat: NotificationChannelPrefs;
   financial: NotificationChannelPrefs;
   waterReminders?: StudentHydrationReminderSettings;
