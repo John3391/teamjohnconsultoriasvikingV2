@@ -1124,6 +1124,15 @@ ${
     }
   };
 
+  app.get('/api/health', (_req, res) => {
+    res.json({
+      status: 'ok',
+      uptime: process.uptime(),
+      timestamp: new Date().toISOString(),
+      service: 'Team John Consultorias Server',
+    });
+  });
+
   const VALID_RESTRICTIONS: DietaryRestrictionTag[] = ['sem_lactose', 'sem_gluten', 'vegetariano'];
 
   const handleGetAlimentos = (req: express.Request, res: express.Response) => {
