@@ -1090,7 +1090,11 @@ export const InicioView: React.FC<InicioViewProps> = ({
                                       : 'Along. Dinâmico'
                                   }`
                                 : ''}
-                              {targetKg ? ` · ${targetKg} kg` : ''} · RPE {x.r || (isCardio || isMobility ? 7 : 8)}
+                              {targetKg ? ` · ${targetKg} kg` : ''}
+                              {x.targetLoadGoal && x.targetLoadGoal > 0 && x.targetLoadGoal !== targetKg
+                                ? ` · Meta: ${x.targetLoadGoal} kg`
+                                : ''}{' '}
+                              · RPE {x.r || (isCardio || isMobility ? 7 : 8)}
                               {totalSets > 0 && (
                                 <span className="text-[#d9ac3c] ml-1.5 font-semibold">
                                   ({doneSets}/{totalSets}{' '}

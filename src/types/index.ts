@@ -111,6 +111,7 @@ export interface ExerciseSetItem {
   fr?: string; // Coach reply to student feedback
   actualSets?: number; // Actual sets performed/adjusted by student
   actualReps?: number; // Actual reps performed/adjusted by student
+  targetLoadGoal?: number; // Meta de Carga (kg) para o dia dentro do monitoramento do exercício
   studentNotes?: string; // Student execution notes (e.g. drop-set, falhou na última série)
   progressionSuggestion?: {
     text: string;

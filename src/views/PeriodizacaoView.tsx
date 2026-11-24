@@ -148,6 +148,7 @@ import {
   ArrowLeftRight,
   ExternalLink,
   Link2,
+  Target,
 } from 'lucide-react';
 
 const splitSrSetsReps = (sr?: string): { sets: string; reps: string } => {
@@ -2296,6 +2297,23 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
         weekIndex: weekIdx,
         tab: x.d,
       });
+    });
+  };
+
+  const handleUpdateTargetLoadGoal = (
+    weekIdx: number,
+    exIdx: number,
+    goalKg: number | undefined
+  ) => {
+    updateStudent((st) => {
+      const x = st.weeks[weekIdx]?.ex[exIdx];
+      if (!x) return;
+      if (goalKg !== undefined && Number.isFinite(goalKg) && goalKg > 0) {
+        x.targetLoadGoal = Math.round(goalKg * 10) / 10;
+      } else {
+        delete x.targetLoadGoal;
+      }
+      x.ku = new Date().toISOString();
     });
   };
 
@@ -7975,6 +7993,20 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                           ? getRpeColorStyle(rpeStats.effectiveRpe)
                           : null;
 
+                      const nextPendingSetIdx = Array.from({ length: effectiveSetsCount }).findIndex(
+                        (_, sIdx) => !doneMap[`s${sIdx}`]
+                      );
+                      const nextPendingSetLabel =
+                        nextPendingSetIdx >= 0
+                          ? parsedRx.unitLabel === 'min'
+                            ? effectiveSetsCount === 1
+                              ? 'o cardio'
+                              : `o bloco ${nextPendingSetIdx + 1}`
+                            : parsedRx.isIsometry
+                            ? `a isometria ${nextPendingSetIdx + 1}`
+                            : `a série ${nextPendingSetIdx + 1}`
+                          : null;
+
                       return (
                         <div
                           key={j}
@@ -7988,16 +8020,19 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                           }
                           className={`rounded-xl border transition-all ${
                             isFocus
-                              ? 'p-3.5 sm:p-5 bg-gradient-to-b from-[#180d0c] to-[#100706] border-[#d9ac3c] shadow-xl'
+                              ? 'p-3 sm:p-5 bg-gradient-to-b from-[#180d0c] to-[#100706] border-[#d9ac3c] shadow-xl'
                               : isAllDone
-                              ? 'p-3.5 sm:p-4 bg-[#140c0b] border-[#d9ac3c]/40'
-                              : 'p-3.5 sm:p-4 bg-[#120a09] border-[#3b1b18]'
+                              ? 'p-3 sm:p-4 bg-[#140c0b] border-[#d9ac3c]/40'
+                              : 'p-3 sm:p-4 bg-[#120a09] border-[#3b1b18]'
                           } space-y-3`}
                         >
-                          {/* Card Header */}
-                          <div className="flex flex-wrap items-center justify-between gap-2">
+                          {/* Card Header (Clean, Aligned & Mobile-First) */}
+                          <div className="flex flex-col gap-2.5">
+                            {/* Row 1: Identity + Progress + Collapse */}
                             <div
-                              className={`flex items-center gap-3 min-w-0 ${!isFocus ? 'cursor-pointer flex-1' : 'flex-1'}`}
+                              className={`flex items-start justify-between gap-2.5 ${
+                                !isFocus ? 'cursor-pointer' : ''
+                              }`}
                               onClick={() => {
                                 if (!isFocus) {
                                   if (accordionOnlyOne) {
@@ -8015,70 +8050,62 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                 }
                               }}
                             >
-                              {libItem?.im && (
-                                <img
-                                  src={libItem.im}
-                                  alt=""
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    onOpenImageZoom(x.n);
-                                  }}
-                                  className="w-12 h-12 rounded-lg object-cover border border-[#d9ac3c] cursor-pointer flex-none"
-                                />
-                              )}
-                              <div className="min-w-0 flex-1">
-                                <div className="flex flex-wrap items-center gap-2">
-                                  {!readOnly ? (
-                                    <strong
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        openSwapExercisePicker(j);
-                                      }}
-                                      className="text-lg sm:text-xl text-[#f2e8d2] font-bold block cursor-pointer hover:text-[#d9ac3c] transition-colors"
-                                      title={`Clique para trocar ${x.n} sem excluir`}
-                                    >
-                                      {x.n}
-                                    </strong>
-                                  ) : (
-                                    <strong className="text-lg sm:text-xl text-[#f2e8d2] font-bold block">
-                                      {x.n}
-                                    </strong>
-                                  )}
-                                  {!readOnly && (
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        openSwapExercisePicker(j);
-                                      }}
-                                      className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-[#211312] border border-[#d9ac3c]/50 text-[#d9ac3c] hover:bg-[#d9ac3c] hover:text-black transition-colors inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
-                                      title={`Trocar exercício ${x.n} sem excluir`}
-                                      aria-label={`Trocar exercício ${x.n}`}
-                                    >
-                                      <ArrowLeftRight className="w-3 h-3" />
-                                      <span>Trocar</span>
-                                    </button>
-                                  )}
-                                  {equipMeta && (
-                                    <span
-                                      className={`px-2 py-0.5 rounded-md text-[10px] font-bold border ${equipMeta.badgeBg} ${equipMeta.badgeBorder}`}
-                                      style={{ color: equipMeta.color }}
-                                      title={equipMeta.label}
-                                    >
-                                      {equipMeta.badge}
+                              <div className="flex items-start gap-2.5 sm:gap-3 min-w-0 flex-1">
+                                {libItem?.im && (
+                                  <img
+                                    src={libItem.im}
+                                    alt=""
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onOpenImageZoom(x.n);
+                                    }}
+                                    className="w-11 h-11 sm:w-12 sm:h-12 rounded-xl object-cover border border-[#d9ac3c]/70 cursor-pointer flex-none"
+                                  />
+                                )}
+                                <div className="min-w-0 flex-1 space-y-1">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span className="text-[10px] font-bold uppercase tracking-wider text-[#ab9a86] tabular-nums">
+                                      Exercício {idxInWorkout + 1}/{workoutExercises.length}
                                     </span>
-                                  )}
-                                  {methodMeta ? (() => {
-                                    const hdrPairSummary = formatMethodPairSummary(x);
-                                    return readOnly ? (
+                                    {equipMeta && (
                                       <span
-                                        className={`px-2 py-0.5 rounded-md text-[10px] font-bold border ${methodMeta.badgeBg} ${methodMeta.badgeBorder}`}
-                                        style={{ color: methodMeta.color }}
+                                        className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${equipMeta.badgeBg} ${equipMeta.badgeBorder}`}
+                                        style={{ color: equipMeta.color }}
+                                        title={equipMeta.label}
                                       >
-                                        {methodMeta.shortLabel}
-                                        {hdrPairSummary ? ` · ${hdrPairSummary}` : ''}
+                                        {equipMeta.badge}
                                       </span>
-                                    ) : (
+                                    )}
+                                    {methodMeta && (x.method && x.method !== 'Tradicional') && (() => {
+                                      const hdrPairSummary = formatMethodPairSummary(x);
+                                      return readOnly ? (
+                                        <span
+                                          className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${methodMeta.badgeBg} ${methodMeta.badgeBorder}`}
+                                          style={{ color: methodMeta.color }}
+                                        >
+                                          {methodMeta.shortLabel}
+                                          {hdrPairSummary ? ` · ${hdrPairSummary}` : ''}
+                                        </span>
+                                      ) : (
+                                        <button
+                                          type="button"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            setOpenMethodPanels((prev) => ({
+                                              ...prev,
+                                              [j]: !prev[j],
+                                            }));
+                                          }}
+                                          className={`px-1.5 py-0.5 rounded text-[10px] font-bold border cursor-pointer hover:brightness-110 transition-all ${methodMeta.badgeBg} ${methodMeta.badgeBorder}`}
+                                          style={{ color: methodMeta.color }}
+                                          title="Abrir ou alterar opções de metodologia deste exercício"
+                                        >
+                                          {methodMeta.shortLabel}
+                                          {hdrPairSummary ? ` · ${hdrPairSummary}` : ''}
+                                        </button>
+                                      );
+                                    })()}
+                                    {!methodMeta && !readOnly && (
                                       <button
                                         type="button"
                                         onClick={(e) => {
@@ -8088,83 +8115,150 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                             [j]: !prev[j],
                                           }));
                                         }}
-                                        className={`px-2 py-0.5 rounded-md text-[10px] font-bold border cursor-pointer hover:brightness-110 transition-all ${methodMeta.badgeBg} ${methodMeta.badgeBorder}`}
-                                        style={{ color: methodMeta.color }}
-                                        title="Abrir ou alterar opções de metodologia deste exercício"
-                                      >
-                                        {methodMeta.shortLabel}
-                                        {hdrPairSummary ? ` · ${hdrPairSummary}` : ''}
-                                      </button>
-                                    );
-                                  })() : (
-                                    !readOnly && (
-                                      <button
-                                        type="button"
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          setOpenMethodPanels((prev) => ({
-                                            ...prev,
-                                            [j]: !prev[j],
-                                          }));
-                                        }}
-                                        className="px-2 py-0.5 rounded-md text-[10px] font-semibold border border-[#3b1b18] bg-[#1a110e] text-[#ab9a86] hover:text-[#d9ac3c] hover:border-[#d9ac3c]/60 cursor-pointer transition-colors"
+                                        className="px-1.5 py-0.5 rounded text-[10px] font-semibold border border-[#3b1b18] bg-[#1a110e] text-[#ab9a86] hover:text-[#d9ac3c] hover:border-[#d9ac3c]/60 cursor-pointer transition-colors"
                                         title="Escolher metodologia (Drop Set, Cluster, Bi-Set, etc.)"
                                       >
-                                        Tradicional · Metodologias
+                                        + Metodologia
                                       </button>
-                                    )
-                                  )}
-                                  {fixedTechNote.trim() && (
-                                    <span
-                                      className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-[#211312] border border-[#d9ac3c]/45 text-[#d9ac3c] inline-flex items-center gap-1"
-                                      title={fixedTechNote}
-                                    >
-                                      <Pin className="w-2.5 h-2.5" />
-                                      <span>Nota técnica</span>
-                                    </span>
-                                  )}
-                                  {isAllDone && (
-                                    <span className="px-2 py-0.5 rounded-full text-[10px] bg-[#d9ac3c] text-black font-bold">
-                                      ✔ Concluído
-                                    </span>
-                                  )}
+                                    )}
+                                  </div>
+
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    {!readOnly ? (
+                                      <strong
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          openSwapExercisePicker(j);
+                                        }}
+                                        className="text-base sm:text-xl text-[#f2e8d2] font-bold leading-snug break-words cursor-pointer hover:text-[#d9ac3c] transition-colors"
+                                        title={`Clique para trocar ${x.n} sem excluir`}
+                                      >
+                                        {x.n}
+                                      </strong>
+                                    ) : (
+                                      <strong className="text-base sm:text-xl text-[#f2e8d2] font-bold leading-snug break-words">
+                                        {x.n}
+                                      </strong>
+                                    )}
+                                    {!readOnly && (
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          openSwapExercisePicker(j);
+                                        }}
+                                        className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-[#211312] border border-[#d9ac3c]/50 text-[#d9ac3c] hover:bg-[#d9ac3c] hover:text-black transition-colors inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+                                        title={`Trocar exercício ${x.n} sem excluir`}
+                                        aria-label={`Trocar exercício ${x.n}`}
+                                      >
+                                        <ArrowLeftRight className="w-3 h-3" />
+                                        <span>Trocar</span>
+                                      </button>
+                                    )}
+                                  </div>
                                 </div>
-                                <span className="text-base text-[#c2b29d] block mt-1 tabular-nums">
-                                  {parsedRx.isDuration ? (
-                                    <>
-                                      {parsedRx.displaySummary}
-                                      {isMobility
-                                        ? ` · ${
-                                            effectiveStretchType === 'estatico'
-                                              ? 'Along. Estático'
-                                              : 'Along. Dinâmico'
-                                          }`
-                                        : ''}
-                                      {targetLoad ? ` · ${targetLoad} kg` : ''} · RPE Alvo: {x.r} · Descanso: {formatRestDuration(effectiveRestSec)}
-                                    </>
-                                  ) : (
-                                    <>
-                                      {x.actualSets || setsCount}×{x.actualReps || repsCount}
-                                      {isMobility
-                                        ? ` · ${
-                                            effectiveStretchType === 'estatico'
-                                              ? 'Along. Estático'
-                                              : 'Along. Dinâmico'
-                                          }`
-                                        : ''}{' '}
-                                      ·{' '}
-                                      {isMobility
-                                        ? 'Mobilidade'
-                                        : x.p > 0 && resolvedRm.rm > 0
-                                        ? `${x.p}% 1RM (${resolvedRm.sourceLift}${
-                                            resolvedRm.factor !== 1
-                                              ? ` ×${Math.round(resolvedRm.factor * 100)}%`
-                                              : ''
-                                          })`
-                                        : 'Manual'}{' '}
-                                      {targetLoad ? `(${targetLoad} kg)` : ''} · RPE Alvo: {x.r} · Descanso: {formatRestDuration(effectiveRestSec)}
-                                    </>
+                              </div>
+
+                              <div className="flex items-center gap-1.5 shrink-0 pt-0.5">
+                                {effectiveSetsCount > 0 && (
+                                  <span
+                                    className={`px-2 py-1 rounded-lg text-[11px] font-bold tabular-nums border whitespace-nowrap ${
+                                      isAllDone
+                                        ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
+                                        : 'bg-[#1a100e] text-[#d9ac3c] border-[#3b1b18]'
+                                    }`}
+                                  >
+                                    {isAllDone ? `✔ ${doneWorkingCount}/${effectiveSetsCount}` : `${doneWorkingCount}/${effectiveSetsCount}`}
+                                  </span>
+                                )}
+                                {!isFocus && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      if (accordionOnlyOne) {
+                                        setCollapsedExercises((prev) => {
+                                          const next: Record<number, boolean> = {};
+                                          workoutExercises.forEach((we) => {
+                                            if (we.j !== j) next[we.j] = true;
+                                          });
+                                          next[j] = !prev[j];
+                                          return next;
+                                        });
+                                      } else {
+                                        setCollapsedExercises((prev) => ({ ...prev, [j]: !prev[j] }));
+                                      }
+                                    }}
+                                    className="w-8 h-8 rounded-lg flex items-center justify-center text-[#ab9a86] hover:text-[#f2e8d2] hover:bg-[#3b1b18] cursor-pointer"
+                                    title={isCollapsed ? 'Expandir exercício' : 'Recolher exercício'}
+                                    aria-label={isCollapsed ? 'Expandir exercício' : 'Recolher exercício'}
+                                  >
+                                    {isCollapsed ? (
+                                      <ChevronDown className="w-4 h-4" />
+                                    ) : (
+                                      <ChevronUp className="w-4 h-4" />
+                                    )}
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+
+                            {/* Row 2: Scannable 2x2 / 4-col Prescription Grid (Clear Student Guidance) */}
+                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 sm:gap-2">
+                              <div className="px-2.5 py-1.5 rounded-lg bg-[#19100e] border border-[#3b1b18]/80 min-w-0">
+                                <span className="block text-[10px] uppercase tracking-wider text-[#ab9a86] truncate">
+                                  {parsedRx.unitLabel === 'min'
+                                    ? 'Duração'
+                                    : parsedRx.isIsometry
+                                    ? 'Isometria'
+                                    : 'Prescrição'}
+                                </span>
+                                <span className="block text-xs sm:text-sm font-bold text-[#f2e8d2] tabular-nums truncate">
+                                  {parsedRx.isDuration
+                                    ? parsedRx.displaySummary
+                                    : `${effectiveSetsCount} × ${x.actualReps || repsCount} reps`}
+                                </span>
+                              </div>
+
+                              <div className="px-2.5 py-1.5 rounded-lg bg-[#19100e] border border-[#3b1b18]/80 min-w-0">
+                                <span className="block text-[10px] uppercase tracking-wider text-[#ab9a86] truncate">
+                                  {isMobility ? 'Tipo' : 'Carga Alvo'}
+                                </span>
+                                <span className="block text-xs sm:text-sm font-bold text-[#d9ac3c] tabular-nums truncate">
+                                  {isMobility
+                                    ? effectiveStretchType === 'estatico'
+                                      ? 'Along. Estático'
+                                      : 'Along. Dinâmico'
+                                    : targetLoad > 0
+                                    ? `${targetLoad} kg`
+                                    : x.targetLoadGoal && x.targetLoadGoal > 0
+                                    ? `${x.targetLoadGoal} kg`
+                                    : 'Carga livre'}
+                                  {!isMobility && x.p > 0 && resolvedRm.rm > 0 ? (
+                                    <span className="text-[10px] font-semibold text-[#ab9a86] ml-1">
+                                      ({x.p}%)
+                                    </span>
+                                  ) : null}
+                                </span>
+                                {!isMobility &&
+                                  x.targetLoadGoal &&
+                                  x.targetLoadGoal > 0 &&
+                                  targetLoad > 0 &&
+                                  x.targetLoadGoal !== targetLoad && (
+                                    <span className="block text-[10px] font-semibold text-emerald-400 tabular-nums truncate">
+                                      Meta: {x.targetLoadGoal} kg
+                                    </span>
                                   )}
+                              </div>
+
+                              <div className="px-2.5 py-1.5 rounded-lg bg-[#19100e] border border-[#3b1b18]/80 min-w-0">
+                                <span className="block text-[10px] uppercase tracking-wider text-[#ab9a86] truncate">
+                                  Esforço (RPE)
+                                </span>
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <span className="text-xs sm:text-sm font-bold text-[#f2e8d2] tabular-nums truncate">
+                                    Alvo {x.r}
+                                  </span>
                                   {rpeStats.avgRpe !== null && rpeStyle && (
                                     <span
                                       style={{
@@ -8172,199 +8266,273 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                         borderColor: rpeStyle.badgeBorder,
                                         color: rpeStyle.color,
                                       }}
-                                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border font-semibold ml-1.5 text-xs"
-                                      title={`RPE médio: ${rpeStats.avgRpe}${
-                                        rpeStats.maxRpe ? ` · Pico: ${rpeStats.maxRpe}` : ''
-                                      }`}
+                                      className="px-1.5 py-0.5 rounded border text-[10px] font-bold tabular-nums shrink-0"
+                                      title={`RPE médio: ${rpeStats.avgRpe} · ${rpeStyle.label}`}
                                     >
-                                      <span>
-                                        RPE {rpeStats.avgRpe}
-                                        {rpeStats.maxRpe !== null &&
-                                        rpeStats.maxRpe !== rpeStats.avgRpe &&
-                                        rpeStats.maxRpe >= 9.5
-                                          ? ` (Pico ${rpeStats.maxRpe})`
-                                          : ''}
-                                      </span>
-                                      <span className="opacity-80">· {rpeStyle.label}</span>
+                                      {rpeStats.avgRpe}
                                     </span>
                                   )}
-                                  {effectiveSetsCount > 0 && (
-                                    <span className="text-[#d9ac3c] font-semibold ml-1.5">
-                                      · {doneWorkingCount}/{effectiveSetsCount}{' '}
-                                      {parsedRx.unitLabel === 'min'
-                                        ? effectiveSetsCount === 1
-                                          ? 'concluído'
-                                          : 'blocos'
-                                        : parsedRx.isIsometry
-                                        ? 'isometrias'
-                                        : 'séries'}
-                                    </span>
-                                  )}
+                                </div>
+                              </div>
+
+                              <div className="px-2.5 py-1.5 rounded-lg bg-[#19100e] border border-[#3b1b18]/80 min-w-0">
+                                <span className="block text-[10px] uppercase tracking-wider text-[#ab9a86] truncate">
+                                  Descanso
+                                </span>
+                                <span className="block text-xs sm:text-sm font-bold text-[#f2e8d2] tabular-nums truncate">
+                                  {formatRestDuration(effectiveRestSec)}
                                 </span>
                               </div>
                             </div>
 
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setCardObsOverrides((prev) => ({
-                                    ...prev,
-                                    [j]: !isCardObsVisible,
-                                  }));
-                                }}
-                                className={`min-h-[44px] sm:min-h-[38px] px-3 py-1.5 rounded-xl border text-sm font-semibold flex items-center gap-1.5 cursor-pointer transition-colors ${
-                                  isCardObsVisible
-                                    ? 'bg-[#211312] border-[#d9ac3c]/50 text-[#d9ac3c] hover:bg-[#d9ac3c]/15'
-                                    : 'bg-[#150c0c] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2] hover:border-[#d9ac3c]/40'
+                            {/* Row 3 (Student Direction Cue): Next step at a glance */}
+                            {readOnly && !isCollapsed && effectiveSetsCount > 0 && (
+                              <div
+                                className={`px-2.5 py-1.5 rounded-lg border flex items-center justify-between gap-2 text-[11px] ${
+                                  isAllDone
+                                    ? 'bg-[#251d08] border-[#d9ac3c]/50 text-[#d9ac3c]'
+                                    : 'bg-[#170f0e] border-[#3b1b18]/70 text-[#c2b29d]'
                                 }`}
-                                title={
-                                  isCardObsVisible
-                                    ? 'Ocultar observações e detalhes deste exercício'
-                                    : 'Mostrar observações e detalhes deste exercício'
-                                }
-                                aria-label={
-                                  isCardObsVisible
-                                    ? 'Ocultar observações e detalhes'
-                                    : 'Mostrar observações e detalhes'
-                                }
                               >
-                                {isCardObsVisible ? (
-                                  <Eye className="w-4 h-4" />
-                                ) : (
-                                  <EyeOff className="w-4 h-4" />
+                                <span className="font-medium truncate">
+                                  {isAllDone
+                                    ? '✔ Todas as séries concluídas neste exercício.'
+                                    : nextPendingSetLabel
+                                    ? `Próximo passo: faça ${nextPendingSetLabel} e toque em ✓`
+                                    : 'Toque em ✓ ao concluir cada série.'}
+                                </span>
+                                {isAllDone && isFocus && idxInWorkout < workoutExercises.length - 1 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => goToExercise(idxInWorkout + 1)}
+                                    className="px-2 py-0.5 rounded-md bg-[#d9ac3c] text-black font-bold text-[10px] hover:brightness-110 flex items-center gap-0.5 shrink-0 cursor-pointer"
+                                  >
+                                    <span>Próximo</span>
+                                    <ChevronRight className="w-3 h-3" />
+                                  </button>
                                 )}
-                                <span className="hidden md:inline">Obs.</span>
-                              </button>
+                              </div>
+                            )}
 
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  const nextOpen = !openInlineVideoCards[j];
-                                  setOpenInlineVideoCards((prev) => ({
-                                    ...prev,
-                                    [j]: nextOpen,
-                                  }));
-                                  if (nextOpen && isCollapsed) {
-                                    setCollapsedExercises((prev) => ({
-                                      ...prev,
-                                      [j]: false,
-                                    }));
-                                  }
-                                }}
-                                className={`min-h-[48px] sm:min-h-[38px] px-3.5 py-2 rounded-xl text-sm font-bold flex items-center gap-1.5 cursor-pointer transition-all ${
-                                  openInlineVideoCards[j]
-                                    ? 'bg-[#211312] border border-[#d9ac3c] text-[#d9ac3c]'
-                                    : hasExerciseVideo
-                                    ? 'bg-[#d9ac3c] text-black hover:brightness-110'
-                                    : 'bg-[#1a100e] border border-[#3b1b18] text-[#d9ac3c] hover:border-[#d9ac3c]'
+                            {/* Row 4: Clean, Uniform Action Bar */}
+                            {readOnly ? (
+                              <div
+                                className={`grid gap-1.5 sm:flex sm:flex-wrap sm:items-center ${
+                                  onOpenChatWithExercise ? 'grid-cols-3' : 'grid-cols-2'
                                 }`}
-                                title={
-                                  hasExerciseVideo
-                                    ? 'Assistir vídeo de execução do exercício'
-                                    : 'Ver instruções de execução e vídeo'
-                                }
                               >
-                                {openInlineVideoCards[j] ? (
-                                  <>
-                                    <X className="w-4 h-4" />
-                                    <span>Fechar vídeo</span>
-                                  </>
-                                ) : (
-                                  <>
-                                    <Play className="w-4 h-4 fill-current" />
-                                    <span>{hasExerciseVideo ? 'Ver execução' : 'Vídeo / Execução'}</span>
-                                  </>
-                                )}
-                              </button>
-
-                              {!readOnly && (
                                 <button
                                   type="button"
                                   onClick={(e) => {
                                     e.stopPropagation();
-                                    onOpenVideoEdit(x.n);
-                                  }}
-                                  className="min-h-[44px] sm:min-h-[38px] px-3 py-1.5 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#d9ac3c] text-sm font-semibold flex items-center gap-1.5 cursor-pointer"
-                                  title={
-                                    hasExerciseVideo
-                                      ? 'Alterar ou remover vídeo de execução'
-                                      : 'Enviar vídeo MP4 ou adicionar link de execução'
-                                  }
-                                >
-                                  <Video className="w-4 h-4" />
-                                  <span>{hasExerciseVideo ? 'Editar vídeo' : '+ Vídeo'}</span>
-                                </button>
-                              )}
-
-                              {onOpenChatWithExercise && (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    onOpenChatWithExercise(
-                                      `${x.n} · Sem ${activeWeekIndex + 1} (${activeTab})`
-                                    )
-                                  }
-                                  className="min-h-[44px] sm:min-h-[38px] px-3 py-1.5 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#f2e8d2] text-sm font-semibold flex items-center gap-1.5 cursor-pointer"
-                                  title={
-                                    readOnly
-                                      ? 'Enviar vídeo ou mensagem para o treinador sobre este exercício'
-                                      : 'Abrir chat sobre este exercício'
-                                  }
-                                >
-                                  <MessageSquare className="w-4 h-4 text-[#d9ac3c]" />
-                                  <span className="hidden sm:inline">
-                                    {readOnly ? 'Enviar Vídeo' : 'Chat'}
-                                  </span>
-                                </button>
-                              )}
-
-                              {!isFocus && (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setCurrentExIndex(idxInWorkout);
-                                    changeWorkoutViewMode('focus');
-                                  }}
-                                  className="px-2.5 py-1.5 rounded-lg bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#d9ac3c] text-xs font-semibold flex items-center gap-1 cursor-pointer"
-                                  title="Abrir este exercício em tela focada (1 por vez)"
-                                >
-                                  <Smartphone className="w-3.5 h-3.5" />
-                                  <span className="hidden sm:inline">Focar</span>
-                                </button>
-                              )}
-
-                              {!isFocus && (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    if (accordionOnlyOne) {
-                                      setCollapsedExercises((prev) => {
-                                        const next: Record<number, boolean> = {};
-                                        workoutExercises.forEach((we) => {
-                                          if (we.j !== j) next[we.j] = true;
-                                        });
-                                        next[j] = !prev[j];
-                                        return next;
-                                      });
-                                    } else {
-                                      setCollapsedExercises((prev) => ({ ...prev, [j]: !prev[j] }));
+                                    const nextOpen = !openInlineVideoCards[j];
+                                    setOpenInlineVideoCards((prev) => ({
+                                      ...prev,
+                                      [j]: nextOpen,
+                                    }));
+                                    if (nextOpen && isCollapsed) {
+                                      setCollapsedExercises((prev) => ({
+                                        ...prev,
+                                        [j]: false,
+                                      }));
                                     }
                                   }}
-                                  className="p-2 rounded-lg text-[#ab9a86] hover:text-[#f2e8d2] hover:bg-[#3b1b18] cursor-pointer"
-                                  title={isCollapsed ? 'Expandir exercício' : 'Recolher exercício'}
+                                  className={`min-h-[38px] px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-all truncate ${
+                                    openInlineVideoCards[j]
+                                      ? 'bg-[#211312] border border-[#d9ac3c] text-[#d9ac3c]'
+                                      : hasExerciseVideo
+                                      ? 'bg-[#d9ac3c] text-black hover:brightness-110'
+                                      : 'bg-[#1a100e] border border-[#3b1b18] text-[#d9ac3c] hover:border-[#d9ac3c]'
+                                  }`}
+                                  title={
+                                    hasExerciseVideo
+                                      ? 'Assistir vídeo de execução do exercício'
+                                      : 'Ver instruções de execução e vídeo'
+                                  }
                                 >
-                                  {isCollapsed ? (
-                                    <ChevronDown className="w-4 h-4" />
+                                  {openInlineVideoCards[j] ? (
+                                    <>
+                                      <X className="w-3.5 h-3.5 shrink-0" />
+                                      <span className="truncate">Fechar vídeo</span>
+                                    </>
                                   ) : (
-                                    <ChevronUp className="w-4 h-4" />
+                                    <>
+                                      <Play className="w-3.5 h-3.5 fill-current shrink-0" />
+                                      <span className="truncate">
+                                        {hasExerciseVideo ? 'Ver execução' : 'Execução'}
+                                      </span>
+                                    </>
                                   )}
                                 </button>
-                              )}
 
-                              {!readOnly && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setCardObsOverrides((prev) => ({
+                                      ...prev,
+                                      [j]: !isCardObsVisible,
+                                    }));
+                                  }}
+                                  className={`min-h-[38px] px-2.5 py-1.5 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors truncate ${
+                                    isCardObsVisible
+                                      ? 'bg-[#211312] border-[#d9ac3c]/50 text-[#d9ac3c] hover:bg-[#d9ac3c]/15'
+                                      : 'bg-[#150c0c] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2] hover:border-[#d9ac3c]/40'
+                                  }`}
+                                  title={
+                                    isCardObsVisible
+                                      ? 'Ocultar observações e detalhes deste exercício'
+                                      : 'Mostrar observações e detalhes deste exercício'
+                                  }
+                                  aria-label={
+                                    isCardObsVisible
+                                      ? 'Ocultar observações e detalhes'
+                                      : 'Mostrar observações e detalhes'
+                                  }
+                                >
+                                  {isCardObsVisible ? (
+                                    <Eye className="w-3.5 h-3.5 shrink-0" />
+                                  ) : (
+                                    <EyeOff className="w-3.5 h-3.5 shrink-0" />
+                                  )}
+                                  <span className="truncate">
+                                    {isCardObsVisible ? 'Detalhes' : 'Ver obs.'}
+                                  </span>
+                                </button>
+
+                                {onOpenChatWithExercise && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      onOpenChatWithExercise(
+                                        `${x.n} · Sem ${activeWeekIndex + 1} (${activeTab})`
+                                      )
+                                    }
+                                    className="min-h-[38px] px-2.5 py-1.5 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#f2e8d2] text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer truncate"
+                                    title="Enviar vídeo ou mensagem para o treinador sobre este exercício"
+                                  >
+                                    <MessageSquare className="w-3.5 h-3.5 text-[#d9ac3c] shrink-0" />
+                                    <span className="truncate">Enviar vídeo</span>
+                                  </button>
+                                )}
+                              </div>
+                            ) : (
+                              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setCardObsOverrides((prev) => ({
+                                        ...prev,
+                                        [j]: !isCardObsVisible,
+                                      }));
+                                    }}
+                                    className={`min-h-[36px] px-2.5 py-1 rounded-xl border text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors ${
+                                      isCardObsVisible
+                                        ? 'bg-[#211312] border-[#d9ac3c]/50 text-[#d9ac3c] hover:bg-[#d9ac3c]/15'
+                                        : 'bg-[#150c0c] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2] hover:border-[#d9ac3c]/40'
+                                    }`}
+                                    title={
+                                      isCardObsVisible
+                                        ? 'Ocultar observações e detalhes deste exercício'
+                                        : 'Mostrar observações e detalhes deste exercício'
+                                    }
+                                  >
+                                    {isCardObsVisible ? (
+                                      <Eye className="w-3.5 h-3.5" />
+                                    ) : (
+                                      <EyeOff className="w-3.5 h-3.5" />
+                                    )}
+                                    <span>Obs.</span>
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      const nextOpen = !openInlineVideoCards[j];
+                                      setOpenInlineVideoCards((prev) => ({
+                                        ...prev,
+                                        [j]: nextOpen,
+                                      }));
+                                      if (nextOpen && isCollapsed) {
+                                        setCollapsedExercises((prev) => ({
+                                          ...prev,
+                                          [j]: false,
+                                        }));
+                                      }
+                                    }}
+                                    className={`min-h-[36px] px-3 py-1 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all ${
+                                      openInlineVideoCards[j]
+                                        ? 'bg-[#211312] border border-[#d9ac3c] text-[#d9ac3c]'
+                                        : hasExerciseVideo
+                                        ? 'bg-[#d9ac3c] text-black hover:brightness-110'
+                                        : 'bg-[#1a100e] border border-[#3b1b18] text-[#d9ac3c] hover:border-[#d9ac3c]'
+                                    }`}
+                                  >
+                                    {openInlineVideoCards[j] ? (
+                                      <>
+                                        <X className="w-3.5 h-3.5" />
+                                        <span>Fechar vídeo</span>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <Play className="w-3.5 h-3.5 fill-current" />
+                                        <span>{hasExerciseVideo ? 'Ver execução' : 'Vídeo'}</span>
+                                      </>
+                                    )}
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onOpenVideoEdit(x.n);
+                                    }}
+                                    className="min-h-[36px] px-2.5 py-1 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#d9ac3c] text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                                    title={
+                                      hasExerciseVideo
+                                        ? 'Alterar ou remover vídeo de execução'
+                                        : 'Enviar vídeo MP4 ou adicionar link de execução'
+                                    }
+                                  >
+                                    <Video className="w-3.5 h-3.5" />
+                                    <span>{hasExerciseVideo ? 'Editar vídeo' : '+ Vídeo'}</span>
+                                  </button>
+
+                                  {onOpenChatWithExercise && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        onOpenChatWithExercise(
+                                          `${x.n} · Sem ${activeWeekIndex + 1} (${activeTab})`
+                                        )
+                                      }
+                                      className="min-h-[36px] px-2.5 py-1 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#f2e8d2] text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                                      title="Abrir chat sobre este exercício"
+                                    >
+                                      <MessageSquare className="w-3.5 h-3.5 text-[#d9ac3c]" />
+                                      <span>Chat</span>
+                                    </button>
+                                  )}
+
+                                  {!isFocus && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setCurrentExIndex(idxInWorkout);
+                                        changeWorkoutViewMode('focus');
+                                      }}
+                                      className="min-h-[36px] px-2.5 py-1 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#d9ac3c] text-xs font-semibold flex items-center gap-1 cursor-pointer"
+                                      title="Abrir este exercício em tela focada (1 por vez)"
+                                    >
+                                      <Smartphone className="w-3.5 h-3.5" />
+                                      <span className="hidden sm:inline">Focar</span>
+                                    </button>
+                                  )}
+                                </div>
+
                                 <div className="flex items-center gap-1 ml-auto">
                                   {workoutExercises.findIndex((we) => we.j === j) > 0 && (
                                     <button
@@ -8386,7 +8554,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                           }
                                         });
                                       }}
-                                      className="min-w-[36px] min-h-[36px] sm:min-w-0 sm:min-h-0 flex items-center justify-center p-1.5 rounded-lg bg-[#211312] border border-[#3b1b18] text-[#ab9a86] hover:text-[#d9ac3c] hover:border-[#d9ac3c] text-xs cursor-pointer"
+                                      className="min-w-[34px] min-h-[34px] flex items-center justify-center p-1 rounded-lg bg-[#211312] border border-[#3b1b18] text-[#ab9a86] hover:text-[#d9ac3c] hover:border-[#d9ac3c] text-xs cursor-pointer"
                                       title="Mover para cima"
                                     >
                                       ⬆️
@@ -8413,22 +8581,12 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                           }
                                         });
                                       }}
-                                      className="min-w-[36px] min-h-[36px] sm:min-w-0 sm:min-h-0 flex items-center justify-center p-1.5 rounded-lg bg-[#211312] border border-[#3b1b18] text-[#ab9a86] hover:text-[#d9ac3c] hover:border-[#d9ac3c] text-xs cursor-pointer"
+                                      className="min-w-[34px] min-h-[34px] flex items-center justify-center p-1 rounded-lg bg-[#211312] border border-[#3b1b18] text-[#ab9a86] hover:text-[#d9ac3c] hover:border-[#d9ac3c] text-xs cursor-pointer"
                                       title="Mover para baixo"
                                     >
                                       ⬇️
                                     </button>
                                   )}
-                                  <button
-                                    type="button"
-                                    onClick={() => openSwapExercisePicker(j)}
-                                    className="min-h-[36px] sm:min-h-0 px-2.5 py-1.5 rounded-lg bg-[#211312] border border-[#d9ac3c]/45 text-[#d9ac3c] hover:bg-[#d9ac3c] hover:text-black text-xs font-semibold flex items-center gap-1 cursor-pointer transition-colors"
-                                    title="Trocar exercício sem excluir"
-                                    aria-label={`Substituir exercício ${x.n}`}
-                                  >
-                                    <ArrowLeftRight className="w-3.5 h-3.5" />
-                                    <span>Trocar</span>
-                                  </button>
                                   <button
                                     type="button"
                                     onClick={() => {
@@ -8445,7 +8603,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                       });
                                       appToast(`${x.n} duplicado no Treino ${activeTab}.`, 'success');
                                     }}
-                                    className="min-w-[36px] min-h-[36px] sm:min-w-0 sm:min-h-0 flex items-center justify-center p-1.5 rounded-lg bg-[#211312] border border-[#3b1b18] text-[#ab9a86] hover:text-[#d9ac3c] hover:border-[#d9ac3c] cursor-pointer"
+                                    className="min-w-[34px] min-h-[34px] flex items-center justify-center p-1 rounded-lg bg-[#211312] border border-[#3b1b18] text-[#ab9a86] hover:text-[#d9ac3c] hover:border-[#d9ac3c] cursor-pointer"
                                     title="Duplicar exercício"
                                   >
                                     <Copy className="w-3.5 h-3.5" />
@@ -8464,16 +8622,16 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                       }
                                       appToast(`${x.n} excluído do Treino ${activeTab}.`, 'info');
                                     }}
-                                    className="min-h-[36px] sm:min-h-0 px-2.5 py-1.5 rounded-lg bg-[#211312] border border-[#c0261c]/45 text-[#f87171] hover:bg-[#c0261c] hover:text-white text-xs font-semibold flex items-center gap-1 cursor-pointer transition-colors"
+                                    className="min-h-[34px] px-2.5 py-1 rounded-lg bg-[#211312] border border-[#c0261c]/45 text-[#f87171] hover:bg-[#c0261c] hover:text-white text-xs font-semibold flex items-center gap-1 cursor-pointer transition-colors"
                                     title="Excluir exercício"
                                     aria-label={`Excluir exercício ${x.n}`}
                                   >
                                     <Trash2 className="w-3.5 h-3.5" />
-                                    <span>Excluir</span>
+                                    <span className="hidden sm:inline">Excluir</span>
                                   </button>
                                 </div>
-                              )}
-                            </div>
+                              </div>
+                            )}
                           </div>
 
                           {!isCollapsed && (
@@ -9038,6 +9196,78 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                       </div>
                                     </div>
 
+                                    {/* Meta de Carga para o Dia (Coach) */}
+                                    {!isMobility && !isCardio && (
+                                      <div className="pt-2.5 border-t border-[#3b1b18]/80 flex flex-wrap items-center justify-between gap-2">
+                                        <div className="flex items-center gap-1.5 min-w-0">
+                                          <Target className="w-3.5 h-3.5 text-[#d9ac3c] flex-none" />
+                                          <span className="text-[11px] font-bold text-[#d9ac3c]">
+                                            Meta de Carga (kg)
+                                          </span>
+                                          <span className="text-[10px] text-[#ab9a86] hidden sm:inline">
+                                            · Peso alvo do dia para o aluno
+                                          </span>
+                                        </div>
+                                        <div className="flex items-center gap-1.5">
+                                          <div className="relative w-24">
+                                            <input
+                                              type="number"
+                                              inputMode="decimal"
+                                              min="0"
+                                              step={studentRoundingStep}
+                                              value={x.targetLoadGoal || ''}
+                                              placeholder={targetLoad > 0 ? String(targetLoad) : '0'}
+                                              onFocus={(e) => e.target.select()}
+                                              onChange={(e) => {
+                                                const val = parseFloat(e.target.value);
+                                                handleUpdateTargetLoadGoal(
+                                                  activeWeekIndex,
+                                                  j,
+                                                  Number.isFinite(val) && val > 0 ? val : undefined
+                                                );
+                                              }}
+                                              className="w-full min-h-[34px] bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-2 pr-6 text-xs font-bold text-[#d9ac3c] text-center tabular-nums focus:outline-none"
+                                            />
+                                            <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] text-[#ab9a86] pointer-events-none">
+                                              kg
+                                            </span>
+                                          </div>
+                                          {targetLoad > 0 && x.targetLoadGoal !== targetLoad && (
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                handleUpdateTargetLoadGoal(
+                                                  activeWeekIndex,
+                                                  j,
+                                                  targetLoad
+                                                )
+                                              }
+                                              className="min-h-[32px] px-2 py-1 rounded-md bg-[#150c0c] border border-[#3b1b18] hover:border-[#d9ac3c] text-[10px] font-semibold text-[#d9ac3c] cursor-pointer tabular-nums whitespace-nowrap"
+                                              title="Definir a carga prescrita atual como Meta de Carga do dia"
+                                            >
+                                              Usar {targetLoad} kg
+                                            </button>
+                                          )}
+                                          {x.targetLoadGoal && x.targetLoadGoal > 0 && (
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                handleUpdateTargetLoadGoal(
+                                                  activeWeekIndex,
+                                                  j,
+                                                  undefined
+                                                )
+                                              }
+                                              className="min-h-[32px] px-2 py-1 rounded-md text-[10px] text-[#ab9a86] hover:text-[#f87171] cursor-pointer"
+                                              title="Limpar meta de carga personalizada"
+                                            >
+                                              Limpar
+                                            </button>
+                                          )}
+                                        </div>
+                                      </div>
+                                    )}
+
                                     {/* Quick Toggles Row: Warmup + Collapsible Advanced (1RM / Equip / Progression / Technique) */}
                                     <div className="pt-2.5 border-t border-[#3b1b18]/80 flex flex-wrap items-center justify-between gap-2">
                                       {!isCardio && !isMobility ? (
@@ -9470,98 +9700,219 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                 </div>
                               )}
 
-                              {/* Student Editable Accessory Load, Reps, Sets & Notes Strip */}
-                              {readOnly && isAccessory && !isMobility && (
-                                <div className="p-3.5 rounded-xl bg-[#1a100e] border border-[#d9ac3c]/50 space-y-3 text-base">
-                                  <div className="flex items-center justify-between gap-2">
-                                    <div className="flex items-center gap-2">
-                                      <SlidersHorizontal className="w-4 h-4 text-[#d9ac3c] flex-none" />
-                                      <strong className="text-[#f2e8d2] text-base font-bold">
-                                        Registro de Carga & Execução
-                                      </strong>
-                                    </div>
-                                    <span className="text-xs text-[#34d399] font-semibold">
-                                      Salvo auto
-                                    </span>
-                                  </div>
+                              {/* Student Exercise Monitoring: Carga, Meta de Carga & Execução */}
+                              {readOnly &&
+                                !isMobility &&
+                                (!isCardio || targetLoad > 0 || (x.targetLoadGoal ?? 0) > 0) && (() => {
+                                  const effectiveGoalKg =
+                                    x.targetLoadGoal && x.targetLoadGoal > 0
+                                      ? x.targetLoadGoal
+                                      : targetLoad > 0
+                                      ? targetLoad
+                                      : 0;
+                                  const currentLoadKg = isAccessory ? x.k || 0 : targetLoad;
+                                  const hasCustomGoal = Boolean(x.targetLoadGoal && x.targetLoadGoal > 0);
+                                  const diffKg =
+                                    effectiveGoalKg > 0 && currentLoadKg > 0
+                                      ? Math.round((currentLoadKg - effectiveGoalKg) * 10) / 10
+                                      : null;
+                                  const goalReached =
+                                    effectiveGoalKg > 0 &&
+                                    currentLoadKg > 0 &&
+                                    currentLoadKg >= effectiveGoalKg;
 
-                                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
-                                    <div className="sm:col-span-6 space-y-1">
-                                      <label className="block text-xs font-bold uppercase tracking-wider text-[#d9ac3c]">
-                                        Carga (kg)
-                                      </label>
-                                      <KgInput
-                                        value={x.k || 0}
-                                        step={studentRoundingStep}
-                                        placeholder="Carga utilizada"
-                                        onChange={(val) =>
-                                          handleAdjustAccessoryLoad(activeWeekIndex, j, val)
-                                        }
-                                      />
-                                    </div>
-
-                                    <div className="grid grid-cols-2 gap-2.5 sm:col-span-6">
-                                      <div className="space-y-1">
-                                        <label className="block text-xs font-bold uppercase tracking-wider text-[#c2b29d]">
-                                          Séries
-                                        </label>
-                                        <input
-                                          type="number"
-                                          min={1}
-                                          max={30}
-                                          inputMode="numeric"
-                                          value={x.actualSets ?? setsCount}
-                                          onChange={(e) => {
-                                            const n = parseInt(e.target.value, 10);
-                                            if (Number.isFinite(n) && n > 0) {
-                                              handleUpdateAccessoryDetails(activeWeekIndex, j, {
-                                                actualSets: n,
-                                              });
-                                            }
-                                          }}
-                                          className="w-full min-h-[48px] sm:min-h-[40px] bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-xl px-3 text-base sm:text-lg font-bold text-[#f2e8d2] text-center tabular-nums focus:outline-none"
-                                        />
+                                  return (
+                                    <div className="p-3.5 rounded-xl bg-[#1a100e] border border-[#d9ac3c]/50 space-y-3 text-base">
+                                      <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <div className="flex items-center gap-2">
+                                          <SlidersHorizontal className="w-4 h-4 text-[#d9ac3c] flex-none" />
+                                          <strong className="text-[#f2e8d2] text-sm sm:text-base font-bold">
+                                            {isAccessory
+                                              ? 'Registro de Carga & Execução'
+                                              : 'Monitoramento & Meta de Carga'}
+                                          </strong>
+                                        </div>
+                                        <span className="text-xs text-[#34d399] font-semibold">
+                                          Salvo auto
+                                        </span>
                                       </div>
 
-                                      <div className="space-y-1">
-                                        <label className="block text-xs font-bold uppercase tracking-wider text-[#c2b29d]">
-                                          Repetições
-                                        </label>
-                                        <input
-                                          type="number"
-                                          min={1}
-                                          max={100}
-                                          inputMode="numeric"
-                                          value={x.actualReps ?? repsCount}
-                                          onChange={(e) => {
-                                            const n = parseInt(e.target.value, 10);
-                                            if (Number.isFinite(n) && n > 0) {
-                                              handleUpdateAccessoryDetails(activeWeekIndex, j, {
-                                                actualReps: n,
-                                              });
+                                      {/* Load Monitoring Grid: Actual Load (or %1RM target) + Meta de Carga */}
+                                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+                                        {isAccessory ? (
+                                          <div className="space-y-1">
+                                            <label className="block text-xs font-bold uppercase tracking-wider text-[#d9ac3c]">
+                                              Carga Atual (kg)
+                                            </label>
+                                            <KgInput
+                                              value={x.k || 0}
+                                              step={studentRoundingStep}
+                                              placeholder="Carga utilizada"
+                                              onChange={(val) =>
+                                                handleAdjustAccessoryLoad(activeWeekIndex, j, val)
+                                              }
+                                            />
+                                          </div>
+                                        ) : (
+                                          <div className="space-y-1">
+                                            <label className="block text-xs font-bold uppercase tracking-wider text-[#c2b29d]">
+                                              Carga Prescrita ({x.p}% 1RM)
+                                            </label>
+                                            <div className="min-h-[48px] sm:min-h-[40px] bg-[#150c0c] border border-[#3b1b18] rounded-xl px-3 flex items-center justify-between gap-2">
+                                              <span className="text-base sm:text-lg font-bold text-[#f2e8d2] tabular-nums">
+                                                {targetLoad > 0 ? `${targetLoad} kg` : 'Carga livre'}
+                                              </span>
+                                              {resolvedRm.sourceLift && resolvedRm.rm > 0 && (
+                                                <span className="text-[11px] text-[#ab9a86] truncate">
+                                                  Base {resolvedRm.sourceLift}
+                                                </span>
+                                              )}
+                                            </div>
+                                          </div>
+                                        )}
+
+                                        <div className="space-y-1">
+                                          <div className="flex items-center justify-between gap-2">
+                                            <label className="text-xs font-bold uppercase tracking-wider text-[#34d399] flex items-center gap-1">
+                                              <Target className="w-3.5 h-3.5" />
+                                              <span>Meta de Carga (kg)</span>
+                                            </label>
+                                            {hasCustomGoal && targetLoad > 0 && x.targetLoadGoal !== targetLoad && (
+                                              <button
+                                                type="button"
+                                                onClick={() =>
+                                                  handleUpdateTargetLoadGoal(
+                                                    activeWeekIndex,
+                                                    j,
+                                                    undefined
+                                                  )
+                                                }
+                                                className="text-[10px] font-semibold text-[#ab9a86] hover:text-[#d9ac3c] underline cursor-pointer"
+                                                title={`Voltar para ${targetLoad} kg`}
+                                              >
+                                                Usar {targetLoad} kg
+                                              </button>
+                                            )}
+                                          </div>
+                                          <KgInput
+                                            value={x.targetLoadGoal ?? (targetLoad > 0 ? targetLoad : 0)}
+                                            step={studentRoundingStep}
+                                            placeholder={
+                                              targetLoad > 0 ? `${targetLoad}` : 'Peso alvo do dia'
                                             }
-                                          }}
-                                          className="w-full min-h-[48px] sm:min-h-[40px] bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-xl px-3 text-base sm:text-lg font-bold text-[#f2e8d2] text-center tabular-nums focus:outline-none"
-                                        />
+                                            onChange={(val) =>
+                                              handleUpdateTargetLoadGoal(
+                                                activeWeekIndex,
+                                                j,
+                                                val > 0 ? val : undefined
+                                              )
+                                            }
+                                          />
+                                        </div>
                                       </div>
+
+                                      {/* Daily Target Feedback Bar */}
+                                      {effectiveGoalKg > 0 && (
+                                        <div
+                                          className={`px-3 py-2 rounded-xl border flex flex-wrap items-center justify-between gap-2 text-xs ${
+                                            goalReached
+                                              ? 'bg-[#102418] border-[#34d399]/50 text-[#34d399]'
+                                              : 'bg-[#150c0c] border-[#3b1b18] text-[#c2b29d]'
+                                          }`}
+                                        >
+                                          <span className="flex items-center gap-1.5 font-semibold">
+                                            <Target className="w-3.5 h-3.5 shrink-0" />
+                                            <span>
+                                              Peso alvo para o dia:{' '}
+                                              <strong className="text-[#f2e8d2] tabular-nums">
+                                                {effectiveGoalKg} kg
+                                              </strong>
+                                            </span>
+                                          </span>
+                                          {isAccessory && diffKg !== null && (
+                                            <span className="font-bold tabular-nums">
+                                              {goalReached
+                                                ? diffKg > 0
+                                                  ? `✔ Meta superada (+${diffKg} kg)`
+                                                  : '✔ Meta atingida!'
+                                                : `Faltam ${Math.abs(diffKg)} kg para a meta`}
+                                            </span>
+                                          )}
+                                          {!isAccessory && hasCustomGoal && targetLoad > 0 && x.targetLoadGoal !== targetLoad && (
+                                            <span className="text-[11px] font-semibold tabular-nums text-[#d9ac3c]">
+                                              {x.targetLoadGoal! > targetLoad
+                                                ? `+${Math.round((x.targetLoadGoal! - targetLoad) * 10) / 10} kg acima do prescrito`
+                                                : `${Math.round((x.targetLoadGoal! - targetLoad) * 10) / 10} kg vs prescrito`}
+                                            </span>
+                                          )}
+                                        </div>
+                                      )}
+
+                                      {/* Sets & Reps Adjustments for Accessory Exercises */}
+                                      {isAccessory && (
+                                        <div className="grid grid-cols-2 gap-2.5">
+                                          <div className="space-y-1">
+                                            <label className="block text-xs font-bold uppercase tracking-wider text-[#c2b29d]">
+                                              Séries
+                                            </label>
+                                            <input
+                                              type="number"
+                                              min={1}
+                                              max={30}
+                                              inputMode="numeric"
+                                              value={x.actualSets ?? setsCount}
+                                              onChange={(e) => {
+                                                const n = parseInt(e.target.value, 10);
+                                                if (Number.isFinite(n) && n > 0) {
+                                                  handleUpdateAccessoryDetails(activeWeekIndex, j, {
+                                                    actualSets: n,
+                                                  });
+                                                }
+                                              }}
+                                              className="w-full min-h-[48px] sm:min-h-[40px] bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-xl px-3 text-base sm:text-lg font-bold text-[#f2e8d2] text-center tabular-nums focus:outline-none"
+                                            />
+                                          </div>
+
+                                          <div className="space-y-1">
+                                            <label className="block text-xs font-bold uppercase tracking-wider text-[#c2b29d]">
+                                              Repetições
+                                            </label>
+                                            <input
+                                              type="number"
+                                              min={1}
+                                              max={100}
+                                              inputMode="numeric"
+                                              value={x.actualReps ?? repsCount}
+                                              onChange={(e) => {
+                                                const n = parseInt(e.target.value, 10);
+                                                if (Number.isFinite(n) && n > 0) {
+                                                  handleUpdateAccessoryDetails(activeWeekIndex, j, {
+                                                    actualReps: n,
+                                                  });
+                                                }
+                                              }}
+                                              className="w-full min-h-[48px] sm:min-h-[40px] bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-xl px-3 text-base sm:text-lg font-bold text-[#f2e8d2] text-center tabular-nums focus:outline-none"
+                                            />
+                                          </div>
+                                        </div>
+                                      )}
                                     </div>
-                                  </div>
-                                </div>
-                              )}
+                                  );
+                                })()}
 
                               {/* Student Rest Duration Control Strip */}
                               {readOnly && (
-                                <div className="px-3 py-2 rounded-xl bg-[#1a100e] border border-[#3b1b18] flex flex-wrap items-center justify-between gap-2 text-xs">
-                                  <div className="flex items-center gap-2">
+                                <div className="px-3 py-2 rounded-xl bg-[#180f0e] border border-[#3b1b18] flex items-center justify-between gap-2 text-xs">
+                                  <div className="flex items-center gap-2 min-w-0">
                                     <Clock className="w-4 h-4 text-[#d9ac3c] flex-none" />
-                                    <span className="text-[#f2e8d2] font-semibold">
-                                      Descanso:{' '}
+                                    <span className="text-[#f2e8d2] font-semibold truncate">
+                                      Descanso{' '}
                                       <strong className="text-[#d9ac3c] tabular-nums">
                                         {formatRestDuration(effectiveRestSec)}
                                       </strong>
                                     </span>
                                   </div>
-                                  <div className="flex items-center gap-1.5">
+                                  <div className="flex items-center gap-1.5 shrink-0">
                                     <button
                                       type="button"
                                       onClick={() =>
@@ -9571,7 +9922,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                           effectiveRestSec - 15
                                         )
                                       }
-                                      className="min-h-[48px] sm:min-h-[36px] min-w-[48px] px-3 rounded-lg bg-[#150c0c] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#f2e8d2] text-sm font-bold tabular-nums cursor-pointer"
+                                      className="h-9 min-w-[42px] px-2 rounded-lg bg-[#150c0c] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#f2e8d2] text-xs font-bold tabular-nums cursor-pointer"
                                       title="Diminuir 15s no descanso deste exercício"
                                     >
                                       −15s
@@ -9585,7 +9936,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                           effectiveRestSec + 15
                                         )
                                       }
-                                      className="min-h-[48px] sm:min-h-[36px] min-w-[48px] px-3 rounded-lg bg-[#150c0c] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#f2e8d2] text-sm font-bold tabular-nums cursor-pointer"
+                                      className="h-9 min-w-[42px] px-2 rounded-lg bg-[#150c0c] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#f2e8d2] text-xs font-bold tabular-nums cursor-pointer"
                                       title="Aumentar 15s no descanso deste exercício"
                                     >
                                       +15s
@@ -9593,7 +9944,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                     <button
                                       type="button"
                                       onClick={() => onTriggerRestTimer(effectiveRestSec)}
-                                      className="min-h-[48px] sm:min-h-[36px] px-4 rounded-lg bg-[#d9ac3c] text-black text-sm font-bold hover:brightness-110 cursor-pointer whitespace-nowrap"
+                                      className="h-9 px-3 rounded-lg bg-[#d9ac3c] text-black text-xs font-bold hover:brightness-110 cursor-pointer whitespace-nowrap"
                                     >
                                       Iniciar
                                     </button>
@@ -9605,6 +9956,14 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                               {(() => {
                                 const resolvedPairs = getResolvedMethodPairs(x, x.sr || '3x12');
                                 const hasPairedSequence = Boolean(methodMeta?.supportsPairing) && resolvedPairs.length > 0;
+                                const isNonTraditionalMethod = Boolean(x.method && x.method !== 'Tradicional');
+                                const hasStudentVisibleMethodInfo =
+                                  isNonTraditionalMethod ||
+                                  Boolean(x.methodDetail?.trim()) ||
+                                  hasPairedSequence;
+                                if (readOnly && (!hasStudentVisibleMethodInfo || (!isCardObsVisible && !hasPairedSequence))) {
+                                  return null;
+                                }
                                 if (!(isCardObsVisible || (!readOnly && !!openMethodPanels[j]) || hasPairedSequence)) {
                                   return null;
                                 }
@@ -10389,94 +10748,96 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                       return (
                                         <div
                                           key={setKey}
-                                          className={`flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 p-2 rounded-lg text-xs transition-all duration-300 ${
+                                          className={`flex items-center justify-between gap-2 p-2 sm:p-2.5 rounded-lg text-xs transition-all duration-300 ${
                                             isDone
                                               ? 'bg-[#2a2008] border border-[#d9ac3c]/50 text-[#f2e8d2]/70'
                                               : 'bg-[#211312] border border-[#3b1b18] text-[#f2e8d2]'
                                           }`}
                                         >
-                                          <div className="flex items-center gap-2 min-w-[92px]">
-                                            <span className="text-[#ab9a86] font-medium">
-                                              Aquec. {wIdx + 1}
-                                            </span>
-                                            <span className="px-1.5 py-0.5 rounded bg-[#150c0c] border border-[#3b1b18] text-[10px] text-[#d9ac3c] font-semibold tabular-nums">
-                                              {ws.pct}%
-                                            </span>
+                                          <div className="min-w-0 flex-1 space-y-0.5">
+                                            <div className="flex items-center gap-1.5">
+                                              <span className="text-[#ab9a86] font-medium">
+                                                Aquec. {wIdx + 1}
+                                              </span>
+                                              <span className="px-1.5 py-0.5 rounded bg-[#150c0c] border border-[#3b1b18] text-[10px] text-[#d9ac3c] font-semibold tabular-nums">
+                                                {ws.pct}%
+                                              </span>
+                                            </div>
+                                            {readOnly ? (
+                                              <div>
+                                                <b className="text-[#efe6d2] block tabular-nums truncate">
+                                                  {ws.kg ? `${ws.kg} kg` : 'Leve'} × {ws.reps} reps
+                                                </b>
+                                                <span className="text-[10px] text-[#ab9a86] block truncate">
+                                                  {ws.cue} · Descanso {ws.restSec}s
+                                                </span>
+                                              </div>
+                                            ) : (
+                                              <div className="space-y-1 pt-0.5">
+                                                <div className="flex flex-wrap items-center gap-1.5">
+                                                  <div className="flex items-center gap-1 bg-[#150c0c] border border-[#3b1b18] focus-within:border-[#d9ac3c] rounded-lg px-2 py-1">
+                                                    <input
+                                                      type="number"
+                                                      inputMode="decimal"
+                                                      min="0"
+                                                      step={studentRoundingStep}
+                                                      aria-label={`Carga aquecimento ${wIdx + 1} (kg)`}
+                                                      value={ws.kg || ''}
+                                                      placeholder="Leve"
+                                                      onFocus={(e) => e.target.select()}
+                                                      onChange={(e) => {
+                                                        const val = parseFloat(e.target.value);
+                                                        handleUpdateWarmupSet(
+                                                          activeWeekIndex,
+                                                          j,
+                                                          wIdx,
+                                                          Number.isFinite(val) ? val : 0,
+                                                          ws.reps
+                                                        );
+                                                      }}
+                                                      className="w-14 bg-transparent text-xs font-bold text-[#d9ac3c] text-center tabular-nums focus:outline-none"
+                                                    />
+                                                    <span className="text-[10px] text-[#ab9a86] font-semibold">
+                                                      kg
+                                                    </span>
+                                                  </div>
+                                                  <span className="text-[#ab9a86] font-bold">×</span>
+                                                  <div className="flex items-center gap-1 bg-[#150c0c] border border-[#3b1b18] focus-within:border-[#d9ac3c] rounded-lg px-2 py-1">
+                                                    <input
+                                                      type="number"
+                                                      inputMode="numeric"
+                                                      min="1"
+                                                      max="99"
+                                                      aria-label={`Repetições aquecimento ${wIdx + 1}`}
+                                                      value={ws.reps || ''}
+                                                      onFocus={(e) => e.target.select()}
+                                                      onChange={(e) => {
+                                                        const val = parseInt(e.target.value, 10);
+                                                        handleUpdateWarmupSet(
+                                                          activeWeekIndex,
+                                                          j,
+                                                          wIdx,
+                                                          ws.kg,
+                                                          Number.isFinite(val) && val > 0 ? val : 1
+                                                        );
+                                                      }}
+                                                      className="w-10 bg-transparent text-xs font-bold text-[#f2e8d2] text-center tabular-nums focus:outline-none"
+                                                    />
+                                                    <span className="text-[10px] text-[#ab9a86] font-semibold">
+                                                      reps
+                                                    </span>
+                                                  </div>
+                                                </div>
+                                                <span className="text-[10px] text-[#ab9a86] block">
+                                                  {ws.cue} · Descanso {ws.restSec}s
+                                                </span>
+                                              </div>
+                                            )}
                                           </div>
                                           {readOnly ? (
-                                            <div className="flex-1 min-w-[140px]">
-                                              <b className="text-[#efe6d2] block tabular-nums">
-                                                {ws.kg ? `${ws.kg} kg` : 'Leve'} × {ws.reps} reps
-                                              </b>
-                                              <span className="text-[10px] text-[#ab9a86] block">
-                                                {ws.cue} · Descanso {ws.restSec}s
-                                              </span>
-                                            </div>
-                                          ) : (
-                                            <div className="flex-1 min-w-[180px] space-y-1">
-                                              <div className="flex flex-wrap items-center gap-1.5">
-                                                <div className="flex items-center gap-1 bg-[#150c0c] border border-[#3b1b18] focus-within:border-[#d9ac3c] rounded-lg px-2 py-1">
-                                                  <input
-                                                    type="number"
-                                                    inputMode="decimal"
-                                                    min="0"
-                                                    step={studentRoundingStep}
-                                                    aria-label={`Carga aquecimento ${wIdx + 1} (kg)`}
-                                                    value={ws.kg || ''}
-                                                    placeholder="Leve"
-                                                    onFocus={(e) => e.target.select()}
-                                                    onChange={(e) => {
-                                                      const val = parseFloat(e.target.value);
-                                                      handleUpdateWarmupSet(
-                                                        activeWeekIndex,
-                                                        j,
-                                                        wIdx,
-                                                        Number.isFinite(val) ? val : 0,
-                                                        ws.reps
-                                                      );
-                                                    }}
-                                                    className="w-14 bg-transparent text-xs font-bold text-[#d9ac3c] text-center tabular-nums focus:outline-none"
-                                                  />
-                                                  <span className="text-[10px] text-[#ab9a86] font-semibold">
-                                                    kg
-                                                  </span>
-                                                </div>
-                                                <span className="text-[#ab9a86] font-bold">×</span>
-                                                <div className="flex items-center gap-1 bg-[#150c0c] border border-[#3b1b18] focus-within:border-[#d9ac3c] rounded-lg px-2 py-1">
-                                                  <input
-                                                    type="number"
-                                                    inputMode="numeric"
-                                                    min="1"
-                                                    max="99"
-                                                    aria-label={`Repetições aquecimento ${wIdx + 1}`}
-                                                    value={ws.reps || ''}
-                                                    onFocus={(e) => e.target.select()}
-                                                    onChange={(e) => {
-                                                      const val = parseInt(e.target.value, 10);
-                                                      handleUpdateWarmupSet(
-                                                        activeWeekIndex,
-                                                        j,
-                                                        wIdx,
-                                                        ws.kg,
-                                                        Number.isFinite(val) && val > 0 ? val : 1
-                                                      );
-                                                    }}
-                                                    className="w-10 bg-transparent text-xs font-bold text-[#f2e8d2] text-center tabular-nums focus:outline-none"
-                                                  />
-                                                  <span className="text-[10px] text-[#ab9a86] font-semibold">
-                                                    reps
-                                                  </span>
-                                                </div>
-                                              </div>
-                                              <span className="text-[10px] text-[#ab9a86] block">
-                                                {ws.cue} · Descanso {ws.restSec}s
-                                              </span>
-                                            </div>
-                                          )}
-                                          {readOnly ? (
-                                            <div className="flex items-center gap-2 ml-auto">
+                                            <div className="flex items-center gap-1.5 shrink-0">
                                               <div
-                                                className="flex items-center gap-1 bg-[#150c0c] border border-[#3b1b18] px-2 py-0.5 rounded-lg focus-within:border-[#d9ac3c]"
+                                                className="flex items-center gap-1 bg-[#150c0c] border border-[#3b1b18] px-2 h-9 rounded-lg focus-within:border-[#d9ac3c]"
                                                 title="RPE Percebido nesta série"
                                               >
                                                 <span className="text-[10px] text-[#ab9a86] font-semibold uppercase">
@@ -10497,7 +10858,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                                       parseFloat(e.target.value)
                                                     )
                                                   }
-                                                  className="w-10 bg-transparent text-center font-bold text-[#d9ac3c] focus:outline-none"
+                                                  className="w-8 bg-transparent text-center text-xs font-bold text-[#d9ac3c] focus:outline-none tabular-nums"
                                                 />
                                               </div>
                                               <SetCheckButton
@@ -10515,7 +10876,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                               />
                                             </div>
                                           ) : (
-                                            <div className="flex items-center gap-1.5 ml-auto">
+                                            <div className="flex items-center gap-1.5 shrink-0">
                                               {setRpe !== undefined && (
                                                 <span className="px-2 py-0.5 rounded-md bg-[#150c0c] border border-[#3b1b18] text-[10px] font-bold text-[#d9ac3c] tabular-nums">
                                                   RPE {setRpe}
@@ -10528,7 +10889,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                                     : 'bg-[#150c0c] border-[#3b1b18] text-[#ab9a86]'
                                                 }`}
                                               >
-                                                {isDone ? '✔ Feito' : 'Aguardando aluno'}
+                                                {isDone ? '✔ Feito' : 'Aguardando'}
                                               </span>
                                               <button
                                                 type="button"
@@ -10582,6 +10943,22 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                   )
                                 )}
 
+                                {/* Main Working Sets Header (distinguish clearly from warm-up) */}
+                                {readOnly && effectiveSetsCount > 0 && (
+                                  <div className="flex items-center justify-between px-1 pt-1 text-[10px] font-bold uppercase tracking-wider text-[#ab9a86]">
+                                    <span>
+                                      {parsedRx.unitLabel === 'min'
+                                        ? 'Execução Prescrita'
+                                        : parsedRx.isIsometry
+                                        ? 'Séries de Isometria'
+                                        : 'Séries Principais'}
+                                    </span>
+                                    <span className="tabular-nums text-[#d9ac3c]">
+                                      {doneWorkingCount}/{effectiveSetsCount} feitas
+                                    </span>
+                                  </div>
+                                )}
+
                                 {/* Main Working Sets */}
                                 {Array.from({ length: effectiveSetsCount }).map((_, sIdx) => {
                                   const setKey = `s${sIdx}`;
@@ -10604,7 +10981,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                               }
                                             : undefined
                                         }
-                                        className={`flex flex-wrap sm:flex-nowrap items-center justify-between gap-1.5 sm:gap-2 p-2 sm:p-2.5 rounded-lg text-xs transition-all duration-300 ${
+                                        className={`flex items-center justify-between gap-2 px-2.5 py-2 sm:px-3 sm:py-2.5 rounded-xl text-xs transition-all duration-300 ${
                                           isFailedSet
                                             ? 'bg-[#2a0b09] border border-[#c0261c]/80 text-[#f2e8d2]'
                                             : isDone
@@ -10612,43 +10989,45 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                             : 'bg-[#211312] border border-[#3b1b18] text-[#f2e8d2]'
                                         }`}
                                       >
-                                        <div className="min-w-[74px] sm:w-24 flex flex-col">
-                                          <span className="font-semibold text-[#f2e8d2]">
-                                            {parsedRx.unitLabel === 'min'
-                                              ? setsCount === 1
-                                                ? 'Cardio'
-                                                : `Bloco ${sIdx + 1}`
-                                              : parsedRx.isIsometry
-                                              ? `Isom. ${sIdx + 1}`
-                                              : `Série ${sIdx + 1}`}
-                                          </span>
-                                          {isFailedSet && failure && (
-                                            <span className="text-[10px] font-bold text-[#c0261c]">
-                                              Falhou ({failure.n}/{failure.t})
+                                        <div className="min-w-0 flex-1 flex flex-col sm:flex-row sm:items-center sm:gap-3">
+                                          <div className="flex items-center gap-1.5">
+                                            <span className="text-[11px] sm:text-xs font-semibold text-[#ab9a86] sm:text-[#f2e8d2]">
+                                              {parsedRx.unitLabel === 'min'
+                                                ? setsCount === 1
+                                                  ? 'Cardio'
+                                                  : `Bloco ${sIdx + 1}`
+                                                : parsedRx.isIsometry
+                                                ? `Isom. ${sIdx + 1}`
+                                                : `Série ${sIdx + 1}`}
                                             </span>
-                                          )}
+                                            {isFailedSet && failure && (
+                                              <span className="text-[10px] font-bold text-[#ff8a80]">
+                                                · Falhou ({failure.n}/{failure.t})
+                                              </span>
+                                            )}
+                                          </div>
+                                          <b className="text-[#d9ac3c] text-sm sm:text-lg font-bold tabular-nums truncate">
+                                            {parsedRx.unitLabel === 'min'
+                                              ? `${repsCount} min${targetLoad ? ` · ${targetLoad} kg` : ''}`
+                                              : parsedRx.isIsometry
+                                              ? `${repsCount}s sustentação`
+                                              : isMobility
+                                              ? `${repsCount} reps`
+                                              : `${targetLoad ? `${targetLoad} kg` : 'Livre'} × ${x.actualReps || repsCount} reps`}
+                                          </b>
                                         </div>
-                                        <b className="flex-1 min-w-[96px] text-[#d9ac3c] text-base sm:text-xl font-bold tabular-nums whitespace-nowrap">
-                                          {parsedRx.unitLabel === 'min'
-                                            ? `${repsCount} min${targetLoad ? ` · ${targetLoad} kg` : ''}`
-                                            : parsedRx.isIsometry
-                                            ? `${repsCount}s sustentação`
-                                            : isMobility
-                                            ? `${repsCount} reps`
-                                            : `${targetLoad ? `${targetLoad} kg` : 'Livre'} × ${x.actualReps || repsCount} reps`}
-                                        </b>
                                         {readOnly ? (
-                                          <div className="flex items-center gap-2 ml-auto flex-none">
+                                          <div className="flex items-center gap-1.5 shrink-0">
                                             <div
                                               style={
                                                 setRpeStyle
                                                   ? { borderColor: setRpeStyle.badgeBorder }
                                                   : undefined
                                               }
-                                              className="flex items-center gap-1 bg-[#150c0c] border border-[#3b1b18] px-2 py-1 rounded-xl focus-within:border-[#d9ac3c] min-h-[48px] sm:min-h-[40px]"
+                                              className="flex items-center gap-1 bg-[#150c0c] border border-[#3b1b18] px-2 h-10 sm:h-9 rounded-xl focus-within:border-[#d9ac3c]"
                                               title="Registrar RPE percebido nesta série"
                                             >
-                                              <span className="text-xs text-[#ab9a86] font-semibold uppercase">
+                                              <span className="text-[10px] text-[#ab9a86] font-semibold uppercase">
                                                 RPE
                                               </span>
                                               <input
@@ -10669,12 +11048,12 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                                 style={
                                                   setRpeStyle ? { color: setRpeStyle.color } : undefined
                                                 }
-                                                className="w-11 bg-transparent text-center text-base font-bold text-[#d9ac3c] focus:outline-none tabular-nums"
+                                                className="w-8 sm:w-10 bg-transparent text-center text-sm font-bold text-[#d9ac3c] focus:outline-none tabular-nums"
                                               />
                                             </div>
                                             <SetCheckButton
                                               isDone={Boolean(isDone)}
-                                              size="md"
+                                              size="sm"
                                               ariaLabel={`Marcar série ${sIdx + 1} como concluída`}
                                               onToggle={() =>
                                                 handleToggleSet(activeWeekIndex, j, setKey)
@@ -10688,7 +11067,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                                     st.weeks[activeWeekIndex].ex[j].fp = sIdx;
                                                   })
                                                 }
-                                                className="w-12 h-12 sm:w-10 sm:h-10 flex-none rounded-full flex items-center justify-center border border-[#c0261c] text-[#c0261c] hover:bg-[#c0261c] hover:text-white text-sm font-bold cursor-pointer"
+                                                className="w-9 h-9 flex-none rounded-full flex items-center justify-center border border-[#c0261c]/80 text-[#c0261c] hover:bg-[#c0261c] hover:text-white text-xs font-bold cursor-pointer"
                                                 title="Registrar falha nesta série"
                                                 aria-label="Registrar falha nesta série"
                                               >
@@ -10697,7 +11076,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                             )}
                                           </div>
                                         ) : (
-                                          <div className="flex items-center gap-1.5 sm:gap-2 ml-auto flex-none">
+                                          <div className="flex items-center gap-1.5 shrink-0">
                                             {setRpe !== undefined && (
                                               <span
                                                 style={
@@ -10727,13 +11106,13 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                                 ? '✕ Falhou'
                                                 : isDone
                                                 ? '✔ Feita'
-                                                : 'Aguardando aluno'}
+                                                : 'Aguardando'}
                                             </span>
                                           </div>
                                         )}
                                       </div>
-                                    );
-                                  })}
+                                  );
+                                })}
 
                                   {/* Back-Off Sets */}
                                   {x.bo &&
@@ -10744,22 +11123,24 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                       return (
                                         <div
                                           key={setKey}
-                                          className={`flex flex-wrap sm:flex-nowrap items-center justify-between gap-1.5 sm:gap-2 p-2 sm:p-2.5 rounded-lg text-xs border border-dashed border-[#c0261c] transition-all duration-300 ${
+                                          className={`flex items-center justify-between gap-2 px-2.5 py-2 sm:px-3 sm:py-2.5 rounded-xl text-xs border border-dashed border-[#c0261c] transition-all duration-300 ${
                                             isDone
                                               ? 'bg-[#2a2008] text-[#f2e8d2]/80 shadow-[0_0_12px_rgba(217,172,60,0.12)]'
                                               : 'bg-[#211312] text-[#f2e8d2]'
                                           }`}
                                         >
-                                          <span className="min-w-[68px] sm:w-20 text-[#c0261c] font-semibold">
-                                            Back-off {bIdx + 1}
-                                          </span>
-                                          <b className="flex-1 min-w-[96px] text-[#f2e8d2] tabular-nums whitespace-nowrap">
-                                            {x.bo?.k} kg × {x.bo?.n} reps
-                                          </b>
+                                          <div className="min-w-0 flex-1 flex flex-col sm:flex-row sm:items-center sm:gap-3">
+                                            <span className="text-[11px] sm:text-xs text-[#c0261c] font-semibold">
+                                              Back-off {bIdx + 1}
+                                            </span>
+                                            <b className="text-sm sm:text-base text-[#f2e8d2] tabular-nums truncate">
+                                              {x.bo?.k} kg × {x.bo?.n} reps
+                                            </b>
+                                          </div>
                                           {readOnly ? (
-                                            <div className="flex items-center gap-1.5 sm:gap-2 ml-auto flex-none">
+                                            <div className="flex items-center gap-1.5 shrink-0">
                                               <div
-                                                className="flex items-center gap-1 bg-[#150c0c] border border-[#3b1b18] px-1.5 sm:px-2 py-0.5 rounded-lg focus-within:border-[#d9ac3c]"
+                                                className="flex items-center gap-1 bg-[#150c0c] border border-[#3b1b18] px-2 h-9 rounded-lg focus-within:border-[#d9ac3c]"
                                                 title="RPE Percebido nesta série"
                                               >
                                                 <span className="text-[10px] text-[#ab9a86] font-semibold uppercase">
@@ -10780,7 +11161,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                                       parseFloat(e.target.value)
                                                     )
                                                   }
-                                                  className="w-9 sm:w-10 bg-transparent text-center font-bold text-[#d9ac3c] focus:outline-none tabular-nums"
+                                                  className="w-8 bg-transparent text-center text-xs font-bold text-[#d9ac3c] focus:outline-none tabular-nums"
                                                 />
                                               </div>
                                               <SetCheckButton
@@ -10793,7 +11174,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                               />
                                             </div>
                                           ) : (
-                                            <div className="flex items-center gap-1.5 sm:gap-2 ml-auto flex-none">
+                                            <div className="flex items-center gap-1.5 shrink-0">
                                               {setRpe !== undefined && (
                                                 <span className="px-2 py-0.5 rounded-md bg-[#150c0c] border border-[#3b1b18] text-[10px] font-bold text-[#d9ac3c] tabular-nums">
                                                   RPE {setRpe}
@@ -10806,7 +11187,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                                     : 'bg-[#150c0c] border-[#3b1b18] text-[#ab9a86]'
                                                 }`}
                                               >
-                                                {isDone ? '✔ Feito' : 'Aguardando aluno'}
+                                                {isDone ? '✔ Feito' : 'Aguardando'}
                                               </span>
                                             </div>
                                           )}
@@ -11288,25 +11669,25 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                           </div>
                         </div>
 
-                        {/* Subtle RPE Color-Coding Scale Legend */}
+                        {/* Subtle RPE Color-Coding Scale Legend (compact to reduce mobile clutter) */}
                         {workoutExercises.length > 0 && (
-                          <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#160e0d] border border-[#3b1b18] text-[11px] text-[#ab9a86]">
-                            <span className="font-medium text-[#f2e8d2]/80">
-                              Mapa de Intensidade (RPE Registrado):
+                          <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-[#160e0d] border border-[#3b1b18]/80 text-[10px] sm:text-[11px] text-[#ab9a86]">
+                            <span className="font-medium text-[#f2e8d2]/80 truncate">
+                              Escala RPE:
                             </span>
-                            <div className="flex items-center gap-2">
+                            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
                               <span className="text-[hsl(132,82%,62%)] font-semibold">
-                                6 Confortável
+                                6 Leve
                               </span>
                               <span
-                                className="w-20 sm:w-32 h-2 rounded-full border border-[#3b1b18]"
+                                className="w-16 sm:w-28 h-1.5 rounded-full border border-[#3b1b18]"
                                 style={{
                                   background:
                                     'linear-gradient(90deg, hsla(138,76%,45%,0.75) 0%, hsla(90,76%,45%,0.75) 35%, hsla(44,78%,48%,0.8) 65%, hsla(2,78%,48%,0.85) 100%)',
                                 }}
                               />
                               <span className="text-[hsl(2,82%,62%)] font-semibold">
-                                10 Falha
+                                10 Máx
                               </span>
                             </div>
                           </div>
