@@ -16,6 +16,9 @@ import {
   getExerciseSetsCount,
   findExerciseLibraryItem,
   findExerciseVideoItem,
+  getResolvedMethodPairs,
+  formatMethodPairSummary,
+  getSafeExternalVideoUrl,
 } from '../utils/calc';
 import {
   markStudentWorkoutDeliverySeen,
@@ -47,6 +50,7 @@ import {
   RefreshCw,
   CheckCircle2,
   LayoutGrid,
+  ExternalLink,
 } from 'lucide-react';
 
 interface InicioViewProps {
@@ -673,14 +677,18 @@ export const InicioView: React.FC<InicioViewProps> = ({
                                       {equipMeta.badge}
                                     </span>
                                   )}
-                                  {methodMeta && (
-                                    <span
-                                      className={`px-2 py-0.5 rounded text-[11px] font-bold border ${methodMeta.badgeBg} ${methodMeta.badgeBorder}`}
-                                      style={{ color: methodMeta.color }}
-                                    >
-                                      {methodMeta.shortLabel}
-                                    </span>
-                                  )}
+                                  {methodMeta && (() => {
+                                    const offlinePairSummary = formatMethodPairSummary(x);
+                                    return (
+                                      <span
+                                        className={`px-2 py-0.5 rounded text-[11px] font-bold border ${methodMeta.badgeBg} ${methodMeta.badgeBorder}`}
+                                        style={{ color: methodMeta.color }}
+                                      >
+                                        {methodMeta.shortLabel}
+                                        {offlinePairSummary ? ` · ${offlinePairSummary}` : ''}
+                                      </span>
+                                    );
+                                  })()}
                                   {isAllDone && (
                                     <span className="px-2 py-0.5 rounded text-[11px] bg-[#d9ac3c] text-black font-bold">
                                       Concluído
@@ -697,6 +705,20 @@ export const InicioView: React.FC<InicioViewProps> = ({
                                     </span>
                                   )}
                                 </div>
+                                {(() => {
+                                  const offPairs = getResolvedMethodPairs(x, x.sr || '3x12');
+                                  if (!methodMeta?.supportsPairing || offPairs.length === 0) return null;
+                                  return (
+                                    <div className="space-y-0.5 text-xs text-[#6fa8bf] pt-0.5">
+                                      {offPairs.map((pair, pIdx) => (
+                                        <div key={pIdx} className="truncate">
+                                          {pIdx + 2}º {pair.n} · {pair.sr || x.sr}
+                                          {pair.k ? ` · ${pair.k} kg` : ''}
+                                        </div>
+                                      ))}
+                                    </div>
+                                  );
+                                })()}
                                 {noteText && (
                                   <div className="text-xs text-[#e8c056] flex items-center gap-1">
                                     <Pin className="w-3 h-3 shrink-0" />
@@ -1029,15 +1051,18 @@ export const InicioView: React.FC<InicioViewProps> = ({
                                   RPG · {(x.rpgChain || libItem?.rpgChain || 'cadeia_mestra').replace('_', ' ')}
                                 </span>
                               )}
-                              {methodMeta && (
-                                <span
-                                  className={`px-2 py-0.5 rounded text-xs font-bold border ${methodMeta.badgeBg} ${methodMeta.badgeBorder}`}
-                                  style={{ color: methodMeta.color }}
-                                >
-                                  {methodMeta.shortLabel}
-                                  {x.methodPair ? ` · ${x.methodPair}` : ''}
-                                </span>
-                              )}
+                              {methodMeta && (() => {
+                                const onlinePairSummary = formatMethodPairSummary(x);
+                                return (
+                                  <span
+                                    className={`px-2 py-0.5 rounded text-xs font-bold border ${methodMeta.badgeBg} ${methodMeta.badgeBorder}`}
+                                    style={{ color: methodMeta.color }}
+                                  >
+                                    {methodMeta.shortLabel}
+                                    {onlinePairSummary ? ` · ${onlinePairSummary}` : ''}
+                                  </span>
+                                );
+                              })()}
                               {rpeStats.avgRpe !== null && rpeStyle && (
                                 <span
                                   style={{
@@ -1100,6 +1125,70 @@ export const InicioView: React.FC<InicioViewProps> = ({
                                 {methodMeta.shortLabel}: {x.methodDetail || methodMeta.defaultDetail}
                               </span>
                             )}
+                            {(() => {
+                              const resolvedPairs = getResolvedMethodPairs(x, x.sr || '3x12');
+                              if (!methodMeta?.supportsPairing || resolvedPairs.length === 0) return null;
+                              return (
+                                <div
+                                  className="mt-2 space-y-1.5"
+                                  onClick={(e) => e.stopPropagation()}
+                                >
+                                  {resolvedPairs.map((pair, pIdx) => {
+                                    const pairVideoLib = findExerciseVideoItem(pair.n, store.lib);
+                                    const hasPairVideo = Boolean(pairVideoLib && (pairVideoLib.v || pairVideoLib.vf));
+                                    const directUrl =
+                                      getSafeExternalVideoUrl(pair.videoUrl) ||
+                                      getSafeExternalVideoUrl(pairVideoLib?.v);
+                                    return (
+                                      <div
+                                        key={`${pair.n}_${pIdx}`}
+                                        className="px-2.5 py-1.5 rounded-lg bg-[#150c0c] border border-[#6fa8bf]/40 flex flex-wrap items-center justify-between gap-2 text-xs"
+                                      >
+                                        <div className="min-w-0 flex items-center gap-2 flex-wrap">
+                                          <span className="px-1.5 py-0.5 rounded bg-[#6fa8bf] text-[#08151a] text-[10px] font-extrabold">
+                                            {pIdx + 2}º
+                                          </span>
+                                          <strong className="text-[#f2e8d2] font-bold">
+                                            {pair.n}
+                                          </strong>
+                                          <span className="text-[#c2b29d] tabular-nums">
+                                            {pair.sr || x.sr}
+                                            {pair.k && pair.k > 0 ? ` · ${pair.k} kg` : ''}
+                                          </span>
+                                        </div>
+                                        <div className="flex items-center gap-1.5 flex-none">
+                                          {hasPairVideo && (
+                                            <button
+                                              type="button"
+                                              onClick={(e) => {
+                                                e.stopPropagation();
+                                                onOpenVideoPlayer(pair.n);
+                                              }}
+                                              className="px-2 py-1 rounded bg-[#d9ac3c] text-black text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                            >
+                                              <Play className="w-3 h-3 fill-current" />
+                                              <span>Vídeo</span>
+                                            </button>
+                                          )}
+                                          {directUrl && (
+                                            <a
+                                              href={directUrl}
+                                              target="_blank"
+                                              rel="noopener noreferrer"
+                                              onClick={(e) => e.stopPropagation()}
+                                              className="px-2 py-1 rounded bg-[#211312] border border-[#6fa8bf]/60 text-[#6fa8bf] text-[11px] font-bold inline-flex items-center gap-1"
+                                            >
+                                              <ExternalLink className="w-3 h-3" />
+                                              <span>Link</span>
+                                            </a>
+                                          )}
+                                        </div>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              );
+                            })()}
                             {showObsDetails && student.techniqueNotes?.[x.n]?.trim() && (
                               <span className="mt-1 inline-flex items-center gap-1.5 text-sm text-[#e8c056] bg-[#18100c] border border-[#d9ac3c]/35 rounded-md px-2.5 py-1">
                                 <Pin className="w-3.5 h-3.5 flex-none text-[#d9ac3c]" />

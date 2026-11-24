@@ -4,6 +4,7 @@ import {
   Student,
   WeekPeriod,
   ExerciseSetItem,
+  PairedMethodExercise,
   TeamStore,
   Competition,
   TrainingMethodology,
@@ -58,6 +59,10 @@ import {
   METHODOLOGIES,
   getMethodologyMeta,
   getRecommendedMethodologies,
+  getExpectedPairedExtraCount,
+  getResolvedMethodPairs,
+  formatMethodPairSummary,
+  getSafeExternalVideoUrl,
   PROGRESSION_PRESETS,
   TECHNIQUE_CUE_PRESETS,
   getDefaultProgressionInstruction,
@@ -141,7 +146,18 @@ import {
   History,
   WifiOff,
   ArrowLeftRight,
+  ExternalLink,
+  Link2,
 } from 'lucide-react';
+
+const splitSrSetsReps = (sr?: string): { sets: string; reps: string } => {
+  const clean = (sr || '3x12').trim();
+  const match = clean.match(/^(\d+)\s*[x×]\s*(.+)$/i);
+  if (match) {
+    return { sets: match[1], reps: match[2].trim() };
+  }
+  return { sets: '3', reps: clean || '12' };
+};
 
 interface PctInputProps {
   value: number;
@@ -433,6 +449,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
     method: TrainingMethodology;
     methodDetail: string;
     methodPair: string;
+    methodPairs: PairedMethodExercise[];
     techniqueNote: string;
     mobilityMode?: MobilityPrescriptionMode;
     stretchType?: StretchType;
@@ -2041,7 +2058,6 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
       x.dn = x.dn || {};
       x.dn[setKey] = !x.dn[setKey];
       if (x.dn[setKey]) {
-        // Record timestamp of last completed set
         const now = new Date();
         const todayIso = iso(now);
         st.lastWorkoutDate = todayIso;
@@ -2068,6 +2084,33 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
       triggerWorkoutConfetti(`${student.id}:${weekIdx}:${completedTabNow}`, true);
       appToast(`Parabéns! Todos os exercícios do Treino ${completedTabNow} concluídos!`, 'success');
     }
+  };
+
+  const handleTogglePairSet = (weekIdx: number, exIdx: number, pairIndex: number, setKey: string, customRestSec?: number) => {
+    if (!readOnly) return;
+    updateStudent((st) => {
+      const week = st.weeks[weekIdx];
+      const x = week?.ex[exIdx];
+      if (!week || !x) return;
+
+      x.dnPairs = x.dnPairs || {};
+      const compoundKey = `p${pairIndex}_${setKey}`;
+      x.dnPairs[compoundKey] = !x.dnPairs[compoundKey];
+
+      if (x.dnPairs[compoundKey]) {
+        const now = new Date();
+        const todayIso = iso(now);
+        st.lastWorkoutDate = todayIso;
+        st.lastWorkoutTime = now.toISOString();
+        st.activityDates = st.activityDates || [];
+        if (!st.activityDates.includes(todayIso)) {
+          st.activityDates.push(todayIso);
+        }
+        x.ku = now.toISOString();
+        const timerSeconds = customRestSec || getRecommendedRestSeconds(x, getLibItem(x.n), st.defaultRestSec, 's');
+        onTriggerRestTimer(timerSeconds);
+      }
+    });
   };
 
   const handleAdjustExerciseRest = (weekIdx: number, exIdx: number, nextSeconds: number) => {
@@ -2416,6 +2459,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
       method: TrainingMethodology;
       methodDetail: string;
       methodPair: string;
+      methodPairs?: PairedMethodExercise[];
       techniqueNote?: string;
       mobilityMode?: MobilityPrescriptionMode;
       stretchType?: StretchType;
@@ -2464,6 +2508,18 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
           recordWeekActivity(w, 'published', 'Publicado pela primeira vez', 'c', pubIso);
         }
         insertedGlobalIdx = w.ex.length;
+        const cleanPairs = (customConfig?.methodPairs || [])
+          .filter((p) => p.n.trim().length > 0)
+          .map((p) => ({
+            n: p.n.trim(),
+            sr: (p.sr || customConfig?.sr || '3x12').trim(),
+            k: Number.isFinite(Number(p.k)) ? Math.max(0, Number(p.k)) : 0,
+            ...(p.videoUrl?.trim() ? { videoUrl: p.videoUrl.trim() } : {}),
+          }));
+        const pairSummary =
+          cleanPairs.length > 0
+            ? cleanPairs.map((p) => p.n).join(' + ')
+            : customConfig?.methodPair || '';
         w.ex.push({
           d: activeTab,
           n: exerciseName,
@@ -2495,7 +2551,8 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
           ...(chosenEquip ? { equip: chosenEquip } : {}),
           method: chosenMethod,
           ...(chosenDetail ? { methodDetail: chosenDetail } : {}),
-          ...(customConfig?.methodPair ? { methodPair: customConfig.methodPair } : {}),
+          ...(pairSummary ? { methodPair: pairSummary } : {}),
+          ...(cleanPairs.length > 0 ? { methodPairs: cleanPairs } : {}),
           ...(customConfig?.rmRef ? { rmRef: customConfig.rmRef } : {}),
           ...(customConfig?.rmFactor !== undefined ? { rmFactor: customConfig.rmFactor } : {}),
         });
@@ -2540,6 +2597,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
       method: TrainingMethodology;
       methodDetail: string;
       methodPair: string;
+      methodPairs?: PairedMethodExercise[];
       techniqueNote?: string;
       mobilityMode?: MobilityPrescriptionMode;
       stretchType?: StretchType;
@@ -2661,6 +2719,22 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
           target.r ??
           (isCardio || isMob ? Math.min(8, w.r || 7) : w.r || 8.5);
 
+        const cleanPairs =
+          customConfig?.methodPairs !== undefined
+            ? customConfig.methodPairs
+                .filter((p) => p.n.trim().length > 0)
+                .map((p) => ({
+                  n: p.n.trim(),
+                  sr: (p.sr || compatibleSr || '3x12').trim(),
+                  k: Number.isFinite(Number(p.k)) ? Math.max(0, Number(p.k)) : 0,
+                  ...(p.videoUrl?.trim() ? { videoUrl: p.videoUrl.trim() } : {}),
+                }))
+            : target.methodPairs;
+        const resolvedSummaryPair =
+          cleanPairs && cleanPairs.length > 0
+            ? cleanPairs.map((p) => p.n).join(' + ')
+            : chosenPair;
+
         const nextEx: ExerciseSetItem = {
           d: target.d,
           n: exerciseName,
@@ -2675,7 +2749,8 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
           ...(chosenEquip ? { equip: chosenEquip } : {}),
           method: chosenMethod,
           ...(chosenDetail ? { methodDetail: chosenDetail } : {}),
-          ...(chosenPair ? { methodPair: chosenPair } : {}),
+          ...(resolvedSummaryPair ? { methodPair: resolvedSummaryPair } : {}),
+          ...(cleanPairs && cleanPairs.length > 0 ? { methodPairs: cleanPairs } : {}),
           ...(customConfig?.rmRef
             ? { rmRef: customConfig.rmRef }
             : !isPctCapable && target.rmRef === 'manual'
@@ -2972,6 +3047,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
           ? existingToReplace.methodDetail || ''
           : libItem?.defaultMethodDetail || defMeta?.defaultDetail || '',
       methodPair: existingToReplace?.methodPair || '',
+      methodPairs: existingToReplace ? getResolvedMethodPairs(existingToReplace) : [],
       techniqueNote: student.techniqueNotes?.[exerciseName] || '',
     });
   };
@@ -6309,6 +6385,16 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                         ? m.defaultDetail
                                         : pendingPickerEx.methodDetail,
                                       methodPair: m.supportsPairing ? pendingPickerEx.methodPair : '',
+                                      methodPairs: m.supportsPairing
+                                        ? (() => {
+                                            const needed = getExpectedPairedExtraCount(m.id);
+                                            const cur = [...(pendingPickerEx.methodPairs || [])];
+                                            while (cur.length < needed) {
+                                              cur.push({ n: '', sr: pendingPickerEx.sr || '3x12', k: 0 });
+                                            }
+                                            return m.id === 'Tri-Set' ? cur.slice(0, 2) : cur.slice(0, Math.max(1, cur.length));
+                                          })()
+                                        : [],
                                     });
                                   }}
                                   style={
@@ -6351,34 +6437,202 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                 .filter((name) => name !== pendingPickerEx.name),
                             ])
                           );
+                          const neededSlots = Math.max(
+                            getExpectedPairedExtraCount(pendingPickerEx.method),
+                            (pendingPickerEx.methodPairs || []).length
+                          );
+                          const pickerSlots: PairedMethodExercise[] = Array.from(
+                            { length: neededSlots },
+                            (_, idx) =>
+                              pendingPickerEx.methodPairs?.[idx] || {
+                                n: idx === 0 ? pendingPickerEx.methodPair || '' : '',
+                                sr: pendingPickerEx.sr || '3x12',
+                                k: 0,
+                              }
+                          );
+
+                          const commitPickerSlots = (
+                            nextSlots: PairedMethodExercise[],
+                            overrideMethod?: TrainingMethodology
+                          ) => {
+                            const nextMethod = overrideMethod || pendingPickerEx.method;
+                            const names = nextSlots.map((s) => s.n.trim()).filter(Boolean);
+                            const summary = names.join(' + ');
+                            const mLabel =
+                              METHODOLOGIES.find((m) => m.id === nextMethod)?.shortLabel ||
+                              nextMethod;
+                            setPendingPickerEx({
+                              ...pendingPickerEx,
+                              method: nextMethod,
+                              methodPairs: nextSlots,
+                              methodPair: summary,
+                              methodDetail:
+                                names.length > 0
+                                  ? `${mLabel} em sequência (${pendingPickerEx.name} + ${summary}) sem descanso entre eles.`
+                                  : selectedMeta?.defaultDetail || '',
+                            });
+                          };
+
                           return (
                             <div className="space-y-2 pt-1">
                               {selectedMeta?.supportsPairing && (
-                                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
-                                  <label className="sm:col-span-4 text-[#ab9a86] font-medium">
-                                    Combinar ({selectedMeta.shortLabel}) com:
-                                  </label>
-                                  <select
-                                    value={pendingPickerEx.methodPair}
-                                    onChange={(e) => {
-                                      const pairName = e.target.value;
-                                      setPendingPickerEx({
-                                        ...pendingPickerEx,
-                                        methodPair: pairName,
-                                        methodDetail: pairName
-                                          ? `${selectedMeta.shortLabel} em sequência direta com ${pairName} sem descanso entre eles.`
-                                          : selectedMeta.defaultDetail,
-                                      });
-                                    }}
-                                    className="sm:col-span-8 bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-2.5 py-1.5 text-[#f2e8d2] focus:outline-none"
-                                  >
-                                    <option value="">Selecionar exercício pareado (opcional)</option>
-                                    {libraryPairOptions.map((opt) => (
-                                      <option key={opt} value={opt}>
-                                        {opt}
-                                      </option>
-                                    ))}
-                                  </select>
+                                <div className="p-2.5 rounded-lg bg-[#150c0c] border border-[#3b1b18] space-y-2.5">
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <span className="text-[11px] font-bold text-[#d9ac3c]">
+                                      Montar Bloco ({pickerSlots.length + 1} exercícios: 1º {pendingPickerEx.name})
+                                    </span>
+                                    <div className="flex items-center gap-1.5">
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          commitPickerSlots(pickerSlots.slice(0, 1), 'Bi-Set / Super-Set')
+                                        }
+                                        className={`px-2 py-0.5 rounded text-[10px] font-bold border cursor-pointer ${
+                                          pendingPickerEx.method === 'Bi-Set / Super-Set' && pickerSlots.length <= 1
+                                            ? 'bg-[#6fa8bf]/20 border-[#6fa8bf] text-[#6fa8bf]'
+                                            : 'bg-[#1a110e] border-[#3b1b18] text-[#ab9a86]'
+                                        }`}
+                                      >
+                                        Bi-Set (2)
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          const twoSlots = [...pickerSlots];
+                                          while (twoSlots.length < 2) {
+                                            twoSlots.push({
+                                              n: '',
+                                              sr: pendingPickerEx.sr || '3x12',
+                                              k: 0,
+                                            });
+                                          }
+                                          commitPickerSlots(twoSlots.slice(0, 2), 'Tri-Set');
+                                        }}
+                                        className={`px-2 py-0.5 rounded text-[10px] font-bold border cursor-pointer ${
+                                          pendingPickerEx.method === 'Tri-Set' || pickerSlots.length >= 2
+                                            ? 'bg-[#6fa8bf]/20 border-[#6fa8bf] text-[#6fa8bf]'
+                                            : 'bg-[#1a110e] border-[#3b1b18] text-[#ab9a86]'
+                                        }`}
+                                      >
+                                        Tri-Set (3)
+                                      </button>
+                                    </div>
+                                  </div>
+
+                                  {pickerSlots.map((slot, sIdx) => {
+                                    const { sets, reps } = splitSrSetsReps(slot.sr || pendingPickerEx.sr);
+                                    const libVideo = slot.n ? getVideoLibItem(slot.n) : undefined;
+                                    return (
+                                      <div
+                                        key={sIdx}
+                                        className="p-2 rounded-lg bg-[#1a110e] border border-[#3b1b18] space-y-2"
+                                      >
+                                        <div className="flex items-center justify-between gap-2">
+                                          <span className="text-[11px] font-bold text-[#6fa8bf]">
+                                            {sIdx + 2}º Exercício da Sequência
+                                          </span>
+                                          {libVideo && (libVideo.v || libVideo.vf) && (
+                                            <span className="text-[10px] text-[#34d399] font-semibold">
+                                              Vídeo na Biblioteca
+                                            </span>
+                                          )}
+                                        </div>
+                                        <select
+                                          value={slot.n}
+                                          onChange={(e) => {
+                                            const pairName = e.target.value;
+                                            const next = pickerSlots.map((item, i) =>
+                                              i === sIdx ? { ...item, n: pairName } : item
+                                            );
+                                            commitPickerSlots(next);
+                                          }}
+                                          className="w-full bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-2.5 py-1.5 text-[#f2e8d2] focus:outline-none"
+                                        >
+                                          <option value="">Selecionar {sIdx + 2}º exercício...</option>
+                                          {libraryPairOptions.map((opt) => (
+                                            <option key={opt} value={opt}>
+                                              {opt}
+                                            </option>
+                                          ))}
+                                        </select>
+                                        <div className="grid grid-cols-3 gap-2">
+                                          <div>
+                                            <label className="block text-[10px] text-[#ab9a86] mb-0.5">
+                                              Carga (kg)
+                                            </label>
+                                            <input
+                                              type="number"
+                                              min={0}
+                                              step={0.5}
+                                              value={slot.k ?? 0}
+                                              onChange={(e) => {
+                                                const val = Math.max(0, parseFloat(e.target.value) || 0);
+                                                const next = pickerSlots.map((item, i) =>
+                                                  i === sIdx ? { ...item, k: val } : item
+                                                );
+                                                commitPickerSlots(next);
+                                              }}
+                                              className="w-full bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-2 py-1 text-[#f2e8d2] text-xs focus:outline-none"
+                                            />
+                                          </div>
+                                          <div>
+                                            <label className="block text-[10px] text-[#ab9a86] mb-0.5">
+                                              Séries
+                                            </label>
+                                            <input
+                                              type="number"
+                                              min={1}
+                                              max={20}
+                                              value={sets}
+                                              onChange={(e) => {
+                                                const nextSets = e.target.value.replace(/\D/g, '') || '3';
+                                                const next = pickerSlots.map((item, i) =>
+                                                  i === sIdx ? { ...item, sr: `${nextSets}x${reps}` } : item
+                                                );
+                                                commitPickerSlots(next);
+                                              }}
+                                              className="w-full bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-2 py-1 text-[#f2e8d2] text-xs focus:outline-none"
+                                            />
+                                          </div>
+                                          <div>
+                                            <label className="block text-[10px] text-[#ab9a86] mb-0.5">
+                                              Repetições
+                                            </label>
+                                            <input
+                                              type="text"
+                                              value={reps}
+                                              placeholder="12"
+                                              onChange={(e) => {
+                                                const nextReps = e.target.value.trim() || '12';
+                                                const next = pickerSlots.map((item, i) =>
+                                                  i === sIdx ? { ...item, sr: `${sets}x${nextReps}` } : item
+                                                );
+                                                commitPickerSlots(next);
+                                              }}
+                                              className="w-full bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-2 py-1 text-[#f2e8d2] text-xs focus:outline-none"
+                                            />
+                                          </div>
+                                        </div>
+                                        <div>
+                                          <label className="block text-[10px] text-[#ab9a86] mb-0.5">
+                                            Link do vídeo (opcional — sobrescreve ou complementa Biblioteca)
+                                          </label>
+                                          <input
+                                            type="url"
+                                            value={slot.videoUrl || ''}
+                                            placeholder="https://youtube.com/... ou deixe vazio para usar vídeo da Biblioteca"
+                                            onChange={(e) => {
+                                              const next = pickerSlots.map((item, i) =>
+                                                i === sIdx ? { ...item, videoUrl: e.target.value } : item
+                                              );
+                                              commitPickerSlots(next);
+                                            }}
+                                            className="w-full bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-2 py-1 text-[#f2e8d2] text-[11px] focus:outline-none"
+                                          />
+                                        </div>
+                                      </div>
+                                    );
+                                  })}
                                 </div>
                               )}
 
@@ -7741,14 +7995,15 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                       {equipMeta.badge}
                                     </span>
                                   )}
-                                  {methodMeta ? (
-                                    readOnly ? (
+                                  {methodMeta ? (() => {
+                                    const hdrPairSummary = formatMethodPairSummary(x);
+                                    return readOnly ? (
                                       <span
                                         className={`px-2 py-0.5 rounded-md text-[10px] font-bold border ${methodMeta.badgeBg} ${methodMeta.badgeBorder}`}
                                         style={{ color: methodMeta.color }}
                                       >
                                         {methodMeta.shortLabel}
-                                        {x.methodPair ? ` · ${x.methodPair}` : ''}
+                                        {hdrPairSummary ? ` · ${hdrPairSummary}` : ''}
                                       </span>
                                     ) : (
                                       <button
@@ -7765,10 +8020,10 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                         title="Abrir ou alterar opções de metodologia deste exercício"
                                       >
                                         {methodMeta.shortLabel}
-                                        {x.methodPair ? ` · ${x.methodPair}` : ''}
+                                        {hdrPairSummary ? ` · ${hdrPairSummary}` : ''}
                                       </button>
-                                    )
-                                  ) : (
+                                    );
+                                  })() : (
                                     !readOnly && (
                                       <button
                                         type="button"
@@ -9274,7 +9529,12 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                               )}
 
                               {/* Methodology Execution Banner & Interactive Options Inside Exercise */}
-                              {(isCardObsVisible || (!readOnly && !!openMethodPanels[j])) && (() => {
+                              {(() => {
+                                const resolvedPairs = getResolvedMethodPairs(x, x.sr || '3x12');
+                                const hasPairedSequence = Boolean(methodMeta?.supportsPairing) && resolvedPairs.length > 0;
+                                if (!(isCardObsVisible || (!readOnly && !!openMethodPanels[j]) || hasPairedSequence)) {
+                                  return null;
+                                }
                                 const currentMethod = (x.method || 'Tradicional') as TrainingMethodology;
                                 const activeMeta =
                                   methodMeta || METHODOLOGIES.find((m) => m.id === 'Tradicional')!;
@@ -9286,17 +9546,65 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                 ];
                                 const sameDayOthers = workoutExercises
                                   .filter((we) => we.j !== j)
-                                  .map((we) => we.x.n);
+                                  .map((we) => we.x);
                                 const pairChoices = Array.from(
                                   new Set([
-                                    ...sameDayOthers,
+                                    ...sameDayOthers.map((item) => item.n),
                                     ...store.lib.map((l) => l.n).filter((n) => n !== x.n),
                                   ])
                                 );
+                                const pairSummary = formatMethodPairSummary(x);
+                                const totalBlockExercises = 1 + resolvedPairs.length;
+
+                                const updateMethodPairsInEx = (
+                                  nextPairs: PairedMethodExercise[],
+                                  overrideMethod?: TrainingMethodology
+                                ) => {
+                                  updateStudent((st) => {
+                                    const ex = st.weeks[activeWeekIndex].ex[j];
+                                    const nextMethod = overrideMethod || ((ex.method || 'Tradicional') as TrainingMethodology);
+                                    if (overrideMethod) {
+                                      ex.method = overrideMethod;
+                                    }
+                                    const clean = nextPairs.map((item) => ({
+                                      n: item.n,
+                                      sr: (item.sr || ex.sr || '3x12').trim(),
+                                      k: Number.isFinite(Number(item.k)) ? Math.max(0, Number(item.k)) : 0,
+                                      ...(item.videoUrl?.trim() ? { videoUrl: item.videoUrl.trim() } : {}),
+                                    }));
+                                    ex.methodPairs = clean;
+                                    const validNames = clean.map((c) => c.n.trim()).filter(Boolean);
+                                    if (validNames.length > 0) {
+                                      ex.methodPair = validNames.join(' + ');
+                                      const nextMeta =
+                                        METHODOLOGIES.find((m) => m.id === nextMethod) || activeMeta;
+                                      const seqNames = [ex.n, ...validNames].join(' → ');
+                                      ex.methodDetail = `${nextMeta.shortLabel} (${validNames.length + 1} exercícios): ${seqNames} sem descanso entre eles.`;
+                                    } else {
+                                      delete ex.methodPair;
+                                    }
+                                  });
+                                };
+
+                                const expectedExtraCount = getExpectedPairedExtraCount(currentMethod);
+                                const editorSlotCount = activeMeta.supportsPairing
+                                  ? Math.max(expectedExtraCount, resolvedPairs.length, 1)
+                                  : 0;
+                                const editorSlots: PairedMethodExercise[] = Array.from(
+                                  { length: editorSlotCount },
+                                  (_, idx) =>
+                                    resolvedPairs[idx] || {
+                                      n: '',
+                                      sr: x.sr || '3x12',
+                                      k: 0,
+                                    }
+                                );
+
+                                const primaryVideoUrl = getSafeExternalVideoUrl(videoLibItem?.v);
 
                                 return (
                                   <div
-                                    className={`p-2.5 rounded-lg border text-xs space-y-2.5 ${
+                                    className={`p-3 rounded-xl border text-xs space-y-3 ${
                                       methodMeta
                                         ? `${methodMeta.badgeBg} ${methodMeta.badgeBorder}`
                                         : 'bg-[#18100d] border-[#3b1b18]'
@@ -9310,13 +9618,17 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                         />
                                         <div className="space-y-0.5 min-w-0">
                                           <strong
-                                            className="font-bold block"
+                                            className="font-bold block text-xs sm:text-sm"
                                             style={{
                                               color: methodMeta ? methodMeta.color : '#f2e8d2',
                                             }}
                                           >
                                             Metodologia: {activeMeta.name}
-                                            {x.methodPair ? ` (Combinado com ${x.methodPair})` : ''}
+                                            {activeMeta.supportsPairing && resolvedPairs.length > 0
+                                              ? ` · ${totalBlockExercises} Exercícios`
+                                              : pairSummary
+                                              ? ` (Combinado com ${pairSummary})`
+                                              : ''}
                                           </strong>
                                           {(x.methodDetail || activeMeta.defaultDetail) ? (
                                             <span className="text-[#efe6d2] block leading-relaxed">
@@ -9324,7 +9636,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                             </span>
                                           ) : (
                                             <span className="text-[#ab9a86] block text-[11px]">
-                                              Execução padrão — toque em "Opções de Metodologia" para aplicar Drop Set, Cluster, Bi-Set, etc.
+                                              Execução padrão — toque em "Opções de Metodologia" para montar Bi-Set (2 exercícios), Tri-Set (3 exercícios), Drop Set ou Cluster.
                                             </span>
                                           )}
                                         </div>
@@ -9339,7 +9651,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                               [j]: !prev[j],
                                             }))
                                           }
-                                          className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-colors flex-none ${
+                                          className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-colors flex-none ${
                                             isPanelOpen
                                               ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
                                               : 'bg-[#150c0c] border-[#d9ac3c]/45 text-[#d9ac3c] hover:bg-[#d9ac3c]/15'
@@ -9352,6 +9664,175 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                         </button>
                                       )}
                                     </div>
+
+                                    {/* Visual Hypertrophy Bi-Set / Tri-Set Sequence Cards (Loads, Sets, Reps & Video Links) */}
+                                    {activeMeta.supportsPairing && resolvedPairs.length > 0 && (
+                                      <div className="space-y-2 pt-2 border-t border-[#3b1b18]/70">
+                                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                                          <span className="font-bold text-[#d9ac3c] flex items-center gap-1.5">
+                                            <Layers className="w-3.5 h-3.5" />
+                                            <span>
+                                              Sequência do {currentMethod === 'Tri-Set' || resolvedPairs.length >= 2 ? 'Tri-Set' : activeMeta.shortLabel} ({totalBlockExercises} exercícios em sequência)
+                                            </span>
+                                          </span>
+                                          <span className="text-[10px] text-[#c2b29d]">
+                                            Transição sem pausa · Descanso após o {totalBlockExercises}º: {formatRestDuration(effectiveRestSec)}
+                                          </span>
+                                        </div>
+
+                                        {/* 1st Exercise (Main Card Exercise) */}
+                                        <div className="p-2.5 rounded-lg bg-[#150c0c]/90 border border-[#d9ac3c]/35 flex flex-wrap items-center justify-between gap-2">
+                                          <div className="min-w-0 flex-1 space-y-1">
+                                            <div className="flex items-center gap-2">
+                                              <span className="px-1.5 py-0.5 rounded bg-[#d9ac3c] text-black text-[10px] font-extrabold shrink-0">
+                                                1º
+                                              </span>
+                                              <strong className="text-xs sm:text-sm text-[#f2e8d2] font-bold truncate">
+                                                {x.n}
+                                              </strong>
+                                            </div>
+                                            <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[#c2b29d] tabular-nums pl-7">
+                                              <span className="px-1.5 py-0.5 rounded bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] font-semibold">
+                                                {effectiveSetsCount} séries × {x.actualReps || repsCount} reps
+                                              </span>
+                                              <span className="px-1.5 py-0.5 rounded bg-[#211312] border border-[#d9ac3c]/40 text-[#d9ac3c] font-bold">
+                                                Carga: {targetLoad > 0 ? `${targetLoad} kg` : 'Carga livre'}
+                                              </span>
+                                            </div>
+                                          </div>
+                                          <div className="flex items-center gap-1.5 flex-none">
+                                            {hasExerciseVideo && (
+                                              <button
+                                                type="button"
+                                                onClick={() => onOpenVideoPlayer(x.n)}
+                                                className="px-2.5 py-1.5 rounded-lg bg-[#d9ac3c] text-black text-[11px] font-bold inline-flex items-center gap-1 hover:brightness-110 cursor-pointer"
+                                                title={`Assistir execução de ${x.n}`}
+                                              >
+                                                <Play className="w-3 h-3 fill-current" />
+                                                <span>Ver vídeo</span>
+                                              </button>
+                                            )}
+                                            {primaryVideoUrl && (
+                                              <a
+                                                href={primaryVideoUrl}
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                                className="px-2.5 py-1.5 rounded-lg bg-[#211312] border border-[#d9ac3c]/45 text-[#d9ac3c] text-[11px] font-bold inline-flex items-center gap-1 hover:bg-[#d9ac3c]/15"
+                                                title={`Abrir link de ${x.n}`}
+                                              >
+                                                <ExternalLink className="w-3 h-3" />
+                                                <span>Link</span>
+                                              </a>
+                                            )}
+                                          </div>
+                                        </div>
+
+                                        {/* 2nd and 3rd Paired Exercises */}
+                                        {resolvedPairs.map((pair, pIdx) => {
+                                          const { sets: pSets, reps: pReps } = splitSrSetsReps(pair.sr || x.sr);
+                                          const pairVideoLib = getVideoLibItem(pair.n);
+                                          const hasLibVideo = Boolean(pairVideoLib && (pairVideoLib.v || pairVideoLib.vf));
+                                          const directUrl =
+                                            getSafeExternalVideoUrl(pair.videoUrl) ||
+                                            getSafeExternalVideoUrl(pairVideoLib?.v);
+                                          const pairLoad = Number(pair.k) || 0;
+
+                                          return (
+                                            <div
+                                              key={`${pair.n}_${pIdx}`}
+                                              className="p-2.5 rounded-lg bg-[#150c0c]/90 border border-[#6fa8bf]/40 flex flex-wrap items-center justify-between gap-2.5"
+                                            >
+                                              <div className="min-w-0 flex-1 space-y-1.5">
+                                                <div className="flex items-center gap-2">
+                                                  <span className="px-1.5 py-0.5 rounded bg-[#6fa8bf] text-[#08151a] text-[10px] font-extrabold shrink-0">
+                                                    {pIdx + 2}º
+                                                  </span>
+                                                  <strong className="text-xs sm:text-sm text-[#f2e8d2] font-bold truncate">
+                                                    {pair.n}
+                                                  </strong>
+                                                </div>
+                                                <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[#c2b29d] tabular-nums pl-7">
+                                                  <span className="px-1.5 py-0.5 rounded bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] font-semibold">
+                                                    {pSets} séries × {pReps} reps
+                                                  </span>
+                                                  {readOnly ? (
+                                                    <div className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#211312] border border-[#d9ac3c]/40">
+                                                      <span className="text-[#d9ac3c] font-bold">Carga:</span>
+                                                      <input
+                                                        type="number"
+                                                        min={0}
+                                                        step={studentRoundingStep}
+                                                        aria-label={`Carga de ${pair.n} em kg`}
+                                                        value={pairLoad || ''}
+                                                        placeholder="0"
+                                                        onChange={(e) => {
+                                                          const nextVal = Math.max(0, parseFloat(e.target.value) || 0);
+                                                          const updatedPairs = resolvedPairs.map((item, idx) =>
+                                                            idx === pIdx ? { ...item, k: nextVal } : item
+                                                          );
+                                                          updateStudent((st) => {
+                                                            st.weeks[activeWeekIndex].ex[j].methodPairs = updatedPairs;
+                                                            st.weeks[activeWeekIndex].ex[j].ku = new Date().toISOString();
+                                                          });
+                                                        }}
+                                                        className="w-14 bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded px-1.5 py-0.5 text-center text-[#d9ac3c] font-bold focus:outline-none"
+                                                      />
+                                                      <span className="text-[#d9ac3c] font-bold">kg</span>
+                                                    </div>
+                                                  ) : (
+                                                    <span className="px-1.5 py-0.5 rounded bg-[#211312] border border-[#d9ac3c]/40 text-[#d9ac3c] font-bold">
+                                                      Carga: {pairLoad > 0 ? `${pairLoad} kg` : 'Carga livre'}
+                                                    </span>
+                                                  )}
+                                                </div>
+                                              </div>
+
+                                              <div className="flex flex-wrap items-center gap-1.5 flex-none">
+                                                {hasLibVideo && (
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => onOpenVideoPlayer(pair.n)}
+                                                    className="px-2.5 py-1.5 rounded-lg bg-[#d9ac3c] text-black text-[11px] font-bold inline-flex items-center gap-1 hover:brightness-110 cursor-pointer"
+                                                    title={`Assistir execução de ${pair.n}`}
+                                                  >
+                                                    <Play className="w-3 h-3 fill-current" />
+                                                    <span>Ver vídeo</span>
+                                                  </button>
+                                                )}
+                                                {directUrl && (
+                                                  <a
+                                                    href={directUrl}
+                                                    target="_blank"
+                                                    rel="noopener noreferrer"
+                                                    className="px-2.5 py-1.5 rounded-lg bg-[#211312] border border-[#6fa8bf]/60 text-[#6fa8bf] text-[11px] font-bold inline-flex items-center gap-1 hover:bg-[#6fa8bf]/15"
+                                                    title={`Abrir link do exercício ${pair.n}`}
+                                                  >
+                                                    <ExternalLink className="w-3 h-3" />
+                                                    <span>Abrir link</span>
+                                                  </a>
+                                                )}
+                                                {!hasLibVideo && !directUrl && !readOnly && (
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => onOpenVideoEdit(pair.n)}
+                                                    className="px-2 py-1.5 rounded-lg bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#d9ac3c] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                                                    title={`Adicionar vídeo ou link para ${pair.n}`}
+                                                  >
+                                                    <Link2 className="w-3 h-3" />
+                                                    <span>+ Link / Vídeo</span>
+                                                  </button>
+                                                )}
+                                                {!hasLibVideo && !directUrl && readOnly && (
+                                                  <span className="text-[10px] text-[#ab9a86] italic px-1.5">
+                                                    Sem link cadastrado
+                                                  </span>
+                                                )}
+                                              </div>
+                                            </div>
+                                          );
+                                        })}
+                                      </div>
+                                    )}
 
                                     {isPanelOpen && !readOnly && (
                                       <div className="pt-2.5 border-t border-[#3b1b18]/80 space-y-2.5">
@@ -9385,6 +9866,18 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                                     ex.method = m.id;
                                                     if (!m.supportsPairing) {
                                                       delete ex.methodPair;
+                                                      delete ex.methodPairs;
+                                                    } else {
+                                                      const needed = getExpectedPairedExtraCount(m.id);
+                                                      const existingPairs = getResolvedMethodPairs(ex, ex.sr || '3x12');
+                                                      const nextPairs = [...existingPairs];
+                                                      while (nextPairs.length < needed) {
+                                                        nextPairs.push({ n: '', sr: ex.sr || '3x12', k: 0 });
+                                                      }
+                                                      ex.methodPairs =
+                                                        m.id === 'Tri-Set'
+                                                          ? nextPairs.slice(0, 2)
+                                                          : nextPairs.slice(0, Math.max(1, nextPairs.length));
                                                     }
                                                     if (
                                                       !ex.methodDetail ||
@@ -9417,33 +9910,256 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                         </div>
 
                                         {activeMeta.supportsPairing && (
-                                          <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center pt-1">
-                                            <label className="sm:col-span-4 text-[#ab9a86] font-medium">
-                                              Combinar ({activeMeta.shortLabel}) com:
-                                            </label>
-                                            <select
-                                              value={x.methodPair || ''}
-                                              onChange={(e) => {
-                                                const pairName = e.target.value;
-                                                updateStudent((st) => {
-                                                  const ex = st.weeks[activeWeekIndex].ex[j];
-                                                  if (pairName) {
-                                                    ex.methodPair = pairName;
-                                                    ex.methodDetail = `${activeMeta.shortLabel} em sequência direta com ${pairName} sem descanso entre eles.`;
-                                                  } else {
-                                                    delete ex.methodPair;
+                                          <div className="p-2.5 rounded-xl bg-[#150c0c] border border-[#6fa8bf]/35 space-y-2.5">
+                                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                              <div>
+                                                <strong className="text-[11px] text-[#6fa8bf] block">
+                                                  Configurar Exercícios do Bloco (2 ou 3 exercícios)
+                                                </strong>
+                                                <span className="text-[10px] text-[#ab9a86]">
+                                                  1º Principal: <strong className="text-[#f2e8d2]">{x.n}</strong> ({effectiveSetsCount}×{x.actualReps || repsCount} · {targetLoad > 0 ? `${targetLoad} kg` : 'Carga livre'})
+                                                </span>
+                                              </div>
+                                              <div className="flex items-center gap-1.5">
+                                                <button
+                                                  type="button"
+                                                  onClick={() =>
+                                                    updateMethodPairsInEx(editorSlots.slice(0, 1), 'Bi-Set / Super-Set')
                                                   }
-                                                });
-                                              }}
-                                              className="sm:col-span-8 bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-2.5 py-1.5 text-[#f2e8d2] focus:outline-none"
-                                            >
-                                              <option value="">Selecionar exercício pareado...</option>
-                                              {pairChoices.map((opt) => (
-                                                <option key={opt} value={opt}>
-                                                  {opt}
-                                                </option>
-                                              ))}
-                                            </select>
+                                                  className={`px-2.5 py-1 rounded-lg border text-[10px] font-bold cursor-pointer transition-colors ${
+                                                    currentMethod === 'Bi-Set / Super-Set' && editorSlots.length <= 1
+                                                      ? 'bg-[#6fa8bf]/20 border-[#6fa8bf] text-[#6fa8bf]'
+                                                      : 'bg-[#1a110e] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2]'
+                                                  }`}
+                                                >
+                                                  Bi-Set (2 exercícios)
+                                                </button>
+                                                <button
+                                                  type="button"
+                                                  onClick={() => {
+                                                    const two = [...editorSlots];
+                                                    while (two.length < 2) {
+                                                      two.push({ n: '', sr: x.sr || '3x12', k: 0 });
+                                                    }
+                                                    updateMethodPairsInEx(two.slice(0, 2), 'Tri-Set');
+                                                  }}
+                                                  className={`px-2.5 py-1 rounded-lg border text-[10px] font-bold cursor-pointer transition-colors ${
+                                                    currentMethod === 'Tri-Set' || editorSlots.length >= 2
+                                                      ? 'bg-[#6fa8bf]/20 border-[#6fa8bf] text-[#6fa8bf]'
+                                                      : 'bg-[#1a110e] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2]'
+                                                  }`}
+                                                >
+                                                  Tri-Set (3 exercícios)
+                                                </button>
+                                              </div>
+                                            </div>
+
+                                            <div className="space-y-2">
+                                              {editorSlots.map((slot, sIdx) => {
+                                                const { sets, reps } = splitSrSetsReps(slot.sr || x.sr);
+                                                const slotVideoLib = slot.n ? getVideoLibItem(slot.n) : undefined;
+                                                const hasSlotLibVideo = Boolean(slotVideoLib && (slotVideoLib.v || slotVideoLib.vf));
+                                                const slotResolvedUrl =
+                                                  getSafeExternalVideoUrl(slot.videoUrl) ||
+                                                  getSafeExternalVideoUrl(slotVideoLib?.v);
+
+                                                return (
+                                                  <div
+                                                    key={sIdx}
+                                                    className="p-2.5 rounded-lg bg-[#1a110e] border border-[#3b1b18] space-y-2"
+                                                  >
+                                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                                      <span className="text-[11px] font-bold text-[#6fa8bf] flex items-center gap-1.5">
+                                                        <span className="px-1.5 py-0.5 rounded bg-[#6fa8bf] text-[#08151a] text-[10px] font-extrabold">
+                                                          {sIdx + 2}º
+                                                        </span>
+                                                        <span>Exercício Pareado</span>
+                                                      </span>
+                                                      <div className="flex items-center gap-1.5">
+                                                        {slot.n && (
+                                                          <button
+                                                            type="button"
+                                                            onClick={() =>
+                                                              hasSlotLibVideo
+                                                                ? onOpenVideoPlayer(slot.n)
+                                                                : onOpenVideoEdit(slot.n)
+                                                            }
+                                                            className="px-2 py-0.5 rounded bg-[#211312] border border-[#d9ac3c]/40 text-[#d9ac3c] text-[10px] font-semibold cursor-pointer hover:bg-[#d9ac3c]/15"
+                                                          >
+                                                            {hasSlotLibVideo ? 'Ver vídeo da Biblioteca' : '+ Vídeo na Biblioteca'}
+                                                          </button>
+                                                        )}
+                                                        {sIdx > 0 && (
+                                                          <button
+                                                            type="button"
+                                                            onClick={() =>
+                                                              updateMethodPairsInEx(
+                                                                editorSlots.filter((_, idx) => idx !== sIdx),
+                                                                'Bi-Set / Super-Set'
+                                                              )
+                                                            }
+                                                            className="px-2 py-0.5 rounded bg-[#210b0a] border border-[#c0261c]/40 text-[#f87171] text-[10px] font-semibold cursor-pointer hover:bg-[#c0261c]/15"
+                                                          >
+                                                            Remover 3º
+                                                          </button>
+                                                        )}
+                                                      </div>
+                                                    </div>
+
+                                                    <select
+                                                      value={slot.n}
+                                                      onChange={(e) => {
+                                                        const chosenName = e.target.value;
+                                                        const sameDayMatch = sameDayOthers.find(
+                                                          (item) => item.n === chosenName
+                                                        );
+                                                        const matchLoad = sameDayMatch
+                                                          ? getExerciseLoad(student, sameDayMatch)
+                                                          : 0;
+                                                        const next = editorSlots.map((item, idx) =>
+                                                          idx === sIdx
+                                                            ? {
+                                                                ...item,
+                                                                n: chosenName,
+                                                                ...(sameDayMatch
+                                                                  ? {
+                                                                      sr: sameDayMatch.sr || item.sr,
+                                                                      k: matchLoad > 0 ? matchLoad : item.k || 0,
+                                                                    }
+                                                                  : {}),
+                                                              }
+                                                            : item
+                                                        );
+                                                        updateMethodPairsInEx(next);
+                                                      }}
+                                                      className="w-full bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-2.5 py-1.5 text-[#f2e8d2] focus:outline-none"
+                                                    >
+                                                      <option value="">Selecionar {sIdx + 2}º exercício...</option>
+                                                      {pairChoices.map((opt) => (
+                                                        <option key={opt} value={opt}>
+                                                          {opt}
+                                                        </option>
+                                                      ))}
+                                                    </select>
+
+                                                    <div className="grid grid-cols-3 gap-2">
+                                                      <div>
+                                                        <label className="block text-[10px] text-[#ab9a86] mb-0.5">
+                                                          Carga (kg)
+                                                        </label>
+                                                        <input
+                                                          type="number"
+                                                          min={0}
+                                                          step={0.5}
+                                                          value={slot.k ?? 0}
+                                                          onChange={(e) => {
+                                                            const val = Math.max(0, parseFloat(e.target.value) || 0);
+                                                            const next = editorSlots.map((item, idx) =>
+                                                              idx === sIdx ? { ...item, k: val } : item
+                                                            );
+                                                            updateMethodPairsInEx(next);
+                                                          }}
+                                                          className="w-full bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-2.5 py-1.5 text-[#f2e8d2] font-bold tabular-nums focus:outline-none"
+                                                        />
+                                                      </div>
+                                                      <div>
+                                                        <label className="block text-[10px] text-[#ab9a86] mb-0.5">
+                                                          Séries
+                                                        </label>
+                                                        <input
+                                                          type="number"
+                                                          min={1}
+                                                          max={20}
+                                                          value={sets}
+                                                          onChange={(e) => {
+                                                            const nextSets = e.target.value.replace(/\D/g, '') || '3';
+                                                            const next = editorSlots.map((item, idx) =>
+                                                              idx === sIdx
+                                                                ? { ...item, sr: `${nextSets}x${reps}` }
+                                                                : item
+                                                            );
+                                                            updateMethodPairsInEx(next);
+                                                          }}
+                                                          className="w-full bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-2.5 py-1.5 text-[#f2e8d2] font-bold tabular-nums focus:outline-none"
+                                                        />
+                                                      </div>
+                                                      <div>
+                                                        <label className="block text-[10px] text-[#ab9a86] mb-0.5">
+                                                          Repetições
+                                                        </label>
+                                                        <input
+                                                          type="text"
+                                                          value={reps}
+                                                          placeholder="12 ou 10-12"
+                                                          onChange={(e) => {
+                                                            const nextReps = e.target.value || '12';
+                                                            const next = editorSlots.map((item, idx) =>
+                                                              idx === sIdx
+                                                                ? { ...item, sr: `${sets}x${nextReps}` }
+                                                                : item
+                                                            );
+                                                            updateMethodPairsInEx(next);
+                                                          }}
+                                                          className="w-full bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-2.5 py-1.5 text-[#f2e8d2] font-bold tabular-nums focus:outline-none"
+                                                        />
+                                                      </div>
+                                                    </div>
+
+                                                    <div className="space-y-1">
+                                                      <label className="block text-[10px] text-[#ab9a86]">
+                                                        Link demonstrativo / execução (opcional — YouTube, Instagram, etc.)
+                                                      </label>
+                                                      <div className="flex items-center gap-1.5">
+                                                        <input
+                                                          type="url"
+                                                          value={slot.videoUrl || ''}
+                                                          placeholder={
+                                                            slotVideoLib?.v
+                                                              ? `Biblioteca: ${slotVideoLib.v}`
+                                                              : 'https://youtube.com/... (para o aluno saber o exercício)'
+                                                          }
+                                                          onChange={(e) => {
+                                                            const next = editorSlots.map((item, idx) =>
+                                                              idx === sIdx ? { ...item, videoUrl: e.target.value } : item
+                                                            );
+                                                            updateMethodPairsInEx(next);
+                                                          }}
+                                                          className="flex-1 bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-2.5 py-1.5 text-[#f2e8d2] text-[11px] focus:outline-none"
+                                                        />
+                                                        {slotResolvedUrl && (
+                                                          <a
+                                                            href={slotResolvedUrl}
+                                                            target="_blank"
+                                                            rel="noopener noreferrer"
+                                                            className="px-2.5 py-1.5 rounded-lg bg-[#211312] border border-[#6fa8bf]/50 text-[#6fa8bf] text-[11px] font-bold inline-flex items-center gap-1 shrink-0"
+                                                            title="Testar link do exercício"
+                                                          >
+                                                            <ExternalLink className="w-3 h-3" />
+                                                            <span>Testar</span>
+                                                          </a>
+                                                        )}
+                                                      </div>
+                                                    </div>
+                                                  </div>
+                                                );
+                                              })}
+
+                                              {editorSlots.length < 2 && (
+                                                <button
+                                                  type="button"
+                                                  onClick={() =>
+                                                    updateMethodPairsInEx(
+                                                      [...editorSlots, { n: '', sr: x.sr || '3x12', k: 0 }],
+                                                      'Tri-Set'
+                                                    )
+                                                  }
+                                                  className="w-full py-1.5 rounded-lg border border-dashed border-[#6fa8bf]/60 text-[#6fa8bf] hover:bg-[#6fa8bf]/10 text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer transition-colors"
+                                                >
+                                                  <Plus className="w-3.5 h-3.5" />
+                                                  <span>Adicionar 3º Exercício (Converter em Tri-Set)</span>
+                                                </button>
+                                              )}
+                                            </div>
                                           </div>
                                         )}
 

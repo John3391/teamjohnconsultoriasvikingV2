@@ -15,6 +15,8 @@ import {
   getMethodologyMeta,
   getPaymentStatus,
   getResolvedExerciseRM,
+  getResolvedMethodPairs,
+  getSafeExternalVideoUrl,
   getStudentLoadRoundingStep,
   isCardioExercise,
   isMobilityExercise,
@@ -454,9 +456,23 @@ export const exportWorkoutPDF = async ({
           );
         }
         if (ex.method && ex.method !== 'Tradicional') {
-          const pairText = ex.methodPair ? ` (+ ${ex.methodPair})` : '';
+          const pairs = getResolvedMethodPairs(ex, ex.sr || '3x12');
+          const pairText =
+            pairs.length > 0
+              ? ` (+ ${pairs.map((p) => p.n).join(' + ')})`
+              : ex.methodPair
+              ? ` (+ ${ex.methodPair})`
+              : '';
           const detText = ex.methodDetail ? ` - ${ex.methodDetail}` : '';
           subLines.push(`Metodo: ${ex.method}${pairText}${detText}`);
+          pairs.forEach((p, pIdx) => {
+            const safeLink = getSafeExternalVideoUrl(p.videoUrl);
+            const linkText = safeLink ? ` | Link: ${safeLink}` : '';
+            const loadText = p.k && p.k > 0 ? ` · ${p.k} kg` : '';
+            subLines.push(
+              `  ${pIdx + 2}o Exercicio: ${p.n} · ${p.sr || ex.sr}${loadText}${linkText}`
+            );
+          });
         } else if (ex.methodDetail) {
           subLines.push(`Protocolo: ${ex.methodDetail}`);
         }
@@ -776,14 +792,23 @@ export const exportFinancialReportPDF = async (store: TeamStore): Promise<PDFExp
 };
 
 // Sanitized html2canvas -> multi-page sliced A4 PDF (fixes Tailwind v4 oklch/oklab, CORS taint, scrollY & smart page breaks)
+const UNSUPPORTED_COLOR_CHECK_RE = /(?:oklch|oklab|color-mix|\blab\(|\blch\(|\bcolor\()/i;
+const SAFE_COLOR_OUTPUT_RE = /^(?:#[0-9a-f]{3,8}|rgba?\([^)]+\)|hsla?\([^)]+\)|transparent)$/i;
+
 const resolveCssColorToRgba = (() => {
   let ctx: CanvasRenderingContext2D | null = null;
   const cache = new Map<string, string>();
   return (colorExpr: string): string => {
     const trimmed = colorExpr.trim();
     if (!trimmed) return trimmed;
+    if (SAFE_COLOR_OUTPUT_RE.test(trimmed) && !UNSUPPORTED_COLOR_CHECK_RE.test(trimmed)) {
+      return trimmed;
+    }
     const hit = cache.get(trimmed);
     if (hit !== undefined) return hit;
+    if (/\bvar\(/i.test(trimmed)) {
+      return 'rgba(217, 172, 60, 0.2)';
+    }
     try {
       if (!ctx && typeof document !== 'undefined') {
         const c = document.createElement('canvas');
@@ -791,32 +816,68 @@ const resolveCssColorToRgba = (() => {
         c.height = 1;
         ctx = c.getContext('2d', { willReadFrequently: true });
       }
-      if (!ctx) return trimmed;
+      if (!ctx) return 'rgba(217, 172, 60, 0.2)';
+
+      const sentinel = '#010203';
       ctx.clearRect(0, 0, 1, 1);
-      ctx.fillStyle = '#000000';
+      ctx.fillStyle = sentinel;
       ctx.fillStyle = trimmed;
       const normalized = ctx.fillStyle;
-      if (normalized && !/oklch|oklab|color-mix|\blab\(|\blch\(/i.test(normalized)) {
+
+      if (normalized === sentinel && trimmed.toLowerCase() !== sentinel && trimmed.toLowerCase() !== 'rgb(1, 2, 3)') {
+        const fallback = 'rgba(217, 172, 60, 0.2)';
+        cache.set(trimmed, fallback);
+        return fallback;
+      }
+
+      if (normalized && SAFE_COLOR_OUTPUT_RE.test(normalized) && !UNSUPPORTED_COLOR_CHECK_RE.test(normalized)) {
         cache.set(trimmed, normalized);
         return normalized;
       }
+
       ctx.clearRect(0, 0, 1, 1);
       ctx.fillStyle = trimmed;
       ctx.fillRect(0, 0, 1, 1);
       const data = ctx.getImageData(0, 0, 1, 1).data;
-      const rgba = `rgba(${data[0]}, ${data[1]}, ${data[2]}, ${(data[3] / 255).toFixed(3)})`;
+      const alpha = Number((data[3] / 255).toFixed(3));
+      const rgba = `rgba(${data[0]}, ${data[1]}, ${data[2]}, ${alpha})`;
       cache.set(trimmed, rgba);
       return rgba;
     } catch {
-      return '#150c0c';
+      return 'rgba(217, 172, 60, 0.2)';
     }
   };
 })();
 
-const UNSUPPORTED_COLOR_FN_RE = /(?:oklch|oklab|color-mix|lab|lch)\([^()]*(?:\([^()]*\)[^()]*)*\)/gi;
+const INNERMOST_COLOR_FN_RE = /(?:oklch|oklab|color-mix|lab|lch|color)\([^()]*\)/gi;
+const NESTED_COLOR_FN_RE = /(?:oklch|oklab|color-mix|lab|lch|color)\([^()]*(?:\([^()]*\)[^()]*)*\)/gi;
 
-const sanitizeCssTextForHtml2Canvas = (cssText: string): string =>
-  cssText.replace(UNSUPPORTED_COLOR_FN_RE, (match) => resolveCssColorToRgba(match));
+const sanitizeCssTextForHtml2Canvas = (cssText: string): string => {
+  let out = cssText
+    .replace(
+      /(\(\s*)in\s+(?:oklab|oklch|lab|lch|srgb|srgb-linear|display-p3|a98-rgb|prophoto-rgb|rec2020|hsl|hwb)(?:\s+(?:shorter|longer|increasing|decreasing)\s+hue)?\s*,\s*/gi,
+      '$1'
+    )
+    .replace(
+      /\s+in\s+(?:oklab|oklch|lab|lch|srgb|srgb-linear|display-p3|a98-rgb|prophoto-rgb|rec2020|hsl|hwb)(?:\s+(?:shorter|longer|increasing|decreasing)\s+hue)?(?=\s*,|\s*\)|\s*;|\s*\})/gi,
+      ''
+    );
+
+  // Resolve innermost color functions first (e.g., oklch(...) inside color-mix(...))
+  for (let pass = 0; pass < 4; pass++) {
+    if (!UNSUPPORTED_COLOR_CHECK_RE.test(out)) break;
+    const next = out.replace(INNERMOST_COLOR_FN_RE, (match) => resolveCssColorToRgba(match));
+    if (next === out) break;
+    out = next;
+  }
+
+  // Fallback for any remaining multi-nested color expressions (e.g. color-mix with var(...))
+  if (UNSUPPORTED_COLOR_CHECK_RE.test(out)) {
+    out = out.replace(NESTED_COLOR_FN_RE, (match) => resolveCssColorToRgba(match));
+  }
+
+  return out;
+};
 
 const parseHexColorRgb = (hex: string): [number, number, number] => {
   const clean = hex.replace('#', '');
@@ -901,14 +962,11 @@ export const exportHtmlElementToPDF = async ({
     windowWidth,
     imageTimeout: 8000,
     onclone: (clonedDoc, clonedEl) => {
-      // 1. Rewrite any <style> tags that contain Tailwind v4 oklch/oklab/color-mix expressions
-      clonedDoc.querySelectorAll('style').forEach((styleTag) => {
-        if (styleTag.textContent && /oklch|oklab|color-mix|\blab\(|\blch\(/i.test(styleTag.textContent)) {
-          styleTag.textContent = sanitizeCssTextForHtml2Canvas(styleTag.textContent);
-        }
-      });
+      const win = clonedDoc.defaultView || window;
+      const isStylableNode = (n: unknown): n is HTMLElement | SVGElement =>
+        !!n && typeof n === 'object' && (n as Node).nodeType === 1 && 'style' in n;
 
-      // 2. Ensure cloned element has stable target layout width & unhides hidden offscreen containers
+      // 1. Ensure cloned element has stable target layout width & unhides hidden offscreen containers
       clonedEl.style.width = `${windowWidth}px`;
       clonedEl.style.maxWidth = 'none';
       clonedEl.style.boxSizing = 'border-box';
@@ -924,7 +982,7 @@ export const exportHtmlElementToPDF = async ({
         cur = cur.parentElement;
       }
 
-      // 3. Guard images against non-CORS tainting or broken loads
+      // 2. Guard images against non-CORS tainting or broken loads
       const origin = typeof window !== 'undefined' ? window.location.origin : '';
       clonedEl.querySelectorAll('img').forEach((img) => {
         const src = img.getAttribute('src') || '';
@@ -937,9 +995,9 @@ export const exportHtmlElementToPDF = async ({
         }
       });
 
-      // 4. Stabilize Recharts/D3 SVG sizing & visibility inside cloned tree
+      // 3. Stabilize Recharts/D3 SVG sizing & visibility inside cloned tree
       clonedEl.querySelectorAll('.recharts-wrapper, .recharts-responsive-container').forEach((wrapper) => {
-        if (wrapper instanceof HTMLElement) {
+        if (isStylableNode(wrapper)) {
           wrapper.style.overflow = 'visible';
         }
       });
@@ -953,42 +1011,132 @@ export const exportHtmlElementToPDF = async ({
         }
       });
 
-      // 5. Inline-sanitize computed colors so html2canvas never receives oklch/oklab strings
-      const allNodes = [clonedEl, ...Array.from(clonedEl.querySelectorAll('*'))];
-      const win = clonedDoc.defaultView || window;
-      const colorProps = [
+      // 4. Inline-sanitize computed colors BEFORE rewriting stylesheets so CSS vars resolve accurately
+      // Note: Do NOT check `instanceof HTMLElement` across html2canvas's clone iframe realm.
+      const nodesToSanitize: Element[] = [];
+      if (clonedDoc.documentElement) nodesToSanitize.push(clonedDoc.documentElement);
+      if (clonedDoc.body) nodesToSanitize.push(clonedDoc.body);
+      nodesToSanitize.push(clonedEl, ...Array.from(clonedEl.querySelectorAll('*')));
+
+      const cssColorProps = [
         'color',
-        'backgroundColor',
-        'borderTopColor',
-        'borderRightColor',
-        'borderBottomColor',
-        'borderLeftColor',
-        'outlineColor',
+        'background-color',
+        'border-top-color',
+        'border-right-color',
+        'border-bottom-color',
+        'border-left-color',
+        'border-block-start-color',
+        'border-block-end-color',
+        'border-inline-start-color',
+        'border-inline-end-color',
+        'outline-color',
+        'text-decoration-color',
+        'caret-color',
+        'column-rule-color',
+        'accent-color',
         'fill',
         'stroke',
+        'stop-color',
+        'flood-color',
+        'lighting-color',
+        '-webkit-text-fill-color',
+        '-webkit-text-stroke-color',
       ] as const;
 
-      allNodes.forEach((node) => {
-        if (!(node instanceof HTMLElement || node instanceof SVGElement)) return;
+      const svgColorAttrs = ['fill', 'stroke', 'stop-color', 'flood-color', 'lighting-color', 'color'] as const;
+
+      nodesToSanitize.forEach((node) => {
+        if (!isStylableNode(node)) return;
         const computed = win.getComputedStyle(node);
         const styleTarget = node.style;
-        colorProps.forEach((prop) => {
-          const val = (computed as unknown as Record<string, string | undefined>)[prop];
-          if (val && /oklch|oklab|color-mix|\blab\(|\blch\(/i.test(val)) {
-            (styleTarget as unknown as Record<string, string>)[prop] = resolveCssColorToRgba(val);
+
+        cssColorProps.forEach((prop) => {
+          const val = computed.getPropertyValue(prop);
+          if (val && UNSUPPORTED_COLOR_CHECK_RE.test(val)) {
+            styleTarget.setProperty(prop, resolveCssColorToRgba(val), 'important');
           }
         });
-        if (computed.backgroundImage && /oklch|oklab|color-mix/i.test(computed.backgroundImage)) {
-          styleTarget.backgroundImage = sanitizeCssTextForHtml2Canvas(computed.backgroundImage);
+
+        const bgImg = computed.getPropertyValue('background-image');
+        if (
+          bgImg &&
+          bgImg !== 'none' &&
+          (UNSUPPORTED_COLOR_CHECK_RE.test(bgImg) || /\bin\s+(?:oklab|oklch|lab|lch|srgb|display-p3)/i.test(bgImg))
+        ) {
+          const sanitizedBg = sanitizeCssTextForHtml2Canvas(bgImg);
+          styleTarget.setProperty(
+            'background-image',
+            UNSUPPORTED_COLOR_CHECK_RE.test(sanitizedBg) ? 'none' : sanitizedBg,
+            'important'
+          );
         }
-        if (computed.boxShadow && /oklch|oklab|color-mix/i.test(computed.boxShadow)) {
-          styleTarget.boxShadow = 'none';
-        }
-        const backdropVal = (computed as unknown as { backdropFilter?: string }).backdropFilter;
-        if (backdropVal && backdropVal !== 'none') {
-          (styleTarget as unknown as { backdropFilter: string }).backdropFilter = 'none';
+
+        ['box-shadow', 'text-shadow'].forEach((shadowProp) => {
+          const shadowVal = computed.getPropertyValue(shadowProp);
+          if (shadowVal && shadowVal !== 'none' && UNSUPPORTED_COLOR_CHECK_RE.test(shadowVal)) {
+            const sanitizedShadow = sanitizeCssTextForHtml2Canvas(shadowVal);
+            styleTarget.setProperty(
+              shadowProp,
+              UNSUPPORTED_COLOR_CHECK_RE.test(sanitizedShadow) ? 'none' : sanitizedShadow,
+              'important'
+            );
+          }
+        });
+
+        ['backdrop-filter', '-webkit-backdrop-filter'].forEach((bfProp) => {
+          const bfVal = computed.getPropertyValue(bfProp);
+          if (bfVal && bfVal !== 'none') {
+            styleTarget.setProperty(bfProp, 'none', 'important');
+          }
+        });
+
+        svgColorAttrs.forEach((attr) => {
+          const attrVal = node.getAttribute(attr);
+          if (attrVal && UNSUPPORTED_COLOR_CHECK_RE.test(attrVal)) {
+            node.setAttribute(attr, resolveCssColorToRgba(attrVal));
+          }
+        });
+      });
+
+      // 5. Rewrite <style> tags and inline-sanitize same-origin <link rel="stylesheet"> sheets
+      // so CSS variables and pseudo-elements (::before/::after) cannot introduce oklch/oklab
+      clonedDoc.querySelectorAll('style').forEach((styleTag) => {
+        if (
+          styleTag.textContent &&
+          (UNSUPPORTED_COLOR_CHECK_RE.test(styleTag.textContent) ||
+            /\bin\s+(?:oklab|oklch|lab|lch|srgb|display-p3)/i.test(styleTag.textContent))
+        ) {
+          styleTag.textContent = sanitizeCssTextForHtml2Canvas(styleTag.textContent);
         }
       });
+
+      try {
+        Array.from(clonedDoc.styleSheets).forEach((sheet) => {
+          const owner = sheet.ownerNode;
+          if (!owner || owner.nodeName !== 'LINK') return;
+          try {
+            const rules = sheet.cssRules;
+            if (!rules) return;
+            const rawCss = Array.from(rules)
+              .map((r) => r.cssText)
+              .join('\n');
+            if (
+              UNSUPPORTED_COLOR_CHECK_RE.test(rawCss) ||
+              /\bin\s+(?:oklab|oklch|lab|lch|srgb|display-p3)/i.test(rawCss)
+            ) {
+              const replacementStyle = clonedDoc.createElement('style');
+              replacementStyle.textContent = sanitizeCssTextForHtml2Canvas(rawCss);
+              owner.parentNode?.insertBefore(replacementStyle, owner);
+              (owner as HTMLLinkElement).disabled = true;
+              owner.parentNode?.removeChild(owner);
+            }
+          } catch {
+            // Cross-origin stylesheet; computed inline styles already cover rendered nodes
+          }
+        });
+      } catch {
+        // Ignore styleSheets iteration errors
+      }
     },
   });
 

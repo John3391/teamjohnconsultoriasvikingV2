@@ -2,6 +2,7 @@ import {
   Student,
   WeekPeriod,
   ExerciseSetItem,
+  PairedMethodExercise,
   PhaseType,
   PaymentPlan,
   TrainingMethodology,
@@ -972,6 +973,68 @@ export const METHODOLOGIES: MethodologyMeta[] = [
 export const getMethodologyMeta = (method?: string): MethodologyMeta | null => {
   if (!method || method === 'Tradicional') return null;
   return METHODOLOGIES.find((m) => m.id === method) || null;
+};
+
+export const getExpectedPairedExtraCount = (method?: string): number => {
+  if (method === 'Tri-Set') return 2;
+  if (method === 'Bi-Set / Super-Set' || method === 'Pré-Exaustão') return 1;
+  return 0;
+};
+
+export const getSafeExternalVideoUrl = (url?: string | null): string | null => {
+  const trimmed = (url || '').trim();
+  if (!trimmed) return null;
+  if (/^https?:\/\/\S+/i.test(trimmed)) return trimmed;
+  if (/^(?:www\.)?(?:youtube\.com|youtu\.be|vimeo\.com|instagram\.com|drive\.google\.com)\/\S+/i.test(trimmed)) {
+    return `https://${trimmed}`;
+  }
+  return null;
+};
+
+export const getResolvedMethodPairs = (
+  ex: Pick<ExerciseSetItem, 'method' | 'methodPair' | 'methodPairs'> & {
+    sr?: string;
+    k?: number;
+  },
+  fallbackSr = '3x12'
+): PairedMethodExercise[] => {
+  const meta = getMethodologyMeta(ex.method);
+  if (!meta?.supportsPairing) return [];
+
+  if (Array.isArray(ex.methodPairs) && ex.methodPairs.length > 0) {
+    return ex.methodPairs
+      .filter((item) => item && typeof item.n === 'string' && item.n.trim().length > 0)
+      .map((item) => ({
+        n: item.n.trim(),
+        sr: (item.sr || ex.sr || fallbackSr).trim(),
+        k: Number.isFinite(Number(item.k)) ? Math.max(0, Number(item.k)) : 0,
+        ...(item.videoUrl?.trim() ? { videoUrl: item.videoUrl.trim() } : {}),
+      }));
+  }
+
+  const rawPair = (ex.methodPair || '').trim();
+  if (!rawPair) return [];
+
+  const splitNames = rawPair
+    .split(/\s*\+\s*/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+
+  return splitNames.map((name) => ({
+    n: name,
+    sr: (ex.sr || fallbackSr).trim(),
+    k: 0,
+  }));
+};
+
+export const formatMethodPairSummary = (
+  ex: Pick<ExerciseSetItem, 'method' | 'methodPair' | 'methodPairs'>
+): string => {
+  const pairs = getResolvedMethodPairs(ex);
+  if (pairs.length > 0) {
+    return pairs.map((p) => p.n).join(' + ');
+  }
+  return (ex.methodPair || '').trim();
 };
 
 export const getRecommendedMethodologies = (item?: {
@@ -2062,7 +2125,8 @@ export const getDefaultProgressionInstruction = (
     return `Respeite rigorosamente os 15s intra-série para maximizar recrutamento metabólico. Registre o RPE final e aumente +2.5 kg ao superar o volume alvo.`;
   }
   if (x.method === 'Bi-Set / Super-Set' || x.method === 'Tri-Set' || x.method === 'Pré-Exaustão') {
-    return `Realize a transição imediata sem pausa${x.methodPair ? ` com ${x.methodPair}` : ''}. Ajuste a carga para manter execução limpa até o fim da sequência.`;
+    const pairSummary = formatMethodPairSummary(x);
+    return `Realize a transição imediata sem pausa${pairSummary ? ` com ${pairSummary}` : ''}. Ajuste as cargas para manter execução limpa até o fim da sequência.`;
   }
   if (isAccessory) {
     return `Dupla progressão: ajuste a carga livremente para trabalhar próximo ao RPE ${rpeTarget}. Ao completar ${setsCount}×${repsCount} limpas, aumente +2.5 kg na próxima sessão.`;
@@ -2864,6 +2928,14 @@ export const sanitizeTemplateWeeks = (weeks: WeekPeriod[]): WeekPeriod[] => {
       if (x.equip) cleanEx.equip = x.equip;
       if (x.methodDetail) cleanEx.methodDetail = x.methodDetail;
       if (x.methodPair) cleanEx.methodPair = x.methodPair;
+      if (x.methodPairs && x.methodPairs.length > 0) {
+        cleanEx.methodPairs = x.methodPairs.map((pair) => ({
+          n: pair.n,
+          ...(pair.sr ? { sr: pair.sr } : {}),
+          ...(pair.k !== undefined ? { k: Number(pair.k) || 0 } : {}),
+          ...(pair.videoUrl ? { videoUrl: pair.videoUrl } : {}),
+        }));
+      }
       if (x.progression) cleanEx.progression = x.progression;
       return cleanEx;
     }),

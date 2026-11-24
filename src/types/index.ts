@@ -67,6 +67,13 @@ export interface ExerciseFeedback {
   d: string; // YYYY-MM-DD
 }
 
+export interface PairedMethodExercise {
+  n: string; // Exercise name
+  sr?: string; // Sets x Reps (e.g. '3x12')
+  k?: number; // Target/recorded load (kg)
+  videoUrl?: string; // Optional direct video/tutorial URL
+}
+
 export interface ExerciseSetItem {
   d: string; // Workout label (e.g. 'A', 'B', 'C', 'Seg', 'Qua')
   n: string; // Exercise name
@@ -79,7 +86,8 @@ export interface ExerciseSetItem {
   equip?: ExerciseEquipmentTag | string; // Equipment mode for this exercise (Raw Joelheira, Faixa de Joelho, Equipado, etc.)
   method?: TrainingMethodology | string; // Execution methodology
   methodDetail?: string; // Specific protocol note (e.g. '2 drops de -20% sem descanso')
-  methodPair?: string; // Paired exercise name for Bi-Set / Super-Set / Tri-Set / Pré-Exaustão
+  methodPair?: string; // Paired exercise name(s) summary for Bi-Set / Super-Set / Tri-Set / Pré-Exaustão
+  methodPairs?: PairedMethodExercise[]; // Structured 2nd & 3rd paired exercises with sets, reps, load (kg), and video link
   progression?: string; // Coach or automatic progression guidance for this exercise
   mobilityMode?: MobilityPrescriptionMode; // 'reps' (Séries/Repetições) or 'isometria' (Tempo isométrico)
   stretchType?: StretchType; // 'dinamico' (Alongamento Dinâmico) or 'estatico' (Alongamento Estático)
@@ -89,6 +97,7 @@ export interface ExerciseSetItem {
   wl?: [number, number][]; // Warmup sets array [kg, reps]
   wlCustom?: boolean; // true if coach manually edited/added warmup loads or reps
   dn?: Record<string, boolean>; // Done status per set key ('s0', 'w0', 'b0')
+  dnPairs?: Record<string, boolean>; // Done status per paired exercise set key ('p0_s0', 'p1_s1', etc.)
   rpe?: Record<string, number>; // Registered perceived RPE per set key ('s0': 8.5, 'w0': 6, etc.)
   fp?: number | null; // Failed set index
   fl?: SetFailure | null;
