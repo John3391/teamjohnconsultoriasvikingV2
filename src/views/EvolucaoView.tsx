@@ -35,6 +35,7 @@ import {
   GitCompare,
   Medal,
   Award,
+  Layers,
 } from 'lucide-react';
 import { WeeklyReportModal } from '../components/WeeklyReportModal';
 import {
@@ -136,6 +137,60 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
     });
     return map;
   }, [unifiedSessions]);
+
+  // Bi-Set & Tri-Set completion summary across weeks
+  const complexSetsSummary = useMemo(() => {
+    const weeks = student.weeks || [];
+    let totalPrescribed = 0;
+    let totalCompleted = 0;
+    const weeklyData: Array<{ weekLabel: string; prescribed: number; completed: number; rate: number }> = [];
+
+    weeks.forEach((w, idx) => {
+      let weekPrescribed = 0;
+      let weekCompleted = 0;
+      const exMap = w.ex || {};
+      Object.values(exMap).forEach((exList) => {
+        if (!Array.isArray(exList)) return;
+        exList.forEach((x) => {
+          const isComplex = x.method === 'biset' || x.method === 'triset' || (x.methodPairs && x.methodPairs.length > 0);
+          if (isComplex) {
+            const subCount = 1 + (x.methodPairs?.length || 0);
+            const sets = Number(x.sets) || 3;
+            const prescribedForEx = subCount * sets;
+            weekPrescribed += prescribedForEx;
+
+            const dnPairs = x.dnPairs || {};
+            let completedForEx = 0;
+            for (let p = 0; p < subCount; p++) {
+              for (let s = 0; s < sets; s++) {
+                if (dnPairs[`p${p}_s${s}`]) {
+                  completedForEx++;
+                }
+              }
+            }
+            weekCompleted += completedForEx;
+          }
+        });
+      });
+      totalPrescribed += weekPrescribed;
+      totalCompleted += weekCompleted;
+      const rate = weekPrescribed > 0 ? Math.round((weekCompleted / weekPrescribed) * 100) : 0;
+      weeklyData.push({
+        weekLabel: w.cy || `Semana ${idx + 1}`,
+        prescribed: weekPrescribed,
+        completed: weekCompleted,
+        rate,
+      });
+    });
+
+    const overallRate = totalPrescribed > 0 ? Math.round((totalCompleted / totalPrescribed) * 100) : 0;
+    return {
+      totalPrescribed,
+      totalCompleted,
+      overallRate,
+      weeklyData,
+    };
+  }, [student.weeks]);
 
   // Personal Record (PR) analysis per exercise & per historical entry
   const prModel = useMemo(() => {
@@ -1848,6 +1903,79 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
             ) : (
               <div className="p-8 text-center text-[#ab9a86] bg-[#211312] rounded-xl border border-[#3b1b18]">
                 Nenhum registro de volume no período selecionado.
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Bi-Sets & Tri-Sets Completion Summary Card */}
+        <div className="card-viking p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <div className="p-2 rounded-xl bg-[#d9ac3c]/15 text-[#d9ac3c] border border-[#d9ac3c]/30">
+                <Layers className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="font-cinzel text-base md:text-lg font-bold text-[#d9ac3c]">
+                  Aderência em Bi-Sets e Tri-Sets (Conjuntos Complexos)
+                </h3>
+                <p className="text-xs text-[#ab9a86]">
+                  Taxa de conclusão de séries independentes em superséries ao longo das semanas
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-3 px-3 py-1.5 rounded-xl bg-[#211312] border border-[#3b1b18] text-xs tabular-nums">
+              <span className="text-[#ab9a86]">
+                Conclusão Geral:{' '}
+                <strong className="text-[#10b981] font-bold">
+                  {complexSetsSummary.overallRate}%
+                </strong>
+              </span>
+              <span className="text-[#3b1b18]">|</span>
+              <span className="text-[#ab9a86]">
+                Séries Concluídas:{' '}
+                <strong className="text-[#d9ac3c] font-bold">
+                  {complexSetsSummary.totalCompleted} / {complexSetsSummary.totalPrescribed}
+                </strong>
+              </span>
+            </div>
+          </div>
+
+          <div className="pt-2">
+            {complexSetsSummary.weeklyData.length > 0 && complexSetsSummary.totalPrescribed > 0 ? (
+              <ResponsiveContainer width="100%" height={220}>
+                <BarChart
+                  data={complexSetsSummary.weeklyData}
+                  margin={{ top: 10, right: 16, left: -8, bottom: 5 }}
+                >
+                  <CartesianGrid strokeDasharray="3 3" stroke="#3b1b18" />
+                  <XAxis dataKey="weekLabel" stroke="#ab9a86" fontSize={11} tickLine={false} />
+                  <YAxis stroke="#ab9a86" fontSize={11} tickLine={false} width={48} unit="%" domain={[0, 100]} />
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: '#150c0c',
+                      borderColor: '#d9ac3c',
+                      borderRadius: '12px',
+                      color: '#f2e8d2',
+                      fontSize: '12px',
+                    }}
+                    formatter={(value: any, name: any) => [
+                      name === 'Taxa (%)' ? `${value}%` : value,
+                      name,
+                    ]}
+                  />
+                  <Bar
+                    dataKey="rate"
+                    name="Taxa (%)"
+                    fill="#10b981"
+                    radius={[4, 4, 0, 0]}
+                    isAnimationActive={false}
+                  />
+                </BarChart>
+              </ResponsiveContainer>
+            ) : (
+              <div className="p-8 text-center text-xs text-[#ab9a86] bg-[#211312] rounded-xl border border-[#3b1b18]">
+                Nenhum Bi-Set ou Tri-Set prescrito ou concluído com marcação de checklist nas semanas atuais.
               </div>
             )}
           </div>
