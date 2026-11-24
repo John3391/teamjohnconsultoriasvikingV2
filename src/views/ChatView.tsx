@@ -9,6 +9,8 @@ import {
   uploadChatMedia,
   isFirestoreMediaUrl,
   resolveFirestoreChatMedia,
+  normalizePlayableMediaUrl,
+  getAppMediaCompatUrl,
 } from '../utils/storage';
 import {
   Send,
@@ -41,6 +43,7 @@ interface ChatViewProps {
   onSelectStudentId: (id: string) => void;
   initialExerciseRef?: string | null;
   onClearInitialExerciseRef?: () => void;
+  hasTopQuickBar?: boolean;
 }
 
 const VIDEO_URL_EXT_REGEX =
@@ -58,7 +61,20 @@ const getAppMediaRelativePath = (url?: string | null): string | null => {
   return null;
 };
 
-const ALLOWED_VIDEO_EXTS = new Set(['mp4', 'mov', 'webm', 'm4v', '3gp', 'mkv', 'avi']);
+const ALLOWED_VIDEO_EXTS = new Set([
+  'mp4',
+  'mov',
+  'webm',
+  'm4v',
+  '3gp',
+  'mkv',
+  'avi',
+  'mpeg',
+  'mpg',
+  'mts',
+  'ts',
+  'ogv',
+]);
 
 const getFileExtension = (name?: string | null): string => {
   if (!name) return '';
@@ -67,35 +83,31 @@ const getFileExtension = (name?: string | null): string => {
   return idx >= 0 ? clean.slice(idx + 1).toLowerCase() : '';
 };
 
-const getVideoMimeType = (url?: string | null, mediaName?: string | null): string | undefined => {
-  if (!url) return undefined;
-  if (url.includes('compat=1')) return 'video/mp4';
-  const ext = getFileExtension(url) || getFileExtension(mediaName);
-  if (ext === 'mp4' || ext === 'm4v') return 'video/mp4';
-  if (ext === 'webm') return 'video/webm';
-  if (ext === 'mov') return 'video/quicktime';
-  if (ext === 'ogv') return 'video/ogg';
-  if (ext === '3gp') return 'video/3gpp';
-  return undefined;
-};
-
 const getPlayableVideoSrc = (url: string): string => {
   if (!url || url.startsWith('blob:') || url.includes('#') || url.includes('compat=1')) return url;
   return `${url}#t=0.001`;
 };
 
 const getEmbedVideoInfo = (url?: string | null) => {
-  if (!url) return null;
-  const ytMatch = url.match(/(?:youtu\.be\/|youtube\.com\/(?:watch\?v=|shorts\/|embed\/))([\w-]{11})/);
+  const normalized = normalizePlayableMediaUrl(url);
+  if (!normalized) return null;
+  const ytMatch = normalized.match(/(?:youtu\.be\/|youtube\.com\/(?:watch\?v=|shorts\/|embed\/|live\/))([\w-]{11})/);
   if (ytMatch) {
-    return { type: 'iframe' as const, src: `https://www.youtube.com/embed/${ytMatch[1]}` };
+    return { type: 'iframe' as const, src: `https://www.youtube.com/embed/${ytMatch[1]}?playsinline=1&rel=0` };
   }
-  const vimeoMatch = url.match(/vimeo\.com\/(\d+)/);
+  const vimeoMatch = normalized.match(/vimeo\.com\/(?:video\/)?(\d+)/);
   if (vimeoMatch) {
-    return { type: 'iframe' as const, src: `https://player.vimeo.com/video/${vimeoMatch[1]}` };
+    return { type: 'iframe' as const, src: `https://player.vimeo.com/video/${vimeoMatch[1]}?playsinline=1` };
   }
-  if (VIDEO_URL_EXT_REGEX.test(url)) {
-    return { type: 'video' as const, src: url };
+  const driveMatch =
+    normalized.match(/drive\.google\.com\/file\/d\/([\w-]+)/i) ||
+    normalized.match(/drive\.google\.com\/open\?id=([\w-]+)/i) ||
+    normalized.match(/drive\.google\.com\/uc\?(?:[^#]*&)?id=([\w-]+)/i);
+  if (driveMatch) {
+    return { type: 'iframe' as const, src: `https://drive.google.com/file/d/${driveMatch[1]}/preview` };
+  }
+  if (VIDEO_URL_EXT_REGEX.test(normalized) || normalized.includes('/api/chat/media/')) {
+    return { type: 'video' as const, src: normalized };
   }
   return null;
 };
@@ -135,6 +147,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
   onSelectStudentId,
   initialExerciseRef,
   onClearInitialExerciseRef,
+  hasTopQuickBar = false,
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [mobileShowThread, setMobileShowThread] = useState<boolean>(viewerRole === 'a');
@@ -580,7 +593,13 @@ export const ChatView: React.FC<ChatViewProps> = ({
         ];
 
   return (
-    <div className="h-[calc(100dvh-11.5rem)] md:h-[calc(100dvh-8.5rem)] min-h-[480px] flex rounded-2xl overflow-hidden border border-[#d9ac3c]/60 bg-[#120a09] shadow-2xl animate-fade-in">
+    <div
+      className={`${
+        hasTopQuickBar
+          ? 'h-[calc(100dvh-19.5rem)] sm:h-[calc(100dvh-14.5rem)] md:h-[calc(100dvh-13.5rem)] min-h-[360px]'
+          : 'h-[calc(100dvh-9.5rem)] md:h-[calc(100dvh-7.5rem)] min-h-[420px]'
+      } flex rounded-2xl overflow-hidden border border-[#d9ac3c]/60 bg-[#120a09] shadow-2xl animate-fade-in`}
+    >
       {/* Coach Conversation List (Left Pane) */}
       {viewerRole === 'c' && (
         <aside
@@ -830,13 +849,11 @@ export const ChatView: React.FC<ChatViewProps> = ({
                           const isCloudMedia = isFirestoreMediaUrl(msg.mediaUrl);
                           const resolvedCloud = isCloudMedia ? resolvedCloudMedia[msg.id] : undefined;
                           const cloudFailed = isCloudMedia && Boolean(failedCloudMediaIds[msg.id]);
+                          const normalizedMediaUrl = normalizePlayableMediaUrl(msg.mediaUrl);
                           const rawVideoSrc = isCloudMedia
                             ? resolvedCloud?.url || ''
-                            : videoAltSrcMap[msg.id] || msg.mediaUrl;
+                            : videoAltSrcMap[msg.id] || normalizedMediaUrl;
                           const playableVideoSrc = rawVideoSrc ? getPlayableVideoSrc(rawVideoSrc) : '';
-                          const videoMimeType =
-                            resolvedCloud?.mimeType ||
-                            getVideoMimeType(rawVideoSrc || msg.mediaName, msg.mediaName);
                           const appMediaPath = getAppMediaRelativePath(rawVideoSrc);
                           const isLoaded = Boolean(videoLoadedIds[msg.id]);
 
@@ -846,28 +863,17 @@ export const ChatView: React.FC<ChatViewProps> = ({
                             if (handledVideoErrKeyRef.current[msg.id] === errKey) return;
                             handledVideoErrKeyRef.current[msg.id] = errKey;
 
+                            const compatUrl = getAppMediaCompatUrl(rawVideoSrc);
+                            if (compatUrl && rawVideoSrc !== compatUrl) {
+                              setVideoAltSrcMap((prev) => ({ ...prev, [msg.id]: compatUrl }));
+                              return;
+                            }
+
                             if (appMediaPath && typeof window !== 'undefined' && window.location?.origin) {
                               const cleanPath = appMediaPath.split('?')[0];
-                              const localOriginUrl = `${window.location.origin}${cleanPath}`;
-                              const localCompatUrl = `${localOriginUrl}?compat=1`;
-                              const originalCleanUrl = msg.mediaUrl!.split('#')[0].split('?')[0];
-                              const originalIsCrossOrigin =
-                                originalCleanUrl.startsWith('http') &&
-                                !originalCleanUrl.startsWith(window.location.origin);
-
-                              if (originalIsCrossOrigin && rawVideoSrc === msg.mediaUrl) {
-                                setVideoAltSrcMap((prev) => ({ ...prev, [msg.id]: localOriginUrl }));
-                                return;
-                              }
-                              if (rawVideoSrc !== localCompatUrl && rawVideoSrc !== `${originalCleanUrl}?compat=1`) {
+                              const localCompatUrl = `${window.location.origin}${cleanPath}?compat=1`;
+                              if (rawVideoSrc !== localCompatUrl) {
                                 setVideoAltSrcMap((prev) => ({ ...prev, [msg.id]: localCompatUrl }));
-                                return;
-                              }
-                              if (originalIsCrossOrigin && rawVideoSrc === localCompatUrl) {
-                                setVideoAltSrcMap((prev) => ({
-                                  ...prev,
-                                  [msg.id]: `${originalCleanUrl}?compat=1`,
-                                }));
                                 return;
                               }
                             }
@@ -926,7 +932,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                                     <a
                                       href={rawVideoSrc}
                                       download={msg.mediaName || 'video.mp4'}
-                                      target="_blank"
+                                      target={rawVideoSrc.startsWith('blob:') ? undefined : '_blank'}
                                       rel="noopener noreferrer"
                                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#d9ac3c] text-black text-xs font-bold"
                                     >
@@ -943,10 +949,11 @@ export const ChatView: React.FC<ChatViewProps> = ({
                                     </div>
                                   )}
                                   <video
-                                    key={`${msg.id}:${videoRetryKeys[msg.id] || 0}:${rawVideoSrc}`}
+                                    key={`${msg.id}:${videoRetryKeys[msg.id] || 0}:${playableVideoSrc}`}
                                     ref={(el) => {
                                       videoRefs.current[msg.id] = el;
                                     }}
+                                    src={playableVideoSrc}
                                     controls
                                     playsInline
                                     preload="metadata"
@@ -968,13 +975,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                                     }}
                                     onError={handleVideoPlaybackError}
                                     className="block w-full min-h-[180px] max-h-80 object-contain mx-auto"
-                                  >
-                                    <source
-                                      src={playableVideoSrc}
-                                      type={videoMimeType}
-                                      onError={handleVideoPlaybackError}
-                                    />
-                                  </video>
+                                  />
                                 </div>
                               )}
                               <div className="px-3 py-2 bg-[#180e0d] flex items-center justify-between gap-2 text-[11px] text-[#ab9a86] border-t border-[#3b1b18]">
@@ -1018,9 +1019,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
                         const isCloudMedia = isFirestoreMediaUrl(msg.mediaUrl);
                         const resolvedCloud = isCloudMedia ? resolvedCloudMedia[msg.id] : undefined;
                         const cloudFailed = isCloudMedia && Boolean(failedCloudMediaIds[msg.id]);
+                        const normalizedImgUrl = normalizePlayableMediaUrl(msg.mediaUrl);
                         const rawImgSrc = isCloudMedia
                           ? resolvedCloud?.url || ''
-                          : imageAltSrcMap[msg.id] || msg.mediaUrl;
+                          : imageAltSrcMap[msg.id] || normalizedImgUrl;
                         const appImgPath = getAppMediaRelativePath(rawImgSrc);
 
                         if (isCloudMedia && cloudFailed) {
@@ -1116,7 +1118,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
                         const isCloudMedia = isFirestoreMediaUrl(msg.mediaUrl);
                         const resolvedCloud = isCloudMedia ? resolvedCloudMedia[msg.id] : undefined;
                         const cloudFailed = isCloudMedia && Boolean(failedCloudMediaIds[msg.id]);
-                        const rawAudioSrc = isCloudMedia ? resolvedCloud?.url || '' : msg.mediaUrl;
+                        const rawAudioSrc = isCloudMedia
+                          ? resolvedCloud?.url || ''
+                          : normalizePlayableMediaUrl(msg.mediaUrl);
 
                         if (isCloudMedia && cloudFailed) {
                           return (

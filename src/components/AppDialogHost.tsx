@@ -170,7 +170,7 @@ export const AppDialogHost: React.FC = () => {
     <>
       {/* Non-blocking Toasts */}
       {toasts.length > 0 && (
-        <div className="fixed top-4 right-4 z-[90] flex flex-col gap-2 max-w-sm w-[calc(100vw-2rem)] pointer-events-none">
+        <div className="fixed top-[max(1rem,env(safe-area-inset-top))] right-4 z-[90] flex flex-col gap-2 max-w-sm w-[calc(100vw-2rem)] pointer-events-none">
           {toasts.map((t) => {
             const palette =
               t.variant === 'error'

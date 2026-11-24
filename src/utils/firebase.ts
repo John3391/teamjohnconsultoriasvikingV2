@@ -1,4 +1,4 @@
-import { initializeApp } from 'firebase/app';
+import { initializeApp, deleteApp, type FirebaseApp } from 'firebase/app';
 import { getAuth } from 'firebase/auth';
 import {
   getFirestore,
@@ -72,82 +72,280 @@ if (typeof window !== 'undefined' && typeof window.indexedDB?.databases === 'fun
     .catch(() => {});
 }
 
-const app = initializeApp(firebaseConfig);
+export function isFirestoreInternalAssertionError(err: unknown): boolean {
+  if (!err) return false;
+  const msg =
+    err instanceof Error ? `${err.name} ${err.message} ${err.stack || ''}` : String(err);
+  const lower = msg.toLowerCase();
+  return (
+    lower.includes('internal assertion failed') ||
+    lower.includes('unexpected state (id: ca9)') ||
+    lower.includes('unexpected state (id: b815)') ||
+    /\(id:\s*(ca9|b815)\b/i.test(msg)
+  );
+}
 
 // CRITICAL: The app will break without specifying firestoreDatabaseId.
 // memoryLocalCache avoids persisting failed writes across reloads (which would otherwise cause
-// infinite SDK backoff retries on resource-exhausted), while experimentalAutoDetectLongPolling
-// avoids mobile/iframe WebChannel drops.
-let dbInstance: Firestore;
-try {
-  dbInstance = initializeFirestore(
-    app,
-    {
-      localCache: memoryLocalCache(),
-      experimentalAutoDetectLongPolling: true,
-    },
-    firebaseConfig.firestoreDatabaseId
-  );
-} catch {
+// infinite SDK backoff retries on resource-exhausted), while experimentalForceLongPolling
+// avoids WebChannel proxy buffering & transport-switch target races (ID: ca9) inside Cloud Run/iframes.
+function createFirestoreInstance(targetApp: FirebaseApp, forceLongPolling = true): Firestore {
+  const pollingSetting = forceLongPolling
+    ? { experimentalForceLongPolling: true }
+    : { experimentalAutoDetectLongPolling: true };
+
   try {
-    dbInstance = initializeFirestore(
-      app,
-      { experimentalAutoDetectLongPolling: true },
+    return initializeFirestore(
+      targetApp,
+      {
+        localCache: memoryLocalCache(),
+        ...pollingSetting,
+      },
       firebaseConfig.firestoreDatabaseId
     );
   } catch {
-    dbInstance = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+    try {
+      return initializeFirestore(
+        targetApp,
+        pollingSetting,
+        firebaseConfig.firestoreDatabaseId
+      );
+    } catch {
+      return getFirestore(targetApp, firebaseConfig.firestoreDatabaseId);
+    }
   }
 }
 
-export const db = dbInstance;
-export const auth = getAuth(app);
+const primaryApp = initializeApp(firebaseConfig);
+let currentFirebaseApp: FirebaseApp = primaryApp;
+let dbInstance: Firestore = createFirestoreInstance(primaryApp, true);
 
+export let db: Firestore = dbInstance;
+export const auth = getAuth(primaryApp);
+
+export function getDb(): Firestore {
+  return dbInstance;
+}
+
+const APP_BOOT_AT = Date.now();
 let firestoreNetworkPaused = false;
+let firestoreClientFailed = false;
+let firestorePermanentFallback = false;
+let hasSnapshotSucceeded = false;
+let lastNetworkResetAt = 0;
+let networkTransitionChain: Promise<void> = Promise.resolve();
+
+let recoveryAttempts = 0;
+const MAX_RECOVERY_ATTEMPTS = 2;
+let recoveryInFlight: Promise<boolean> | null = null;
+
+export interface FirestoreLifecycleHandlers {
+  onBeforeReset?: () => void;
+  onRecovered?: () => void;
+  onPermanentFallback?: () => void;
+}
+
+const lifecycleHandlers = new Set<FirestoreLifecycleHandlers>();
+
+export function registerFirestoreLifecycleHandlers(handlers: FirestoreLifecycleHandlers): () => void {
+  lifecycleHandlers.add(handlers);
+  return () => {
+    lifecycleHandlers.delete(handlers);
+  };
+}
+
+export function markFirestoreSnapshotReceived(): void {
+  hasSnapshotSucceeded = true;
+}
+
+export function isFirestoreSdkUnavailable(): boolean {
+  return firestoreClientFailed || firestorePermanentFallback;
+}
+
+export async function reportFirestoreInternalFailure(err: unknown): Promise<boolean> {
+  if (!isFirestoreInternalAssertionError(err)) return false;
+
+  // Trip synchronously so no in-flight or queued calls touch the poisoned AsyncQueue (prevents b815 flood)
+  firestoreClientFailed = true;
+
+  if (firestorePermanentFallback) {
+    return false;
+  }
+  if (recoveryInFlight) {
+    return recoveryInFlight;
+  }
+
+  recoveryInFlight = (async () => {
+    try {
+      lifecycleHandlers.forEach((h) => {
+        try {
+          h.onBeforeReset?.();
+        } catch {}
+      });
+
+      const previousApp = currentFirebaseApp;
+
+      // Allow queued microtasks on the poisoned instance to drain before spinning up a fresh client
+      await new Promise((resolve) => setTimeout(resolve, 500));
+
+      recoveryAttempts += 1;
+      if (recoveryAttempts > MAX_RECOVERY_ATTEMPTS) {
+        firestorePermanentFallback = true;
+        console.warn('Firestore client recovery limit reached; continuing via server REST sync fallback.');
+        lifecycleHandlers.forEach((h) => {
+          try {
+            h.onPermanentFallback?.();
+          } catch {}
+        });
+        return false;
+      }
+
+      const useLongPolling = recoveryAttempts === 1;
+      const recoveryApp = initializeApp(
+        firebaseConfig,
+        `tj-recovery-${recoveryAttempts}-${Date.now()}`
+      );
+      const recoveryDb = createFirestoreInstance(recoveryApp, useLongPolling);
+
+      currentFirebaseApp = recoveryApp;
+      dbInstance = recoveryDb;
+      db = recoveryDb;
+      firestoreClientFailed = false;
+      firestoreNetworkPaused = false;
+      hasSnapshotSucceeded = false;
+
+      if (previousApp !== primaryApp) {
+        void deleteApp(previousApp).catch(() => {});
+      }
+
+      console.warn(`Firestore client recovered with fresh session (#${recoveryAttempts}).`);
+      lifecycleHandlers.forEach((h) => {
+        try {
+          h.onRecovered?.();
+        } catch {}
+      });
+      return true;
+    } catch {
+      firestorePermanentFallback = true;
+      lifecycleHandlers.forEach((h) => {
+        try {
+          h.onPermanentFallback?.();
+        } catch {}
+      });
+      return false;
+    } finally {
+      recoveryInFlight = null;
+    }
+  })();
+
+  return recoveryInFlight;
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('unhandledrejection', (event) => {
+    if (isFirestoreInternalAssertionError(event.reason)) {
+      event.preventDefault();
+      void reportFirestoreInternalFailure(event.reason);
+    }
+  });
+  window.addEventListener('error', (event) => {
+    if (isFirestoreInternalAssertionError(event.error || event.message)) {
+      event.preventDefault();
+      void reportFirestoreInternalFailure(event.error || event.message);
+    }
+  });
+}
+
+function enqueueNetworkTransition(task: () => Promise<void>): Promise<void> {
+  const next = networkTransitionChain.then(task, task);
+  networkTransitionChain = next.catch(() => {});
+  return next;
+}
 
 export async function pauseFirestoreNetwork(): Promise<void> {
-  firestoreNetworkPaused = true;
-  try {
-    await disableNetwork(db);
-  } catch {
-    // Ignore if already disabled
+  if (isFirestoreSdkUnavailable() || firestoreNetworkPaused) {
+    firestoreNetworkPaused = true;
+    return;
   }
+  await enqueueNetworkTransition(async () => {
+    if (isFirestoreSdkUnavailable() || firestoreNetworkPaused) return;
+    firestoreNetworkPaused = true;
+    try {
+      await disableNetwork(getDb());
+    } catch (err) {
+      if (isFirestoreInternalAssertionError(err)) {
+        void reportFirestoreInternalFailure(err);
+      }
+    }
+  });
 }
 
 export async function ensureFirestoreNetwork(): Promise<void> {
+  if (isFirestoreSdkUnavailable()) return;
   if (isQuotaStorageFlagActive()) {
     await pauseFirestoreNetwork();
     return;
   }
-  firestoreNetworkPaused = false;
-  try {
-    await enableNetwork(db);
-  } catch {
-    // Ignore if already enabled or offline
-  }
+  // True no-op if already enabled — avoids redundant enableNetwork() calls on every window focus
+  if (!firestoreNetworkPaused) return;
+
+  await enqueueNetworkTransition(async () => {
+    if (isFirestoreSdkUnavailable()) return;
+    if (isQuotaStorageFlagActive()) {
+      firestoreNetworkPaused = true;
+      return;
+    }
+    if (!firestoreNetworkPaused) return;
+    firestoreNetworkPaused = false;
+    try {
+      await enableNetwork(getDb());
+    } catch (err) {
+      if (isFirestoreInternalAssertionError(err)) {
+        void reportFirestoreInternalFailure(err);
+      }
+    }
+  });
 }
 
 export async function resetFirestoreNetwork(): Promise<void> {
+  if (isFirestoreSdkUnavailable()) return;
   if (isQuotaStorageFlagActive()) {
     await pauseFirestoreNetwork();
     return;
   }
-  try {
-    await disableNetwork(db);
-    await new Promise((resolve) => setTimeout(resolve, 250));
-  } catch {
-    // Ignore
+  const now = Date.now();
+  // Avoid tearing down Listen streams during initial startup or rapid consecutive calls
+  if (now - APP_BOOT_AT < 10_000 || now - lastNetworkResetAt < 20_000) {
+    return;
   }
-  firestoreNetworkPaused = false;
-  try {
-    await enableNetwork(db);
-  } catch {
-    // Ignore
-  }
+  lastNetworkResetAt = now;
+
+  await enqueueNetworkTransition(async () => {
+    if (isFirestoreSdkUnavailable() || isQuotaStorageFlagActive()) return;
+    try {
+      firestoreNetworkPaused = true;
+      await disableNetwork(getDb());
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    } catch (err) {
+      if (isFirestoreInternalAssertionError(err)) {
+        void reportFirestoreInternalFailure(err);
+        return;
+      }
+    }
+    if (isFirestoreSdkUnavailable() || isQuotaStorageFlagActive()) return;
+    firestoreNetworkPaused = false;
+    try {
+      await enableNetwork(getDb());
+    } catch (err) {
+      if (isFirestoreInternalAssertionError(err)) {
+        void reportFirestoreInternalFailure(err);
+      }
+    }
+  });
 }
 
 export function isFirestoreNetworkPaused(): boolean {
-  return firestoreNetworkPaused || isQuotaStorageFlagActive();
+  return firestoreNetworkPaused || isQuotaStorageFlagActive() || isFirestoreSdkUnavailable();
 }
 
 export enum OperationType {
@@ -232,10 +430,17 @@ export async function checkFirestoreConnectivity(): Promise<{ ok: boolean; reaso
   if (isQuotaStorageFlagActive()) {
     return { ok: false, reason: 'quota' };
   }
+  if (isFirestoreSdkUnavailable()) {
+    return { ok: false, reason: 'error' };
+  }
   try {
-    await withConnectivityTimeout(getDocFromServer(doc(db, 'team_config', 'main_store')));
+    await withConnectivityTimeout(getDocFromServer(doc(getDb(), 'team_config', 'main_store')));
     return { ok: true };
   } catch (error) {
+    if (isFirestoreInternalAssertionError(error)) {
+      void reportFirestoreInternalFailure(error);
+      return { ok: false, reason: 'error' };
+    }
     const msg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
     if (msg.includes('resource-exhausted') || msg.includes('quota')) {
       setQuotaStorageFlag(30 * 60 * 1000);
@@ -260,10 +465,17 @@ export async function testConnection() {
     void pauseFirestoreNetwork();
     return;
   }
+  if (isFirestoreSdkUnavailable() || hasSnapshotSucceeded) {
+    return;
+  }
   try {
-    await withConnectivityTimeout(getDocFromServer(doc(db, 'team_config', 'main_store')), 8000);
+    await withConnectivityTimeout(getDocFromServer(doc(getDb(), 'team_config', 'main_store')), 8000);
     console.log('Firebase Firestore connection active.');
   } catch (error) {
+    if (isFirestoreInternalAssertionError(error)) {
+      void reportFirestoreInternalFailure(error);
+      return;
+    }
     const msg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
     if (msg.includes('resource-exhausted') || msg.includes('quota')) {
       setQuotaStorageFlag(30 * 60 * 1000);
@@ -276,4 +488,9 @@ export async function testConnection() {
   }
 }
 
-void testConnection();
+// Defer startup connectivity check so it never races with initial onSnapshot Listen target (1002)
+if (typeof window !== 'undefined') {
+  window.setTimeout(() => {
+    void testConnection();
+  }, 3000);
+}

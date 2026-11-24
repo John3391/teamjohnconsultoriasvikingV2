@@ -631,7 +631,7 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
                           <span>URL do Vídeo Demonstrativo (YouTube/MP4 - Opcional)</span>
                         </label>
                         <input
-                          type="url"
+                          type="text"
                           value={newExVideoUrl}
                           onChange={(e) => setNewExVideoUrl(e.target.value)}
                           placeholder="https://youtube.com/watch?v=..."
@@ -1823,7 +1823,7 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
                           </button>
                         </div>
                         <input
-                          type="url"
+                          type="text"
                           value={draftVideoUrl}
                           onChange={(e) => setDraftVideoUrl(e.target.value)}
                           placeholder="https://youtube.com/watch?v=..."

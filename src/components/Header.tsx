@@ -210,7 +210,7 @@ export const Header: React.FC<HeaderProps> = ({
         </button>
       </div>
 
-      <h1 className="flex-1 min-w-0 font-cinzel text-sm sm:text-base md:text-xl font-bold text-[#d9ac3c] truncate ml-0.5">
+      <h1 className="flex-1 min-w-[72px] font-cinzel text-sm sm:text-base md:text-xl font-bold text-[#d9ac3c] truncate ml-0.5">
         {title}
       </h1>
 
@@ -240,7 +240,7 @@ export const Header: React.FC<HeaderProps> = ({
 
         {/* Dropdown Popover */}
         {showNotifications && (
-          <div className="absolute left-3 right-3 mx-auto top-full mt-2 max-w-sm sm:left-auto sm:right-0 sm:w-88 bg-[#150c0c] border border-[#d9ac3c] rounded-2xl shadow-2xl p-4 z-50 space-y-3 animate-fade-in">
+          <div className="absolute left-3 right-3 mx-auto top-full mt-2 max-w-sm sm:left-auto sm:right-0 sm:w-88 max-h-[calc(100dvh-5.25rem)] overflow-y-auto no-scrollbar bg-[#150c0c] border border-[#d9ac3c] rounded-2xl shadow-2xl p-4 z-50 space-y-3 animate-fade-in">
             <div className="flex items-center justify-between pb-2 border-b border-[#3b1b18]">
               <h3 className="font-cinzel text-sm font-bold text-[#d9ac3c] flex items-center gap-2">
                 {isStudent ? (
@@ -607,7 +607,7 @@ export const Header: React.FC<HeaderProps> = ({
       </button>
 
       {/* Desktop Inline Toolbar */}
-      <div className="hidden lg:flex items-center gap-2 shrink-0">
+      <div className="hidden xl:flex items-center gap-1.5 2xl:gap-2 shrink-0">
         <PWAInstallButton variant="compact" />
 
         {updateAvailable && onApplyAppUpdate && (
@@ -615,11 +615,19 @@ export const Header: React.FC<HeaderProps> = ({
             type="button"
             onClick={onApplyAppUpdate}
             disabled={applyingUpdate}
-            className="flex items-center gap-1.5 px-3 min-h-[40px] rounded-xl bg-[#d9ac3c] text-black hover:brightness-110 disabled:opacity-60 transition-all text-xs font-bold cursor-pointer whitespace-nowrap shadow-md"
+            className="flex items-center gap-1.5 px-2.5 2xl:px-3 min-h-[40px] rounded-xl bg-[#d9ac3c] text-black hover:brightness-110 disabled:opacity-60 transition-all text-xs font-bold cursor-pointer whitespace-nowrap shadow-md"
             title="Aplicar nova versão disponível do aplicativo"
           >
             <Sparkles className={`w-4 h-4 ${applyingUpdate ? 'animate-spin' : ''}`} />
-            <span>{applyingUpdate ? 'Atualizando App...' : 'Atualizar App'}</span>
+            <span>
+              {applyingUpdate ? (
+                'Atualizando...'
+              ) : (
+                <>
+                  Atualizar<span className="hidden 2xl:inline"> App</span>
+                </>
+              )}
+            </span>
           </button>
         )}
 
@@ -628,7 +636,7 @@ export const Header: React.FC<HeaderProps> = ({
             type="button"
             onClick={onRefreshSync}
             disabled={isSyncing}
-            className={`relative flex items-center gap-1.5 px-3 min-h-[40px] rounded-xl bg-[#211312] border text-[#f2e8d2] hover:border-[#d9ac3c] hover:text-[#d9ac3c] disabled:opacity-60 transition-colors text-xs font-semibold cursor-pointer whitespace-nowrap ${
+            className={`relative flex items-center gap-1.5 px-2.5 2xl:px-3 min-h-[40px] rounded-xl bg-[#211312] border text-[#f2e8d2] hover:border-[#d9ac3c] hover:text-[#d9ac3c] disabled:opacity-60 transition-colors text-xs font-semibold cursor-pointer whitespace-nowrap ${
               syncPhase === 'offline' || syncPhase === 'quota'
                 ? 'border-amber-500/80 text-amber-200'
                 : hasPendingSync
@@ -665,51 +673,57 @@ export const Header: React.FC<HeaderProps> = ({
           <button
             type="button"
             onClick={onOpenCoachDiet}
-            className="flex items-center gap-1.5 px-3 min-h-[40px] rounded-xl bg-[#211510] border border-[#d9ac3c]/70 text-[#d9ac3c] hover:border-[#d9ac3c] hover:bg-[#d9ac3c]/15 transition-all text-xs font-bold cursor-pointer whitespace-nowrap"
+            className="flex items-center gap-1.5 px-2.5 2xl:px-3 min-h-[40px] rounded-xl bg-[#211510] border border-[#d9ac3c]/70 text-[#d9ac3c] hover:border-[#d9ac3c] hover:bg-[#d9ac3c]/15 transition-all text-xs font-bold cursor-pointer whitespace-nowrap"
             title="Abrir aba de Prescrição de Dieta para os alunos (Visão do Treinador)"
           >
             <Utensils className="w-4 h-4 text-[#d9ac3c]" />
-            <span>Prescrever Dieta</span>
+            <span>
+              <span className="hidden 2xl:inline">Prescrever </span>Dieta
+            </span>
           </button>
         ) : onOpenMacroDiet ? (
           <button
             type="button"
             onClick={onOpenMacroDiet}
-            className="flex items-center gap-1.5 px-3 min-h-[40px] rounded-xl bg-[#211312] border border-[#34d399]/60 text-[#34d399] hover:border-[#34d399] hover:bg-[#34d399]/10 transition-all text-xs font-semibold cursor-pointer whitespace-nowrap"
+            className="flex items-center gap-1.5 px-2.5 2xl:px-3 min-h-[40px] rounded-xl bg-[#211312] border border-[#34d399]/60 text-[#34d399] hover:border-[#34d399] hover:bg-[#34d399]/10 transition-all text-xs font-semibold cursor-pointer whitespace-nowrap"
             title="Minha Dieta & Monitor de Refeições (Visão do Aluno)"
           >
             <Utensils className="w-4 h-4 text-[#34d399]" />
-            <span>Minha Dieta</span>
+            <span>
+              <span className="hidden 2xl:inline">Minha </span>Dieta
+            </span>
           </button>
         ) : null}
 
         <button
           type="button"
           onClick={onOpen1RMCalculator}
-          className="flex items-center gap-1.5 px-3 min-h-[40px] rounded-xl bg-[#211312] border border-[#d9ac3c] text-[#d9ac3c] hover:border-[#e8c056] hover:bg-[#d9ac3c]/15 transition-all text-xs font-semibold cursor-pointer whitespace-nowrap"
+          className="flex items-center gap-1.5 px-2.5 2xl:px-3 min-h-[40px] rounded-xl bg-[#211312] border border-[#d9ac3c] text-[#d9ac3c] hover:border-[#e8c056] hover:bg-[#d9ac3c]/15 transition-all text-xs font-semibold cursor-pointer whitespace-nowrap"
           title="Calculadoras de 1RM, RPE & Anilhas"
         >
           <Calculator className="w-4 h-4 text-[#d9ac3c]" />
           <span>Calc 1RM</span>
         </button>
 
-
-
         {!isStudent && (
           <button
             type="button"
             onClick={onToggleReadOnly}
-            className="flex items-center gap-1.5 px-3 min-h-[40px] rounded-xl border border-[#3b1b18] bg-[#211312] text-[#f2e8d2] hover:border-[#d9ac3c] transition-colors text-xs font-semibold cursor-pointer whitespace-nowrap"
+            className="flex items-center gap-1.5 px-2.5 2xl:px-3 min-h-[40px] rounded-xl border border-[#3b1b18] bg-[#211312] text-[#f2e8d2] hover:border-[#d9ac3c] transition-colors text-xs font-semibold cursor-pointer whitespace-nowrap"
           >
             {readOnlyMode ? (
               <>
                 <Eye className="w-4 h-4 text-[#efe6d2]" />
-                <span>Modo aluno</span>
+                <span>
+                  <span className="hidden 2xl:inline">Modo </span>Aluno
+                </span>
               </>
             ) : (
               <>
                 <Sword className="w-4 h-4 text-[#d9ac3c]" />
-                <span>Modo treinador</span>
+                <span>
+                  <span className="hidden 2xl:inline">Modo </span>Treinador
+                </span>
               </>
             )}
           </button>
@@ -726,8 +740,8 @@ export const Header: React.FC<HeaderProps> = ({
         </button>
       </div>
 
-      {/* Mobile / Tablet Compact Tools Popover (< lg) */}
-      <div className="relative lg:hidden shrink-0" ref={toolsPopoverRef}>
+      {/* Mobile / Tablet / Compact Desktop Tools Popover (< xl) */}
+      <div className="relative xl:hidden shrink-0" ref={toolsPopoverRef}>
         <button
           type="button"
           onClick={() => {
@@ -756,7 +770,7 @@ export const Header: React.FC<HeaderProps> = ({
         </button>
 
         {showToolsMenu && (
-          <div className="absolute right-0 mt-2 w-64 bg-[#150c0c] border border-[#d9ac3c] rounded-2xl shadow-2xl p-3 z-50 space-y-2 animate-fade-in">
+          <div className="absolute right-0 mt-2 w-64 max-w-[calc(100vw-1.5rem)] max-h-[calc(100dvh-5.25rem)] overflow-y-auto no-scrollbar bg-[#150c0c] border border-[#d9ac3c] rounded-2xl shadow-2xl p-3 z-50 space-y-2 animate-fade-in">
             <div className="px-1 pb-1.5 border-b border-[#3b1b18] flex items-center justify-between">
               <span className="font-cinzel text-xs font-bold text-[#d9ac3c] uppercase tracking-wider">
                 Ferramentas Rápidas

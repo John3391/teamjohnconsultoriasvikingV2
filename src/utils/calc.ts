@@ -983,9 +983,25 @@ export const getExpectedPairedExtraCount = (method?: string): number => {
 
 export const getSafeExternalVideoUrl = (url?: string | null): string | null => {
   const trimmed = (url || '').trim();
-  if (!trimmed) return null;
-  if (/^https?:\/\/\S+/i.test(trimmed)) return trimmed;
-  if (/^(?:www\.)?(?:youtube\.com|youtu\.be|vimeo\.com|instagram\.com|drive\.google\.com)\/\S+/i.test(trimmed)) {
+  if (!trimmed || trimmed.startsWith('firestore-media://')) return null;
+  if (trimmed.startsWith('/api/chat/media/')) {
+    return typeof window !== 'undefined' && window.location?.origin
+      ? `${window.location.origin}${trimmed}`
+      : trimmed;
+  }
+  if (/^https?:\/\/\S+/i.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.pathname.startsWith('/api/chat/media/')) {
+        const rel = `${parsed.pathname}${parsed.search}`;
+        return typeof window !== 'undefined' && window.location?.origin
+          ? `${window.location.origin}${rel}`
+          : rel;
+      }
+    } catch {}
+    return trimmed;
+  }
+  if (/^(?:www\.)?(?:youtube\.com|youtu\.be|vimeo\.com|instagram\.com|drive\.google\.com|dropbox\.com)\/\S+/i.test(trimmed)) {
     return `https://${trimmed}`;
   }
   return null;
@@ -3355,7 +3371,7 @@ export const getExerciseThumbnailUrl = (ex: ExerciseLibraryItem): string | null 
   if (ex.im) return ex.im;
   if (!ex.v) return null;
   const url = ex.v.trim();
-  const ytMatch = url.match(/(?:youtu\.be\/|youtube\.com\/(?:watch\?v=|shorts\/|embed\/))([\w-]{11})/);
+  const ytMatch = url.match(/(?:youtu\.be\/|youtube\.com\/(?:watch\?v=|shorts\/|embed\/|live\/))([\w-]{11})/);
   if (ytMatch && ytMatch[1]) {
     return `https://img.youtube.com/vi/${ytMatch[1]}/hqdefault.jpg`;
   }

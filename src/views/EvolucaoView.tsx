@@ -809,16 +809,16 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
       {/* Printable Report Wrapper Container */}
       <div ref={reportRef} className="space-y-6 p-2 rounded-2xl bg-[#080505]">
         {/* PDF Header Card */}
-        <div className="card-viking p-5 border-[#d9ac3c] flex items-center justify-between">
-          <div>
-            <h2 className="font-cinzel text-xl font-bold text-[#d9ac3c]">
+        <div className="card-viking p-4 sm:p-5 border-[#d9ac3c] flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0">
+            <h2 className="font-cinzel text-lg sm:text-xl font-bold text-[#d9ac3c]">
               {store.name} · Relatório de Evolução
             </h2>
             <p className="text-xs text-[#ab9a86] mt-0.5">
               Atleta: <strong className="text-[#f2e8d2]">{student.name}</strong> ({student.mod}) · Emitido em {formatDateBR(iso(new Date()))}
             </p>
           </div>
-          <div className="text-right text-xs">
+          <div className="text-left sm:text-right text-xs shrink-0">
             <span className="text-[#ab9a86] block">Peso Corporal Atual:</span>
             <strong className="text-[#34d399] text-base">{currentBw} kg</strong>
           </div>

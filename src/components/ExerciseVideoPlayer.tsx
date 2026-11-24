@@ -10,7 +10,12 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { ExerciseLibraryItem } from '../types';
-import { cacheDirectVideoUrl, resolveExerciseVideoForPlayback } from '../utils/storage';
+import {
+  cacheDirectVideoUrl,
+  getAppMediaCompatUrl,
+  normalizePlayableMediaUrl,
+  resolveExerciseVideoForPlayback,
+} from '../utils/storage';
 
 interface ExerciseVideoPlayerProps {
   exercise: ExerciseLibraryItem;
@@ -30,6 +35,7 @@ export const ExerciseVideoPlayer: React.FC<ExerciseVideoPlayerProps> = ({
   onRequestVideoFromCoach,
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const compatTriedForRef = useRef<string | null>(null);
   const [resolved, setResolved] = useState<{
     kind: 'direct' | 'youtube' | 'vimeo' | 'embed';
     url: string;
@@ -44,6 +50,7 @@ export const ExerciseVideoPlayer: React.FC<ExerciseVideoPlayerProps> = ({
 
   useEffect(() => {
     let active = true;
+    compatTriedForRef.current = null;
     setLoading(true);
     setErrorMsg(null);
     setIsPlaying(false);
@@ -55,8 +62,8 @@ export const ExerciseVideoPlayer: React.FC<ExerciseVideoPlayerProps> = ({
         setCachedOffline(Boolean(res?.fromCache));
         setLoading(false);
 
-        if (res && res.kind === 'direct' && !res.fromCache && exercise.v) {
-          void cacheDirectVideoUrl(exercise.v).then((ok) => {
+        if (res && res.kind === 'direct' && !res.fromCache && res.url && !res.url.startsWith('blob:')) {
+          void cacheDirectVideoUrl(res.url).then((ok) => {
             if (active && ok) setCachedOffline(true);
           });
         }
@@ -114,11 +121,32 @@ export const ExerciseVideoPlayer: React.FC<ExerciseVideoPlayerProps> = ({
     } catch {}
   };
 
+  const handleVideoElementError = () => {
+    if (resolved?.kind === 'direct' && resolved.url) {
+      const compatUrl = getAppMediaCompatUrl(resolved.url);
+      if (compatUrl && compatUrl !== resolved.url && compatTriedForRef.current !== compatUrl) {
+        compatTriedForRef.current = compatUrl;
+        setResolved({
+          ...resolved,
+          url: compatUrl,
+          mimeType: 'video/mp4',
+          fromCache: false,
+        });
+        return;
+      }
+    }
+    setErrorMsg(
+      'Não foi possível reproduzir este vídeo diretamente neste aparelho. Verifique sua conexão ou tente novamente.'
+    );
+  };
+
   const effectiveInstruction =
     instructionText?.trim() ||
     exercise.desc?.trim() ||
     exercise.rpgProtocolNote?.trim() ||
     'Mantenha a postura estável, controle a fase excêntrica e respeite a amplitude orientada pelo treinador.';
+
+  const safeNormalizedExternalUrl = normalizePlayableMediaUrl(exercise.v);
 
   return (
     <div className="space-y-3">
@@ -133,14 +161,26 @@ export const ExerciseVideoPlayer: React.FC<ExerciseVideoPlayerProps> = ({
         <div className="p-5 rounded-xl bg-[#210b0a] border border-[#c0261c] text-center space-y-3">
           <AlertCircle className="w-6 h-6 text-[#f87171] mx-auto" />
           <p className="text-sm sm:text-base text-[#f2e8d2] font-medium">{errorMsg}</p>
-          <button
-            type="button"
-            onClick={() => setReloadToken((t) => t + 1)}
-            className="min-h-[48px] px-4 py-2 rounded-xl bg-[#d9ac3c] text-black font-bold text-sm inline-flex items-center gap-2 cursor-pointer"
-          >
-            <RefreshCw className="w-4 h-4" />
-            <span>Tentar carregar novamente</span>
-          </button>
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            <button
+              type="button"
+              onClick={() => setReloadToken((t) => t + 1)}
+              className="min-h-[48px] px-4 py-2 rounded-xl bg-[#d9ac3c] text-black font-bold text-sm inline-flex items-center gap-2 cursor-pointer"
+            >
+              <RefreshCw className="w-4 h-4" />
+              <span>Tentar carregar novamente</span>
+            </button>
+            {safeNormalizedExternalUrl && !safeNormalizedExternalUrl.startsWith('firestore-media://') && (
+              <a
+                href={safeNormalizedExternalUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="min-h-[48px] px-4 py-2 rounded-xl bg-[#211312] border border-[#d9ac3c]/60 text-[#d9ac3c] font-bold text-sm inline-flex items-center gap-2"
+              >
+                <span>Abrir vídeo direto</span>
+              </a>
+            )}
+          </div>
         </div>
       ) : resolved ? (
         resolved.kind === 'direct' ? (
@@ -159,11 +199,7 @@ export const ExerciseVideoPlayer: React.FC<ExerciseVideoPlayerProps> = ({
                 onPlay={() => setIsPlaying(true)}
                 onPause={() => setIsPlaying(false)}
                 onEnded={() => setIsPlaying(false)}
-                onError={() =>
-                  setErrorMsg(
-                    'Não foi possível reproduzir este vídeo diretamente neste aparelho. Verifique sua conexão ou peça ao treinador um MP4 (H.264).'
-                  )
-                }
+                onError={handleVideoElementError}
                 className={`w-full bg-black aspect-video ${compact ? 'max-h-[260px]' : ''}`}
               />
             </div>

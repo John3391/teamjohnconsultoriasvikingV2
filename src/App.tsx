@@ -215,6 +215,8 @@ export default function App() {
   const [loginMessage, setLoginMessage] = useState<string | null>(null);
   const [hasSyncedServer, setHasSyncedServer] = useState<boolean>(false);
 
+  const storeFilterStudentId = session?.r === 'a' ? session.id : null;
+
   // Subscribe to real-time Firebase Firestore database updates, PC IndexedDB recovery, sync & app update status
   useEffect(() => {
     const unsubscribeStatus = subscribeToSyncStatus(setSyncStatus);
@@ -225,7 +227,7 @@ export default function App() {
       }
     });
 
-    const filterStudentId = session?.r === 'a' ? session.id : null;
+    const filterStudentId = storeFilterStudentId;
     let initialSnapshotDelivered = false;
 
     const unsubscribe = subscribeToFirebaseStore((remoteStore) => {
@@ -321,7 +323,7 @@ export default function App() {
       window.removeEventListener('pageshow', triggerResumeSync);
       window.removeEventListener('online', triggerOnlineReconnect);
     };
-  }, [session?.r, session?.id]);
+  }, [storeFilterStudentId]);
 
   // Safety timeout if a direct access or anamnesis link is opened completely offline before server sync responds
   useEffect(() => {
@@ -399,14 +401,15 @@ export default function App() {
     }
   }, [hasSyncedServer, pendingDirectAccess, session?.r, session?.id, store.students]);
 
-  // Subscribe to real-time Chat messages (scoped to athlete when logged in as student)
+  // Subscribe to real-time Chat messages only after login (scoped to athlete when logged in as student)
   useEffect(() => {
-    const filterStudentId = session?.r === 'a' ? session.id : null;
+    if (!session?.r) return;
+    const filterStudentId = session.r === 'a' ? session.id : null;
     const unsubscribeChat = subscribeToChatMessages((msgs) => {
       setChatMessages(msgs);
     }, filterStudentId);
     return () => unsubscribeChat();
-  }, [session?.r, session?.id]);
+  }, [session?.r, storeFilterStudentId]);
 
   // Sync initial views upon login/session changes & honor PWA ?view= shortcut param
   useEffect(() => {
@@ -640,7 +643,8 @@ export default function App() {
   // Media Modal triggers
   const openMediaModal = (
     name: string,
-    type: 'zoom' | 'video_player' | 'video_edit'
+    type: 'zoom' | 'video_player' | 'video_edit',
+    fallbackVideoUrl?: string
   ) => {
     const cleanName = name.trim();
     const exactOrCi =
@@ -650,7 +654,7 @@ export default function App() {
       type === 'video_player'
         ? findExerciseVideoItem(cleanName, store.lib)
         : exactOrCi || findExerciseLibraryItem(cleanName, store.lib);
-    const item =
+    const baseItem =
       type === 'video_edit'
         ? exactOrCi || {
             n: cleanName,
@@ -660,6 +664,11 @@ export default function App() {
             n: cleanName,
             g: 'Pernas',
           };
+    const cleanedFallback = fallbackVideoUrl?.trim();
+    const item =
+      type === 'video_player' && !baseItem.v && !baseItem.vf && cleanedFallback
+        ? { ...baseItem, v: cleanedFallback }
+        : baseItem;
     setSelectedMediaExercise(item);
     setMediaType(type);
   };
@@ -1225,7 +1234,13 @@ export default function App() {
         />
 
         {/* View Main Wrapper */}
-        <main className="px-2.5 py-3.5 sm:p-5 md:p-8 max-w-6xl mx-auto pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] md:pb-12 space-y-4 overflow-x-clip">
+        <main
+          className={`px-2.5 py-3.5 sm:p-5 md:p-8 max-w-6xl mx-auto ${
+            currentView === 'chat'
+              ? 'pb-[calc(4.5rem+env(safe-area-inset-bottom,0px))] md:pb-4'
+              : 'pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] md:pb-12'
+          } space-y-4 overflow-x-clip`}
+        >
           {isStudentViewer && (
             <section
               aria-label="Dieta e Calculadoras"
@@ -1437,7 +1452,9 @@ export default function App() {
                   primeRestTimerAudio();
                   setRestTargetTime(Date.now() + seconds * 1000);
                 }}
-                onOpenVideoPlayer={(name) => openMediaModal(name, 'video_player')}
+                onOpenVideoPlayer={(name, fallbackUrl) =>
+                  openMediaModal(name, 'video_player', fallbackUrl)
+                }
                 onOpenVideoEdit={(name) => openMediaModal(name, 'video_edit')}
                 onOpenImageZoom={(name) => openMediaModal(name, 'zoom')}
                 initialWorkoutConfig={workoutSheetConfig}
@@ -1521,7 +1538,9 @@ export default function App() {
                   });
                   navigateTo('per');
                 }}
-                onOpenVideoPlayer={(name) => openMediaModal(name, 'video_player')}
+                onOpenVideoPlayer={(name, fallbackUrl) =>
+                  openMediaModal(name, 'video_player', fallbackUrl)
+                }
                 onNavigateToPeriodizacao={() => navigateTo('per')}
                 onOpenDiet={() => {
                   setMacroDietInitialTab(currentStudent.dietPlan?.published ? 'dieta' : 'dia');
@@ -1551,6 +1570,7 @@ export default function App() {
                 onSelectStudentId={(id) => setSelectedStudentId(id)}
                 initialExerciseRef={chatExerciseRef}
                 onClearInitialExerciseRef={() => setChatExerciseRef(null)}
+                hasTopQuickBar={isStudentViewer}
               />
             )}
           </Suspense>
@@ -1633,7 +1653,7 @@ export default function App() {
         onUpdateExercise={handleUpdateExerciseLibraryItem}
       />
 
-      <OfflineIndicator />
+      <OfflineIndicator restTargetTime={restTargetTime} />
       <AppDialogHost />
     </div>
   );

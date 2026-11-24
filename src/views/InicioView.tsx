@@ -58,7 +58,7 @@ interface InicioViewProps {
   student: Student;
   onUpdateStore: (newStore: TeamStore) => void;
   onOpenWorkoutSheet: (weekIndex: number, tabLabel: string, singleExercise?: boolean, exerciseIndex?: number) => void;
-  onOpenVideoPlayer: (exerciseName: string) => void;
+  onOpenVideoPlayer: (exerciseName: string, fallbackVideoUrl?: string) => void;
   onNavigateToPeriodizacao?: () => void;
   onOpenDiet?: () => void;
 }
@@ -1135,7 +1135,10 @@ export const InicioView: React.FC<InicioViewProps> = ({
                                 >
                                   {resolvedPairs.map((pair, pIdx) => {
                                     const pairVideoLib = findExerciseVideoItem(pair.n, store.lib);
-                                    const hasPairVideo = Boolean(pairVideoLib && (pairVideoLib.v || pairVideoLib.vf));
+                                    const hasPairVideo = Boolean(
+                                      (pairVideoLib && (pairVideoLib.v || pairVideoLib.vf)) ||
+                                        pair.videoUrl?.trim()
+                                    );
                                     const directUrl =
                                       getSafeExternalVideoUrl(pair.videoUrl) ||
                                       getSafeExternalVideoUrl(pairVideoLib?.v);
@@ -1162,7 +1165,7 @@ export const InicioView: React.FC<InicioViewProps> = ({
                                               type="button"
                                               onClick={(e) => {
                                                 e.stopPropagation();
-                                                onOpenVideoPlayer(pair.n);
+                                                onOpenVideoPlayer(pair.n, pair.videoUrl);
                                               }}
                                               className="px-2 py-1 rounded bg-[#d9ac3c] text-black text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
                                             >

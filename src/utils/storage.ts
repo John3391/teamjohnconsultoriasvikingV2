@@ -16,7 +16,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import {
-  db,
+  getDb,
   checkFirestoreConnectivity,
   ensureFirestoreNetwork,
   resetFirestoreNetwork,
@@ -27,8 +27,14 @@ import {
   handleFirestoreError,
   logFirestoreError,
   OperationType,
+  isFirestoreSdkUnavailable,
+  isFirestoreInternalAssertionError,
+  reportFirestoreInternalFailure,
+  registerFirestoreLifecycleHandlers,
+  markFirestoreSnapshotReceived,
 } from './firebase';
 import { appToast } from '../components/AppDialogHost';
+import firebaseConfig from '../../firebase-applet-config.json';
 
 async function safeFetchApiJson<T = any>(
   url: string,
@@ -2565,47 +2571,53 @@ const writeStudentDocToFirebase = async (student: Student): Promise<boolean> => 
   const compacted = compactStudentForRemote(student);
   const cleanPayload = JSON.parse(JSON.stringify(compacted)) as Student;
 
-  try {
-    await withWriteTimeout(setDoc(doc(db, 'students', student.id), cleanPayload));
-    // Update Express/KV server cache only (skip duplicate Firestore REST write!)
-    void safeFetchApiJson(`/api/students/${encodeURIComponent(student.id)}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ student: cleanPayload, skipFirestore: true }),
-    });
-    return true;
-  } catch (err) {
-    if (isQuotaExceededError(err)) {
+  if (!isFirestoreSdkUnavailable()) {
+    try {
+      await withWriteTimeout(setDoc(doc(getDb(), 'students', student.id), cleanPayload));
+      // Update Express/KV server cache only (skip duplicate Firestore REST write!)
       void safeFetchApiJson(`/api/students/${encodeURIComponent(student.id)}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ student: cleanPayload, skipFirestore: true }),
       });
-      throw err;
-    }
-    // Fall back to Vercel/Express API relay without disabling live onSnapshot listeners
-    const relay = await safeFetchApiJson<{
-      ok?: boolean;
-      firestoreSynced?: boolean;
-      kvSynced?: boolean;
-      quotaExceeded?: boolean;
-    }>(`/api/students/${encodeURIComponent(student.id)}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ student: cleanPayload }),
-    });
-    if (relay.data?.quotaExceeded) {
-      if (relay.data?.kvSynced) {
-        tripQuotaCircuitBreaker();
-        return true;
+      return true;
+    } catch (err) {
+      if (isFirestoreInternalAssertionError(err)) {
+        void reportFirestoreInternalFailure(err);
+      } else if (isQuotaExceededError(err)) {
+        void safeFetchApiJson(`/api/students/${encodeURIComponent(student.id)}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ student: cleanPayload, skipFirestore: true }),
+        });
+        throw err;
       }
-      throw new Error('resource-exhausted: quota limit exceeded');
+      // Fall back to Vercel/Express API relay below without disabling live onSnapshot listeners
     }
-    if (relay.ok && (relay.data?.firestoreSynced || relay.data?.kvSynced)) {
+  }
+
+  // Fall back to Vercel/Express API relay without disabling live onSnapshot listeners
+  const relay = await safeFetchApiJson<{
+    ok?: boolean;
+    firestoreSynced?: boolean;
+    kvSynced?: boolean;
+    quotaExceeded?: boolean;
+  }>(`/api/students/${encodeURIComponent(student.id)}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ student: cleanPayload }),
+  });
+  if (relay.data?.quotaExceeded) {
+    if (relay.data?.kvSynced) {
+      tripQuotaCircuitBreaker();
       return true;
     }
-    throw err;
+    throw new Error('resource-exhausted: quota limit exceeded');
   }
+  if (relay.ok && (relay.data?.firestoreSynced || relay.data?.kvSynced)) {
+    return true;
+  }
+  throw new Error('sync-relay-failed');
 };
 
 export const syncStoreToFirebase = async (store: TeamStore): Promise<boolean> => {
@@ -2624,13 +2636,17 @@ export const syncStoreToFirebase = async (store: TeamStore): Promise<boolean> =>
   const syncedStudentIds: string[] = [];
   try {
     // 1. Delete any removed student docs
-    if (pendingDeletedStudentIds.size > 0) {
+    if (pendingDeletedStudentIds.size > 0 && !isFirestoreSdkUnavailable()) {
       for (const delId of Array.from(pendingDeletedStudentIds)) {
         try {
-          await withWriteTimeout(deleteDoc(doc(db, 'students', delId)));
+          await withWriteTimeout(deleteDoc(doc(getDb(), 'students', delId)));
           pendingDeletedStudentIds.delete(delId);
           remoteStudentDocsMap.delete(delId);
         } catch (err) {
+          if (isFirestoreInternalAssertionError(err)) {
+            void reportFirestoreInternalFailure(err);
+            break;
+          }
           if (isQuotaExceededError(err)) throw err;
           logFirestoreError(err, OperationType.DELETE, `students/${delId}`);
         }
@@ -2640,27 +2656,32 @@ export const syncStoreToFirebase = async (store: TeamStore): Promise<boolean> =>
     // 1b. Delete any processed (accepted/rejected) pending_students docs
     if (pendingDeletedPendingIds.size > 0) {
       for (const delPendingId of Array.from(pendingDeletedPendingIds)) {
-        try {
-          await withWriteTimeout(deleteDoc(doc(db, 'pending_students', delPendingId)));
-          void safeFetchApiJson(`/api/pending-students?id=${encodeURIComponent(delPendingId)}&skipFirestore=1`, {
-            method: 'DELETE',
-          });
-          pendingDeletedPendingIds.delete(delPendingId);
-          remotePendingDocsMap.delete(delPendingId);
-          localPendingRegisterMap.delete(delPendingId);
-        } catch (err) {
-          if (isQuotaExceededError(err)) throw err;
-          const delRelay = await safeFetchApiJson<{ ok?: boolean }>(
-            `/api/pending-students?id=${encodeURIComponent(delPendingId)}`,
-            { method: 'DELETE' }
-          );
-          if (delRelay.ok) {
+        if (!isFirestoreSdkUnavailable()) {
+          try {
+            await withWriteTimeout(deleteDoc(doc(getDb(), 'pending_students', delPendingId)));
+            void safeFetchApiJson(`/api/pending-students?id=${encodeURIComponent(delPendingId)}&skipFirestore=1`, {
+              method: 'DELETE',
+            });
             pendingDeletedPendingIds.delete(delPendingId);
             remotePendingDocsMap.delete(delPendingId);
             localPendingRegisterMap.delete(delPendingId);
-          } else {
-            logFirestoreError(err, OperationType.DELETE, `pending_students/${delPendingId}`);
+            continue;
+          } catch (err) {
+            if (isFirestoreInternalAssertionError(err)) {
+              void reportFirestoreInternalFailure(err);
+            } else if (isQuotaExceededError(err)) {
+              throw err;
+            }
           }
+        }
+        const delRelay = await safeFetchApiJson<{ ok?: boolean }>(
+          `/api/pending-students?id=${encodeURIComponent(delPendingId)}`,
+          { method: 'DELETE' }
+        );
+        if (delRelay.ok) {
+          pendingDeletedPendingIds.delete(delPendingId);
+          remotePendingDocsMap.delete(delPendingId);
+          localPendingRegisterMap.delete(delPendingId);
         }
       }
     }
@@ -2683,23 +2704,32 @@ export const syncStoreToFirebase = async (store: TeamStore): Promise<boolean> =>
       const compactedJson = JSON.stringify(compacted);
       if (compactedJson !== lastSyncedRemoteJson) {
         const cleanPayload = JSON.parse(compactedJson) as TeamStore;
-        try {
-          await withWriteTimeout(setDoc(doc(db, 'team_config', 'main_store'), cleanPayload));
-          // Keep Express/KV cache warm without writing a duplicate copy to Firestore
-          void safeFetchApiJson('/api/sync', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ mainStore: cleanPayload, skipFirestore: true }),
-          });
-        } catch (mainErr) {
-          if (isQuotaExceededError(mainErr)) {
+        let mainWrittenDirectly = false;
+        if (!isFirestoreSdkUnavailable()) {
+          try {
+            await withWriteTimeout(setDoc(doc(getDb(), 'team_config', 'main_store'), cleanPayload));
+            mainWrittenDirectly = true;
+            // Keep Express/KV cache warm without writing a duplicate copy to Firestore
             void safeFetchApiJson('/api/sync', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ mainStore: cleanPayload, skipFirestore: true }),
             });
-            throw mainErr;
+          } catch (mainErr) {
+            if (isFirestoreInternalAssertionError(mainErr)) {
+              void reportFirestoreInternalFailure(mainErr);
+            } else if (isQuotaExceededError(mainErr)) {
+              void safeFetchApiJson('/api/sync', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ mainStore: cleanPayload, skipFirestore: true }),
+              });
+              throw mainErr;
+            }
           }
+        }
+
+        if (!mainWrittenDirectly) {
           const relayMain = await safeFetchApiJson<{
             ok?: boolean;
             firestoreSynced?: boolean;
@@ -2717,7 +2747,7 @@ export const syncStoreToFirebase = async (store: TeamStore): Promise<boolean> =>
               throw new Error('resource-exhausted: quota limit exceeded');
             }
           } else if (!(relayMain.ok && (relayMain.data?.firestoreSynced || relayMain.data?.kvSynced))) {
-            throw mainErr;
+            throw new Error('main-store-sync-relay-failed');
           }
         }
         lastSyncedRemoteJson = compactedJson;
@@ -2749,7 +2779,7 @@ export const syncStoreToFirebase = async (store: TeamStore): Promise<boolean> =>
       phase: stillPending ? 'syncing' : 'synced',
       lastSyncedAt: new Date().toISOString(),
       hasPending: stillPending,
-      connectionSource: 'firestore',
+      connectionSource: isFirestoreSdkUnavailable() ? 'server-fallback' : 'firestore',
     });
     return true;
   } catch (err) {
@@ -2757,6 +2787,11 @@ export const syncStoreToFirebase = async (store: TeamStore): Promise<boolean> =>
       const unsynced = readUnsyncedStudentIds();
       syncedStudentIds.forEach((id) => unsynced.delete(id));
       writeUnsyncedStudentIds(unsynced);
+    }
+    if (isFirestoreInternalAssertionError(err)) {
+      void reportFirestoreInternalFailure(err);
+      updateSyncStatus({ phase: 'offline', hasPending: true, connectionSource: 'local' });
+      return false;
     }
     if (isQuotaExceededError(err)) {
       tripQuotaCircuitBreaker();
@@ -2878,6 +2913,12 @@ export const reconnectAndSyncNow = async (
   if (retrySyncTimer !== null) {
     window.clearTimeout(retrySyncTimer);
     retrySyncTimer = null;
+  }
+  if (isFirestoreSdkUnavailable()) {
+    const apiFallback = await refreshStoreFromServer(onUpdate, { force: true });
+    if (apiFallback.ok) {
+      return apiFallback;
+    }
   }
   await ensureFirestoreNetwork();
   let conn = await checkFirestoreConnectivity();
@@ -3033,11 +3074,21 @@ export const refreshStoreFromServer = async (
       flushedLocal = await flushPendingStoreSync();
     }
 
+    if (isFirestoreSdkUnavailable()) {
+      const apiRecovered = await tryVercelApiSyncFallback(flushedLocal);
+      if (apiRecovered) {
+        return apiRecovered;
+      }
+      updateSyncStatus({ phase: 'offline', connectionSource: 'local' });
+      return { ok: false, reason: 'offline' };
+    }
+
     try {
+      const currentDb = getDb();
       if (scopedStudentId) {
         const [mainSnap, studentSnap] = await Promise.all([
-          getDocFromServer(doc(db, 'team_config', 'main_store')),
-          getDocFromServer(doc(db, 'students', scopedStudentId)),
+          getDocFromServer(doc(currentDb, 'team_config', 'main_store')),
+          getDocFromServer(doc(currentDb, 'students', scopedStudentId)),
         ]);
         const mainRaw = mainSnap.exists() ? (mainSnap.data() as Partial<TeamStore>) : null;
         const studentsList = studentSnap.exists() ? [studentSnap.data() as Student] : [];
@@ -3045,9 +3096,9 @@ export const refreshStoreFromServer = async (
       }
 
       const [mainSnap, studentsSnap, pendingSnap] = await Promise.all([
-        getDocFromServer(doc(db, 'team_config', 'main_store')),
-        getDocsFromServer(collection(db, 'students')),
-        getDocsFromServer(collection(db, 'pending_students')),
+        getDocFromServer(doc(currentDb, 'team_config', 'main_store')),
+        getDocsFromServer(collection(currentDb, 'students')),
+        getDocsFromServer(collection(currentDb, 'pending_students')),
       ]);
       const mainRaw = mainSnap.exists() ? (mainSnap.data() as Partial<TeamStore>) : null;
       const studentsList: Student[] = [];
@@ -3062,6 +3113,9 @@ export const refreshStoreFromServer = async (
       });
       return applyFetchedData(mainRaw, studentsList, flushedLocal, 'firestore', true, pendingList);
     } catch (err) {
+      if (isFirestoreInternalAssertionError(err)) {
+        void reportFirestoreInternalFailure(err);
+      }
       const apiRecovered = await tryVercelApiSyncFallback(flushedLocal);
       if (apiRecovered) {
         return apiRecovered;
@@ -3071,7 +3125,7 @@ export const refreshStoreFromServer = async (
         tripQuotaCircuitBreaker();
         return { ok: false, reason: 'quota' };
       }
-      if (isConnectionError(err)) {
+      if (isConnectionError(err) || isFirestoreInternalAssertionError(err)) {
         updateSyncStatus({ phase: 'offline', connectionSource: 'local' });
         return { ok: false, reason: 'offline' };
       }
@@ -3151,14 +3205,67 @@ if (typeof window !== 'undefined') {
   });
 }
 
-export const subscribeToFirebaseStore = (
+let storeSubToken = 0;
+let activeStoreUnsubs: (() => void)[] = [];
+let storeFallbackPollTimer: number | null = null;
+let chatSubToken = 0;
+let activeChatUnsub: (() => void) | null = null;
+
+const detachStoreSdkListeners = (callUnsub: boolean) => {
+  if (storeFallbackPollTimer !== null && typeof window !== 'undefined') {
+    window.clearInterval(storeFallbackPollTimer);
+    storeFallbackPollTimer = null;
+  }
+  const toClose = activeStoreUnsubs;
+  activeStoreUnsubs = [];
+  if (callUnsub && !isFirestoreSdkUnavailable()) {
+    toClose.forEach((fn) => {
+      try {
+        fn();
+      } catch {}
+    });
+  }
+};
+
+const detachChatSdkListener = (callUnsub: boolean) => {
+  const fn = activeChatUnsub;
+  activeChatUnsub = null;
+  if (fn && callUnsub && !isFirestoreSdkUnavailable()) {
+    try {
+      fn();
+    } catch {}
+  }
+};
+
+const startStoreRestFallbackPolling = (onUpdate: (store: TeamStore) => void, filterStudentId?: string | null) => {
+  if (typeof window === 'undefined') return;
+  if (storeFallbackPollTimer !== null) {
+    window.clearInterval(storeFallbackPollTimer);
+  }
+  void refreshStoreFromServer(onUpdate, { force: true, filterStudentId });
+  storeFallbackPollTimer = window.setInterval(() => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+    void refreshStoreFromServer(onUpdate, { filterStudentId });
+  }, 15_000);
+};
+
+const attachStoreListeners = (
+  token: number,
   onUpdate: (store: TeamStore) => void,
   filterStudentId?: string | null
 ) => {
-  activeStoreListenerCallback = onUpdate;
-  activeFilterStudentId = filterStudentId ?? null;
+  detachStoreSdkListeners(true);
+  if (token !== storeSubToken) return;
+
+  if (isFirestoreSdkUnavailable()) {
+    startStoreRestFallbackPolling(onUpdate, filterStudentId);
+    return;
+  }
 
   const emitMergedFromRemote = () => {
+    if (token !== storeSubToken) return;
+    markFirestoreSnapshotReceived();
     lastSnapshotSuccessAt = Date.now();
     const merged = buildMergedRemoteStore(lastRemoteMainStoreRaw, remoteStudentDocsMap);
     const stillPending = hasPendingSyncWork() || remoteSyncTimer !== null;
@@ -3187,9 +3294,12 @@ export const subscribeToFirebaseStore = (
     onUpdate(merged);
   };
 
+  const currentDb = getDb();
+
   const unsubMain = onSnapshot(
-    doc(db, 'team_config', 'main_store'),
+    doc(currentDb, 'team_config', 'main_store'),
     (snapshot) => {
+      if (token !== storeSubToken) return;
       if (!snapshot.exists()) return;
       if (snapshot.metadata.hasPendingWrites) return;
 
@@ -3205,6 +3315,10 @@ export const subscribeToFirebaseStore = (
       emitMergedFromRemote();
     },
     (error) => {
+      if (isFirestoreInternalAssertionError(error)) {
+        void reportFirestoreInternalFailure(error);
+        return;
+      }
       if (isQuotaExceededError(error)) {
         tripQuotaCircuitBreaker();
         return;
@@ -3219,8 +3333,9 @@ export const subscribeToFirebaseStore = (
   // This drastically reduces Firestore read quota and avoids downloading all students across devices
   const unsubStudents = filterStudentId
     ? onSnapshot(
-        doc(db, 'students', filterStudentId),
+        doc(currentDb, 'students', filterStudentId),
         (snapshot) => {
+          if (token !== storeSubToken) return;
           if (snapshot.metadata.hasPendingWrites) return;
           if (!snapshot.exists()) return;
 
@@ -3231,6 +3346,10 @@ export const subscribeToFirebaseStore = (
           }
         },
         (error) => {
+          if (isFirestoreInternalAssertionError(error)) {
+            void reportFirestoreInternalFailure(error);
+            return;
+          }
           if (isQuotaExceededError(error)) {
             tripQuotaCircuitBreaker();
             return;
@@ -3241,8 +3360,9 @@ export const subscribeToFirebaseStore = (
         }
       )
     : onSnapshot(
-        collection(db, 'students'),
+        collection(currentDb, 'students'),
         (snapshot) => {
+          if (token !== storeSubToken) return;
           if (snapshot.metadata.hasPendingWrites) return;
           if (snapshot.empty && remoteStudentDocsMap.size === 0) return;
 
@@ -3256,6 +3376,10 @@ export const subscribeToFirebaseStore = (
           emitMergedFromRemote();
         },
         (error) => {
+          if (isFirestoreInternalAssertionError(error)) {
+            void reportFirestoreInternalFailure(error);
+            return;
+          }
           if (isQuotaExceededError(error)) {
             tripQuotaCircuitBreaker();
             return;
@@ -3268,8 +3392,9 @@ export const subscribeToFirebaseStore = (
 
   const unsubPending = !filterStudentId
     ? onSnapshot(
-        collection(db, 'pending_students'),
+        collection(currentDb, 'pending_students'),
         (snapshot) => {
+          if (token !== storeSubToken) return;
           if (snapshot.metadata.hasPendingWrites) return;
           remotePendingDocsMap.clear();
           snapshot.forEach((d) => {
@@ -3281,6 +3406,10 @@ export const subscribeToFirebaseStore = (
           emitMergedFromRemote();
         },
         (error) => {
+          if (isFirestoreInternalAssertionError(error)) {
+            void reportFirestoreInternalFailure(error);
+            return;
+          }
           if (isQuotaExceededError(error)) {
             tripQuotaCircuitBreaker();
             return;
@@ -3292,14 +3421,100 @@ export const subscribeToFirebaseStore = (
       )
     : () => {};
 
+  activeStoreUnsubs = [unsubMain, unsubStudents, unsubPending];
+};
+
+const attachChatListener = (
+  token: number,
+  onUpdate: (messages: ChatMessage[]) => void,
+  filterStudentId?: string | null
+) => {
+  detachChatSdkListener(true);
+  if (token !== chatSubToken) return;
+  if (isFirestoreSdkUnavailable()) return;
+
+  const currentDb = getDb();
+  const q = filterStudentId
+    ? query(collection(currentDb, 'chat_messages'), where('studentId', '==', filterStudentId))
+    : query(collection(currentDb, 'chat_messages'), orderBy('createdAt', 'asc'));
+
+  activeChatUnsub = onSnapshot(
+    q,
+    (snapshot) => {
+      if (token !== chatSubToken) return;
+      const msgs: ChatMessage[] = [];
+      snapshot.forEach((d) => {
+        msgs.push(d.data() as ChatMessage);
+      });
+      if (filterStudentId) {
+        msgs.sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || ''));
+      }
+      // Clean outbox entries that have now landed on the server
+      const serverIds = new Set(msgs.map((m) => m.id));
+      const existingOutbox = readChatOutbox();
+      const remainingOutbox = existingOutbox.filter((m) => !serverIds.has(m.id));
+      if (remainingOutbox.length !== existingOutbox.length) {
+        writeChatOutbox(remainingOutbox);
+      }
+      saveCachedChatMessages(msgs);
+      onUpdate(mergeChatWithOutbox(msgs, filterStudentId));
+    },
+    (error) => {
+      if (isFirestoreInternalAssertionError(error)) {
+        void reportFirestoreInternalFailure(error);
+        return;
+      }
+      if (isQuotaExceededError(error)) {
+        tripQuotaCircuitBreaker();
+        return;
+      }
+      if (!isConnectionError(error)) {
+        logFirestoreError(error, OperationType.LIST, 'chat_messages');
+      }
+    }
+  );
+};
+
+registerFirestoreLifecycleHandlers({
+  onBeforeReset: () => {
+    // Do NOT invoke SDK unsub on a poisoned AsyncQueue (avoids cascading b815 errors)
+    detachStoreSdkListeners(false);
+    detachChatSdkListener(false);
+  },
+  onRecovered: () => {
+    if (activeStoreListenerCallback) {
+      attachStoreListeners(storeSubToken, activeStoreListenerCallback, activeFilterStudentId);
+    }
+    if (activeChatListenerCallback) {
+      attachChatListener(chatSubToken, activeChatListenerCallback, activeChatFilterStudentId);
+    }
+  },
+  onPermanentFallback: () => {
+    if (activeStoreListenerCallback) {
+      startStoreRestFallbackPolling(activeStoreListenerCallback, activeFilterStudentId);
+    }
+  },
+});
+
+export const subscribeToFirebaseStore = (
+  onUpdate: (store: TeamStore) => void,
+  filterStudentId?: string | null
+) => {
+  activeStoreListenerCallback = onUpdate;
+  activeFilterStudentId = filterStudentId ?? null;
+  const token = ++storeSubToken;
+
+  attachStoreListeners(token, onUpdate, filterStudentId);
+
   return () => {
+    if (storeSubToken === token) {
+      storeSubToken += 1;
+      detachStoreSdkListeners(true);
+    }
     if (activeStoreListenerCallback === onUpdate) {
       activeStoreListenerCallback = null;
       activeFilterStudentId = null;
     }
-    unsubMain();
-    unsubStudents();
-    unsubPending();
   };
 };
 
@@ -3911,7 +4126,7 @@ export const registerPendingStudent = async (
     };
   }
 
-  if (isRemoteSyncQuotaBlocked()) {
+  if (isRemoteSyncQuotaBlocked() || isFirestoreSdkUnavailable()) {
     const relay = await safeFetchApiJson<{
       ok?: boolean;
       blocked?: boolean;
@@ -3934,13 +4149,15 @@ export const registerPendingStudent = async (
       return {
         ok: false,
         store: currentStore,
-        quotaExceeded: true,
-        error: 'Limite diário da nuvem atingido no momento. Peça ao treinador para criar seu acesso ou tente mais tarde.',
+        quotaExceeded: isRemoteSyncQuotaBlocked(),
+        error: isRemoteSyncQuotaBlocked()
+          ? 'Limite diário da nuvem atingido no momento. Peça ao treinador para criar seu acesso ou tente mais tarde.'
+          : 'Não foi possível enviar o cadastro agora. Verifique sua internet e tente novamente.',
       };
     }
   } else {
     try {
-      await withWriteTimeout(setDoc(doc(db, 'pending_students', cleanPayload.id), cleanPayload));
+      await withWriteTimeout(setDoc(doc(getDb(), 'pending_students', cleanPayload.id), cleanPayload));
       // Warm Express/KV cache without duplicating Firestore write
       void safeFetchApiJson('/api/pending-students', {
         method: 'POST',
@@ -3948,6 +4165,9 @@ export const registerPendingStudent = async (
         body: JSON.stringify({ pending: cleanPayload, skipFirestore: true }),
       });
     } catch (err) {
+      if (isFirestoreInternalAssertionError(err)) {
+        void reportFirestoreInternalFailure(err);
+      }
       if (isQuotaExceededError(err)) {
         const relayKv = await safeFetchApiJson<{ ok?: boolean; kvSynced?: boolean }>(
           '/api/pending-students',
@@ -3989,7 +4209,9 @@ export const registerPendingStudent = async (
         }
         if (!relay.ok && !(relay.data?.firestoreSynced || relay.data?.kvSynced)) {
           const code = typeof err === 'object' && err !== null ? String((err as any).code || '') : '';
-          logFirestoreError(err, OperationType.CREATE, `pending_students/${cleanPayload.id}`);
+          if (!isFirestoreInternalAssertionError(err)) {
+            logFirestoreError(err, OperationType.CREATE, `pending_students/${cleanPayload.id}`);
+          }
           return {
             ok: false,
             store: currentStore,
@@ -4282,46 +4504,19 @@ export const subscribeToChatMessages = (
 ) => {
   activeChatListenerCallback = onUpdate;
   activeChatFilterStudentId = filterStudentId ?? null;
+  const token = ++chatSubToken;
 
-  const q = filterStudentId
-    ? query(collection(db, 'chat_messages'), where('studentId', '==', filterStudentId))
-    : query(collection(db, 'chat_messages'), orderBy('createdAt', 'asc'));
-  const unsub = onSnapshot(
-    q,
-    (snapshot) => {
-      const msgs: ChatMessage[] = [];
-      snapshot.forEach((d) => {
-        msgs.push(d.data() as ChatMessage);
-      });
-      if (filterStudentId) {
-        msgs.sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || ''));
-      }
-      // Clean outbox entries that have now landed on the server
-      const serverIds = new Set(msgs.map((m) => m.id));
-      const existingOutbox = readChatOutbox();
-      const remainingOutbox = existingOutbox.filter((m) => !serverIds.has(m.id));
-      if (remainingOutbox.length !== existingOutbox.length) {
-        writeChatOutbox(remainingOutbox);
-      }
-      saveCachedChatMessages(msgs);
-      onUpdate(mergeChatWithOutbox(msgs, filterStudentId));
-    },
-    (error) => {
-      if (isQuotaExceededError(error)) {
-        tripQuotaCircuitBreaker();
-        return;
-      }
-      if (!isConnectionError(error)) {
-        logFirestoreError(error, OperationType.LIST, 'chat_messages');
-      }
-    }
-  );
+  attachChatListener(token, onUpdate, filterStudentId);
+
   return () => {
+    if (chatSubToken === token) {
+      chatSubToken += 1;
+      detachChatSdkListener(true);
+    }
     if (activeChatListenerCallback === onUpdate) {
       activeChatListenerCallback = null;
       activeChatFilterStudentId = null;
     }
-    unsub();
   };
 };
 
@@ -4332,10 +4527,14 @@ export const refreshChatMessagesFromServer = async (
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     return { ok: false, count: 0 };
   }
+  if (isFirestoreSdkUnavailable()) {
+    return { ok: false, count: 0 };
+  }
   try {
+    const currentDb = getDb();
     const q = filterStudentId
-      ? query(collection(db, 'chat_messages'), where('studentId', '==', filterStudentId))
-      : query(collection(db, 'chat_messages'), orderBy('createdAt', 'asc'));
+      ? query(collection(currentDb, 'chat_messages'), where('studentId', '==', filterStudentId))
+      : query(collection(currentDb, 'chat_messages'), orderBy('createdAt', 'asc'));
     const snapshot = await getDocsFromServer(q);
     const msgs: ChatMessage[] = [];
     snapshot.forEach((d) => {
@@ -4355,7 +4554,9 @@ export const refreshChatMessagesFromServer = async (
     onUpdate(merged);
     return { ok: true, count: merged.length };
   } catch (error) {
-    if (isQuotaExceededError(error)) {
+    if (isFirestoreInternalAssertionError(error)) {
+      void reportFirestoreInternalFailure(error);
+    } else if (isQuotaExceededError(error)) {
       tripQuotaCircuitBreaker();
     } else if (!isConnectionError(error)) {
       logFirestoreError(error, OperationType.LIST, 'chat_messages');
@@ -4387,15 +4588,24 @@ export const flushPendingChatOutbox = async (): Promise<boolean> => {
   const outbox = readChatOutbox();
   if (outbox.length === 0) return true;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
-  if (isRemoteSyncQuotaBlocked()) return false;
+  if (isRemoteSyncQuotaBlocked() || isFirestoreSdkUnavailable()) return false;
 
   const job = (async (): Promise<boolean> => {
     const remaining: ChatMessage[] = [];
     for (let i = 0; i < outbox.length; i++) {
+      if (isFirestoreSdkUnavailable()) {
+        remaining.push(...outbox.slice(i));
+        break;
+      }
       const item = sanitizeChatMessagePayload(outbox[i]);
       try {
-        await withWriteTimeout(setDoc(doc(db, 'chat_messages', item.id), item));
+        await withWriteTimeout(setDoc(doc(getDb(), 'chat_messages', item.id), item));
       } catch (err) {
+        if (isFirestoreInternalAssertionError(err)) {
+          void reportFirestoreInternalFailure(err);
+          remaining.push(...outbox.slice(i));
+          break;
+        }
         if (isQuotaExceededError(err)) {
           tripQuotaCircuitBreaker();
           remaining.push(...outbox.slice(i));
@@ -4452,18 +4662,23 @@ export const sendChatMessage = async (msg: ChatMessage): Promise<{ queued?: bool
     scheduleRetryBackoffIfOnline();
   };
 
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+  if ((typeof navigator !== 'undefined' && navigator.onLine === false) || isFirestoreSdkUnavailable()) {
     queueLocally();
     return { queued: true };
   }
 
   try {
-    await withWriteTimeout(setDoc(doc(db, 'chat_messages', cleanPayload.id), cleanPayload));
+    await withWriteTimeout(setDoc(doc(getDb(), 'chat_messages', cleanPayload.id), cleanPayload));
     if (readChatOutbox().length > 0) {
       void flushPendingChatOutbox();
     }
     return { queued: false };
   } catch (err) {
+    if (isFirestoreInternalAssertionError(err)) {
+      void reportFirestoreInternalFailure(err);
+      queueLocally();
+      return { queued: true };
+    }
     if (isQuotaExceededError(err)) {
       tripQuotaCircuitBreaker();
       throw new Error('Limite diário de gravações na nuvem atingido. Tente novamente após a renovação da cota.');
@@ -4483,7 +4698,7 @@ export const markChatMessagesRead = async (
   studentId: string,
   readerRole: 'c' | 'a'
 ): Promise<void> => {
-  if (isRemoteSyncQuotaBlocked()) return;
+  if (isRemoteSyncQuotaBlocked() || isFirestoreSdkUnavailable()) return;
 
   const toMark = messages.filter((m) => {
     if (!m.id || m.pendingSync || m.studentId !== studentId) return false;
@@ -4497,20 +4712,25 @@ export const markChatMessagesRead = async (
   toMark.forEach((m) => inFlightReadMessageIds.add(`${readerRole}:${m.id}`));
 
   try {
+    const currentDb = getDb();
     for (let i = 0; i < toMark.length; i += 400) {
       const slice = toMark.slice(i, i + 400);
-      const batch = writeBatch(db);
+      const batch = writeBatch(currentDb);
       slice.forEach((m) => {
         const updated = sanitizeChatMessagePayload(m, {
           readByCoach: readerRole === 'c' ? true : Boolean(m.readByCoach),
           readByStudent: readerRole === 'a' ? true : Boolean(m.readByStudent),
         });
-        batch.set(doc(db, 'chat_messages', updated.id), updated);
+        batch.set(doc(currentDb, 'chat_messages', updated.id), updated);
       });
       await withWriteTimeout(batch.commit());
     }
   } catch (err) {
     toMark.forEach((m) => inFlightReadMessageIds.delete(`${readerRole}:${m.id}`));
+    if (isFirestoreInternalAssertionError(err)) {
+      void reportFirestoreInternalFailure(err);
+      return;
+    }
     if (isQuotaExceededError(err)) {
       tripQuotaCircuitBreaker();
       return;
@@ -4537,9 +4757,16 @@ export const deleteChatMessage = async (messageId: string): Promise<void> => {
   if (isRemoteSyncQuotaBlocked()) {
     throw new Error('Limite diário de gravações na nuvem atingido. Tente novamente após a renovação da cota.');
   }
+  if (isFirestoreSdkUnavailable()) {
+    throw new Error('Conexão com o banco temporariamente indisponível. Tente novamente em instantes.');
+  }
   try {
-    await withWriteTimeout(deleteDoc(doc(db, 'chat_messages', messageId)));
+    await withWriteTimeout(deleteDoc(doc(getDb(), 'chat_messages', messageId)));
   } catch (err) {
+    if (isFirestoreInternalAssertionError(err)) {
+      void reportFirestoreInternalFailure(err);
+      throw new Error('Conexão reiniciada automaticamente. Tente excluir novamente.');
+    }
     if (isQuotaExceededError(err)) {
       tripQuotaCircuitBreaker();
       throw new Error('Limite diário de gravações na nuvem atingido. Tente novamente após a renovação da cota.');
@@ -4562,12 +4789,68 @@ const resolvedFirestoreMediaInFlight = new Map<
 >();
 let serverUploadEndpointUnavailable = false;
 
+const sanitizeMediaMimeType = (
+  rawMime: string,
+  fallback: string
+): string => {
+  const base = (rawMime || '').split(';')[0].trim().toLowerCase();
+  if (!base || base === 'application/octet-stream' || base.length > 80) {
+    return fallback;
+  }
+  return base;
+};
+
+export const normalizePlayableMediaUrl = (url?: string | null): string => {
+  const raw = (url || '').trim();
+  if (!raw) return '';
+  if (raw.startsWith(FIRESTORE_MEDIA_PREFIX) || raw.startsWith('blob:') || raw.startsWith('data:')) {
+    return raw;
+  }
+  if (raw.startsWith('/api/chat/media/')) {
+    if (typeof window !== 'undefined' && window.location?.origin) {
+      return `${window.location.origin}${raw}`;
+    }
+    return raw;
+  }
+  try {
+    const parsed = new URL(raw);
+    if (parsed.pathname.startsWith('/api/chat/media/')) {
+      const rel = `${parsed.pathname}${parsed.search}`;
+      if (typeof window !== 'undefined' && window.location?.origin) {
+        return `${window.location.origin}${rel}`;
+      }
+      return rel;
+    }
+  } catch {}
+  if (/dropbox\.com/i.test(raw)) {
+    return raw.includes('raw=1')
+      ? raw
+      : raw.includes('?')
+      ? raw.replace(/[?&]dl=[01]/g, (m) => `${m[0]}raw=1`)
+      : `${raw}?raw=1`;
+  }
+  return raw;
+};
+
+export const getAppMediaCompatUrl = (url?: string | null): string | null => {
+  const normalized = normalizePlayableMediaUrl(url);
+  if (!normalized || normalized.startsWith('blob:') || normalized.startsWith('data:')) {
+    return null;
+  }
+  if (normalized.includes('/api/chat/media/')) {
+    const clean = normalized.split('#')[0].split('?')[0];
+    return `${clean}?compat=1`;
+  }
+  return null;
+};
+
 const inferChatMediaDescriptor = (
   file: Blob,
   fileName: string,
   mediaHint?: 'video' | 'image' | 'audio'
 ): { mediaType: 'video' | 'image' | 'audio'; mimeType: string } => {
-  const mime = (file.type || '').toLowerCase().trim();
+  const rawMime = (file.type || '').toLowerCase().trim();
+  const mime = rawMime.split(';')[0].trim();
   const ext = (fileName.split('.').pop() || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 
   if (
@@ -4575,16 +4858,18 @@ const inferChatMediaDescriptor = (
     mime.startsWith('image/') ||
     ['jpg', 'jpeg', 'png', 'webp', 'gif', 'heic', 'heif'].includes(ext)
   ) {
-    const imageMime =
-      mime && mime !== 'application/octet-stream'
-        ? mime
-        : ext === 'png'
+    const fallback =
+      ext === 'png'
         ? 'image/png'
         : ext === 'webp'
         ? 'image/webp'
         : ext === 'gif'
         ? 'image/gif'
         : 'image/jpeg';
+    const imageMime = sanitizeMediaMimeType(
+      mime.startsWith('image/') ? mime : fallback,
+      fallback
+    );
     return { mediaType: 'image', mimeType: imageMime };
   }
 
@@ -4593,10 +4878,8 @@ const inferChatMediaDescriptor = (
     mime.startsWith('audio/') ||
     ['mp3', 'm4a', 'ogg', 'oga', 'opus', 'wav', 'aac', 'flac'].includes(ext)
   ) {
-    const audioMime =
-      mime && mime !== 'application/octet-stream'
-        ? mime
-        : ext === 'mp3'
+    const fallback =
+      ext === 'mp3'
         ? 'audio/mpeg'
         : ext === 'ogg' || ext === 'oga'
         ? 'audio/ogg'
@@ -4605,19 +4888,25 @@ const inferChatMediaDescriptor = (
         : ext === 'webm'
         ? 'audio/webm'
         : 'audio/mp4';
+    const audioMime = sanitizeMediaMimeType(
+      mime.startsWith('audio/') ? mime : fallback,
+      fallback
+    );
     return { mediaType: 'audio', mimeType: audioMime };
   }
 
-  const videoMime =
-    mime && mime !== 'application/octet-stream' && mime.startsWith('video/')
-      ? mime
-      : ext === 'webm'
+  const fallbackVideo =
+    ext === 'webm'
       ? 'video/webm'
       : ext === 'mov'
       ? 'video/quicktime'
       : ext === '3gp'
       ? 'video/3gpp'
       : 'video/mp4';
+  const videoMime = sanitizeMediaMimeType(
+    mime.startsWith('video/') ? mime : fallbackVideo,
+    fallbackVideo
+  );
   return { mediaType: 'video', mimeType: videoMime };
 };
 
@@ -4705,11 +4994,153 @@ const writeMediaBlobToCache = async (
 export const isFirestoreMediaUrl = (url?: string | null): boolean =>
   Boolean(url && url.startsWith(FIRESTORE_MEDIA_PREFIX));
 
+const decodeBase64ToUint8Array = (b64: string): Uint8Array => {
+  const normalized = b64.replace(/-/g, '+').replace(/_/g, '/');
+  const binStr = atob(normalized);
+  const bytes = new Uint8Array(binStr.length);
+  for (let i = 0; i < binStr.length; i++) {
+    bytes[i] = binStr.charCodeAt(i);
+  }
+  return bytes;
+};
+
+const fetchFirestoreMediaDocViaRest = async (
+  collectionName: string,
+  docId: string
+): Promise<Record<string, any> | null> => {
+  const projectId = firebaseConfig?.projectId;
+  const databaseId = firebaseConfig?.firestoreDatabaseId || '(default)';
+  const apiKey = firebaseConfig?.apiKey;
+  if (!projectId || !apiKey) return null;
+
+  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+    projectId
+  )}/databases/${encodeURIComponent(databaseId)}/documents/${encodeURIComponent(
+    collectionName
+  )}/${encodeURIComponent(docId)}?key=${encodeURIComponent(apiKey)}`;
+
+  const res = await fetch(url, { cache: 'no-store' });
+  if (res.status === 404) return null;
+  if (!res.ok) {
+    throw new Error(`Falha ao baixar mídia da nuvem (HTTP ${res.status}).`);
+  }
+  const json = (await res.json()) as { fields?: Record<string, any> };
+  const fields = json?.fields;
+  if (!fields) return null;
+
+  const out: Record<string, any> = {};
+  for (const [k, fv] of Object.entries(fields)) {
+    if (!fv || typeof fv !== 'object') continue;
+    if ('stringValue' in fv) out[k] = String(fv.stringValue);
+    else if ('integerValue' in fv) out[k] = Number(fv.integerValue);
+    else if ('doubleValue' in fv) out[k] = Number(fv.doubleValue);
+    else if ('booleanValue' in fv) out[k] = Boolean(fv.booleanValue);
+    else if ('bytesValue' in fv) out[k] = decodeBase64ToUint8Array(String(fv.bytesValue || ''));
+    else if ('nullValue' in fv) out[k] = null;
+  }
+  return out;
+};
+
+const readChatMediaManifestWithRetry = async (mediaId: string) => {
+  if (!isFirestoreSdkUnavailable()) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const ref = doc(getDb(), 'chat_media', mediaId);
+        let snap = attempt === 0 ? await getDoc(ref) : await getDocFromServer(ref);
+        if (!snap.exists() && attempt === 0) {
+          snap = await getDocFromServer(ref);
+        }
+        if (snap.exists()) {
+          return snap.data() as {
+            id: string;
+            mediaType: 'video' | 'image' | 'audio';
+            mimeType: string;
+            name: string;
+            size: number;
+            totalChunks: number;
+          };
+        }
+      } catch (err) {
+        if (isFirestoreInternalAssertionError(err)) {
+          void reportFirestoreInternalFailure(err);
+          break;
+        }
+        if (attempt === 0) {
+          await new Promise((r) => setTimeout(r, 350));
+        }
+      }
+    }
+  }
+
+  const restDoc = await fetchFirestoreMediaDocViaRest('chat_media', mediaId);
+  if (!restDoc) {
+    throw new Error('Mídia não encontrada na nuvem.');
+  }
+  return restDoc as {
+    id: string;
+    mediaType: 'video' | 'image' | 'audio';
+    mimeType: string;
+    name: string;
+    size: number;
+    totalChunks: number;
+  };
+};
+
+const readChatMediaChunkWithRetry = async (mediaId: string, idx: number): Promise<Uint8Array> => {
+  const chunkId = `${mediaId}_${idx}`;
+  let lastErr: unknown = null;
+
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (!isFirestoreSdkUnavailable()) {
+      try {
+        const chunkRef = doc(getDb(), 'chat_media_chunks', chunkId);
+        let chunkSnap = attempt === 0 ? await getDoc(chunkRef) : await getDocFromServer(chunkRef);
+        if (!chunkSnap.exists() && attempt === 0) {
+          chunkSnap = await getDocFromServer(chunkRef);
+        }
+        if (chunkSnap.exists()) {
+          const chunkData = chunkSnap.data() as { data?: Bytes | Uint8Array };
+          const rawBytes = chunkData?.data;
+          if (rawBytes && typeof (rawBytes as Bytes).toUint8Array === 'function') {
+            return (rawBytes as Bytes).toUint8Array();
+          }
+          if (rawBytes instanceof Uint8Array) {
+            return rawBytes;
+          }
+        }
+      } catch (err) {
+        lastErr = err;
+        if (isFirestoreInternalAssertionError(err)) {
+          void reportFirestoreInternalFailure(err);
+        }
+      }
+    }
+
+    try {
+      const restChunk = await fetchFirestoreMediaDocViaRest('chat_media_chunks', chunkId);
+      if (restChunk?.data instanceof Uint8Array && restChunk.data.byteLength > 0) {
+        return restChunk.data;
+      }
+    } catch (restErr) {
+      lastErr = restErr;
+    }
+
+    if (attempt < 2) {
+      await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));
+    }
+  }
+
+  if (lastErr instanceof Error) {
+    throw lastErr;
+  }
+  throw new Error(`Parte ${idx + 1} da mídia ausente ou indisponível.`);
+};
+
 export const resolveFirestoreChatMedia = async (
   mediaUrl: string
 ): Promise<{ url: string; mimeType: string; name: string }> => {
   if (!mediaUrl.startsWith(FIRESTORE_MEDIA_PREFIX)) {
-    return { url: mediaUrl, mimeType: '', name: '' };
+    return { url: normalizePlayableMediaUrl(mediaUrl), mimeType: '', name: '' };
   }
 
   const mediaId = mediaUrl.slice(FIRESTORE_MEDIA_PREFIX.length).split(/[?#]/)[0];
@@ -4726,30 +5157,14 @@ export const resolveFirestoreChatMedia = async (
         const objUrl = URL.createObjectURL(idbEntry.blob);
         const result = {
           url: objUrl,
-          mimeType: idbEntry.mimeType || idbEntry.blob.type || 'video/mp4',
+          mimeType: sanitizeMediaMimeType(idbEntry.mimeType || idbEntry.blob.type || '', 'video/mp4'),
           name: idbEntry.name || 'midia',
         };
         resolvedFirestoreMediaCache.set(mediaId, result);
         return result;
       }
 
-      let manifestSnap = await getDoc(doc(db, 'chat_media', mediaId));
-      if (!manifestSnap.exists()) {
-        manifestSnap = await getDocFromServer(doc(db, 'chat_media', mediaId));
-      }
-      if (!manifestSnap.exists()) {
-        throw new Error('Mídia não encontrada na nuvem.');
-      }
-
-      const manifest = manifestSnap.data() as {
-        id: string;
-        mediaType: 'video' | 'image' | 'audio';
-        mimeType: string;
-        name: string;
-        size: number;
-        totalChunks: number;
-      };
-
+      const manifest = await readChatMediaManifestWithRetry(mediaId);
       const totalChunks = Math.max(1, Number(manifest.totalChunks) || 1);
       const chunkBuffers: Uint8Array[] = new Array(totalChunks);
 
@@ -4761,28 +5176,12 @@ export const resolveFirestoreChatMedia = async (
 
         await Promise.all(
           batchIndices.map(async (idx) => {
-            const chunkRef = doc(db, 'chat_media_chunks', `${mediaId}_${idx}`);
-            let chunkSnap = await getDoc(chunkRef);
-            if (!chunkSnap.exists()) {
-              chunkSnap = await getDocFromServer(chunkRef);
-            }
-            if (!chunkSnap.exists()) {
-              throw new Error(`Parte ${idx + 1} da mídia ausente.`);
-            }
-            const chunkData = chunkSnap.data() as { data?: Bytes | Uint8Array };
-            const rawBytes = chunkData?.data;
-            if (rawBytes && typeof (rawBytes as Bytes).toUint8Array === 'function') {
-              chunkBuffers[idx] = (rawBytes as Bytes).toUint8Array();
-            } else if (rawBytes instanceof Uint8Array) {
-              chunkBuffers[idx] = rawBytes;
-            } else {
-              throw new Error(`Parte ${idx + 1} da mídia corrompida.`);
-            }
+            chunkBuffers[idx] = await readChatMediaChunkWithRetry(mediaId, idx);
           })
         );
       }
 
-      const mimeType = manifest.mimeType || 'video/mp4';
+      const mimeType = sanitizeMediaMimeType(manifest.mimeType || '', 'video/mp4');
       const blobParts: BlobPart[] = chunkBuffers.map((u8) => {
         const copy = new Uint8Array(u8.byteLength);
         copy.set(u8);
@@ -4844,13 +5243,16 @@ const uploadChatMediaToFirestore = async (
     let attempt = 0;
     while (true) {
       try {
-        await setDoc(doc(db, 'chat_media_chunks', `${mediaId}_${index}`), {
+        await setDoc(doc(getDb(), 'chat_media_chunks', `${mediaId}_${index}`), {
           mediaId,
           index,
           data: bytes,
         });
         break;
       } catch (err) {
+        if (isFirestoreInternalAssertionError(err)) {
+          void reportFirestoreInternalFailure(err);
+        }
         attempt += 1;
         if (isQuotaExceededError(err)) {
           tripQuotaCircuitBreaker();
@@ -4874,7 +5276,7 @@ const uploadChatMediaToFirestore = async (
     await Promise.all(batch);
   }
 
-  await setDoc(doc(db, 'chat_media', mediaId), {
+  await setDoc(doc(getDb(), 'chat_media', mediaId), {
     id: mediaId,
     mediaType,
     mimeType,
@@ -4924,11 +5326,21 @@ export const uploadChatMedia = async (
   const mediaHint = options?.mediaHint;
   const CHUNK_SIZE = 1024 * 1024; // 1 MB per request (safe on mobile 4G, iOS/Android & all proxies)
 
-  if (
-    serverUploadEndpointUnavailable ||
-    (options?.preferFirestore && file.size <= FIRESTORE_MEDIA_MAX_BYTES)
-  ) {
+  if (serverUploadEndpointUnavailable) {
     return uploadChatMediaToFirestore(file, safeName, options);
+  }
+
+  if (
+    options?.preferFirestore &&
+    file.size <= FIRESTORE_MEDIA_MAX_BYTES &&
+    !isRemoteSyncQuotaBlocked() &&
+    !isFirestoreSdkUnavailable()
+  ) {
+    try {
+      return await uploadChatMediaToFirestore(file, safeName, options);
+    } catch {
+      // Fall through to relative /api/chat/upload fallback
+    }
   }
 
   const isStaticHostMissingBackendErr = (err: any) => {
@@ -5000,18 +5412,48 @@ export const uploadChatMedia = async (
     name: string;
     size: number;
   }) => {
-    let resolvedUrl = String(data?.url || '');
-    if (
-      resolvedUrl.startsWith('/') &&
-      typeof window !== 'undefined' &&
-      window.location?.origin
-    ) {
-      const candidate = `${window.location.origin}${resolvedUrl}`;
-      if (candidate.length <= 950) {
-        resolvedUrl = candidate;
+    const resolvedUrl = String(data?.url || '');
+    // Keep /api/chat/media/... paths relative so links never bind to trainer-only ais-dev-* origins
+    return { ...data, url: resolvedUrl.slice(0, 950) };
+  };
+
+  const tryMirrorUploadedMediaToFirestore = async (
+    serverRelativeUrl: string,
+    fallbackBlob: Blob,
+    mediaTypeHint: 'video' | 'image' | 'audio'
+  ): Promise<{ url: string; mediaType: 'video' | 'image' | 'audio'; name: string; size: number } | null> => {
+    if (isRemoteSyncQuotaBlocked() || isFirestoreSdkUnavailable()) return null;
+    let blobToStore: Blob = fallbackBlob;
+    try {
+      if (serverRelativeUrl.startsWith('/')) {
+        const fetched = await fetch(serverRelativeUrl);
+        if (fetched.ok) {
+          const downloaded = await fetched.blob();
+          if (downloaded && downloaded.size > 0 && downloaded.size <= FIRESTORE_MEDIA_MAX_BYTES) {
+            blobToStore = downloaded;
+          }
+        }
       }
+    } catch {}
+    if (!blobToStore || blobToStore.size <= 0 || blobToStore.size > FIRESTORE_MEDIA_MAX_BYTES) {
+      return null;
     }
-    return { ...data, url: resolvedUrl };
+    try {
+      return await uploadChatMediaToFirestore(blobToStore, safeName, {
+        mediaHint: mediaTypeHint,
+        onProgress: options?.onProgress,
+      });
+    } catch {
+      if (blobToStore !== fallbackBlob && fallbackBlob.size > 0 && fallbackBlob.size <= FIRESTORE_MEDIA_MAX_BYTES) {
+        try {
+          return await uploadChatMediaToFirestore(fallbackBlob, safeName, {
+            mediaHint: mediaTypeHint,
+            onProgress: options?.onProgress,
+          });
+        } catch {}
+      }
+      return null;
+    }
   };
 
   try {
@@ -5040,21 +5482,13 @@ export const uploadChatMedia = async (
       });
 
       const normalized = normalizeMediaResult(data);
-      // On AI Studio dev/preview origin (auth cookie gated), mirror smaller files to Firestore so athletes on any origin can view them
-      if (
-        typeof window !== 'undefined' &&
-        (window.location.hostname.startsWith('ais-dev-') ||
-          window.location.hostname.startsWith('ais-pre-')) &&
-        file.size <= FIRESTORE_MEDIA_MAX_BYTES
-      ) {
-        try {
-          const fetched = await fetch(normalized.url);
-          const blob = fetched.ok ? await fetched.blob() : file;
-          return await uploadChatMediaToFirestore(blob, safeName, {
-            mediaHint: normalized.mediaType,
-            onProgress: options?.onProgress,
-          });
-        } catch {}
+      if (file.size <= FIRESTORE_MEDIA_MAX_BYTES) {
+        const mirrored = await tryMirrorUploadedMediaToFirestore(
+          normalized.url,
+          file,
+          normalized.mediaType
+        );
+        if (mirrored) return mirrored;
       }
       options?.onProgress?.(100);
       return normalized;
@@ -5123,28 +5557,27 @@ export const uploadChatMedia = async (
     }, 2);
 
     const normalized = normalizeMediaResult(result);
-    if (
-      typeof window !== 'undefined' &&
-      (window.location.hostname.startsWith('ais-dev-') ||
-        window.location.hostname.startsWith('ais-pre-')) &&
-      (normalized.size || file.size) <= FIRESTORE_MEDIA_MAX_BYTES
-    ) {
-      try {
-        const fetched = await fetch(normalized.url);
-        const blob = fetched.ok ? await fetched.blob() : file;
-        return await uploadChatMediaToFirestore(blob, safeName, {
-          mediaHint: normalized.mediaType,
-          onProgress: options?.onProgress,
-        });
-      } catch {}
+    if ((normalized.size || file.size) <= FIRESTORE_MEDIA_MAX_BYTES) {
+      const mirrored = await tryMirrorUploadedMediaToFirestore(
+        normalized.url,
+        file,
+        normalized.mediaType
+      );
+      if (mirrored) return mirrored;
     }
 
     options?.onProgress?.(100);
     return normalized;
   } catch (err: any) {
-    if (isStaticHostMissingBackendErr(err)) {
-      serverUploadEndpointUnavailable = true;
-      return uploadChatMediaToFirestore(file, safeName, options);
+    if (isStaticHostMissingBackendErr(err) || file.size <= FIRESTORE_MEDIA_MAX_BYTES) {
+      if (isStaticHostMissingBackendErr(err)) {
+        serverUploadEndpointUnavailable = true;
+      }
+      if (file.size <= FIRESTORE_MEDIA_MAX_BYTES && !isRemoteSyncQuotaBlocked()) {
+        try {
+          return await uploadChatMediaToFirestore(file, safeName, options);
+        } catch {}
+      }
     }
     throw err;
   }
@@ -5162,11 +5595,9 @@ const hashMediaUrlKey = (url: string): string => {
 const resolvedExternalMediaCache = new Map<string, { url: string; mimeType: string; fromCache: boolean }>();
 
 export const cacheDirectVideoUrl = async (videoUrl: string): Promise<boolean> => {
-  if (!videoUrl || isFirestoreMediaUrl(videoUrl)) return false;
-  if (/youtu\.be\/|youtube\.com|vimeo\.com|drive\.google\.com/i.test(videoUrl)) return false;
-  const normalizedUrl = /dropbox\.com/i.test(videoUrl)
-    ? videoUrl.replace(/[?&]dl=[01]/g, (m) => `${m[0]}raw=1`)
-    : videoUrl;
+  const normalizedUrl = normalizePlayableMediaUrl(videoUrl);
+  if (!normalizedUrl || isFirestoreMediaUrl(normalizedUrl)) return false;
+  if (/youtu\.be\/|youtube\.com|vimeo\.com|drive\.google\.com/i.test(normalizedUrl)) return false;
   const cacheKey = hashMediaUrlKey(normalizedUrl);
   try {
     const existing = await readMediaBlobFromCache(cacheKey);
@@ -5175,7 +5606,7 @@ export const cacheDirectVideoUrl = async (videoUrl: string): Promise<boolean> =>
     if (!res.ok) return false;
     const blob = await res.blob();
     if (!blob || blob.size === 0 || blob.size > FIRESTORE_MEDIA_MAX_BYTES) return false;
-    const mimeType = blob.type || 'video/mp4';
+    const mimeType = sanitizeMediaMimeType(blob.type || '', 'video/mp4');
     await writeMediaBlobToCache(cacheKey, {
       blob,
       mimeType,
@@ -5204,13 +5635,13 @@ export const resolveExerciseVideoForPlayback = async (
       return {
         kind: 'direct',
         url: URL.createObjectURL(localBlob),
-        mimeType: localBlob.type || 'video/mp4',
+        mimeType: sanitizeMediaMimeType(localBlob.type || '', 'video/mp4'),
         fromCache: true,
       };
     }
   }
 
-  let raw = (videoUrl || '').trim();
+  let raw = normalizePlayableMediaUrl(videoUrl);
   if (!raw) return null;
 
   const ytMatch = raw.match(/(?:youtu\.be\/|v=|shorts\/|embed\/|live\/)([\w-]{11})/);
@@ -5235,7 +5666,8 @@ export const resolveExerciseVideoForPlayback = async (
 
   const driveMatch =
     raw.match(/drive\.google\.com\/file\/d\/([\w-]+)/i) ||
-    raw.match(/drive\.google\.com\/open\?id=([\w-]+)/i);
+    raw.match(/drive\.google\.com\/open\?id=([\w-]+)/i) ||
+    raw.match(/drive\.google\.com\/uc\?(?:[^#]*&)?id=([\w-]+)/i);
   if (driveMatch) {
     return {
       kind: 'embed',
@@ -5243,14 +5675,6 @@ export const resolveExerciseVideoForPlayback = async (
       mimeType: 'text/html',
       fromCache: false,
     };
-  }
-
-  if (/dropbox\.com/i.test(raw)) {
-    raw = raw.includes('raw=1')
-      ? raw
-      : raw.includes('?')
-      ? raw.replace(/[?&]dl=[01]/g, (m) => `${m[0]}raw=1`)
-      : `${raw}?raw=1`;
   }
 
   if (isFirestoreMediaUrl(raw)) {
@@ -5277,7 +5701,10 @@ export const resolveExerciseVideoForPlayback = async (
   const cachedEntry = await readMediaBlobFromCache(cacheKey);
   if (cachedEntry?.blob && cachedEntry.blob.size > 0) {
     const objUrl = URL.createObjectURL(cachedEntry.blob);
-    const mimeType = cachedEntry.mimeType || cachedEntry.blob.type || 'video/mp4';
+    const mimeType = sanitizeMediaMimeType(
+      cachedEntry.mimeType || cachedEntry.blob.type || '',
+      'video/mp4'
+    );
     resolvedExternalMediaCache.set(cacheKey, { url: objUrl, mimeType, fromCache: true });
     return {
       kind: 'direct',
@@ -5500,18 +5927,24 @@ export const fetchStudentDocFromServer = async (studentId: string): Promise<Stud
     return latestAuthoritativeStore.students.find((s) => s.id === data.id) || data;
   };
 
-  try {
-    const snap = await getDocFromServer(doc(db, 'students', studentId));
-    if (snap.exists()) {
-      return absorbDoc(snap.data() as Student);
-    }
-  } catch {
+  if (!isFirestoreSdkUnavailable()) {
     try {
-      const snap = await getDoc(doc(db, 'students', studentId));
+      const snap = await getDocFromServer(doc(getDb(), 'students', studentId));
       if (snap.exists()) {
         return absorbDoc(snap.data() as Student);
       }
-    } catch {}
+    } catch (err) {
+      if (isFirestoreInternalAssertionError(err)) {
+        void reportFirestoreInternalFailure(err);
+      } else {
+        try {
+          const snap = await getDoc(doc(getDb(), 'students', studentId));
+          if (snap.exists()) {
+            return absorbDoc(snap.data() as Student);
+          }
+        } catch {}
+      }
+    }
   }
 
   // Fallback to Vercel/Express backend /api/students/:studentId

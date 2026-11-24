@@ -122,7 +122,7 @@ export const RestTimer: React.FC<RestTimerProps> = ({
 
   return (
     <div
-      className="fixed left-1/2 -translate-x-1/2 bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))] md:bottom-8 z-50 flex items-center gap-1.5 sm:gap-2 px-3 py-2 rounded-full bg-[#1a0b0a]/95 backdrop-blur-md text-white border border-[#d9ac3c] shadow-2xl font-bold whitespace-nowrap"
+      className="fixed left-1/2 -translate-x-1/2 bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))] md:bottom-8 z-50 flex items-center gap-1 sm:gap-2 px-2.5 sm:px-3 py-1.5 sm:py-2 max-w-[calc(100vw-1rem)] rounded-full bg-[#1a0b0a]/95 backdrop-blur-md text-white border border-[#d9ac3c] shadow-2xl font-bold whitespace-nowrap"
       role="status"
       aria-live="polite"
     >

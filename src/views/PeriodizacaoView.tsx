@@ -386,7 +386,7 @@ interface PeriodizacaoViewProps {
   onUpdateStore: (newStore: TeamStore) => void;
   onSelectStudentId: (id: string) => void;
   onTriggerRestTimer: (seconds: number) => void;
-  onOpenVideoPlayer: (exerciseName: string) => void;
+  onOpenVideoPlayer: (exerciseName: string, fallbackVideoUrl?: string) => void;
   onOpenVideoEdit: (exerciseName: string) => void;
   onOpenImageZoom: (exerciseName: string) => void;
   initialWorkoutConfig?: {
@@ -4457,97 +4457,101 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
 
       {/* Visual Calendar Grid Mode */}
       {periodizationViewMode === 'calendar' && (
-        <div className="card-viking p-5 space-y-4">
-          <div className="flex items-center justify-between">
-            <h3 className="font-cinzel text-lg font-bold text-[#d9ac3c] flex items-center gap-2">
-              <Calendar className="w-5 h-5 text-[#d9ac3c]" />
-              <span>Agenda & Agendamento de Sessões · {student.name}</span>
+        <div className="card-viking p-3 sm:p-5 space-y-3 sm:space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="font-cinzel text-base sm:text-lg font-bold text-[#d9ac3c] flex items-center gap-2 min-w-0">
+              <Calendar className="w-5 h-5 text-[#d9ac3c] shrink-0" />
+              <span className="truncate">Agenda & Agendamento de Sessões · {student.name}</span>
             </h3>
             <span className="text-xs text-[#ab9a86]">
               Clique em qualquer dia para agendar ou ver o treino prescrito
             </span>
           </div>
 
-          <div className="grid grid-cols-7 gap-1.5 text-center">
-            {['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'].map((d) => (
-              <div key={d} className="py-2 text-xs font-bold text-[#ab9a86] uppercase tracking-wider">
-                {d}
-              </div>
-            ))}
-
-            {Array.from({ length: new Date(calendarYear, calendarMonth, 1).getDay() }).map((_, i) => (
-              <div key={`empty-${i}`} className="h-24 sm:h-28 bg-[#150c0c]/40 rounded-xl border border-transparent" />
-            ))}
-
-            {Array.from({ length: new Date(calendarYear, calendarMonth + 1, 0).getDate() }).map((_, i) => {
-              const dayNum = i + 1;
-              const dateStr = `${calendarYear}-${String(calendarMonth + 1).padStart(2, '0')}-${String(dayNum).padStart(2, '0')}`;
-              const isToday = dateStr === iso(new Date());
-              const sched = student.scheduledWorkouts?.[dateStr];
-              const isCompleted = student.activityDates?.includes(dateStr) || student.lastWorkoutDate === dateStr;
-
-              return (
-                <div
-                  key={dateStr}
-                  onClick={() => {
-                    setCalendarModalDate(dateStr);
-                    if (sched) {
-                      setCalSchedWeekIdx(sched.weekIndex);
-                      setCalSchedWorkoutLabel(sched.workoutLabel);
-                      setCalSchedNotes(sched.notes || '');
-                    } else {
-                      setCalSchedWeekIdx(0);
-                      setCalSchedWorkoutLabel(student.weeks[0]?.tr[0] || 'A');
-                      setCalSchedNotes('');
-                    }
-                  }}
-                  className={`h-24 sm:h-28 rounded-xl p-2 flex flex-col justify-between border transition-all cursor-pointer text-left select-none ${
-                    isToday
-                      ? 'bg-[#2a1715] border-[#d9ac3c] shadow-lg shadow-[#d9ac3c]/10'
-                      : sched
-                      ? 'bg-[#211312] border-[#d9ac3c]/60 hover:border-[#d9ac3c]'
-                      : 'bg-[#150c0c] border-[#3b1b18] hover:border-[#ab9a86]'
-                  }`}
-                >
-                  <div className="flex items-center justify-between">
-                    <span
-                      className={`text-xs sm:text-sm font-bold w-6 h-6 rounded-full flex items-center justify-center ${
-                        isToday ? 'bg-[#d9ac3c] text-black' : 'text-[#f2e8d2]'
-                      }`}
-                    >
-                      {dayNum}
-                    </span>
-                    {isCompleted && (
-                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-400 font-bold border border-emerald-500/30">
-                        ✔ Concluído
-                      </span>
-                    )}
-                  </div>
-
-                  <div className="flex-1 flex flex-col justify-center overflow-hidden my-1">
-                    {sched ? (
-                      <div className="bg-[#1e0f0d] border border-[#d9ac3c]/40 rounded-lg p-1.5 text-[11px] overflow-hidden">
-                        <strong className="text-[#d9ac3c] block truncate font-cinzel">
-                          Semana {sched.weekIndex + 1}
-                        </strong>
-                        <span className="text-[#f2e8d2] block truncate font-semibold">
-                          Treino {sched.workoutLabel}
-                        </span>
-                        {sched.notes && (
-                          <span className="text-[10px] text-[#ab9a86] block truncate">
-                            {sched.notes}
-                          </span>
-                        )}
-                      </div>
-                    ) : (
-                      <span className="text-[10px] text-[#ab9a86]/60 italic text-center">
-                        {!readOnly ? '+ Agendar' : ''}
-                      </span>
-                    )}
-                  </div>
+          <div className="overflow-x-auto no-scrollbar -mx-1 px-1">
+            <div className="grid grid-cols-7 gap-1 sm:gap-1.5 text-center min-w-[300px]">
+              {['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'].map((d) => (
+                <div key={d} className="py-1.5 sm:py-2 text-[10px] sm:text-xs font-bold text-[#ab9a86] uppercase tracking-wider">
+                  {d}
                 </div>
-              );
-            })}
+              ))}
+
+              {Array.from({ length: new Date(calendarYear, calendarMonth, 1).getDay() }).map((_, i) => (
+                <div key={`empty-${i}`} className="min-h-[72px] sm:h-28 bg-[#150c0c]/40 rounded-lg sm:rounded-xl border border-transparent" />
+              ))}
+
+              {Array.from({ length: new Date(calendarYear, calendarMonth + 1, 0).getDate() }).map((_, i) => {
+                const dayNum = i + 1;
+                const dateStr = `${calendarYear}-${String(calendarMonth + 1).padStart(2, '0')}-${String(dayNum).padStart(2, '0')}`;
+                const isToday = dateStr === iso(new Date());
+                const sched = student.scheduledWorkouts?.[dateStr];
+                const isCompleted = student.activityDates?.includes(dateStr) || student.lastWorkoutDate === dateStr;
+
+                return (
+                  <div
+                    key={dateStr}
+                    onClick={() => {
+                      setCalendarModalDate(dateStr);
+                      if (sched) {
+                        setCalSchedWeekIdx(sched.weekIndex);
+                        setCalSchedWorkoutLabel(sched.workoutLabel);
+                        setCalSchedNotes(sched.notes || '');
+                      } else {
+                        setCalSchedWeekIdx(0);
+                        setCalSchedWorkoutLabel(student.weeks[0]?.tr[0] || 'A');
+                        setCalSchedNotes('');
+                      }
+                    }}
+                    className={`min-h-[72px] sm:h-28 rounded-lg sm:rounded-xl p-1 sm:p-2 flex flex-col justify-between border transition-all cursor-pointer text-left select-none overflow-hidden ${
+                      isToday
+                        ? 'bg-[#2a1715] border-[#d9ac3c] shadow-lg shadow-[#d9ac3c]/10'
+                        : sched
+                        ? 'bg-[#211312] border-[#d9ac3c]/60 hover:border-[#d9ac3c]'
+                        : 'bg-[#150c0c] border-[#3b1b18] hover:border-[#ab9a86]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-0.5">
+                      <span
+                        className={`text-[11px] sm:text-sm font-bold w-5 h-5 sm:w-6 sm:h-6 rounded-full flex items-center justify-center shrink-0 ${
+                          isToday ? 'bg-[#d9ac3c] text-black' : 'text-[#f2e8d2]'
+                        }`}
+                      >
+                        {dayNum}
+                      </span>
+                      {isCompleted && (
+                        <span className="text-[9px] sm:text-[10px] px-1 sm:px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-400 font-bold border border-emerald-500/30 shrink-0">
+                          ✔<span className="hidden sm:inline"> Concluído</span>
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex-1 flex flex-col justify-center overflow-hidden my-0.5 sm:my-1">
+                      {sched ? (
+                        <div className="bg-[#1e0f0d] border border-[#d9ac3c]/40 rounded-md sm:rounded-lg p-1 sm:p-1.5 text-[10px] sm:text-[11px] overflow-hidden">
+                          <strong className="text-[#d9ac3c] block truncate font-cinzel">
+                            <span className="sm:hidden">S{sched.weekIndex + 1}</span>
+                            <span className="hidden sm:inline">Semana {sched.weekIndex + 1}</span>
+                          </strong>
+                          <span className="text-[#f2e8d2] block truncate font-semibold">
+                            <span className="sm:hidden">{sched.workoutLabel}</span>
+                            <span className="hidden sm:inline">Treino {sched.workoutLabel}</span>
+                          </span>
+                          {sched.notes && (
+                            <span className="hidden sm:block text-[10px] text-[#ab9a86] truncate">
+                              {sched.notes}
+                            </span>
+                          )}
+                        </div>
+                      ) : (
+                        <span className="text-[9px] sm:text-[10px] text-[#ab9a86]/60 italic text-center truncate">
+                          {!readOnly ? '+ Agendar' : ''}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </div>
         </div>
       )}
@@ -5461,89 +5465,104 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
           <div className="bg-[#150c0c] border-t md:border border-[#d9ac3c] rounded-none md:rounded-2xl w-full max-w-3xl h-[100dvh] md:h-auto md:max-h-[92dvh] flex flex-col shadow-2xl overflow-hidden animate-slide-up">
             {/* Sheet Header with Live Session Progress */}
             <div className="shrink-0 border-b border-[#3b1b18] bg-[#211312]">
-              <div className="flex items-center justify-between gap-2 px-3.5 py-3 md:px-6 md:py-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 px-3.5 py-3 md:px-6 md:py-4">
                 <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-                    <h2 className="font-cinzel text-base md:text-lg font-bold text-[#d9ac3c] truncate">
-                      Semana {activeWeekIndex + 1}
-                    </h2>
-                    {!readOnly ? (
-                      <div className="relative inline-flex items-center">
-                        <select
-                          value={activeWeek.ph}
-                          onChange={(e) =>
-                            handleChangeWeekPhase(activeWeekIndex, e.target.value as PhaseType)
-                          }
-                          aria-label="Fase da semana"
-                          title="Trocar a fase desta semana"
-                          className="appearance-none pl-2.5 pr-6 py-0.5 rounded-full border text-[11px] font-bold focus:outline-none cursor-pointer transition-colors"
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
+                      <h2 className="font-cinzel text-base md:text-lg font-bold text-[#d9ac3c] truncate">
+                        Semana {activeWeekIndex + 1}
+                      </h2>
+                      {!readOnly ? (
+                        <div className="relative inline-flex items-center">
+                          <select
+                            value={activeWeek.ph}
+                            onChange={(e) =>
+                              handleChangeWeekPhase(activeWeekIndex, e.target.value as PhaseType)
+                            }
+                            aria-label="Fase da semana"
+                            title="Trocar a fase desta semana"
+                            className="appearance-none pl-2.5 pr-6 py-0.5 rounded-full border text-[11px] font-bold focus:outline-none cursor-pointer transition-colors"
+                            style={{
+                              backgroundColor: (PHASE_COLORS[activeWeek.ph] || '#d9ac3c') + '22',
+                              color: PHASE_COLORS[activeWeek.ph] || '#d9ac3c',
+                              borderColor: (PHASE_COLORS[activeWeek.ph] || '#d9ac3c') + '88',
+                            }}
+                          >
+                            {PHASE_OPTIONS.map((ph) => (
+                              <option
+                                key={ph}
+                                value={ph}
+                                className="bg-[#150c0c] text-[#f2e8d2]"
+                              >
+                                {ph}
+                              </option>
+                            ))}
+                          </select>
+                          <ChevronDown
+                            className="w-3 h-3 pointer-events-none absolute right-2"
+                            style={{ color: PHASE_COLORS[activeWeek.ph] || '#d9ac3c' }}
+                          />
+                        </div>
+                      ) : (
+                        <span
+                          className="px-2 py-0.5 rounded-full text-[11px] font-bold border"
                           style={{
                             backgroundColor: (PHASE_COLORS[activeWeek.ph] || '#d9ac3c') + '22',
                             color: PHASE_COLORS[activeWeek.ph] || '#d9ac3c',
-                            borderColor: (PHASE_COLORS[activeWeek.ph] || '#d9ac3c') + '88',
+                            borderColor: (PHASE_COLORS[activeWeek.ph] || '#d9ac3c') + '66',
                           }}
                         >
-                          {PHASE_OPTIONS.map((ph) => (
-                            <option
-                              key={ph}
-                              value={ph}
-                              className="bg-[#150c0c] text-[#f2e8d2]"
-                            >
-                              {ph}
-                            </option>
-                          ))}
-                        </select>
-                        <ChevronDown
-                          className="w-3 h-3 pointer-events-none absolute right-2"
-                          style={{ color: PHASE_COLORS[activeWeek.ph] || '#d9ac3c' }}
-                        />
-                      </div>
-                    ) : (
-                      <span
-                        className="px-2 py-0.5 rounded-full text-[11px] font-bold border"
-                        style={{
-                          backgroundColor: (PHASE_COLORS[activeWeek.ph] || '#d9ac3c') + '22',
-                          color: PHASE_COLORS[activeWeek.ph] || '#d9ac3c',
-                          borderColor: (PHASE_COLORS[activeWeek.ph] || '#d9ac3c') + '66',
-                        }}
-                      >
-                        {activeWeek.ph}
-                      </span>
-                    )}
-                    {(student.mod === 'Powerlifting' || activeWeek.division) && (() => {
-                      const activeWkDiv = getDivisionMeta(activeWeek.division || student.division);
-                      return !readOnly ? (
-                        <select
-                          value={activeWeek.division || student.division || 'raw_joelheira'}
-                          onChange={(e) => {
-                            const nextDiv = e.target.value as PowerliftingDivision;
-                            updateStudent((st) => {
-                              st.weeks[activeWeekIndex].division = nextDiv;
-                            });
-                          }}
-                          className="px-2 py-0.5 rounded-full bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] text-[10px] font-bold text-[#f2e8d2] focus:outline-none cursor-pointer"
-                          title="Divisão desta semana"
-                        >
-                          {POWERLIFTING_DIVISIONS.map((d) => (
-                            <option key={d.id} value={d.id}>
-                              {d.badge}
-                            </option>
-                          ))}
-                        </select>
-                      ) : (
-                        <span
-                          style={{ color: activeWkDiv.color }}
-                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${activeWkDiv.badgeBg} ${activeWkDiv.badgeBorder}`}
-                        >
-                          {activeWkDiv.badge}
+                          {activeWeek.ph}
                         </span>
-                      );
-                    })()}
-                    {tabExercises.length > 0 && (
-                      <span className="px-2 py-0.5 rounded-full bg-[#150c0c] border border-[#3b1b18] text-[10px] font-bold text-[#d9ac3c] tabular-nums whitespace-nowrap">
-                        {tabProgressPct}%
-                      </span>
-                    )}
+                      )}
+                      {(student.mod === 'Powerlifting' || activeWeek.division) && (() => {
+                        const activeWkDiv = getDivisionMeta(activeWeek.division || student.division);
+                        return !readOnly ? (
+                          <select
+                            value={activeWeek.division || student.division || 'raw_joelheira'}
+                            onChange={(e) => {
+                              const nextDiv = e.target.value as PowerliftingDivision;
+                              updateStudent((st) => {
+                                st.weeks[activeWeekIndex].division = nextDiv;
+                              });
+                            }}
+                            className="px-2 py-0.5 rounded-full bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] text-[10px] font-bold text-[#f2e8d2] focus:outline-none cursor-pointer"
+                            title="Divisão desta semana"
+                          >
+                            {POWERLIFTING_DIVISIONS.map((d) => (
+                              <option key={d.id} value={d.id}>
+                                {d.badge}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <span
+                            style={{ color: activeWkDiv.color }}
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${activeWkDiv.badgeBg} ${activeWkDiv.badgeBorder}`}
+                          >
+                            {activeWkDiv.badge}
+                          </span>
+                        );
+                      })()}
+                      {tabExercises.length > 0 && (
+                        <span className="px-2 py-0.5 rounded-full bg-[#150c0c] border border-[#3b1b18] text-[10px] font-bold text-[#d9ac3c] tabular-nums whitespace-nowrap">
+                          {tabProgressPct}%
+                        </span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSlideDirection(null);
+                        setSwipeOffsetX(0);
+                        setIsSwiping(false);
+                        setActiveWeekIndex(null);
+                      }}
+                      className="sm:hidden min-w-[40px] min-h-[40px] -mt-1 -mr-1 flex items-center justify-center rounded-xl text-[#ab9a86] hover:text-[#f2e8d2] hover:bg-[#3b1b18] cursor-pointer shrink-0"
+                      aria-label="Fechar treino"
+                    >
+                      <X className="w-5 h-5" />
+                    </button>
                   </div>
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] sm:text-xs text-[#ab9a86] tabular-nums mt-0.5">
                     <span className="truncate">
@@ -5571,7 +5590,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                   </div>
                 </div>
 
-                <div className="flex items-center gap-1.5 flex-none">
+                <div className="flex flex-wrap items-center justify-between sm:justify-end gap-1.5 flex-none">
                   <button
                     type="button"
                     onClick={() =>
@@ -5585,8 +5604,8 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                     title={`Exportar Treino ${activeTab} em Imagem ou PDF`}
                   >
                     <Share2 className="w-3.5 h-3.5" />
-                    <span className="hidden xs:inline">Exportar {activeTab}</span>
-                    <span className="xs:hidden">Exportar</span>
+                    <span className="hidden sm:inline">Exportar {activeTab}</span>
+                    <span className="sm:hidden">Exportar</span>
                   </button>
                   <button
                     type="button"
@@ -5632,13 +5651,14 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                     </div>
                   )}
                   <button
+                    type="button"
                     onClick={() => {
                       setSlideDirection(null);
                       setSwipeOffsetX(0);
                       setIsSwiping(false);
                       setActiveWeekIndex(null);
                     }}
-                    className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl text-[#ab9a86] hover:text-[#f2e8d2] hover:bg-[#3b1b18] cursor-pointer"
+                    className="hidden sm:flex min-w-[40px] min-h-[40px] items-center justify-center rounded-xl text-[#ab9a86] hover:text-[#f2e8d2] hover:bg-[#3b1b18] cursor-pointer"
                     aria-label="Fechar treino"
                   >
                     <X className="w-5 h-5" />
@@ -6630,7 +6650,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                             Link do vídeo (opcional — sobrescreve ou complementa Biblioteca)
                                           </label>
                                           <input
-                                            type="url"
+                                            type="text"
                                             value={slot.videoUrl || ''}
                                             placeholder="https://youtube.com/... ou deixe vazio para usar vídeo da Biblioteca"
                                             onChange={(e) => {
@@ -7279,7 +7299,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                   <div className="flex flex-wrap items-center justify-between gap-3 pb-2 border-b border-[#3b1b18]">
                     <div
                       data-no-day-swipe="true"
-                      className="flex gap-2 overflow-x-auto no-scrollbar py-1"
+                      className="flex gap-2 overflow-x-auto no-scrollbar py-1 min-w-0 max-w-full flex-1"
                     >
                       {(() => {
                         const workoutAlphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
@@ -7936,7 +7956,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                           {/* Card Header */}
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div
-                              className={`flex items-center gap-3 ${!isFocus ? 'cursor-pointer flex-1' : ''}`}
+                              className={`flex items-center gap-3 min-w-0 ${!isFocus ? 'cursor-pointer flex-1' : 'flex-1'}`}
                               onClick={() => {
                                 if (!isFocus) {
                                   if (accordionOnlyOne) {
@@ -7965,7 +7985,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                   className="w-12 h-12 rounded-lg object-cover border border-[#d9ac3c] cursor-pointer flex-none"
                                 />
                               )}
-                              <div>
+                              <div className="min-w-0 flex-1">
                                 <div className="flex flex-wrap items-center gap-2">
                                   {!readOnly ? (
                                     <strong
@@ -9743,7 +9763,10 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                         {resolvedPairs.map((pair, pIdx) => {
                                           const { sets: pSets, reps: pReps } = splitSrSetsReps(pair.sr || x.sr);
                                           const pairVideoLib = getVideoLibItem(pair.n);
-                                          const hasLibVideo = Boolean(pairVideoLib && (pairVideoLib.v || pairVideoLib.vf));
+                                          const hasLibVideo = Boolean(
+                                            (pairVideoLib && (pairVideoLib.v || pairVideoLib.vf)) ||
+                                              pair.videoUrl?.trim()
+                                          );
                                           const directUrl =
                                             getSafeExternalVideoUrl(pair.videoUrl) ||
                                             getSafeExternalVideoUrl(pairVideoLib?.v);
@@ -9803,7 +9826,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                                 {hasLibVideo && (
                                                   <button
                                                     type="button"
-                                                    onClick={() => onOpenVideoPlayer(pair.n)}
+                                                    onClick={() => onOpenVideoPlayer(pair.n, pair.videoUrl)}
                                                     className="px-2.5 py-1.5 rounded-lg bg-[#d9ac3c] text-black text-[11px] font-bold inline-flex items-center gap-1 hover:brightness-110 cursor-pointer"
                                                     title={`Assistir execução de ${pair.n}`}
                                                   >
@@ -10054,9 +10077,9 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                                       ))}
                                                     </select>
 
-                                                    <div className="grid grid-cols-3 gap-2">
-                                                      <div>
-                                                        <label className="block text-[10px] text-[#ab9a86] mb-0.5">
+                                                    <div className="grid grid-cols-3 gap-1.5 sm:gap-2">
+                                                      <div className="min-w-0">
+                                                        <label className="block text-[10px] text-[#ab9a86] mb-0.5 truncate">
                                                           Carga (kg)
                                                         </label>
                                                         <input
@@ -10071,11 +10094,11 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                                             );
                                                             updateMethodPairsInEx(next);
                                                           }}
-                                                          className="w-full bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-2.5 py-1.5 text-[#f2e8d2] font-bold tabular-nums focus:outline-none"
+                                                          className="w-full min-w-0 bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-2 py-1.5 text-[#f2e8d2] font-bold tabular-nums focus:outline-none"
                                                         />
                                                       </div>
-                                                      <div>
-                                                        <label className="block text-[10px] text-[#ab9a86] mb-0.5">
+                                                      <div className="min-w-0">
+                                                        <label className="block text-[10px] text-[#ab9a86] mb-0.5 truncate">
                                                           Séries
                                                         </label>
                                                         <input
@@ -10092,11 +10115,11 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                                             );
                                                             updateMethodPairsInEx(next);
                                                           }}
-                                                          className="w-full bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-2.5 py-1.5 text-[#f2e8d2] font-bold tabular-nums focus:outline-none"
+                                                          className="w-full min-w-0 bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-2 py-1.5 text-[#f2e8d2] font-bold tabular-nums focus:outline-none"
                                                         />
                                                       </div>
-                                                      <div>
-                                                        <label className="block text-[10px] text-[#ab9a86] mb-0.5">
+                                                      <div className="min-w-0">
+                                                        <label className="block text-[10px] text-[#ab9a86] mb-0.5 truncate">
                                                           Repetições
                                                         </label>
                                                         <input
@@ -10112,7 +10135,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                                             );
                                                             updateMethodPairsInEx(next);
                                                           }}
-                                                          className="w-full bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-2.5 py-1.5 text-[#f2e8d2] font-bold tabular-nums focus:outline-none"
+                                                          className="w-full min-w-0 bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-2 py-1.5 text-[#f2e8d2] font-bold tabular-nums focus:outline-none"
                                                         />
                                                       </div>
                                                     </div>
@@ -10121,9 +10144,9 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                                       <label className="block text-[10px] text-[#ab9a86]">
                                                         Link demonstrativo / execução (opcional — YouTube, Instagram, etc.)
                                                       </label>
-                                                      <div className="flex items-center gap-1.5">
+                                                      <div className="flex items-center gap-1.5 min-w-0">
                                                         <input
-                                                          type="url"
+                                                          type="text"
                                                           value={slot.videoUrl || ''}
                                                           placeholder={
                                                             slotVideoLib?.v
@@ -10136,7 +10159,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                                             );
                                                             updateMethodPairsInEx(next);
                                                           }}
-                                                          className="flex-1 bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-2.5 py-1.5 text-[#f2e8d2] text-[11px] focus:outline-none"
+                                                          className="flex-1 min-w-0 bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-2.5 py-1.5 text-[#f2e8d2] text-[11px] focus:outline-none"
                                                         />
                                                         {slotResolvedUrl && (
                                                           <a
@@ -11319,8 +11342,8 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
 
                                 {/* Mobile Pagination Dots & Quick Swipe Bar */}
                                 {workoutExercises.length > 1 && (
-                                  <div className="flex items-center justify-between gap-2 px-1">
-                                    <div className="flex items-center gap-1.5">
+                                  <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                                    <div className="flex flex-wrap items-center gap-1.5">
                                       {workoutExercises.map(({ x: dotEx }, dIdx) => {
                                         const total = getExerciseSetsCount(dotEx, store.lib);
                                         const dnMap = dotEx.dn || {};

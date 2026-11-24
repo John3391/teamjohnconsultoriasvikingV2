@@ -995,10 +995,10 @@ export const PainelView: React.FC<PainelViewProps> = ({
           } gap-4`}
         >
           {overdueStudents.length > 0 && (
-            <div className="card-viking p-5 border-[#c0261c]">
-              <div className="flex items-center justify-between mb-3">
+            <div className="card-viking p-4 sm:p-5 border-[#c0261c]">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                 <h3 className="font-cinzel text-base font-bold text-[#c0261c] flex items-center gap-2 tabular-nums">
-                  <AlertTriangle className="w-5 h-5" />
+                  <AlertTriangle className="w-5 h-5 shrink-0" />
                   <span>Pagamentos em Atraso ({overdueStudents.length})</span>
                 </h3>
                 <button
@@ -1012,11 +1012,13 @@ export const PainelView: React.FC<PainelViewProps> = ({
                 {overdueStudents.map((s) => (
                   <div
                     key={s.id}
-                    className="flex items-center justify-between p-2.5 rounded-lg bg-[#211312] border border-[#3b1b18] text-xs tabular-nums"
+                    className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg bg-[#211312] border border-[#3b1b18] text-xs tabular-nums"
                   >
-                    <span className="font-bold text-[#f2e8d2]">{s.name}</span>
-                    <span className="text-[#ab9a86]">{formatBRL(s.pay?.val || 0)}</span>
-                    <span className="text-[#c0261c] font-semibold">{getPaymentStatus(s).t}</span>
+                    <span className="font-bold text-[#f2e8d2] min-w-0 truncate">{s.name}</span>
+                    <div className="flex items-center gap-2.5 shrink-0">
+                      <span className="text-[#ab9a86]">{formatBRL(s.pay?.val || 0)}</span>
+                      <span className="text-[#c0261c] font-semibold">{getPaymentStatus(s).t}</span>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -1024,7 +1026,7 @@ export const PainelView: React.FC<PainelViewProps> = ({
           )}
 
           {inactiveStudents.length > 0 && (
-            <div className="card-viking p-5 border-[#d9ac3c]/60">
+            <div className="card-viking p-4 sm:p-5 border-[#d9ac3c]/60">
               <h3 className="font-cinzel text-base font-bold text-[#d9ac3c] mb-3 tabular-nums">
                 Alertas de Inatividade · +3 dias ({inactiveStudents.length})
               </h3>
@@ -1032,15 +1034,15 @@ export const PainelView: React.FC<PainelViewProps> = ({
                 {inactiveStudents.map((s) => (
                   <div
                     key={s.id}
-                    className="flex items-center justify-between p-2.5 rounded-xl bg-[#211312] border border-[#3b1b18] text-xs"
+                    className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-[#211312] border border-[#3b1b18] text-xs"
                   >
-                    <div>
-                      <strong className="text-sm font-bold text-[#f2e8d2] block">{s.name}</strong>
-                      <span className="text-[#ab9a86]">{s.mod}</span>
+                    <div className="min-w-0 flex-1">
+                      <strong className="text-sm font-bold text-[#f2e8d2] block truncate">{s.name}</strong>
+                      <span className="text-[#ab9a86] block truncate">{s.mod}</span>
                     </div>
                     <button
                       onClick={() => onSelectStudent(s.id, 'per')}
-                      className="px-3 py-1.5 rounded-lg bg-[#d9ac3c] text-black font-bold text-xs hover:brightness-110 cursor-pointer whitespace-nowrap"
+                      className="px-3 py-1.5 rounded-lg bg-[#d9ac3c] text-black font-bold text-xs hover:brightness-110 cursor-pointer whitespace-nowrap shrink-0"
                     >
                       Abrir Treinos
                     </button>

@@ -16,7 +16,11 @@ import {
 } from '../utils/appUpdater';
 import { appToast } from './AppDialogHost';
 
-export const OfflineIndicator: React.FC = () => {
+interface OfflineIndicatorProps {
+  restTargetTime?: number | null;
+}
+
+export const OfflineIndicator: React.FC<OfflineIndicatorProps> = ({ restTargetTime = null }) => {
   const [isOnline, setIsOnline] = useState<boolean>(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
@@ -24,6 +28,26 @@ export const OfflineIndicator: React.FC = () => {
   const [appUpdate, setAppUpdate] = useState<AppUpdateState>(getAppUpdateState);
   const [reconnecting, setReconnecting] = useState<boolean>(false);
   const [updateDismissed, setUpdateDismissed] = useState<boolean>(false);
+  const [isRestTimerActive, setIsRestTimerActive] = useState<boolean>(() =>
+    Boolean(restTargetTime && restTargetTime > Date.now())
+  );
+
+  useEffect(() => {
+    if (!restTargetTime) {
+      setIsRestTimerActive(false);
+      return;
+    }
+    const remainingMs = restTargetTime - Date.now();
+    if (remainingMs <= 0) {
+      setIsRestTimerActive(false);
+      return;
+    }
+    setIsRestTimerActive(true);
+    const timer = window.setTimeout(() => {
+      setIsRestTimerActive(false);
+    }, remainingMs + 100);
+    return () => window.clearTimeout(timer);
+  }, [restTargetTime]);
 
   useEffect(() => {
     const handleOnline = () => setIsOnline(true);
@@ -83,7 +107,13 @@ export const OfflineIndicator: React.FC = () => {
       : '';
 
   return (
-    <div className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))] md:bottom-4 left-1/2 -translate-x-1/2 z-40 flex flex-col items-center gap-2 max-w-[calc(100vw-2rem)]">
+    <div
+      className={`fixed left-1/2 -translate-x-1/2 z-40 flex flex-col items-center gap-2 max-w-[calc(100vw-2rem)] transition-all duration-200 ${
+        isRestTimerActive
+          ? 'bottom-[calc(8.75rem+env(safe-area-inset-bottom,0px))] md:bottom-24'
+          : 'bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))] md:bottom-4'
+      }`}
+    >
       {showUpdateBanner && (
         <div
           role="status"

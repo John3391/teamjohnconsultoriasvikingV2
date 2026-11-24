@@ -1,7 +1,12 @@
 import React, { useState, useRef } from 'react';
 import { X, Upload, ExternalLink, Trash2, Loader2 } from 'lucide-react';
 import { ExerciseLibraryItem, Student } from '../types';
-import { removeVideoBlob, uploadChatMedia, isFirestoreMediaUrl } from '../utils/storage';
+import {
+  removeVideoBlob,
+  uploadChatMedia,
+  isFirestoreMediaUrl,
+  normalizePlayableMediaUrl,
+} from '../utils/storage';
 import { VideoTechniqueFeedbackPanel } from './VideoTechniqueFeedbackPanel';
 import { ExerciseVideoPlayer } from './ExerciseVideoPlayer';
 
@@ -91,9 +96,11 @@ export const MediaModal: React.FC<MediaModalProps> = ({
     onClose();
   };
 
+  const normalizedExternalVideoUrl = normalizePlayableMediaUrl(exercise.v);
+
   const hasLinkedDirectFile =
     Boolean(exercise.vf) ||
-    Boolean(exercise.v?.startsWith('/api/chat/media/')) ||
+    normalizedExternalVideoUrl.includes('/api/chat/media/') ||
     isFirestoreMediaUrl(exercise.v);
 
   return (
@@ -157,10 +164,10 @@ export const MediaModal: React.FC<MediaModalProps> = ({
                 getVideoElement={() => videoRef.current}
               />
 
-              {exercise.v && !isFirestoreMediaUrl(exercise.v) && (
+              {normalizedExternalVideoUrl && !isFirestoreMediaUrl(exercise.v) && (
                 <div className="text-center pt-1">
                   <a
-                    href={exercise.v}
+                    href={normalizedExternalVideoUrl}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="inline-flex items-center justify-center gap-2 min-h-[48px] px-4 py-2 rounded-xl bg-[#211312] border border-[#3b1b18] text-[#d9ac3c] hover:border-[#d9ac3c] text-sm font-semibold transition-colors"

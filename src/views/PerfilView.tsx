@@ -310,7 +310,7 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
   const totalPct = totalTargetRm > 0 ? Math.min(100, Math.round((totalCurrentRm / totalTargetRm) * 100)) : 0;
 
   return (
-    <div className="space-y-6 max-w-2xl animate-fade-in">
+    <div className="space-y-6 max-w-4xl mx-auto animate-fade-in">
       {/* Coach Student Switcher */}
       {effectiveViewerRole === 'c' && onSelectStudentId && store.students.length > 0 && (
         <div className="card-viking p-4 flex flex-wrap items-center justify-between gap-3">

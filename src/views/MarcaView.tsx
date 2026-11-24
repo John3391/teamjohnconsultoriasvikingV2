@@ -87,7 +87,7 @@ export const MarcaView: React.FC<MarcaViewProps> = ({ store, onUpdateStore }) =>
   };
 
   return (
-    <div className="space-y-6 max-w-2xl animate-fade-in">
+    <div className="space-y-6 max-w-4xl mx-auto animate-fade-in">
       {/* Team Logo & Name Card */}
       <div className="card-viking p-6 space-y-4">
         <h3 className="font-cinzel text-lg font-bold text-[#d9ac3c]">
