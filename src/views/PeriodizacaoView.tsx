@@ -89,6 +89,8 @@ import {
   deliverStudentWorkoutToServer,
   recordWeekActivity,
   upsertAccessorySessionLog,
+  generateStudentAccessToken,
+  buildStudentDirectAccessUrl,
   SyncStatus,
 } from '../utils/storage';
 import { exportWorkoutPDF } from '../utils/pdf';
@@ -469,6 +471,11 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
 
   const [syncStatus, setSyncStatus] = useState<SyncStatus>(getSyncStatus);
   const [isDelivering, setIsDelivering] = useState<boolean>(false);
+  const [isRefreshingStatus, setIsRefreshingStatus] = useState<boolean>(false);
+  const [copiedStudentLink, setCopiedStudentLink] = useState<boolean>(false);
+  const [deliveryScope, setDeliveryScope] = useState<'published_only' | 'all_with_drafts'>(
+    'published_only'
+  );
   const [expandedLogWeeks, setExpandedLogWeeks] = useState<Record<number, boolean>>({});
   useEffect(() => {
     return subscribeToSyncStatus(setSyncStatus);
@@ -1425,6 +1432,49 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
     } finally {
       setIsDelivering(false);
     }
+  };
+
+  const handleCopyStudentDirectLink = async () => {
+    let token = student.accessToken;
+    if (!token) {
+      token = generateStudentAccessToken();
+      updateStudent(
+        (st) => {
+          if (!st.accessToken) {
+            st.accessToken = token;
+          } else {
+            token = st.accessToken;
+          }
+        },
+        { immediate: true, skipEditStamp: true }
+      );
+    }
+    const directUrl = buildStudentDirectAccessUrl(student.id, token);
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(directUrl);
+        setCopiedStudentLink(true);
+        window.setTimeout(() => setCopiedStudentLink(false), 2500);
+        appToast(
+          `Link direto de ${student.name} copiado! Ao abrir no celular, o treino abre logado.`,
+          'success'
+        );
+        return;
+      }
+    } catch {}
+
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({
+          title: `Treino · ${student.name}`,
+          text: `Acesse seu treino atualizado no Team John:`,
+          url: directUrl,
+        });
+        return;
+      } catch {}
+    }
+
+    appToast(`Link direto de ${student.name}: ${directUrl}`, 'info');
   };
 
   // Week Operations
@@ -4942,7 +4992,14 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
           {/* Computer / Mobile Save, Connectivity & Delivery Confirmation Bar */}
           {!readOnly && student.weeks.length > 0 && (() => {
             const lastDelivery = student.lastWorkoutDelivery;
-            const hasUnpublished = student.weeks.some((w) => !w.pub);
+            const totalWeeksCount = student.weeks.length;
+            const publishedIndices = student.weeks
+              .map((w, idx) => (w.pub ? idx : -1))
+              .filter((idx) => idx >= 0);
+            const publishedCount = publishedIndices.length;
+            const unpublishedCount = totalWeeksCount - publishedCount;
+            const hasUnpublished = unpublishedCount > 0;
+            const hasMixedDrafts = publishedCount > 0 && unpublishedCount > 0;
             const hasCoachEditsAfterDelivery = Boolean(
               student.lastWorkoutEditedAt &&
                 (!lastDelivery?.deliveredAt ||
@@ -4950,10 +5007,52 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
             );
             const needsDelivery = hasUnpublished || hasCoachEditsAfterDelivery || syncStatus.hasPending;
             const isOfflineState = syncStatus.phase === 'offline' || syncStatus.phase === 'quota';
+            const studentFirstName = (student.name || 'Aluno').trim().split(' ')[0];
+
+            const effectiveTargetIndices =
+              publishedCount === 0 || (hasMixedDrafts && deliveryScope === 'all_with_drafts')
+                ? student.weeks.map((_, idx) => idx)
+                : hasMixedDrafts && deliveryScope === 'published_only'
+                ? publishedIndices
+                : student.weeks.map((_, idx) => idx);
+
+            const primaryButtonLabel = isDelivering
+              ? 'Salvando e Entregando...'
+              : publishedCount === 0
+              ? `Liberar e Entregar (${totalWeeksCount} sem.)`
+              : hasMixedDrafts && deliveryScope === 'all_with_drafts'
+              ? `Liberar +${unpublishedCount} e Entregar Todas`
+              : hasCoachEditsAfterDelivery || syncStatus.hasPending
+              ? `Salvar e Entregar (${publishedCount} sem.)`
+              : 'Reenviar Aviso ao Aluno';
+
+            const directAccessUrl = student.accessToken
+              ? buildStudentDirectAccessUrl(student.id, student.accessToken)
+              : typeof window !== 'undefined'
+              ? window.location.origin
+              : '';
+
+            const deliverySummaryText = lastDelivery?.summary
+              ? ` (${lastDelivery.summary})`
+              : publishedCount > 0
+              ? ` (${publishedCount} semana(s) liberada(s))`
+              : '';
+
+            const whatsappText = `Olá ${studentFirstName}! Seu treino atualizado no Team John Consultorias já está pronto${deliverySummaryText}. Acesse direto pelo link: ${directAccessUrl}`;
+            const whatsappHref = `https://api.whatsapp.com/send?text=${encodeURIComponent(whatsappText)}`;
+
+            const stage1Done = publishedCount > 0;
+            const stage2Done =
+              !isOfflineState &&
+              !hasCoachEditsAfterDelivery &&
+              !syncStatus.hasPending &&
+              Boolean(lastDelivery?.cloudConfirmedAt);
+            const stage3Seen = Boolean(lastDelivery?.studentSeenAt);
+            const stage3Received = Boolean(lastDelivery?.studentReceivedAt);
 
             return (
               <div
-                className={`p-3.5 rounded-2xl border flex flex-col lg:flex-row lg:items-center justify-between gap-3 ${
+                className={`p-3.5 sm:p-4 rounded-2xl border space-y-3 ${
                   isOfflineState
                     ? 'bg-[#251710] border-amber-500/60'
                     : needsDelivery
@@ -4961,98 +5060,256 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                     : 'bg-[#121c15] border-emerald-500/45'
                 }`}
               >
-                <div className="space-y-1 min-w-0">
-                  <div className="flex flex-wrap items-center gap-2 text-xs font-bold">
+                {/* Header & Week Visibility Breakdown */}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div className="flex items-start sm:items-center gap-2 min-w-0">
                     {isOfflineState ? (
-                      <>
-                        <WifiOff className="w-4 h-4 text-amber-400 shrink-0" />
-                        <span className="text-amber-300">
-                          Sem conexão — salvo com segurança no computador. Reconecte para entregar ao aluno.
-                        </span>
-                      </>
+                      <WifiOff className="w-4 h-4 text-amber-400 shrink-0 mt-0.5 sm:mt-0" />
                     ) : needsDelivery ? (
-                      <>
-                        <Clock className="w-4 h-4 text-[#d9ac3c] shrink-0" />
-                        <span className="text-[#f2e8d2]">
-                          Alterações salvas localmente — clique em <span className="text-[#d9ac3c]">Salvar e Entregar</span> para enviar e gerar aviso.
-                        </span>
-                      </>
+                      <Clock className="w-4 h-4 text-[#d9ac3c] shrink-0 mt-0.5 sm:mt-0" />
                     ) : (
-                      <>
-                        <CloudCheck className="w-4 h-4 text-emerald-400 shrink-0" />
-                        <span className="text-emerald-300">
-                          Treino salvo na nuvem e entregue
-                          {lastDelivery?.cloudConfirmedAt
-                            ? ` em ${formatDateTimeBR(lastDelivery.cloudConfirmedAt)}`
-                            : ''}
-                        </span>
-                      </>
+                      <CloudCheck className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5 sm:mt-0" />
                     )}
+                    <div className="min-w-0">
+                      <p className="text-xs sm:text-[13px] font-bold text-[#f2e8d2] leading-snug">
+                        {isOfflineState
+                          ? 'Sem conexão — alterações salvas no dispositivo'
+                          : publishedCount === 0
+                          ? `Nenhuma semana liberada para ${studentFirstName} ainda`
+                          : hasCoachEditsAfterDelivery || syncStatus.hasPending
+                          ? `Alterações pendentes de entrega para ${studentFirstName}`
+                          : hasUnpublished
+                          ? `${publishedCount} semana(s) entregue(s) · ${unpublishedCount} em rascunho`
+                          : `Treino atualizado e disponível para ${studentFirstName}`}
+                      </p>
+                      {lastDelivery && (
+                        <p className="text-[11px] text-[#ab9a86] truncate tabular-nums">
+                          Última entrega: <strong className="text-[#f2e8d2]">{lastDelivery.summary}</strong> ({formatDateTimeBR(lastDelivery.deliveredAt)})
+                        </p>
+                      )}
+                    </div>
                   </div>
-                  <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#ab9a86]">
-                    {lastDelivery ? (
-                      <>
-                        <span>
-                          Último envio: <strong className="text-[#f2e8d2]">{lastDelivery.summary}</strong> ({formatDateTimeBR(lastDelivery.deliveredAt)})
-                        </span>
-                        <span>·</span>
-                        {lastDelivery.studentSeenAt ? (
-                          <span className="text-emerald-300 font-semibold">
-                            ✔ Visualizado pelo aluno em {formatDateTimeBR(lastDelivery.studentSeenAt)}
-                          </span>
-                        ) : lastDelivery.studentReceivedAt ? (
-                          <span className="text-sky-300 font-semibold">
-                            ✓ Recebido no app do aluno em {formatDateTimeBR(lastDelivery.studentReceivedAt)}
-                          </span>
-                        ) : (
-                          <span className="text-[#d9ac3c] font-semibold">
-                            ⏳ Aguardando aluno atualizar / abrir
-                          </span>
-                        )}
-                      </>
-                    ) : (
-                      <span>Nenhuma entrega registrada ainda em Notificações para {student.name}.</span>
+
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    <span
+                      className={`px-2 py-0.5 rounded-md text-[11px] font-semibold border whitespace-nowrap tabular-nums ${
+                        publishedCount > 0
+                          ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                          : 'bg-[#2a1513] border-[#c0261c]/50 text-amber-300'
+                      }`}
+                    >
+                      {publishedCount}/{totalWeeksCount} liberada{publishedCount === 1 ? '' : 's'}
+                    </span>
+                    {unpublishedCount > 0 && (
+                      <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold border bg-[#211312] border-[#d9ac3c]/40 text-[#d9ac3c] whitespace-nowrap tabular-nums">
+                        {unpublishedCount} rascunho{unpublishedCount === 1 ? '' : 's'}
+                      </span>
                     )}
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {/* 3-Step Delivery Pipeline */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <div
+                    className={`px-3 py-2 rounded-xl border text-[11px] flex items-center gap-2 ${
+                      stage1Done
+                        ? 'bg-[#152118]/80 border-emerald-500/35 text-emerald-200'
+                        : 'bg-[#1a100f] border-[#3b1b18] text-[#ab9a86]'
+                    }`}
+                  >
+                    <span
+                      className={`w-5 h-5 rounded-full text-[10px] font-bold flex items-center justify-center shrink-0 tabular-nums ${
+                        stage1Done ? 'bg-emerald-500 text-black' : 'bg-[#2b1815] text-[#d9ac3c]'
+                      }`}
+                    >
+                      {stage1Done ? '✓' : '1'}
+                    </span>
+                    <div className="min-w-0">
+                      <span className="block font-bold text-[#f2e8d2]">1. Liberação</span>
+                      <span className="block truncate tabular-nums">
+                        {stage1Done
+                          ? `${publishedCount} semana(s) visível(is)`
+                          : 'Em rascunho (oculto ao aluno)'}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div
+                    className={`px-3 py-2 rounded-xl border text-[11px] flex items-center gap-2 ${
+                      stage2Done
+                        ? 'bg-[#152118]/80 border-emerald-500/35 text-emerald-200'
+                        : 'bg-[#1a100f] border-[#3b1b18] text-[#ab9a86]'
+                    }`}
+                  >
+                    <span
+                      className={`w-5 h-5 rounded-full text-[10px] font-bold flex items-center justify-center shrink-0 tabular-nums ${
+                        stage2Done ? 'bg-emerald-500 text-black' : 'bg-[#2b1815] text-[#d9ac3c]'
+                      }`}
+                    >
+                      {stage2Done ? '✓' : '2'}
+                    </span>
+                    <div className="min-w-0">
+                      <span className="block font-bold text-[#f2e8d2]">2. Nuvem</span>
+                      <span className="block truncate tabular-nums">
+                        {isOfflineState
+                          ? 'Aguardando internet'
+                          : stage2Done && lastDelivery?.cloudConfirmedAt
+                          ? `Confirmado ${formatDateTimeBR(lastDelivery.cloudConfirmedAt)}`
+                          : hasCoachEditsAfterDelivery || syncStatus.hasPending
+                          ? 'Pendente de envio'
+                          : 'Pronto para enviar'}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div
+                    className={`px-3 py-2 rounded-xl border text-[11px] flex items-center gap-2 ${
+                      stage3Seen
+                        ? 'bg-[#152118]/80 border-emerald-500/35 text-emerald-200'
+                        : stage3Received
+                        ? 'bg-[#101c26]/80 border-sky-500/35 text-sky-200'
+                        : 'bg-[#1a100f] border-[#3b1b18] text-[#ab9a86]'
+                    }`}
+                  >
+                    <span
+                      className={`w-5 h-5 rounded-full text-[10px] font-bold flex items-center justify-center shrink-0 tabular-nums ${
+                        stage3Seen
+                          ? 'bg-emerald-500 text-black'
+                          : stage3Received
+                          ? 'bg-sky-400 text-black'
+                          : 'bg-[#2b1815] text-[#d9ac3c]'
+                      }`}
+                    >
+                      {stage3Seen ? '✓' : stage3Received ? '✓' : '3'}
+                    </span>
+                    <div className="min-w-0">
+                      <span className="block font-bold text-[#f2e8d2]">3. App do Aluno</span>
+                      <span className="block truncate tabular-nums">
+                        {stage3Seen && lastDelivery?.studentSeenAt
+                          ? `Visto ${formatDateTimeBR(lastDelivery.studentSeenAt)}`
+                          : stage3Received && lastDelivery?.studentReceivedAt
+                          ? `Recebido ${formatDateTimeBR(lastDelivery.studentReceivedAt)}`
+                          : lastDelivery
+                          ? `Aguardando ${studentFirstName} abrir`
+                          : 'Ainda não enviado'}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Delivery Scope Toggle when mixed published + draft weeks exist */}
+                {hasMixedDrafts && (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                    <span className="text-[11px] text-[#ab9a86] font-semibold mr-1">
+                      Escopo da entrega:
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setDeliveryScope('published_only')}
+                      className={`min-h-[34px] px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
+                        deliveryScope === 'published_only'
+                          ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
+                          : 'bg-[#150c0c] text-[#ab9a86] border-[#3b1b18] hover:text-[#f2e8d2]'
+                      }`}
+                    >
+                      Só liberadas ({publishedCount})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDeliveryScope('all_with_drafts')}
+                      className={`min-h-[34px] px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
+                        deliveryScope === 'all_with_drafts'
+                          ? 'bg-emerald-500 text-black border-emerald-400'
+                          : 'bg-[#150c0c] text-[#ab9a86] border-[#3b1b18] hover:text-[#f2e8d2]'
+                      }`}
+                    >
+                      Liberar +{unpublishedCount} rascunho{unpublishedCount === 1 ? '' : 's'} e entregar ({totalWeeksCount})
+                    </button>
+                  </div>
+                )}
+
+                {/* Action Row: Deliver + Direct Student Handoff + Refresh */}
+                <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2 pt-0.5">
                   <button
                     type="button"
                     disabled={isDelivering}
-                    onClick={() => void handleDeliverWorkout()}
-                    className="min-h-[42px] px-4 py-2 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-xs hover:brightness-110 flex items-center justify-center gap-1.5 shadow-md cursor-pointer disabled:opacity-60 whitespace-nowrap"
+                    onClick={() => void handleDeliverWorkout(effectiveTargetIndices)}
+                    className="min-h-[44px] px-4 py-2 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-xs hover:brightness-110 flex items-center justify-center gap-1.5 shadow-md cursor-pointer disabled:opacity-60 whitespace-nowrap"
                   >
-                    <Send className="w-3.5 h-3.5" />
-                    <span>{isDelivering ? 'Salvando e Entregando...' : 'Salvar e Entregar ao Aluno'}</span>
+                    <Send className="w-3.5 h-3.5 shrink-0" />
+                    <span>{primaryButtonLabel}</span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void reconnectAndSyncNow((remoteStore) => {
-                        onUpdateStore(remoteStore);
-                      }).then((res) => {
-                        if (res.ok) {
-                          appToast(
-                            res.flushedLocal || res.updated
-                              ? 'Status atualizado e sincronizado com o servidor!'
-                              : 'Conexão OK · Tudo sincronizado com a nuvem.',
-                            'success'
-                          );
-                        } else {
-                          appToast(
-                            'Sem conexão no momento. Alterações seguem protegidas neste dispositivo.',
-                            'info'
-                          );
-                        }
-                      });
-                    }}
-                    className="min-h-[42px] px-3 py-2 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#f2e8d2] text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
-                    title="Verificar conexão e atualizar status de entrega e recebimento do aluno"
-                  >
-                    <RefreshCw className="w-3.5 h-3.5 text-[#d9ac3c]" />
-                    <span>Atualizar Status</span>
-                  </button>
+
+                  <div className="grid grid-cols-3 sm:flex sm:flex-wrap items-center gap-2">
+                    <a
+                      href={whatsappHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="min-h-[44px] px-3 py-2 rounded-xl bg-[#13261a] border border-emerald-500/45 hover:border-emerald-400 text-emerald-300 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
+                      title={`Enviar aviso e link do treino para ${student.name} via WhatsApp`}
+                    >
+                      <MessageSquare className="w-3.5 h-3.5 shrink-0" />
+                      <span>WhatsApp</span>
+                    </a>
+
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyStudentDirectLink()}
+                      className="min-h-[44px] px-3 py-2 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#f2e8d2] text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
+                      title={`Copiar link de acesso direto ao treino de ${student.name}`}
+                    >
+                      {copiedStudentLink ? (
+                        <>
+                          <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                          <span className="text-emerald-300">Copiado!</span>
+                        </>
+                      ) : (
+                        <>
+                          <Link2 className="w-3.5 h-3.5 text-[#d9ac3c] shrink-0" />
+                          <span>Copiar Link</span>
+                        </>
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={isRefreshingStatus}
+                      onClick={() => {
+                        if (isRefreshingStatus) return;
+                        setIsRefreshingStatus(true);
+                        void reconnectAndSyncNow((remoteStore) => {
+                          onUpdateStore(remoteStore);
+                        })
+                          .then((res) => {
+                            if (res.ok) {
+                              appToast(
+                                res.flushedLocal || res.updated
+                                  ? 'Status atualizado e sincronizado com o servidor!'
+                                  : 'Conexão OK · Tudo sincronizado com a nuvem.',
+                                'success'
+                              );
+                            } else {
+                              appToast(
+                                'Sem conexão no momento. Alterações seguem protegidas neste dispositivo.',
+                                'info'
+                              );
+                            }
+                          })
+                          .finally(() => {
+                            setIsRefreshingStatus(false);
+                          });
+                      }}
+                      className="min-h-[44px] px-3 py-2 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#f2e8d2] text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap disabled:opacity-60"
+                      title="Verificar conexão e atualizar status de recebimento e visualização do aluno"
+                    >
+                      <RefreshCw
+                        className={`w-3.5 h-3.5 text-[#d9ac3c] shrink-0 ${
+                          isRefreshingStatus ? 'animate-spin' : ''
+                        }`}
+                      />
+                      <span>Atualizar</span>
+                    </button>
+                  </div>
                 </div>
               </div>
             );

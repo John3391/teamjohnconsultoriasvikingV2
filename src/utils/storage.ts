@@ -3759,6 +3759,9 @@ export const deliverStudentWorkoutToServer = async (
         return cloneWeek;
       });
       st.lastWorkoutEditedAt = nowIso;
+      if (!st.accessToken) {
+        st.accessToken = generateStudentAccessToken();
+      }
       st.lastWorkoutDelivery = {
         id: noticeId,
         deliveredAt: nowIso,
