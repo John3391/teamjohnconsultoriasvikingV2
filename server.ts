@@ -1900,6 +1900,14 @@ ${
     });
   }
 
+  // Global error handler middleware
+  app.use((err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    console.error('Unhandled server error:', err);
+    if (!res.headersSent) {
+      res.status(500).json({ error: err?.message || 'Erro interno no servidor.' });
+    }
+  });
+
   httpServer.requestTimeout = 10 * 60 * 1000;
   httpServer.headersTimeout = 120 * 1000;
 
