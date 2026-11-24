@@ -257,35 +257,46 @@ export default function App() {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
       const now = Date.now();
-      if (now - lastResumeSyncAt < 20_000) return;
+      if (now - lastResumeSyncAt < 120_000) return;
       lastResumeSyncAt = now;
-      void flushPendingStoreSync();
-      void flushPendingChatOutbox();
+      if (getPendingSyncCount() > 0) {
+        void flushPendingStoreSync();
+        void flushPendingChatOutbox();
+      }
       void refreshStoreFromServer(
         (remoteStore) => {
           setStore(remoteStore);
         },
         { filterStudentId }
       );
-      void refreshChatMessagesFromServer((msgs) => {
-        setChatMessages(msgs);
-      }, filterStudentId);
+      void refreshChatMessagesFromServer(
+        (msgs) => {
+          setChatMessages(msgs);
+        },
+        filterStudentId
+      );
       void checkForAppUpdate(false);
     };
 
     const triggerOnlineReconnect = () => {
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
       lastResumeSyncAt = Date.now();
-      void reconnectAndSyncNow(
+      if (getPendingSyncCount() > 0) {
+        void flushPendingStoreSync();
+        void flushPendingChatOutbox();
+      }
+      void refreshStoreFromServer(
         (remoteStore) => {
           setStore(remoteStore);
         },
-        { manual: false }
+        { filterStudentId }
       );
-      void flushPendingChatOutbox();
-      void refreshChatMessagesFromServer((msgs) => {
-        setChatMessages(msgs);
-      }, filterStudentId);
+      void refreshChatMessagesFromServer(
+        (msgs) => {
+          setChatMessages(msgs);
+        },
+        filterStudentId
+      );
       void checkForAppUpdate(false);
     };
 
@@ -302,10 +313,13 @@ export default function App() {
         },
         { filterStudentId }
       );
-      void refreshChatMessagesFromServer((msgs) => {
-        setChatMessages(msgs);
-      }, filterStudentId);
-    }, 60_000);
+      void refreshChatMessagesFromServer(
+        (msgs) => {
+          setChatMessages(msgs);
+        },
+        filterStudentId
+      );
+    }, 300_000);
 
     document.addEventListener('visibilitychange', triggerResumeSync);
     window.addEventListener('focus', triggerResumeSync);
@@ -545,9 +559,12 @@ export default function App() {
 
     setCurrentView(view);
     if (view === 'chat') {
-      void refreshChatMessagesFromServer((msgs) => {
-        setChatMessages(msgs);
-      });
+      void refreshChatMessagesFromServer(
+        (msgs) => {
+          setChatMessages(msgs);
+        },
+        session?.r === 'a' ? session.id : null
+      );
     }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };

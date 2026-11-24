@@ -492,5 +492,5 @@ export async function testConnection() {
 if (typeof window !== 'undefined') {
   window.setTimeout(() => {
     void testConnection();
-  }, 3000);
+  }, 8000);
 }

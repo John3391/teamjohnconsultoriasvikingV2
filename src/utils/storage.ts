@@ -1916,7 +1916,7 @@ const normalizeStudentRecord = (
 const UNSYNCED_FLAG_KEY = 'tj_local_unsynced_v1';
 const UNSYNCED_STUDENTS_KEY = 'tj_local_unsynced_students_v1';
 const CHAT_OUTBOX_KEY = 'tj_chat_outbox_v1';
-const REMOTE_SYNC_DEBOUNCE_MS = 1200; // Throttles write spikes during active typing & prescribing
+const REMOTE_SYNC_DEBOUNCE_MS = 3000; // Throttles write spikes during active typing & prescribing
 const QUOTA_COOLDOWN_MS = 30 * 60 * 1000; // 30 minutes cooldown after daily write quota limit hit
 
 export type SyncStatusPhase = 'idle' | 'syncing' | 'synced' | 'offline' | 'quota';
@@ -1955,9 +1955,11 @@ let storeMutationSeq = 0;
 let quotaToastShown = false;
 let lastServerRefreshAt = 0;
 let lastSnapshotSuccessAt = 0;
+let lastChatSnapshotAt = 0;
+let lastChatRefreshAt = 0;
 let activeFilterStudentId: string | null = null;
-const AUTO_REFRESH_MIN_INTERVAL_MS = 20_000;
-const RETRY_BACKOFF_MS = [3000, 6000, 12000, 25000, 45000];
+const AUTO_REFRESH_MIN_INTERVAL_MS = 300_000;
+const RETRY_BACKOFF_MS = [8000, 20000, 45000, 90000, 180000];
 const inFlightReadMessageIds = new Set<string>();
 const syncStatusListeners = new Set<(status: SyncStatus) => void>();
 let currentSyncStatus: SyncStatus = {
@@ -3013,7 +3015,18 @@ export const refreshStoreFromServer = async (
     return { ok: false, reason: 'offline' };
   }
 
-  if (!options?.force && Date.now() - lastServerRefreshAt < AUTO_REFRESH_MIN_INTERVAL_MS) {
+  if (!options?.force && isRemoteSyncQuotaBlocked()) {
+    updateSyncStatus({ phase: 'quota', connectionSource: 'local' });
+    return { ok: false, reason: 'quota' };
+  }
+
+  if (
+    !options?.force &&
+    (Date.now() - lastServerRefreshAt < AUTO_REFRESH_MIN_INTERVAL_MS ||
+      (!isFirestoreSdkUnavailable() &&
+        lastSnapshotSuccessAt > 0 &&
+        Date.now() - lastSnapshotSuccessAt < AUTO_REFRESH_MIN_INTERVAL_MS))
+  ) {
     return { ok: true, updated: false };
   }
 
@@ -3248,7 +3261,7 @@ if (typeof window !== 'undefined') {
       void flushPendingStoreSync();
     }
     if (activeStoreListenerCallback) {
-      void refreshStoreFromServer(activeStoreListenerCallback, { force: true });
+      void refreshStoreFromServer(activeStoreListenerCallback, { force: false });
     }
     if (activeChatListenerCallback) {
       void refreshChatMessagesFromServer(activeChatListenerCallback, activeChatFilterStudentId);
@@ -3297,8 +3310,9 @@ const startStoreRestFallbackPolling = (onUpdate: (store: TeamStore) => void, fil
   storeFallbackPollTimer = window.setInterval(() => {
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+    if (isRemoteSyncQuotaBlocked()) return;
     void refreshStoreFromServer(onUpdate, { filterStudentId });
-  }, 15_000);
+  }, 120_000);
 };
 
 const attachStoreListeners = (
@@ -3493,6 +3507,7 @@ const attachChatListener = (
     q,
     (snapshot) => {
       if (token !== chatSubToken) return;
+      lastChatSnapshotAt = Date.now();
       const msgs: ChatMessage[] = [];
       snapshot.forEach((d) => {
         msgs.push(d.data() as ChatMessage);
@@ -4584,20 +4599,30 @@ export const subscribeToChatMessages = (
 
 export const refreshChatMessagesFromServer = async (
   onUpdate: (messages: ChatMessage[]) => void,
-  filterStudentId?: string | null
+  filterStudentId?: string | null,
+  options?: { force?: boolean }
 ): Promise<{ ok: boolean; count: number }> => {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     return { ok: false, count: 0 };
   }
-  if (isFirestoreSdkUnavailable()) {
+  if (isRemoteSyncQuotaBlocked() || isFirestoreSdkUnavailable()) {
     return { ok: false, count: 0 };
   }
+  if (
+    !options?.force &&
+    Math.max(lastChatSnapshotAt, lastChatRefreshAt) > 0 &&
+    Date.now() - Math.max(lastChatSnapshotAt, lastChatRefreshAt) < AUTO_REFRESH_MIN_INTERVAL_MS
+  ) {
+    return { ok: true, count: lastKnownServerChatMessages.length };
+  }
+  lastChatRefreshAt = Date.now();
   try {
     const currentDb = getDb();
     const q = filterStudentId
       ? query(collection(currentDb, 'chat_messages'), where('studentId', '==', filterStudentId))
       : query(collection(currentDb, 'chat_messages'), orderBy('createdAt', 'asc'));
     const snapshot = await getDocsFromServer(q);
+    lastChatSnapshotAt = Date.now();
     const msgs: ChatMessage[] = [];
     snapshot.forEach((d) => {
       msgs.push(d.data() as ChatMessage);
