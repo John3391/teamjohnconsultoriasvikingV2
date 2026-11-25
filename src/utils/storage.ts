@@ -3133,6 +3133,7 @@ export const syncStoreToFirebase = async (store: TeamStore): Promise<boolean> =>
         if (!mainWrittenDirectly) {
           const relayMain = await safeFetchApiJson<{
             ok?: boolean;
+            mainSynced?: boolean;
             firestoreSynced?: boolean;
             kvSynced?: boolean;
             quotaExceeded?: boolean;
@@ -3147,7 +3148,7 @@ export const syncStoreToFirebase = async (store: TeamStore): Promise<boolean> =>
             } else {
               throw new Error('resource-exhausted: quota limit exceeded');
             }
-          } else if (!(relayMain.ok && (relayMain.data?.firestoreSynced || relayMain.data?.kvSynced))) {
+          } else if (!relayMain.ok && !relayMain.data?.ok && !relayMain.data?.mainSynced && !relayMain.data?.firestoreSynced && !relayMain.data?.kvSynced) {
             throw new Error('main-store-sync-relay-failed');
           }
         }

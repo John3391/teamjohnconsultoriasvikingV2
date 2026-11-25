@@ -12509,17 +12509,27 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                       </button>
                     )}
                     {readOnly ? (
-                      <button
-                        type="button"
-                        onClick={() => handleFinishWeek(activeWeekIndex)}
-                        className={`w-full py-3 rounded-xl font-bold text-sm transition-all shadow-md cursor-pointer ${
-                          activeWeek.fin
-                            ? 'bg-[#211312] border border-[#3b1b18] text-[#f2e8d2]'
-                            : 'bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] hover:brightness-110'
-                        }`}
-                      >
-                        {activeWeek.fin ? '↺ Reabrir Semana' : '✔ Terminar Semana'}
-                      </button>
+                      activeWeekIndex === student.weeks.length - 1 ? (
+                        <button
+                          type="button"
+                          onClick={() => handleFinishWeek(activeWeekIndex)}
+                          className={`w-full py-3 rounded-xl font-bold text-sm transition-all shadow-md cursor-pointer ${
+                            activeWeek.fin
+                              ? 'bg-[#211312] border border-[#3b1b18] text-[#f2e8d2]'
+                              : 'bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] hover:brightness-110'
+                          }`}
+                        >
+                          {activeWeek.fin ? '↺ Reabrir Semana' : '✔ Terminar Semana'}
+                        </button>
+                      ) : activeWeek.fin ? (
+                        <button
+                          type="button"
+                          onClick={() => handleFinishWeek(activeWeekIndex)}
+                          className="w-full py-2.5 rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] font-bold text-xs transition-all cursor-pointer"
+                        >
+                          ↺ Reabrir Semana
+                        </button>
+                      ) : null
                     ) : (() => {
                       const hasExecutionMarks =
                         Boolean(activeWeek.fin) ||
