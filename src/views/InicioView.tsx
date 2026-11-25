@@ -704,6 +704,15 @@ export const InicioView: React.FC<InicioViewProps> = ({
         </div>
       ) : (
         <>
+          {/* Diário de Bordo Pré-Treino logo no início ao entrar no app */}
+          <DiarioBordo
+            store={store}
+            student={student}
+            onUpdateStore={onUpdateStore}
+            canEdit={true}
+            compact={true}
+          />
+
           {/* Active Workout (Embedded right at the top so student executes immediately on entry) */}
           {activeWeek ? (
             <PeriodizacaoView
@@ -734,14 +743,6 @@ export const InicioView: React.FC<InicioViewProps> = ({
               onUpdateStore={onUpdateStore}
             />
           )}
-
-          {/* Diário de Bordo Pré-Treino */}
-          <DiarioBordo
-            store={store}
-            student={student}
-            onUpdateStore={onUpdateStore}
-            canEdit={true}
-          />
 
           {/* Progresso Diário de Macronutrientes e Objetivo Calórico */}
           <StudentMacroProgressCard

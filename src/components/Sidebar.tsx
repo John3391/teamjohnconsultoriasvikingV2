@@ -126,21 +126,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
             {logoUrl ? (
               <img src={logoUrl} alt="Logo" className="w-full h-full object-cover" />
             ) : (
-              <svg viewBox="0 0 64 64" className="w-full h-full p-1">
-                <path
-                  d="M32 6 54 14v18c0 14-10 22-22 26C20 54 10 46 10 32V14z"
-                  fill="none"
-                  stroke="#d9ac3c"
-                  strokeWidth="3"
-                />
-                <path
-                  d="M20 24l24 18M44 24 20 42"
-                  stroke="#d9ac3c"
-                  strokeWidth="3"
-                  strokeLinecap="round"
-                />
-                <circle cx="32" cy="33" r="5" fill="#c0261c" />
-              </svg>
+              <img
+                src="/assets/aistudio/WhatsApp_Image_2026-09-10_at_00.05.22_ac8a69a4.jpeg"
+                alt={teamName || 'Team John Logo'}
+                className="w-full h-full object-contain bg-white p-0.5"
+              />
             )}
           </div>
 

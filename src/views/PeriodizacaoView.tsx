@@ -97,7 +97,6 @@ import {
 } from '../utils/storage';
 import { exportWorkoutPDF } from '../utils/pdf';
 import { appConfirm, appToast } from '../components/AppDialogHost';
-import { DiarioBordo } from '../components/DiarioBordo';
 import { ApplyTemplateModal } from '../components/ApplyTemplateModal';
 import { ExerciseVideoPlayer } from '../components/ExerciseVideoPlayer';
 import {
@@ -8398,17 +8397,6 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                         </button>
                       </div>
                   ) : null}
-
-                  {/* Diário de Bordo Pré-Treino (Student mode) */}
-                  {readOnly && (
-                    <DiarioBordo
-                      store={store}
-                      student={student}
-                      onUpdateStore={onUpdateStore}
-                      canEdit={true}
-                      compact={true}
-                    />
-                  )}
 
                   {/* Mode Switcher Bar (Todos vs 1 por vez) */}
                   {(() => {
