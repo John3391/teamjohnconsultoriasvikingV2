@@ -164,9 +164,17 @@ async function kvGetJson<T = any>(key: string): Promise<T | null> {
       5000
     );
     if (!res.ok) return null;
-    const data = (await res.json()) as { result?: string | null };
-    if (!data?.result) return null;
-    return JSON.parse(data.result) as T;
+    const data = (await res.json()) as { result?: unknown };
+    if (data?.result === null || data?.result === undefined) return null;
+    let parsed: unknown =
+      typeof data.result === 'string' ? JSON.parse(data.result) : data.result;
+    // Recover gracefully if an older deploy double-stringified the JSON payload
+    if (typeof parsed === 'string') {
+      try {
+        parsed = JSON.parse(parsed);
+      } catch {}
+    }
+    return (parsed ?? null) as T | null;
   } catch {
     return null;
   }
@@ -176,16 +184,16 @@ async function kvSetJson(key: string, value: unknown): Promise<boolean> {
   const kv = getKvCredentials();
   if (!kv) return false;
   try {
-    const serialized = JSON.stringify(value);
+    const serialized = typeof value === 'string' ? value : JSON.stringify(value);
     const res = await fetchWithTimeout(
       `${kv.url}/set/${encodeURIComponent(key)}`,
       {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${kv.token}`,
-          'Content-Type': 'application/json',
+          'Content-Type': 'text/plain; charset=utf-8',
         },
-        body: JSON.stringify(serialized),
+        body: serialized,
       },
       5000
     );
@@ -194,6 +202,8 @@ async function kvSetJson(key: string, value: unknown): Promise<boolean> {
     return false;
   }
 }
+
+export { kvGetJson, kvSetJson };
 
 // Warm-instance in-memory TTL cache (reduces duplicate Firestore reads within the same serverless container)
 interface MemoryEntry {
@@ -406,42 +416,53 @@ export async function listCollectionWithCache<T = Record<string, any>>(
       };
     }
 
-    const url = `${getFirestoreBaseUrl()}/${encodeURIComponent(
-      collectionName
-    )}?pageSize=${pageSize}&key=${encodeURIComponent(cfg.apiKey)}`;
-
     try {
-      const res = await fetchWithTimeout(url, { cache: 'no-store' }, 8000);
-      if (res.status === 429) {
-        markServerFirestoreQuotaBlocked();
-        const stale = getStaleMemory<T[]>(cacheKey);
-        return {
-          ok: Boolean(stale),
-          data: stale,
-          source: stale ? 'memory-cache' : 'none',
-          quotaExceeded: true,
-          error: 'Cota diária do Firestore excedida.',
-        };
-      }
-      if (!res.ok) {
-        const txt = await res.text();
-        const isQuota = txt.toLowerCase().includes('quota') || txt.toLowerCase().includes('resource_exhausted');
-        if (isQuota) {
+      const docs: T[] = [];
+      let pageToken = '';
+      for (let page = 0; page < 5; page++) {
+        const pageParam = pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : '';
+        const url = `${getFirestoreBaseUrl()}/${encodeURIComponent(
+          collectionName
+        )}?pageSize=${pageSize}${pageParam}&key=${encodeURIComponent(cfg.apiKey)}`;
+        const res = await fetchWithTimeout(url, { cache: 'no-store' }, 8000);
+        if (res.status === 429) {
           markServerFirestoreQuotaBlocked();
+          const stale = getStaleMemory<T[]>(cacheKey);
+          return {
+            ok: Boolean(stale),
+            data: stale,
+            source: stale ? 'memory-cache' : 'none',
+            quotaExceeded: true,
+            error: 'Cota diária do Firestore excedida.',
+          };
         }
-        const stale = getStaleMemory<T[]>(cacheKey);
-        return {
-          ok: Boolean(stale),
-          data: stale,
-          source: stale ? 'memory-cache' : 'none',
-          quotaExceeded: isQuota,
-          error: txt.slice(0, 300),
-        };
+        if (!res.ok) {
+          const txt = await res.text();
+          const isQuota =
+            txt.toLowerCase().includes('quota') ||
+            txt.toLowerCase().includes('resource_exhausted');
+          if (isQuota) {
+            markServerFirestoreQuotaBlocked();
+          }
+          const stale = getStaleMemory<T[]>(cacheKey);
+          return {
+            ok: Boolean(stale),
+            data: stale,
+            source: stale ? 'memory-cache' : 'none',
+            quotaExceeded: isQuota,
+            error: txt.slice(0, 300),
+          };
+        }
+        const json = (await res.json()) as { documents?: any[]; nextPageToken?: string };
+        if (Array.isArray(json?.documents)) {
+          for (const d of json.documents) {
+            const parsed = fromFirestoreDocument(d) as T | null;
+            if (parsed) docs.push(parsed);
+          }
+        }
+        if (!json?.nextPageToken) break;
+        pageToken = json.nextPageToken;
       }
-      const json = (await res.json()) as { documents?: any[] };
-      const docs = Array.isArray(json?.documents)
-        ? (json.documents.map((d) => fromFirestoreDocument(d)).filter(Boolean) as T[])
-        : [];
       setMemory(cacheKey, docs);
       if (hasKvConfigured()) {
         void kvSetJson(cacheKey, docs);
@@ -722,10 +743,51 @@ export async function readJsonBody(req: ApiRequest): Promise<any> {
 }
 
 export function sendJson(res: ApiResponse, statusCode: number, payload: unknown) {
+  if (res.writableEnded) return;
   res.statusCode = statusCode;
-  res.setHeader('Content-Type', 'application/json; charset=utf-8');
-  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  if (!res.headersSent) {
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  }
   res.end(JSON.stringify(payload));
+}
+
+export function handlePreflight(req: ApiRequest, res: ApiResponse): boolean {
+  if (req.method === 'OPTIONS') {
+    if (!res.headersSent) {
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+      res.setHeader(
+        'Access-Control-Allow-Headers',
+        'Content-Type, Authorization, x-actor-role, x-student-id'
+      );
+      res.setHeader('Cache-Control', 'no-store');
+    }
+    res.statusCode = 204;
+    res.end();
+    return true;
+  }
+  return false;
+}
+
+export async function runWithConcurrency<T, R>(
+  items: T[],
+  limit: number,
+  worker: (item: T) => Promise<R>
+): Promise<R[]> {
+  if (items.length === 0) return [];
+  const results: R[] = new Array(items.length);
+  let cursor = 0;
+  const workersCount = Math.max(1, Math.min(limit, items.length));
+  await Promise.all(
+    Array.from({ length: workersCount }, async () => {
+      while (cursor < items.length) {
+        const index = cursor;
+        cursor += 1;
+        results[index] = await worker(items[index]);
+      }
+    })
+  );
+  return results;
 }
 
 export function getQueryParam(req: ApiRequest, key: string): string {
