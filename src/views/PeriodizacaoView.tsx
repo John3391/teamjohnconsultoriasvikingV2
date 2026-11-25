@@ -929,6 +929,38 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
     }
   });
   const [cardObsOverrides, setCardObsOverrides] = useState<Record<number, boolean>>({});
+  const [studentExecutionView, setStudentExecutionView] = useState<'full' | 'sets_only'>(() => {
+    try {
+      const saved = localStorage.getItem('tj_student_exec_view_v1');
+      return saved === 'sets_only' ? 'sets_only' : 'full';
+    } catch (e) {
+      return 'full';
+    }
+  });
+  const [cardInfoOverrides, setCardInfoOverrides] = useState<Record<number, boolean>>({});
+  const [setsOnlyShowRpeFailure, setSetsOnlyShowRpeFailure] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('tj_sets_only_rpe_v1') === '1';
+    } catch (e) {
+      return false;
+    }
+  });
+  const setStudentExecutionViewMode = (mode: 'full' | 'sets_only') => {
+    setStudentExecutionView(mode);
+    setCardInfoOverrides({});
+    try {
+      localStorage.setItem('tj_student_exec_view_v1', mode);
+    } catch (e) {}
+  };
+  const toggleSetsOnlyRpeFailure = () => {
+    setSetsOnlyShowRpeFailure((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('tj_sets_only_rpe_v1', next ? '1' : '0');
+      } catch (e) {}
+      return next;
+    });
+  };
   const toggleGlobalObsDetails = () => {
     setShowObsDetails((prev) => {
       const next = !prev;
@@ -939,6 +971,30 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
       return next;
     });
   };
+  const [isViewOptionsOpen, setIsViewOptionsOpen] = useState<boolean>(false);
+  const viewOptionsMenuRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!isViewOptionsOpen) return;
+    const handlePointerDown = (e: MouseEvent | TouchEvent) => {
+      if (
+        viewOptionsMenuRef.current &&
+        !viewOptionsMenuRef.current.contains(e.target as Node)
+      ) {
+        setIsViewOptionsOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsViewOptionsOpen(false);
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('touchstart', handlePointerDown, { passive: true });
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('touchstart', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isViewOptionsOpen]);
   const [swipeOffsetX, setSwipeOffsetX] = useState<number>(0);
   const [isSwiping, setIsSwiping] = useState<boolean>(false);
   const [slideDirection, setSlideDirection] = useState<'next' | 'prev' | null>(null);
@@ -8359,6 +8415,12 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                       const isCollapsed = !isFocus && !!collapsedExercises[j];
                       const isCardObsVisible =
                         cardObsOverrides[j] !== undefined ? cardObsOverrides[j] : showObsDetails;
+                      const isCardFullInfo =
+                        !readOnly ||
+                        (cardInfoOverrides[j] !== undefined
+                          ? cardInfoOverrides[j]
+                          : studentExecutionView === 'full');
+                      const isCardSetsOnly = readOnly && !isCardFullInfo;
 
                       // Recorded RPE subtle green-to-red color-coding
                       const rpeStats = getExerciseRecordedRpeStats(x);
@@ -8425,7 +8487,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                               }}
                             >
                               <div className="flex items-start gap-2.5 sm:gap-3 min-w-0 flex-1">
-                                {libItem?.im && (
+                                {libItem?.im && isCardFullInfo && (
                                   <img
                                     src={libItem.im}
                                     alt=""
@@ -8534,6 +8596,57 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                               </div>
 
                               <div className="flex items-center gap-1.5 shrink-0 pt-0.5">
+                                {isCardSetsOnly && hasExerciseVideo && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      const nextOpen = !openInlineVideoCards[j];
+                                      setOpenInlineVideoCards((prev) => ({
+                                        ...prev,
+                                        [j]: nextOpen,
+                                      }));
+                                    }}
+                                    className={`px-2 py-1 rounded-lg border text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-colors ${
+                                      openInlineVideoCards[j]
+                                        ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
+                                        : 'bg-[#1a100e] text-[#d9ac3c] border-[#3b1b18] hover:border-[#d9ac3c]'
+                                    }`}
+                                    title="Assistir vídeo de execução"
+                                  >
+                                    <Play className="w-3 h-3 fill-current" />
+                                    <span className="hidden sm:inline">Vídeo</span>
+                                  </button>
+                                )}
+                                {readOnly && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setCardInfoOverrides((prev) => ({
+                                        ...prev,
+                                        [j]: !isCardFullInfo,
+                                      }));
+                                    }}
+                                    className={`px-2 py-1 rounded-lg border text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap ${
+                                      isCardFullInfo
+                                        ? 'bg-[#211312] border-[#d9ac3c]/40 text-[#ab9a86] hover:text-[#d9ac3c]'
+                                        : 'bg-[#1a100e] border-[#d9ac3c]/50 text-[#d9ac3c] hover:bg-[#d9ac3c]/15'
+                                    }`}
+                                    title={
+                                      isCardFullInfo
+                                        ? 'Ocultar informações e mostrar só as séries para marcar rápido'
+                                        : 'Visualizar todas as informações, carga alvo, descanso, vídeo e observações'
+                                    }
+                                  >
+                                    {isCardFullInfo ? (
+                                      <EyeOff className="w-3 h-3 shrink-0" />
+                                    ) : (
+                                      <Eye className="w-3 h-3 shrink-0" />
+                                    )}
+                                    <span>{isCardFullInfo ? 'Só séries' : 'Ver info'}</span>
+                                  </button>
+                                )}
                                 {effectiveSetsCount > 0 && (
                                   <span
                                     className={`px-2 py-1 rounded-lg text-[11px] font-bold tabular-nums border whitespace-nowrap ${
@@ -8578,6 +8691,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                             </div>
 
                             {/* Row 2: Scannable 2x2 / 4-col Prescription Grid (Clear Student Guidance) */}
+                            {isCardFullInfo && (
                             <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 sm:gap-2">
                               <div className="px-2.5 py-1.5 rounded-lg bg-[#19100e] border border-[#3b1b18]/80 min-w-0">
                                 <span className="block text-[10px] uppercase tracking-wider text-[#ab9a86] truncate">
@@ -8658,9 +8772,10 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                 </span>
                               </div>
                             </div>
+                            )}
 
                             {/* Row 3 (Student Direction Cue): Next step at a glance */}
-                            {readOnly && !isCollapsed && effectiveSetsCount > 0 && (
+                            {readOnly && isCardFullInfo && !isCollapsed && effectiveSetsCount > 0 && (
                               <div
                                 className={`px-2.5 py-1.5 rounded-lg border flex items-center justify-between gap-2 text-[11px] ${
                                   isAllDone
@@ -8690,6 +8805,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
 
                             {/* Row 4: Clean, Uniform Action Bar */}
                             {readOnly ? (
+                              isCardFullInfo ? (
                               <div
                                 className={`grid gap-1.5 sm:flex sm:flex-wrap sm:items-center ${
                                   onOpenChatWithExercise ? 'grid-cols-3' : 'grid-cols-2'
@@ -8790,6 +8906,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                   </button>
                                 )}
                               </div>
+                              ) : null
                             ) : (
                               <div className="flex flex-wrap items-center justify-between gap-1.5">
                                 <div className="flex flex-wrap items-center gap-1.5">
@@ -10335,7 +10452,11 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                   isNonTraditionalMethod ||
                                   Boolean(x.methodDetail?.trim()) ||
                                   hasPairedSequence;
-                                if (readOnly && (!hasStudentVisibleMethodInfo || (!isCardObsVisible && !hasPairedSequence))) {
+                                if (
+                                  readOnly &&
+                                  (!hasStudentVisibleMethodInfo ||
+                                    (!hasPairedSequence && (!isCardFullInfo || !isCardObsVisible)))
+                                ) {
                                   return null;
                                 }
                                 if (!(isCardObsVisible || (!readOnly && !!openMethodPanels[j]) || hasPairedSequence)) {
@@ -11019,7 +11140,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                               })()}
 
                               {/* Fixed Technique Notes Pinned Box (Visible to Student & Coach) */}
-                              {isCardObsVisible && fixedTechNote.trim() && (
+                              {isCardFullInfo && isCardObsVisible && fixedTechNote.trim() && (
                                 <div className="p-2.5 rounded-lg bg-gradient-to-r from-[#24180c] to-[#17100c] border border-[#d9ac3c]/50 text-xs flex items-start gap-2.5 shadow-xs">
                                   <Pin className="w-4 h-4 text-[#d9ac3c] mt-0.5 flex-none" />
                                   <div className="space-y-0.5">
@@ -11034,7 +11155,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                               )}
 
                               {/* Progression Instruction Guidance Box */}
-                              {isCardObsVisible && (
+                              {isCardFullInfo && isCardObsVisible && (
                                 <div className="p-2.5 rounded-lg bg-[#191210] border border-[#3b1b18] text-xs flex items-start gap-2.5">
                                   <TrendingUp className="w-4 h-4 text-[#d9ac3c] mt-0.5 flex-none" />
                                   <div className="space-y-0.5">
@@ -11142,9 +11263,11 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                                 <b className="text-[#efe6d2] block tabular-nums truncate">
                                                   {ws.kg ? `${ws.kg} kg` : 'Leve'} × {ws.reps} reps
                                                 </b>
-                                                <span className="text-[10px] text-[#ab9a86] block truncate">
-                                                  {ws.cue} · Descanso {ws.restSec}s
-                                                </span>
+                                                {!isCardSetsOnly && (
+                                                  <span className="text-[10px] text-[#ab9a86] block truncate">
+                                                    {ws.cue} · Descanso {ws.restSec}s
+                                                  </span>
+                                                )}
                                               </div>
                                             ) : (
                                               <div className="space-y-1 pt-0.5">
@@ -11210,31 +11333,33 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                           </div>
                                           {readOnly ? (
                                             <div className="flex items-center gap-1.5 shrink-0">
-                                              <div
-                                                className="flex items-center gap-1 bg-[#150c0c] border border-[#3b1b18] px-2 h-9 rounded-lg focus-within:border-[#d9ac3c]"
-                                                title="RPE Percebido nesta série"
-                                              >
-                                                <span className="text-[10px] text-[#ab9a86] font-semibold uppercase">
-                                                  RPE
-                                                </span>
-                                                <input
-                                                  type="number"
-                                                  step="0.5"
-                                                  min="1"
-                                                  max="10"
-                                                  value={setRpe !== undefined ? setRpe : ''}
-                                                  placeholder="—"
-                                                  onChange={(e) =>
-                                                    handleSetRPE(
-                                                      activeWeekIndex,
-                                                      j,
-                                                      setKey,
-                                                      parseFloat(e.target.value)
-                                                    )
-                                                  }
-                                                  className="w-8 bg-transparent text-center text-xs font-bold text-[#d9ac3c] focus:outline-none tabular-nums"
-                                                />
-                                              </div>
+                                              {(!isCardSetsOnly || setsOnlyShowRpeFailure) && (
+                                                <div
+                                                  className="flex items-center gap-1 bg-[#150c0c] border border-[#3b1b18] px-2 h-9 rounded-lg focus-within:border-[#d9ac3c]"
+                                                  title="RPE Percebido nesta série"
+                                                >
+                                                  <span className="text-[10px] text-[#ab9a86] font-semibold uppercase">
+                                                    RPE
+                                                  </span>
+                                                  <input
+                                                    type="number"
+                                                    step="0.5"
+                                                    min="1"
+                                                    max="10"
+                                                    value={setRpe !== undefined ? setRpe : ''}
+                                                    placeholder="—"
+                                                    onChange={(e) =>
+                                                      handleSetRPE(
+                                                        activeWeekIndex,
+                                                        j,
+                                                        setKey,
+                                                        parseFloat(e.target.value)
+                                                      )
+                                                    }
+                                                    className="w-8 bg-transparent text-center text-xs font-bold text-[#d9ac3c] focus:outline-none tabular-nums"
+                                                  />
+                                                </div>
+                                              )}
                                               <SetCheckButton
                                                 isDone={Boolean(isDone)}
                                                 size="sm"
@@ -11319,17 +11444,35 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
 
                                 {/* Main Working Sets Header (distinguish clearly from warm-up) */}
                                 {readOnly && effectiveSetsCount > 0 && (
-                                  <div className="flex items-center justify-between px-1 pt-1 text-[10px] font-bold uppercase tracking-wider text-[#ab9a86]">
-                                    <span>
-                                      {parsedRx.unitLabel === 'min'
-                                        ? 'Execução Prescrita'
-                                        : parsedRx.isIsometry
-                                        ? 'Séries de Isometria'
-                                        : 'Séries Principais'}
-                                    </span>
-                                    <span className="tabular-nums text-[#d9ac3c]">
-                                      {doneWorkingCount}/{effectiveSetsCount} feitas
-                                    </span>
+                                  <div className="flex flex-wrap items-center justify-between gap-2 px-1 pt-1 text-[10px] font-bold uppercase tracking-wider text-[#ab9a86]">
+                                    <div className="flex items-center gap-2">
+                                      <span>
+                                        {parsedRx.unitLabel === 'min'
+                                          ? 'Execução Prescrita'
+                                          : parsedRx.isIsometry
+                                          ? 'Séries de Isometria'
+                                          : 'Séries Principais'}
+                                      </span>
+                                      <span className="tabular-nums text-[#d9ac3c]">
+                                        {doneWorkingCount}/{effectiveSetsCount} feitas
+                                      </span>
+                                    </div>
+                                    <div className="flex items-center gap-1.5">
+                                      {isCardSetsOnly && (
+                                        <button
+                                          type="button"
+                                          onClick={toggleSetsOnlyRpeFailure}
+                                          className={`px-2 py-0.5 rounded-md border text-[10px] font-bold normal-case tracking-normal cursor-pointer transition-colors ${
+                                            setsOnlyShowRpeFailure
+                                              ? 'bg-[#d9ac3c]/20 border-[#d9ac3c] text-[#d9ac3c]'
+                                              : 'bg-[#150c0c] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2] hover:border-[#d9ac3c]/50'
+                                          }`}
+                                          title="Mostrar ou ocultar campos de RPE e falha nas séries"
+                                        >
+                                          {setsOnlyShowRpeFailure ? 'Ocultar RPE/Falha' : '+ RPE / Falha'}
+                                        </button>
+                                      )}
+                                    </div>
                                   </div>
                                 )}
 
@@ -11392,39 +11535,41 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                         </div>
                                         {readOnly ? (
                                           <div className="flex items-center gap-1.5 shrink-0">
-                                            <div
-                                              style={
-                                                setRpeStyle
-                                                  ? { borderColor: setRpeStyle.badgeBorder }
-                                                  : undefined
-                                              }
-                                              className="flex items-center gap-1 bg-[#150c0c] border border-[#3b1b18] px-2 h-10 sm:h-9 rounded-xl focus-within:border-[#d9ac3c]"
-                                              title="Registrar RPE percebido nesta série"
-                                            >
-                                              <span className="text-[10px] text-[#ab9a86] font-semibold uppercase">
-                                                RPE
-                                              </span>
-                                              <input
-                                                type="number"
-                                                step="0.5"
-                                                min="1"
-                                                max="10"
-                                                value={setRpe !== undefined ? setRpe : ''}
-                                                placeholder={String(x.r || (parsedRx.isDuration ? 7 : 8))}
-                                                onChange={(e) =>
-                                                  handleSetRPE(
-                                                    activeWeekIndex,
-                                                    j,
-                                                    setKey,
-                                                    parseFloat(e.target.value)
-                                                  )
-                                                }
+                                            {(!isCardSetsOnly || setsOnlyShowRpeFailure) && (
+                                              <div
                                                 style={
-                                                  setRpeStyle ? { color: setRpeStyle.color } : undefined
+                                                  setRpeStyle
+                                                    ? { borderColor: setRpeStyle.badgeBorder }
+                                                    : undefined
                                                 }
-                                                className="w-8 sm:w-10 bg-transparent text-center text-sm font-bold text-[#d9ac3c] focus:outline-none tabular-nums"
-                                              />
-                                            </div>
+                                                className="flex items-center gap-1 bg-[#150c0c] border border-[#3b1b18] px-2 h-10 sm:h-9 rounded-xl focus-within:border-[#d9ac3c]"
+                                                title="Registrar RPE percebido nesta série"
+                                              >
+                                                <span className="text-[10px] text-[#ab9a86] font-semibold uppercase">
+                                                  RPE
+                                                </span>
+                                                <input
+                                                  type="number"
+                                                  step="0.5"
+                                                  min="1"
+                                                  max="10"
+                                                  value={setRpe !== undefined ? setRpe : ''}
+                                                  placeholder={String(x.r || (parsedRx.isDuration ? 7 : 8))}
+                                                  onChange={(e) =>
+                                                    handleSetRPE(
+                                                      activeWeekIndex,
+                                                      j,
+                                                      setKey,
+                                                      parseFloat(e.target.value)
+                                                    )
+                                                  }
+                                                  style={
+                                                    setRpeStyle ? { color: setRpeStyle.color } : undefined
+                                                  }
+                                                  className="w-8 sm:w-10 bg-transparent text-center text-sm font-bold text-[#d9ac3c] focus:outline-none tabular-nums"
+                                                />
+                                              </div>
+                                            )}
                                             <SetCheckButton
                                               isDone={Boolean(isDone)}
                                               size="sm"
@@ -11433,7 +11578,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                                 handleToggleSet(activeWeekIndex, j, setKey)
                                               }
                                             />
-                                            {!parsedRx.isDuration && (
+                                            {!parsedRx.isDuration && (!isCardSetsOnly || setsOnlyShowRpeFailure) && (
                                               <button
                                                 type="button"
                                                 onClick={() =>
@@ -11513,31 +11658,33 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                           </div>
                                           {readOnly ? (
                                             <div className="flex items-center gap-1.5 shrink-0">
-                                              <div
-                                                className="flex items-center gap-1 bg-[#150c0c] border border-[#3b1b18] px-2 h-9 rounded-lg focus-within:border-[#d9ac3c]"
-                                                title="RPE Percebido nesta série"
-                                              >
-                                                <span className="text-[10px] text-[#ab9a86] font-semibold uppercase">
-                                                  RPE
-                                                </span>
-                                                <input
-                                                  type="number"
-                                                  step="0.5"
-                                                  min="1"
-                                                  max="10"
-                                                  value={setRpe !== undefined ? setRpe : ''}
-                                                  placeholder="—"
-                                                  onChange={(e) =>
-                                                    handleSetRPE(
-                                                      activeWeekIndex,
-                                                      j,
-                                                      setKey,
-                                                      parseFloat(e.target.value)
-                                                    )
-                                                  }
-                                                  className="w-8 bg-transparent text-center text-xs font-bold text-[#d9ac3c] focus:outline-none tabular-nums"
-                                                />
-                                              </div>
+                                              {(!isCardSetsOnly || setsOnlyShowRpeFailure) && (
+                                                <div
+                                                  className="flex items-center gap-1 bg-[#150c0c] border border-[#3b1b18] px-2 h-9 rounded-lg focus-within:border-[#d9ac3c]"
+                                                  title="RPE Percebido nesta série"
+                                                >
+                                                  <span className="text-[10px] text-[#ab9a86] font-semibold uppercase">
+                                                    RPE
+                                                  </span>
+                                                  <input
+                                                    type="number"
+                                                    step="0.5"
+                                                    min="1"
+                                                    max="10"
+                                                    value={setRpe !== undefined ? setRpe : ''}
+                                                    placeholder="—"
+                                                    onChange={(e) =>
+                                                      handleSetRPE(
+                                                        activeWeekIndex,
+                                                        j,
+                                                        setKey,
+                                                        parseFloat(e.target.value)
+                                                      )
+                                                    }
+                                                    className="w-8 bg-transparent text-center text-xs font-bold text-[#d9ac3c] focus:outline-none tabular-nums"
+                                                  />
+                                                </div>
+                                              )}
                                               <SetCheckButton
                                                 isDone={Boolean(isDone)}
                                                 size="sm"
@@ -11772,6 +11919,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
 
                               {/* Notas de Treino (Universal per-exercise student perception / fatigue / adjustments) */}
                               {readOnly ? (
+                                isCardFullInfo ? (
                                 <div className="p-3 rounded-xl bg-[#160e0d] border border-[#3b1b18] focus-within:border-[#d9ac3c]/60 space-y-2 text-xs transition-colors">
                                   <div className="flex flex-wrap items-center justify-between gap-2">
                                     <label
@@ -11828,6 +11976,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                     className="w-full min-h-[68px] bg-[#100908] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-xl px-3 py-2 text-base sm:text-xs text-[#f2e8d2] placeholder:text-[#ab9a86]/60 focus:outline-none resize-y leading-relaxed"
                                   />
                                 </div>
+                                ) : null
                               ) : x.studentNotes?.trim() ? (
                                 <div className="p-3 rounded-xl bg-[#18100d] border border-[#d9ac3c]/35 space-y-1 text-xs">
                                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -11861,190 +12010,311 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
 
                     return (
                       <div className="space-y-3.5">
-                        {/* Professional Mobile-First Mode Switcher Bar */}
-                        <div className="flex flex-wrap items-center justify-between gap-2.5 p-2.5 sm:p-3 rounded-xl bg-[#211312] border border-[#3b1b18] shadow-sm">
-                          <div className="grid grid-cols-3 sm:flex items-center gap-1 bg-[#150c0c] p-1 rounded-lg border border-[#3b1b18] w-full sm:w-auto">
+                        {/* Compact Options Selector Bar */}
+                        <div
+                          className={`relative flex flex-wrap items-center gap-2 p-1.5 sm:p-2 rounded-xl bg-[#211312] border border-[#3b1b18] shadow-sm ${
+                            readOnly ? 'w-fit max-w-full' : 'justify-between'
+                          }`}
+                        >
+                          <div ref={viewOptionsMenuRef} className="relative">
                             <button
                               type="button"
-                              onClick={() => changeWorkoutViewMode('focus', workoutExercises)}
-                              className={`px-2.5 py-2 sm:py-1.5 rounded-md text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-                                workoutViewMode === 'focus'
-                                  ? 'bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] shadow-md'
-                                  : 'text-[#ab9a86] hover:text-[#f2e8d2]'
+                              onClick={() => setIsViewOptionsOpen((prev) => !prev)}
+                              aria-expanded={isViewOptionsOpen}
+                              className={`px-2.5 py-1.5 rounded-lg border text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+                                isViewOptionsOpen
+                                  ? 'bg-[#d9ac3c]/15 border-[#d9ac3c] text-[#f2e8d2] shadow-sm'
+                                  : 'bg-[#150c0c] border-[#3b1b18] hover:border-[#d9ac3c]/60 text-[#f2e8d2]'
                               }`}
-                              title="Oculta todo o treino exceto o exercício atual, com botões de navegação simplificados"
+                              title="Selecionar modo e opções de visualização do treino"
                             >
-                              <Smartphone className="w-3.5 h-3.5 flex-none" />
-                              <span className="truncate">Modo Foco</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => changeWorkoutViewMode('accordion', workoutExercises)}
-                              className={`px-2.5 py-2 sm:py-1.5 rounded-md text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-                                workoutViewMode === 'accordion'
-                                  ? 'bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] shadow-md'
-                                  : 'text-[#ab9a86] hover:text-[#f2e8d2]'
-                              }`}
-                            >
-                              <Layers className="w-3.5 h-3.5 flex-none" />
-                              <span className="truncate">Sanfona</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => changeWorkoutViewMode('list', workoutExercises)}
-                              className={`px-2.5 py-2 sm:py-1.5 rounded-md text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-                                workoutViewMode === 'list'
-                                  ? 'bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] shadow-md'
-                                  : 'text-[#ab9a86] hover:text-[#f2e8d2]'
-                              }`}
-                            >
-                              <List className="w-3.5 h-3.5 flex-none" />
-                              <span className="truncate">Lista</span>
-                            </button>
-                          </div>
-
-                          <div className="flex flex-wrap items-center gap-2 ml-auto w-full sm:w-auto justify-between sm:justify-end">
-                            <button
-                              type="button"
-                              onClick={toggleGlobalObsDetails}
-                              className={`px-2.5 py-1.5 rounded-lg border text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
-                                showObsDetails
-                                  ? 'bg-[#211312] border-[#d9ac3c]/60 text-[#d9ac3c] hover:bg-[#d9ac3c]/15'
-                                  : 'bg-[#150c0c] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2] hover:border-[#d9ac3c]/40'
-                              }`}
-                              title={
-                                showObsDetails
-                                  ? 'Ocultar observações e detalhes dos exercícios'
-                                  : 'Mostrar observações e detalhes dos exercícios'
-                              }
-                            >
-                              {showObsDetails ? (
-                                <Eye className="w-3.5 h-3.5 flex-none" />
-                              ) : (
-                                <EyeOff className="w-3.5 h-3.5 flex-none" />
-                              )}
-                              <span>{showObsDetails ? 'Obs. e Detalhes' : 'Obs. Ocultas'}</span>
-                            </button>
-
-                            {!readOnly && (
-                              <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#150c0c] border border-[#3b1b18] text-[11px]">
-                                <Clock className="w-3.5 h-3.5 text-[#d9ac3c] flex-none" />
-                                <span className="text-[#ab9a86] whitespace-nowrap">Descanso Aluno:</span>
-                                <select
-                                  value={student.defaultRestSec || 0}
-                                  onChange={(e) => {
-                                    const val = Number(e.target.value) || 0;
-                                    updateStudent(
-                                      (st) => {
-                                        if (val > 0) st.defaultRestSec = val;
-                                        else delete st.defaultRestSec;
-                                      },
-                                      { immediate: true }
-                                    );
-                                  }}
-                                  className="bg-transparent text-[#d9ac3c] font-bold focus:outline-none cursor-pointer tabular-nums"
-                                >
-                                  <option value={0} className="bg-[#150c0c] text-[#f2e8d2]">
-                                    Auto
-                                  </option>
-                                  {REST_TIME_PRESETS.map((sec) => (
-                                    <option
-                                      key={sec}
-                                      value={sec}
-                                      className="bg-[#150c0c] text-[#f2e8d2]"
-                                    >
-                                      {formatRestDuration(sec)}
-                                    </option>
-                                  ))}
-                                </select>
-                              </div>
-                            )}
-
-                            {!readOnly && (
-                              <button
-                                type="button"
-                                onClick={openExercisePicker}
-                                className="px-3 py-1.5 rounded-lg bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] hover:brightness-110 text-xs font-bold flex items-center gap-1 cursor-pointer shadow-sm whitespace-nowrap"
-                                title={`Adicionar exercício ao Treino ${activeTab}`}
-                              >
-                                <Plus className="w-3.5 h-3.5" />
-                                <span>+ Ex. ({activeTab})</span>
-                              </button>
-                            )}
-
-                            {!readOnly && workoutExercises.length > 0 && (
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    handleGenerateDayWarmups(activeWeekIndex, activeTab)
-                                  }
-                                  className="px-3 py-1.5 rounded-lg bg-[#150c0c] border border-[#d9ac3c]/50 hover:border-[#d9ac3c] text-[#d9ac3c] text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
-                                  title="Calcular e sugerir rotina de aquecimento automática para todos os exercícios deste treino com base nas cargas do dia"
-                                >
-                                  <Flame className="w-3.5 h-3.5" />
-                                  <span>Aquecimento do Dia</span>
-                                </button>
-
-                                <button
-                                  type="button"
-                                  onClick={() => setIsSmartPlanningOpen(true)}
-                                  className="px-3 py-1.5 rounded-lg bg-[#211312] border border-[#d9ac3c] hover:bg-[#d9ac3c] hover:text-black text-[#d9ac3c] text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shadow-sm"
-                                  title="Planejamento Inteligente · Sugestões automáticas de carga com base na progressão histórica de 1RM e RPE"
-                                >
-                                  <Sparkles className="w-3.5 h-3.5" />
-                                  <span>Planejamento Inteligente</span>
-                                </button>
-                              </div>
-                            )}
-
-                            {workoutViewMode === 'focus' &&
-                              nextPendingIndex !== -1 &&
-                              nextPendingIndex !== safeExIndex && (
-                                <button
-                                  type="button"
-                                  onClick={() => goToExercise(nextPendingIndex)}
-                                  className="px-2.5 py-1.5 rounded-lg bg-[#d9ac3c]/15 border border-[#d9ac3c]/50 text-[#d9ac3c] text-[11px] font-bold hover:bg-[#d9ac3c] hover:text-black transition-colors cursor-pointer whitespace-nowrap"
-                                >
-                                  Ir p/ Ex. {nextPendingIndex + 1} (pendente) →
-                                </button>
-                              )}
-
-                            {workoutViewMode === 'list' && workoutExercises.length > 1 && (
-                              <div className="flex items-center gap-1.5">
-                                <button
-                                  type="button"
-                                  onClick={() => setCollapsedExercises({})}
-                                  className="px-2.5 py-1 rounded-lg bg-[#150c0c] border border-[#3b1b18] hover:border-[#d9ac3c] text-[11px] text-[#ab9a86] hover:text-[#f2e8d2] cursor-pointer"
-                                >
-                                  Expandir
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    const allCollapsed: Record<number, boolean> = {};
-                                    workoutExercises.forEach((we) => {
-                                      allCollapsed[we.j] = true;
-                                    });
-                                    setCollapsedExercises(allCollapsed);
-                                  }}
-                                  className="px-2.5 py-1 rounded-lg bg-[#150c0c] border border-[#3b1b18] hover:border-[#d9ac3c] text-[11px] text-[#ab9a86] hover:text-[#f2e8d2] cursor-pointer"
-                                >
-                                  Recolher
-                                </button>
-                              </div>
-                            )}
-
-                            {workoutViewMode === 'focus' && (
-                              <span className="text-xs text-[#d9ac3c] font-semibold tabular-nums">
-                                Exercício {safeExIndex + 1} de {workoutExercises.length}
+                              <SlidersHorizontal className="w-3.5 h-3.5 text-[#d9ac3c] flex-none" />
+                              <span>Opções</span>
+                              <span className="text-[10px] font-semibold text-[#d9ac3c] bg-[#211312] border border-[#3b1b18] px-1.5 py-0.5 rounded whitespace-nowrap">
+                                {workoutViewMode === 'focus'
+                                  ? 'Foco'
+                                  : workoutViewMode === 'accordion'
+                                    ? 'Sanfona'
+                                    : 'Lista'}
+                                {readOnly
+                                  ? ` · ${studentExecutionView === 'sets_only' ? 'Só Séries' : 'Com Info'}`
+                                  : ''}
                               </span>
+                              <ChevronDown
+                                className={`w-3.5 h-3.5 text-[#ab9a86] transition-transform flex-none ${
+                                  isViewOptionsOpen ? 'rotate-180 text-[#d9ac3c]' : ''
+                                }`}
+                              />
+                            </button>
+
+                            {isViewOptionsOpen && (
+                              <div className="absolute left-0 top-full mt-1.5 w-64 sm:w-72 rounded-xl bg-[#1a0f0e] border border-[#d9ac3c]/45 shadow-2xl p-2.5 space-y-2.5 z-40">
+                                <div className="space-y-1">
+                                  <span className="text-[10px] uppercase tracking-wider font-bold text-[#ab9a86] px-0.5 block">
+                                    Formato do Treino
+                                  </span>
+                                  <div className="grid grid-cols-3 gap-1 bg-[#120909] p-1 rounded-lg border border-[#3b1b18]">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        changeWorkoutViewMode('focus', workoutExercises);
+                                        setIsViewOptionsOpen(false);
+                                      }}
+                                      className={`px-2 py-1.5 rounded-md text-[11px] font-bold flex items-center justify-center gap-1 transition-all cursor-pointer ${
+                                        workoutViewMode === 'focus'
+                                          ? 'bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] shadow-sm'
+                                          : 'text-[#ab9a86] hover:text-[#f2e8d2]'
+                                      }`}
+                                    >
+                                      <Smartphone className="w-3 h-3 flex-none" />
+                                      <span>Foco</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        changeWorkoutViewMode('accordion', workoutExercises);
+                                        setIsViewOptionsOpen(false);
+                                      }}
+                                      className={`px-2 py-1.5 rounded-md text-[11px] font-bold flex items-center justify-center gap-1 transition-all cursor-pointer ${
+                                        workoutViewMode === 'accordion'
+                                          ? 'bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] shadow-sm'
+                                          : 'text-[#ab9a86] hover:text-[#f2e8d2]'
+                                      }`}
+                                    >
+                                      <Layers className="w-3 h-3 flex-none" />
+                                      <span>Sanfona</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        changeWorkoutViewMode('list', workoutExercises);
+                                        setIsViewOptionsOpen(false);
+                                      }}
+                                      className={`px-2 py-1.5 rounded-md text-[11px] font-bold flex items-center justify-center gap-1 transition-all cursor-pointer ${
+                                        workoutViewMode === 'list'
+                                          ? 'bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] shadow-sm'
+                                          : 'text-[#ab9a86] hover:text-[#f2e8d2]'
+                                      }`}
+                                    >
+                                      <List className="w-3 h-3 flex-none" />
+                                      <span>Lista</span>
+                                    </button>
+                                  </div>
+                                </div>
+
+                                {readOnly && (
+                                  <div className="space-y-1">
+                                    <span className="text-[10px] uppercase tracking-wider font-bold text-[#ab9a86] px-0.5 block">
+                                      Visualização
+                                    </span>
+                                    <div className="grid grid-cols-2 gap-1 bg-[#120909] p-1 rounded-lg border border-[#3b1b18]">
+                                      <button
+                                        type="button"
+                                        onClick={() => setStudentExecutionViewMode('full')}
+                                        className={`px-2 py-1.5 rounded-md text-[11px] font-bold flex items-center justify-center gap-1 transition-all cursor-pointer ${
+                                          studentExecutionView === 'full'
+                                            ? 'bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] shadow-sm'
+                                            : 'text-[#ab9a86] hover:text-[#f2e8d2]'
+                                        }`}
+                                      >
+                                        <Eye className="w-3 h-3 flex-none" />
+                                        <span>Com Info</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setStudentExecutionViewMode('sets_only')}
+                                        className={`px-2 py-1.5 rounded-md text-[11px] font-bold flex items-center justify-center gap-1 transition-all cursor-pointer ${
+                                          studentExecutionView === 'sets_only'
+                                            ? 'bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] shadow-sm'
+                                            : 'text-[#ab9a86] hover:text-[#f2e8d2]'
+                                        }`}
+                                      >
+                                        <Check className="w-3 h-3 flex-none" />
+                                        <span>Só Séries</span>
+                                      </button>
+                                    </div>
+                                  </div>
+                                )}
+
+                                <div className="space-y-1 pt-0.5 border-t border-[#3b1b18]/80">
+                                  {(!readOnly || studentExecutionView === 'full') && (
+                                    <button
+                                      type="button"
+                                      onClick={toggleGlobalObsDetails}
+                                      className="w-full px-2 py-1.5 rounded-lg hover:bg-[#2a1715] text-xs text-[#f2e8d2] flex items-center justify-between gap-2 cursor-pointer transition-colors"
+                                    >
+                                      <span className="flex items-center gap-1.5">
+                                        {showObsDetails ? (
+                                          <Eye className="w-3.5 h-3.5 text-[#d9ac3c]" />
+                                        ) : (
+                                          <EyeOff className="w-3.5 h-3.5 text-[#ab9a86]" />
+                                        )}
+                                        <span>Obs. e Detalhes</span>
+                                      </span>
+                                      <span
+                                        className={`w-4 h-4 rounded flex items-center justify-center border ${
+                                          showObsDetails
+                                            ? 'bg-[#d9ac3c] border-[#d9ac3c] text-[#17130a]'
+                                            : 'bg-[#120909] border-[#3b1b18] text-transparent'
+                                        }`}
+                                      >
+                                        <Check className="w-3 h-3" />
+                                      </span>
+                                    </button>
+                                  )}
+
+                                  {readOnly && studentExecutionView === 'sets_only' && (
+                                    <button
+                                      type="button"
+                                      onClick={toggleSetsOnlyRpeFailure}
+                                      className="w-full px-2 py-1.5 rounded-lg hover:bg-[#2a1715] text-xs text-[#f2e8d2] flex items-center justify-between gap-2 cursor-pointer transition-colors"
+                                    >
+                                      <span className="flex items-center gap-1.5">
+                                        <Target className="w-3.5 h-3.5 text-[#d9ac3c]" />
+                                        <span>Mostrar RPE e Falha</span>
+                                      </span>
+                                      <span
+                                        className={`w-4 h-4 rounded flex items-center justify-center border ${
+                                          setsOnlyShowRpeFailure
+                                            ? 'bg-[#d9ac3c] border-[#d9ac3c] text-[#17130a]'
+                                            : 'bg-[#120909] border-[#3b1b18] text-transparent'
+                                        }`}
+                                      >
+                                        <Check className="w-3 h-3" />
+                                      </span>
+                                    </button>
+                                  )}
+
+                                  {workoutViewMode === 'list' && workoutExercises.length > 1 && (
+                                    <div className="grid grid-cols-2 gap-1.5 pt-1">
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setCollapsedExercises({});
+                                          setIsViewOptionsOpen(false);
+                                        }}
+                                        className="px-2 py-1 rounded-lg bg-[#120909] border border-[#3b1b18] hover:border-[#d9ac3c] text-[11px] font-semibold text-[#ab9a86] hover:text-[#f2e8d2] cursor-pointer"
+                                      >
+                                        Expandir tudo
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          const allCollapsed: Record<number, boolean> = {};
+                                          workoutExercises.forEach((we) => {
+                                            allCollapsed[we.j] = true;
+                                          });
+                                          setCollapsedExercises(allCollapsed);
+                                          setIsViewOptionsOpen(false);
+                                        }}
+                                        className="px-2 py-1 rounded-lg bg-[#120909] border border-[#3b1b18] hover:border-[#d9ac3c] text-[11px] font-semibold text-[#ab9a86] hover:text-[#f2e8d2] cursor-pointer"
+                                      >
+                                        Recolher tudo
+                                      </button>
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
                             )}
                           </div>
+
+                          {(workoutViewMode === 'focus' || !readOnly) && (
+                            <div className="flex flex-wrap items-center gap-1.5 ml-auto">
+                              {!readOnly && (
+                                <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#150c0c] border border-[#3b1b18] text-[11px]">
+                                  <Clock className="w-3.5 h-3.5 text-[#d9ac3c] flex-none" />
+                                  <span className="text-[#ab9a86] whitespace-nowrap">Descanso Aluno:</span>
+                                  <select
+                                    value={student.defaultRestSec || 0}
+                                    onChange={(e) => {
+                                      const val = Number(e.target.value) || 0;
+                                      updateStudent(
+                                        (st) => {
+                                          if (val > 0) st.defaultRestSec = val;
+                                          else delete st.defaultRestSec;
+                                        },
+                                        { immediate: true }
+                                      );
+                                    }}
+                                    className="bg-transparent text-[#d9ac3c] font-bold focus:outline-none cursor-pointer tabular-nums"
+                                  >
+                                    <option value={0} className="bg-[#150c0c] text-[#f2e8d2]">
+                                      Auto
+                                    </option>
+                                    {REST_TIME_PRESETS.map((sec) => (
+                                      <option
+                                        key={sec}
+                                        value={sec}
+                                        className="bg-[#150c0c] text-[#f2e8d2]"
+                                      >
+                                        {formatRestDuration(sec)}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+                              )}
+
+                              {!readOnly && (
+                                <button
+                                  type="button"
+                                  onClick={openExercisePicker}
+                                  className="px-2.5 py-1.5 rounded-lg bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] hover:brightness-110 text-xs font-bold flex items-center gap-1 cursor-pointer shadow-sm whitespace-nowrap"
+                                  title={`Adicionar exercício ao Treino ${activeTab}`}
+                                >
+                                  <Plus className="w-3.5 h-3.5" />
+                                  <span>+ Ex. ({activeTab})</span>
+                                </button>
+                              )}
+
+                              {!readOnly && workoutExercises.length > 0 && (
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleGenerateDayWarmups(activeWeekIndex, activeTab)
+                                    }
+                                    className="px-2.5 py-1.5 rounded-lg bg-[#150c0c] border border-[#d9ac3c]/50 hover:border-[#d9ac3c] text-[#d9ac3c] text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                                    title="Calcular e sugerir rotina de aquecimento automática para todos os exercícios deste treino com base nas cargas do dia"
+                                  >
+                                    <Flame className="w-3.5 h-3.5" />
+                                    <span>Aquecimento do Dia</span>
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    onClick={() => setIsSmartPlanningOpen(true)}
+                                    className="px-2.5 py-1.5 rounded-lg bg-[#211312] border border-[#d9ac3c] hover:bg-[#d9ac3c] hover:text-black text-[#d9ac3c] text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shadow-sm"
+                                    title="Planejamento Inteligente · Sugestões automáticas de carga com base na progressão histórica de 1RM e RPE"
+                                  >
+                                    <Sparkles className="w-3.5 h-3.5" />
+                                    <span>Planejamento Inteligente</span>
+                                  </button>
+                                </div>
+                              )}
+
+                              {workoutViewMode === 'focus' &&
+                                nextPendingIndex !== -1 &&
+                                nextPendingIndex !== safeExIndex && (
+                                  <button
+                                    type="button"
+                                    onClick={() => goToExercise(nextPendingIndex)}
+                                    className="px-2 py-1 rounded-lg bg-[#d9ac3c]/15 border border-[#d9ac3c]/50 text-[#d9ac3c] text-[11px] font-bold hover:bg-[#d9ac3c] hover:text-black transition-colors cursor-pointer whitespace-nowrap"
+                                  >
+                                    Ex. {nextPendingIndex + 1} pendente →
+                                  </button>
+                                )}
+
+                              {workoutViewMode === 'focus' && (
+                                <span className="text-[11px] text-[#d9ac3c] font-semibold tabular-nums px-1">
+                                  Ex. {safeExIndex + 1}/{workoutExercises.length}
+                                </span>
+                              )}
+                            </div>
+                          )}
                         </div>
 
                         {/* Subtle RPE Color-Coding Scale Legend (compact to reduce mobile clutter) */}
-                        {workoutExercises.length > 0 && (
+                        {workoutExercises.length > 0 && (!readOnly || studentExecutionView === 'full' || setsOnlyShowRpeFailure) && (
                           <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-[#160e0d] border border-[#3b1b18]/80 text-[10px] sm:text-[11px] text-[#ab9a86]">
                             <span className="font-medium text-[#f2e8d2]/80 truncate">
                               Escala RPE:
