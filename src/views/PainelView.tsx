@@ -1,10 +1,10 @@
 import React, { useMemo, useState } from 'react';
 import { Student, TeamStore } from '../types';
 import { LIFTS, getPaymentStatus, formatDateBR, formatBRL, getExerciseSetsCount } from '../utils/calc';
-import { exportBackupJSON, updateStudentInStore, deliverBatchStudentWorkoutsToServer, setAllowSelfRegistration } from '../utils/storage';
+import { exportBackupJSON, importBackupJSON, updateStudentInStore, deliverBatchStudentWorkoutsToServer, setAllowSelfRegistration } from '../utils/storage';
 import { IMAGE_ACCEPT_ATTR } from '../utils/imageUpload';
 import { exportFinancialReportPDF } from '../utils/pdf';
-import { appToast } from '../components/AppDialogHost';
+import { appConfirm, appToast } from '../components/AppDialogHost';
 import {
   Check,
   X,
@@ -34,6 +34,7 @@ import {
   UserPlus,
   Lock,
   Unlock,
+  Upload,
 } from 'lucide-react';
 import { MonthlyPerformanceReportModal } from '../components/MonthlyPerformanceReportModal';
 import { TrainingCalendar } from '../components/TrainingCalendar';
@@ -132,6 +133,26 @@ export const PainelView: React.FC<PainelViewProps> = ({
     goalStudentFilter === 'all' || students.some((s) => s.id === goalStudentFilter)
       ? goalStudentFilter
       : 'all';
+
+  const handleImportBackup = async (file: File) => {
+    if (!file) return;
+    if (
+      await appConfirm(
+        'Deseja restaurar o backup estruturado completo da consultoria? Todos os dados atuais da store serão substituídos.',
+        { title: 'Restaurar Backup Geral', confirmLabel: 'Restaurar', danger: true }
+      )
+    ) {
+      try {
+        const imported = await importBackupJSON(file);
+        if (onUpdateStore) {
+          onUpdateStore(imported);
+        }
+        appToast('Backup geral da consultoria restaurado com sucesso!', 'success');
+      } catch (err: any) {
+        appToast(err?.message || 'Falha ao importar arquivo JSON de backup.', 'error');
+      }
+    }
+  };
 
   const totalWeeks = students.reduce((acc, s) => acc + s.weeks.length, 0);
   const totalLogs = students.reduce(
@@ -644,6 +665,24 @@ export const PainelView: React.FC<PainelViewProps> = ({
               <Download className="w-4 h-4 text-[#d9ac3c]" />
               <span>Backup JSON</span>
             </button>
+
+            <label
+              className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[#211312] border border-emerald-500/60 hover:bg-emerald-500/20 text-emerald-300 font-bold text-xs flex items-center gap-2 transition-all cursor-pointer whitespace-nowrap"
+              title="Restaurar dados completos da consultoria a partir de arquivo de backup JSON"
+            >
+              <Upload className="w-4 h-4 text-emerald-400 shrink-0" />
+              <span>Restaurar Backup</span>
+              <input
+                type="file"
+                accept=".json,application/json"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) void handleImportBackup(f);
+                  e.target.value = '';
+                }}
+              />
+            </label>
           </div>
         </div>
 
