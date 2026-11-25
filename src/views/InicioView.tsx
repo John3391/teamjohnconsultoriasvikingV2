@@ -15,10 +15,8 @@ import {
   parseExercisePrescription,
   getExerciseSetsCount,
   findExerciseLibraryItem,
-  findExerciseVideoItem,
   getResolvedMethodPairs,
   formatMethodPairSummary,
-  getSafeExternalVideoUrl,
 } from '../utils/calc';
 import {
   markStudentWorkoutDeliverySeen,
@@ -27,30 +25,22 @@ import {
   getOfflineWeekCachePath,
   OfflineWeekSnapshot,
 } from '../utils/storage';
-import { exportWorkoutPDF } from '../utils/pdf';
 import { appToast } from '../components/AppDialogHost';
 import { DiarioBordo } from '../components/DiarioBordo';
-import { ExerciseVideoPlayer } from '../components/ExerciseVideoPlayer';
 import { StudentMacroProgressCard } from '../components/StudentMacroProgressCard';
 import { WeeklyCheckpointCard } from '../components/WeeklyCheckpointCard';
+import { PeriodizacaoView } from './PeriodizacaoView';
 import {
   Bell,
   Calendar,
-  Play,
   Smartphone,
   ChevronRight,
   Pin,
-  FileDown,
-  Eye,
-  EyeOff,
-  Sparkles,
-  X,
   WifiOff,
   HardDriveDownload,
   RefreshCw,
   CheckCircle2,
   LayoutGrid,
-  ExternalLink,
 } from 'lucide-react';
 
 interface InicioViewProps {
@@ -59,6 +49,9 @@ interface InicioViewProps {
   onUpdateStore: (newStore: TeamStore) => void;
   onOpenWorkoutSheet: (weekIndex: number, tabLabel: string, singleExercise?: boolean, exerciseIndex?: number) => void;
   onOpenVideoPlayer: (exerciseName: string, fallbackVideoUrl?: string) => void;
+  onOpenImageZoom?: (exerciseName: string) => void;
+  onTriggerRestTimer?: (seconds: number) => void;
+  onOpenChatWithExercise?: (exerciseRef: string) => void;
   onNavigateToPeriodizacao?: () => void;
   onOpenDiet?: () => void;
 }
@@ -69,31 +62,16 @@ export const InicioView: React.FC<InicioViewProps> = ({
   onUpdateStore,
   onOpenWorkoutSheet,
   onOpenVideoPlayer,
+  onOpenImageZoom,
+  onTriggerRestTimer,
+  onOpenChatWithExercise,
   onNavigateToPeriodizacao,
   onOpenDiet,
 }) => {
   const { weeks, rm } = student;
   const totalRm = LIFTS.reduce((acc, L) => acc + (rm[L] || 0), 0);
-  const [showObsDetails, setShowObsDetails] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem('tj_show_obs_details_v1') !== '0';
-    } catch (e) {
-      return true;
-    }
-  });
-  const [openInlineVideos, setOpenInlineVideos] = useState<Record<string, boolean>>({});
-  const toggleShowObsDetails = () => {
-    setShowObsDetails((prev) => {
-      const next = !prev;
-      try {
-        localStorage.setItem('tj_show_obs_details_v1', next ? '1' : '0');
-      } catch (e) {}
-      return next;
-    });
-  };
 
   // Calculate published & active week
-  const publishedWeeks = weeks.filter((w) => !!w.pub);
   let activeWeekIndex = weeks.findIndex((w) => w.pub && !w.fin);
   if (activeWeekIndex < 0) {
     activeWeekIndex = weeks.map((w) => !!w.pub).lastIndexOf(true);
@@ -111,46 +89,6 @@ export const InicioView: React.FC<InicioViewProps> = ({
     onUpdateStore(committed);
   };
 
-  const handleExportWorkoutPDF = async (scope: 'week' | 'tab', tab?: string) => {
-    if (activeWeekIndex < 0) return;
-    try {
-      const result = await exportWorkoutPDF({
-        store,
-        student,
-        scope,
-        weekIndex: activeWeekIndex,
-        tabLabel: tab,
-      });
-      if (result.method === 'cancelled') return;
-      appToast(
-        result.method === 'shared'
-          ? scope === 'tab' && tab
-            ? `PDF do Treino ${tab} pronto para salvar ou compartilhar!`
-            : `PDF da Semana ${activeWeekIndex + 1} pronto para salvar ou compartilhar!`
-          : scope === 'tab' && tab
-          ? `PDF do Treino ${tab} baixado com sucesso!`
-          : `PDF da Semana ${activeWeekIndex + 1} baixado com sucesso!`,
-        'success'
-      );
-    } catch (err) {
-      console.error('Erro ao gerar PDF do treino:', err);
-      appToast('Não foi possível gerar o PDF do treino.', 'error');
-    }
-  };
-
-  // Progress percentage calculation
-  let doneSets = 0;
-  let totalSets = 0;
-  if (activeWeek) {
-    activeWeek.ex.forEach((x) => {
-      const s = getExerciseSetsCount(x, store.lib);
-      totalSets += s;
-      const dnMap = x.dn || {};
-      doneSets += Math.min(s, Object.keys(dnMap).filter((k) => k.startsWith('s') && dnMap[k]).length);
-    });
-  }
-
-  const progressPercent = totalSets > 0 ? Math.round((doneSets / totalSets) * 100) : 0;
   const paymentStat = getPaymentStatus(student);
 
   const [activeInicioTab, setActiveInicioTab] = useState<'geral' | 'offline'>('geral');
@@ -766,181 +704,26 @@ export const InicioView: React.FC<InicioViewProps> = ({
         </div>
       ) : (
         <>
-          {/* My Plan Card */}
-      <div className="card-viking p-5">
-        <div className="flex items-center justify-between">
-          <h3 className="font-cinzel text-base font-bold text-[#d9ac3c]">Meu Plano</h3>
-          <span
-            className="px-3 py-1 rounded-full text-xs font-bold border"
-            style={{ color: paymentStat.c, borderColor: paymentStat.c }}
-          >
-            {paymentStat.t}
-          </span>
-        </div>
-        <div className="flex items-center justify-between mt-2 text-xs">
-          <span className="text-[#f2e8d2] font-semibold">
-            {student.pay?.plan || 'Mensal'} · {formatBRL(student.pay?.val || 0)}
-          </span>
-          <span className="text-[#ab9a86]">
-            {student.pay?.due ? `Vencimento: ${formatDateBR(student.pay.due)}` : 'Sem vencimento'}
-          </span>
-        </div>
-      </div>
-
-      {/* Progresso Diário de Macronutrientes e Objetivo Calórico */}
-      <StudentMacroProgressCard
-        student={student}
-        onOpenMeals={onOpenDiet}
-        onOpenCalculator={onOpenDiet}
-      />
-
-      {/* Diário de Bordo Pré-Treino */}
-      <DiarioBordo
-        store={store}
-        student={student}
-        onUpdateStore={onUpdateStore}
-        canEdit={true}
-      />
-
-      {/* Active Week & Workouts */}
-      {activeWeek ? (
-        <div className="space-y-4">
-          <div className="card-viking p-4 sm:p-5 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="space-y-0.5">
-                <div className="flex items-center gap-3 flex-wrap">
-                  <h3 className="font-cinzel text-xl font-bold text-[#f2e8d2]">
-                    Semana {activeWeekIndex + 1}
-                  </h3>
-                  <span className="px-2.5 py-0.5 rounded-full text-sm font-semibold border border-[#d9ac3c] text-[#d9ac3c]">
-                    {activeWeek.ph}
-                  </span>
-                </div>
-                {(activeWeek.firstPublishedAt || activeWeek.pub || activeWeek.firstDeliveredAt) && (
-                  <p className="text-[11px] text-[#ab9a86] tabular-nums">
-                    {(activeWeek.firstPublishedAt || activeWeek.pub) && (
-                      <>
-                        Publicado em{' '}
-                        <strong className="text-[#f2e8d2]">
-                          {new Date(activeWeek.firstPublishedAt || activeWeek.pub || '').toLocaleString('pt-BR', {
-                            day: '2-digit',
-                            month: '2-digit',
-                            hour: '2-digit',
-                            minute: '2-digit',
-                          })}
-                        </strong>
-                      </>
-                    )}
-                    {activeWeek.firstDeliveredAt && (
-                      <>
-                        {' · '}Entregue em{' '}
-                        <strong className="text-emerald-300">
-                          {new Date(activeWeek.firstDeliveredAt).toLocaleString('pt-BR', {
-                            day: '2-digit',
-                            month: '2-digit',
-                            hour: '2-digit',
-                            minute: '2-digit',
-                          })}
-                        </strong>
-                      </>
-                    )}
-                  </p>
-                )}
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="text-xs text-[#ab9a86] font-semibold">
-                  {progressPercent}% concluído
-                </span>
-                <button
-                  type="button"
-                  onClick={() => handleExportWorkoutPDF('week')}
-                  className="px-2.5 py-1.5 rounded-lg bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#d9ac3c] text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all"
-                  title="Baixar ficha completa da semana em PDF"
-                >
-                  <FileDown className="w-3.5 h-3.5" />
-                  <span>PDF Semana</span>
-                </button>
-              </div>
+          {/* Active Workout (Embedded right at the top so student executes immediately on entry) */}
+          {activeWeek ? (
+            <PeriodizacaoView
+              store={store}
+              student={student}
+              readOnly={true}
+              studentHomeEmbedded={true}
+              onUpdateStore={onUpdateStore}
+              onSelectStudentId={() => {}}
+              onTriggerRestTimer={onTriggerRestTimer || (() => {})}
+              onOpenVideoPlayer={onOpenVideoPlayer}
+              onOpenVideoEdit={() => {}}
+              onOpenImageZoom={onOpenImageZoom || (() => {})}
+              onOpenChatWithExercise={onOpenChatWithExercise}
+            />
+          ) : (
+            <div className="card-viking p-8 text-center text-[#ab9a86]">
+              Aguardando seu treinador publicar o ciclo de treinos.
             </div>
-
-            {/* Progress Bar */}
-            <div className="w-full h-2.5 rounded-full bg-[#211312] overflow-hidden">
-              <div
-                className="h-full bg-gradient-to-r from-[#c0261c] to-[#d9ac3c] transition-all duration-300"
-                style={{ width: `${progressPercent}%` }}
-              />
-            </div>
-
-            {/* Workout Tabs Buttons — Mobile-friendly launcher */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 pt-2">
-              {activeWeek.tr.map((L) => {
-                const dayEx = activeWeek.ex.filter((x) => x.d === L);
-                const dayTotalSets = dayEx.reduce(
-                  (acc, exItem) => acc + getExerciseSetsCount(exItem, store.lib),
-                  0
-                );
-                const dayDoneSets = dayEx.reduce((acc, exItem) => {
-                  const dnMap = exItem.dn || {};
-                  return acc + Object.keys(dnMap).filter((k) => k.startsWith('s') && dnMap[k]).length;
-                }, 0);
-                const isTabCompleted = Boolean(activeWeek.completedTabs?.includes(L));
-                return (
-                  <div
-                    key={L}
-                    className={`p-2.5 rounded-xl border space-y-2 ${
-                      isTabCompleted
-                        ? 'bg-[#21190b] border-[#d9ac3c]/60'
-                        : 'bg-[#180f0e] border-[#3b1b18]'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between px-0.5">
-                      <div className="flex items-center gap-1.5">
-                        <Calendar className="w-3.5 h-3.5 text-[#d9ac3c]" />
-                        <span className="font-cinzel text-xs font-bold text-[#f2e8d2]">
-                          Treino {L}
-                        </span>
-                        {isTabCompleted && (
-                          <span className="px-1.5 py-0.5 rounded bg-[#d9ac3c] text-black text-[9px] font-bold">
-                            ✔ Feito
-                          </span>
-                        )}
-                      </div>
-                      <span className="text-[10px] text-[#ab9a86] font-semibold tabular-nums">
-                        {dayEx.length} ex · {dayDoneSets}/{dayTotalSets} séries
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-[1fr_1fr_auto] gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => onOpenWorkoutSheet(activeWeekIndex, L, true, 0)}
-                        className="py-2 px-2.5 rounded-lg bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-xs flex items-center justify-center gap-1.5 hover:brightness-110 transition-all cursor-pointer shadow-sm"
-                        title="Abrir 1 exercício por vez (foco no celular)"
-                      >
-                        <Smartphone className="w-3.5 h-3.5 flex-none" />
-                        <span>1 por vez</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onOpenWorkoutSheet(activeWeekIndex, L, false)}
-                        className="py-2 px-2.5 rounded-lg bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c] hover:text-[#d9ac3c] font-bold text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer"
-                        title="Abrir treino em lista completa"
-                      >
-                        <span>Abrir Lista</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleExportWorkoutPDF('tab', L)}
-                        className="py-2 px-2.5 rounded-lg bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#d9ac3c] font-bold text-xs flex items-center justify-center gap-1 transition-all cursor-pointer"
-                        title={`Baixar Treino ${L} em PDF`}
-                      >
-                        <FileDown className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
+          )}
 
           {/* Checkpoint Semanal (Peso Corporal & Notas do Final de Semana) */}
           {activeWeek && (
@@ -952,347 +735,41 @@ export const InicioView: React.FC<InicioViewProps> = ({
             />
           )}
 
-          {/* Workout Summaries */}
-          {activeWeek.tr.map((L) => (
-            <div key={L} className="card-viking p-3.5 sm:p-5 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="font-cinzel text-xl font-bold text-[#d9ac3c]">Treino {L}</h3>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={toggleShowObsDetails}
-                    className={`px-2 py-1 rounded-lg border text-[11px] font-semibold flex items-center gap-1 cursor-pointer transition-colors ${
-                      showObsDetails
-                        ? 'bg-[#211312] border-[#d9ac3c]/50 text-[#d9ac3c] hover:bg-[#d9ac3c]/15'
-                        : 'bg-[#150c0c] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2]'
-                    }`}
-                    title={
-                      showObsDetails
-                        ? 'Ocultar observações e detalhes dos exercícios'
-                        : 'Mostrar observações e detalhes dos exercícios'
-                    }
-                  >
-                    {showObsDetails ? (
-                      <Eye className="w-3 h-3" />
-                    ) : (
-                      <EyeOff className="w-3 h-3" />
-                    )}
-                    <span className="hidden sm:inline">
-                      {showObsDetails ? 'Obs.' : 'Ocultas'}
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onOpenWorkoutSheet(activeWeekIndex, L, true, 0)}
-                    className="px-2.5 py-1 rounded-lg bg-[#211312] border border-[#d9ac3c]/60 text-[#d9ac3c] text-[11px] font-bold flex items-center gap-1 hover:bg-[#d9ac3c] hover:text-black transition-colors cursor-pointer"
-                  >
-                    <Smartphone className="w-3 h-3" />
-                    <span>1 por vez</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onOpenWorkoutSheet(activeWeekIndex, L, false)}
-                    className="px-2.5 py-1 rounded-lg bg-[#211312] border border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2] hover:border-[#d9ac3c]/50 text-[11px] font-semibold transition-colors cursor-pointer"
-                  >
-                    Lista
-                  </button>
-                </div>
-              </div>
-              <div className="space-y-2">
-                {activeWeek.ex
-                  .filter((x) => x.d === L)
-                  .map((x, idx) => {
-                    const targetKg = getExerciseLoad(student, x);
-                    const methodMeta = getMethodologyMeta(x.method);
-                    const equipMeta = getEquipmentMeta(x.equip);
-                    const rpeStats = getExerciseRecordedRpeStats(x);
-                    const rpeStyle =
-                      rpeStats.effectiveRpe !== null
-                        ? getRpeColorStyle(rpeStats.effectiveRpe)
-                        : null;
-                    const libItem = findExerciseLibraryItem(x.n, store.lib);
-                    const videoLibItem = findExerciseVideoItem(x.n, store.lib);
-                    const hasVideo = Boolean(videoLibItem && (videoLibItem.v || videoLibItem.vf));
-                    const isCardio = isCardioExercise(x.n, store.lib);
-                    const isMobility =
-                      libItem?.g === 'Mobilidade' ||
-                      Boolean(x.mobilityMode) ||
-                      Boolean(x.stretchType);
-                    const isRpg = libItem?.g === 'RPG' || Boolean(x.rpgChain);
-                    const parsedRx = parseExercisePrescription(
-                      x.sr,
-                      isCardio,
-                      (x.mobilityMode || libItem?.mobilityMode) === 'isometria' || isRpg
-                    );
-                    const totalSets = parsedRx.setsCount;
-                    const dnMap = x.dn || {};
-                    const doneSets = Object.keys(dnMap).filter((k) => k.startsWith('s') && dnMap[k]).length;
-                    const isAllDone = totalSets > 0 && doneSets >= totalSets;
+          {/* Diário de Bordo Pré-Treino */}
+          <DiarioBordo
+            store={store}
+            student={student}
+            onUpdateStore={onUpdateStore}
+            canEdit={true}
+          />
 
-                    const inlineKey = `${activeWeekIndex}_${L}_${idx}`;
-                    const isInlineVideoOpen = Boolean(openInlineVideos[inlineKey]);
+          {/* Progresso Diário de Macronutrientes e Objetivo Calórico */}
+          <StudentMacroProgressCard
+            student={student}
+            onOpenMeals={onOpenDiet}
+            onOpenCalculator={onOpenDiet}
+          />
 
-                    return (
-                      <div
-                        key={idx}
-                        style={
-                          rpeStyle
-                            ? {
-                                backgroundImage: rpeStyle.rowGradient,
-                                borderColor: rpeStyle.borderColor,
-                              }
-                            : undefined
-                        }
-                        className={`p-3.5 rounded-xl border text-base transition-colors space-y-3 ${
-                          isAllDone
-                            ? 'bg-[#2a2008] border-[#d9ac3c]/50'
-                            : 'bg-[#211312] border-[#3b1b18] hover:border-[#d9ac3c]/60'
-                        }`}
-                      >
-                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                          <div
-                            onClick={() => onOpenWorkoutSheet(activeWeekIndex, L, true, idx)}
-                            className="flex-1 cursor-pointer min-w-0"
-                          >
-                            <div className="flex flex-wrap items-center gap-2">
-                              <strong className="text-lg sm:text-xl font-bold text-[#f2e8d2] block">
-                                {x.n}
-                              </strong>
-                              {equipMeta && (
-                                <span
-                                  className={`px-2 py-0.5 rounded text-xs font-bold border ${equipMeta.badgeBg} ${equipMeta.badgeBorder}`}
-                                  style={{ color: equipMeta.color }}
-                                >
-                                  {equipMeta.badge}
-                                </span>
-                              )}
-                              {isRpg && (
-                                <span className="px-2 py-0.5 rounded text-xs font-bold border bg-[#2a1818] border-[#c0261c]/40 text-[#f87171]">
-                                  RPG · {(x.rpgChain || libItem?.rpgChain || 'cadeia_mestra').replace('_', ' ')}
-                                </span>
-                              )}
-                              {methodMeta && (() => {
-                                const onlinePairSummary = formatMethodPairSummary(x);
-                                return (
-                                  <span
-                                    className={`px-2 py-0.5 rounded text-xs font-bold border ${methodMeta.badgeBg} ${methodMeta.badgeBorder}`}
-                                    style={{ color: methodMeta.color }}
-                                  >
-                                    {methodMeta.shortLabel}
-                                    {onlinePairSummary ? ` · ${onlinePairSummary}` : ''}
-                                  </span>
-                                );
-                              })()}
-                              {rpeStats.avgRpe !== null && rpeStyle && (
-                                <span
-                                  style={{
-                                    backgroundColor: rpeStyle.badgeBg,
-                                    borderColor: rpeStyle.badgeBorder,
-                                    color: rpeStyle.color,
-                                  }}
-                                  className="px-2 py-0.5 rounded text-xs font-bold border"
-                                >
-                                  RPE {rpeStats.avgRpe} · {rpeStyle.label}
-                                </span>
-                              )}
-                              {isAllDone && (
-                                <span className="px-2 py-0.5 rounded text-xs bg-[#d9ac3c] text-black font-bold">
-                                  Concluído
-                                </span>
-                              )}
-                            </div>
-                            <span className="text-base text-[#c2b29d] block mt-1 tabular-nums">
-                              {parsedRx.displaySummary}
-                              {isMobility
-                                ? ` · ${
-                                    (x.stretchType || libItem?.stretchType) === 'estatico'
-                                      ? 'Along. Estático'
-                                      : 'Along. Dinâmico'
-                                  }`
-                                : ''}
-                              {targetKg ? ` · ${targetKg} kg` : ''}
-                              {x.targetLoadGoal && x.targetLoadGoal > 0 && x.targetLoadGoal !== targetKg
-                                ? ` · Meta: ${x.targetLoadGoal} kg`
-                                : ''}{' '}
-                              · RPE {x.r || (isCardio || isMobility ? 7 : 8)}
-                              {totalSets > 0 && (
-                                <span className="text-[#d9ac3c] ml-1.5 font-semibold">
-                                  ({doneSets}/{totalSets}{' '}
-                                  {parsedRx.unitLabel === 'min'
-                                    ? totalSets === 1
-                                      ? 'concluído'
-                                      : 'blocos'
-                                    : parsedRx.isIsometry
-                                    ? 'isometrias'
-                                    : 'séries'}
-                                  )
-                                </span>
-                              )}
-                            </span>
-                            {x.progressionSuggestion && (
-                              <span className="mt-1.5 inline-flex items-center gap-1.5 text-sm text-[#34d399] bg-[#102418] border border-[#34d399]/40 rounded-lg px-2.5 py-1 font-semibold">
-                                <Sparkles className="w-4 h-4 flex-none" />
-                                <span>
-                                  Sugestão:{' '}
-                                  {x.progressionSuggestion.suggestedLoadKg
-                                    ? `${x.progressionSuggestion.suggestedLoadKg} kg · `
-                                    : ''}
-                                  {x.progressionSuggestion.text}
-                                </span>
-                              </span>
-                            )}
-                            {showObsDetails && methodMeta && (x.methodDetail || methodMeta.defaultDetail) && (
-                              <span
-                                className="mt-1 inline-block text-sm leading-snug"
-                                style={{ color: methodMeta.color }}
-                              >
-                                {methodMeta.shortLabel}: {x.methodDetail || methodMeta.defaultDetail}
-                              </span>
-                            )}
-                            {(() => {
-                              const resolvedPairs = getResolvedMethodPairs(x, x.sr || '3x12');
-                              if (!methodMeta?.supportsPairing || resolvedPairs.length === 0) return null;
-                              return (
-                                <div
-                                  className="mt-2 space-y-1.5"
-                                  onClick={(e) => e.stopPropagation()}
-                                >
-                                  {resolvedPairs.map((pair, pIdx) => {
-                                    const pairVideoLib = findExerciseVideoItem(pair.n, store.lib);
-                                    const hasPairVideo = Boolean(
-                                      (pairVideoLib && (pairVideoLib.v || pairVideoLib.vf)) ||
-                                        pair.videoUrl?.trim()
-                                    );
-                                    const directUrl =
-                                      getSafeExternalVideoUrl(pair.videoUrl) ||
-                                      getSafeExternalVideoUrl(pairVideoLib?.v);
-                                    return (
-                                      <div
-                                        key={`${pair.n}_${pIdx}`}
-                                        className="px-2.5 py-1.5 rounded-lg bg-[#150c0c] border border-[#6fa8bf]/40 flex flex-wrap items-center justify-between gap-2 text-xs"
-                                      >
-                                        <div className="min-w-0 flex items-center gap-2 flex-wrap">
-                                          <span className="px-1.5 py-0.5 rounded bg-[#6fa8bf] text-[#08151a] text-[10px] font-extrabold">
-                                            {pIdx + 2}º
-                                          </span>
-                                          <strong className="text-[#f2e8d2] font-bold">
-                                            {pair.n}
-                                          </strong>
-                                          <span className="text-[#c2b29d] tabular-nums">
-                                            {pair.sr || x.sr}
-                                            {pair.k && pair.k > 0 ? ` · ${pair.k} kg` : ''}
-                                          </span>
-                                        </div>
-                                        <div className="flex items-center gap-1.5 flex-none">
-                                          {hasPairVideo && (
-                                            <button
-                                              type="button"
-                                              onClick={(e) => {
-                                                e.stopPropagation();
-                                                onOpenVideoPlayer(pair.n, pair.videoUrl);
-                                              }}
-                                              className="px-2 py-1 rounded bg-[#d9ac3c] text-black text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
-                                            >
-                                              <Play className="w-3 h-3 fill-current" />
-                                              <span>Vídeo</span>
-                                            </button>
-                                          )}
-                                          {directUrl && (
-                                            <a
-                                              href={directUrl}
-                                              target="_blank"
-                                              rel="noopener noreferrer"
-                                              onClick={(e) => e.stopPropagation()}
-                                              className="px-2 py-1 rounded bg-[#211312] border border-[#6fa8bf]/60 text-[#6fa8bf] text-[11px] font-bold inline-flex items-center gap-1"
-                                            >
-                                              <ExternalLink className="w-3 h-3" />
-                                              <span>Link</span>
-                                            </a>
-                                          )}
-                                        </div>
-                                      </div>
-                                    );
-                                  })}
-                                </div>
-                              );
-                            })()}
-                            {showObsDetails && student.techniqueNotes?.[x.n]?.trim() && (
-                              <span className="mt-1 inline-flex items-center gap-1.5 text-sm text-[#e8c056] bg-[#18100c] border border-[#d9ac3c]/35 rounded-md px-2.5 py-1">
-                                <Pin className="w-3.5 h-3.5 flex-none text-[#d9ac3c]" />
-                                <span className="line-clamp-2">{student.techniqueNotes[x.n]}</span>
-                              </span>
-                            )}
-                          </div>
-                          <div className="flex items-center gap-2 flex-none">
-                            {hasVideo && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setOpenInlineVideos((prev) => ({
-                                    ...prev,
-                                    [inlineKey]: !prev[inlineKey],
-                                  }))
-                                }
-                                className={`min-h-[48px] px-3.5 py-2 rounded-xl text-sm font-bold flex items-center gap-1.5 cursor-pointer transition-all ${
-                                  isInlineVideoOpen
-                                    ? 'bg-[#211312] border border-[#d9ac3c] text-[#d9ac3c]'
-                                    : 'bg-[#d9ac3c] text-black hover:brightness-110'
-                                }`}
-                              >
-                                {isInlineVideoOpen ? (
-                                  <>
-                                    <X className="w-4 h-4" />
-                                    <span>Fechar vídeo</span>
-                                  </>
-                                ) : (
-                                  <>
-                                    <Play className="w-4 h-4" />
-                                    <span>Ver execução</span>
-                                  </>
-                                )}
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => onOpenWorkoutSheet(activeWeekIndex, L, true, idx)}
-                              className="min-w-[48px] min-h-[48px] flex items-center justify-center rounded-xl bg-[#150c0c] border border-[#3b1b18] text-[#f2e8d2] hover:text-[#d9ac3c] hover:border-[#d9ac3c] cursor-pointer"
-                              title="Abrir este exercício no celular"
-                            >
-                              <ChevronRight className="w-5 h-5" />
-                            </button>
-                          </div>
-                        </div>
-
-                        {isInlineVideoOpen && videoLibItem && (
-                          <div className="pt-2 border-t border-[#3b1b18] space-y-2">
-                            <ExerciseVideoPlayer
-                              exercise={videoLibItem}
-                              instructionText={student.techniqueNotes?.[x.n]}
-                              compact={true}
-                            />
-                            <div className="flex justify-end">
-                              <button
-                                type="button"
-                                onClick={() => onOpenVideoPlayer(x.n)}
-                                className="min-h-[44px] px-3 py-1.5 rounded-lg bg-[#150c0c] border border-[#3b1b18] text-sm font-semibold text-[#d9ac3c] hover:border-[#d9ac3c] cursor-pointer"
-                              >
-                                Abrir em janela ampliada
-                              </button>
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-              </div>
+          {/* My Plan Card */}
+          <div className="card-viking p-5">
+            <div className="flex items-center justify-between">
+              <h3 className="font-cinzel text-base font-bold text-[#d9ac3c]">Meu Plano</h3>
+              <span
+                className="px-3 py-1 rounded-full text-xs font-bold border"
+                style={{ color: paymentStat.c, borderColor: paymentStat.c }}
+              >
+                {paymentStat.t}
+              </span>
             </div>
-          ))}
-        </div>
-      ) : (
-        <div className="card-viking p-8 text-center text-[#ab9a86]">
-          Aguardando seu treinador prescrever o ciclo de treinos.
-        </div>
-      )}
+            <div className="flex items-center justify-between mt-2 text-xs">
+              <span className="text-[#f2e8d2] font-semibold">
+                {student.pay?.plan || 'Mensal'} · {formatBRL(student.pay?.val || 0)}
+              </span>
+              <span className="text-[#ab9a86]">
+                {student.pay?.due ? `Vencimento: ${formatDateBR(student.pay.due)}` : 'Sem vencimento'}
+              </span>
+            </div>
+          </div>
         </>
       )}
     </div>

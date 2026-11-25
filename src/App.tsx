@@ -1233,7 +1233,15 @@ export default function App() {
           onToggleSidebar={handleToggleSidebar}
           onNavigateBack={() => handleStepHistory(-1)}
           onNavigateForward={() => handleStepHistory(1)}
-          onToggleReadOnly={() => setReadOnlyMode(!readOnlyMode)}
+          onToggleReadOnly={() => {
+            const nextReadOnly = !readOnlyMode;
+            setReadOnlyMode(nextReadOnly);
+            if (nextReadOnly) {
+              navigateTo('inicio');
+            } else if (currentView === 'inicio') {
+              navigateTo('per');
+            }
+          }}
           onLogout={handleLogout}
           onOpenAICoach={() => setShowAICoach(true)}
           onOpenChat={() => navigateTo('chat')}
@@ -1597,6 +1605,15 @@ export default function App() {
                 onOpenVideoPlayer={(name, fallbackUrl) =>
                   openMediaModal(name, 'video_player', fallbackUrl)
                 }
+                onOpenImageZoom={(name) => openMediaModal(name, 'zoom')}
+                onTriggerRestTimer={(seconds) => {
+                  primeRestTimerAudio();
+                  setRestTargetTime(Date.now() + seconds * 1000);
+                }}
+                onOpenChatWithExercise={(ref) => {
+                  setChatExerciseRef(ref);
+                  navigateTo('chat');
+                }}
                 onNavigateToPeriodizacao={() => navigateTo('per')}
                 onOpenDiet={() => {
                   setMacroDietInitialTab(currentStudent.dietPlan?.published ? 'dieta' : 'dia');
