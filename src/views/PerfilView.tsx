@@ -13,6 +13,7 @@ import {
   updateStudentInStore,
   exportBackupJSON,
   exportStudentBackupJSON,
+  importStudentBackupJSON,
 } from '../utils/storage';
 import { IMAGE_ACCEPT_ATTR, compressImageToDataUrl } from '../utils/imageUpload';
 import { appConfirm, appToast } from '../components/AppDialogHost';
@@ -48,6 +49,7 @@ import {
   Timer,
   Download,
   FileJson,
+  Upload,
 } from 'lucide-react';
 
 interface PerfilViewProps {
@@ -128,6 +130,24 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
       appToast('Backup completo da consultoria (.json) baixado com sucesso!', 'success');
     } catch {
       appToast('Não foi possível gerar o backup completo no momento.', 'error');
+    }
+  };
+
+  const handleImportStudentBackup = async (file: File) => {
+    if (!file) return;
+    if (
+      await appConfirm(
+        `Deseja restaurar o backup de ${student.name}? Os dados atuais serão substituídos pelo arquivo.`,
+        { title: 'Restaurar Backup', confirmLabel: 'Restaurar', danger: true }
+      )
+    ) {
+      try {
+        const nextStore = await importStudentBackupJSON(file, student.id);
+        onUpdateStore(nextStore);
+        appToast('Backup do aluno restaurado com sucesso!', 'success');
+      } catch (err: any) {
+        appToast(err?.message || 'Falha ao importar backup.', 'error');
+      }
     }
   };
 
@@ -1202,6 +1222,24 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
               <span>Baixar Backup Total da Equipe ({store.students.length} alunos)</span>
             </button>
           )}
+
+          <label
+            className="flex-1 min-h-[46px] px-4 py-2.5 rounded-xl bg-[#211312] border border-emerald-500/60 text-emerald-300 hover:bg-emerald-500/20 font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer"
+            title="Restaurar backup do aluno a partir de arquivo .json"
+          >
+            <Upload className="w-4 h-4 shrink-0" />
+            <span>Restaurar Backup (.json)</span>
+            <input
+              type="file"
+              accept=".json,application/json"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) void handleImportStudentBackup(f);
+                e.target.value = '';
+              }}
+            />
+          </label>
         </div>
       </div>
         </>

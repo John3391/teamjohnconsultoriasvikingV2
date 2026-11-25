@@ -6302,6 +6302,51 @@ export const exportStudentBackupJSON = (
   }, 60_000);
 };
 
+export const importStudentBackupJSON = (file: File, currentStudentId: string): Promise<TeamStore> => {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      try {
+        const text = e.target?.result as string;
+        const parsed = JSON.parse(text);
+        if (!parsed || (parsed.scope !== 'student_backup' && !parsed.student)) {
+          throw new Error('Arquivo de backup do aluno inválido.');
+        }
+        const incomingStudent = parsed.student || parsed;
+        if (!incomingStudent || !incomingStudent.id) {
+          throw new Error('Dados do aluno ausentes no backup.');
+        }
+        const targetId = currentStudentId || incomingStudent.id;
+        const currentStore = getLatestStore();
+        const updatedStudents = currentStore.students.map((s) => {
+          if (s.id === targetId) {
+            return {
+              ...s,
+              ...incomingStudent,
+              id: targetId,
+              ph: s.ph,
+              accessToken: s.accessToken || incomingStudent.accessToken,
+              updatedAt: new Date().toISOString(),
+            };
+          }
+          return s;
+        });
+        const nextStore = {
+          ...currentStore,
+          students: updatedStudents,
+        };
+        const normalized = normalizeStore(nextStore);
+        saveStore(normalized);
+        resolve(normalized);
+      } catch (err: any) {
+        reject(err?.message || 'Erro ao importar backup do aluno.');
+      }
+    };
+    reader.onerror = () => reject('Erro ao ler o arquivo.');
+    reader.readAsText(file);
+  });
+};
+
 export const importBackupJSON = (file: File): Promise<TeamStore> => {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();

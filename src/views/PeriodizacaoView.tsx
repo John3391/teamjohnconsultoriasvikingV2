@@ -91,6 +91,8 @@ import {
   upsertAccessorySessionLog,
   generateStudentAccessToken,
   buildStudentDirectAccessUrl,
+  exportStudentBackupJSON,
+  importStudentBackupJSON,
   SyncStatus,
 } from '../utils/storage';
 import { exportWorkoutPDF } from '../utils/pdf';
@@ -152,6 +154,7 @@ import {
   ExternalLink,
   Link2,
   Target,
+  Download,
 } from 'lucide-react';
 
 const splitSrSetsReps = (sr?: string): { sets: string; reps: string } => {
@@ -1475,6 +1478,33 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
     }
 
     appToast(`Link direto de ${student.name}: ${directUrl}`, 'info');
+  };
+
+  const handleExportStudentBackup = () => {
+    try {
+      exportStudentBackupJSON(student, { onlyPublishedWeeks: false });
+      appToast(`Backup em JSON de ${student.name} gerado para enviar ao aluno!`, 'success');
+    } catch {
+      appToast('Não foi possível exportar o backup do aluno.', 'error');
+    }
+  };
+
+  const handleImportStudentBackup = async (file: File) => {
+    if (!file) return;
+    if (
+      await appConfirm(
+        `Deseja restaurar o backup de ${student.name}? Os dados e treinos atuais serão substituídos.`,
+        { title: 'Restaurar Backup do Aluno', confirmLabel: 'Restaurar', danger: true }
+      )
+    ) {
+      try {
+        const nextStore = await importStudentBackupJSON(file, student.id);
+        onUpdateStore(nextStore);
+        appToast(`Backup de ${student.name} restaurado com sucesso!`, 'success');
+      } catch (err: any) {
+        appToast(err?.message || 'Falha ao importar backup do aluno.', 'error');
+      }
+    }
   };
 
   // Week Operations
@@ -5309,6 +5339,34 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                       />
                       <span>Atualizar</span>
                     </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handleExportStudentBackup()}
+                      className="min-h-[44px] px-3 py-2 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#d9ac3c] text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
+                      title={`Exportar backup em JSON de ${student.name} para enviar ao aluno`}
+                    >
+                      <Download className="w-3.5 h-3.5 shrink-0" />
+                      <span>Exportar Backup</span>
+                    </button>
+
+                    <label
+                      className="min-h-[44px] px-3 py-2 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-emerald-400 text-emerald-300 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
+                      title={`Restaurar arquivo de backup em JSON para ${student.name}`}
+                    >
+                      <Upload className="w-3.5 h-3.5 shrink-0" />
+                      <span>Restaurar Backup</span>
+                      <input
+                        type="file"
+                        accept=".json,application/json"
+                        className="hidden"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          if (f) void handleImportStudentBackup(f);
+                          e.target.value = '';
+                        }}
+                      />
+                    </label>
                   </div>
                 </div>
               </div>
