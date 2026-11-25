@@ -215,14 +215,20 @@ const inFlightReadPromises = new Map<string, Promise<FirestoreReadResult<any>>>(
 const inFlightListPromises = new Map<string, Promise<FirestoreReadResult<any[]>>>();
 const MEMORY_TTL_MS = 12_000;
 let serverFirestoreQuotaBlockedUntil = 0;
-const SERVER_QUOTA_COOLDOWN_MS = 10 * 60 * 1000;
+let serverFirestoreQuotaCooldownMs = 45 * 1000;
 
-function isServerFirestoreQuotaBlocked(): boolean {
+export function isServerFirestoreQuotaBlocked(): boolean {
   return serverFirestoreQuotaBlockedUntil > Date.now();
 }
 
-function markServerFirestoreQuotaBlocked() {
-  serverFirestoreQuotaBlockedUntil = Date.now() + SERVER_QUOTA_COOLDOWN_MS;
+export function markServerFirestoreQuotaBlocked() {
+  serverFirestoreQuotaBlockedUntil = Date.now() + serverFirestoreQuotaCooldownMs;
+  serverFirestoreQuotaCooldownMs = Math.min(serverFirestoreQuotaCooldownMs * 1.5, 90 * 1000);
+}
+
+export function resetServerFirestoreQuota() {
+  serverFirestoreQuotaBlockedUntil = 0;
+  serverFirestoreQuotaCooldownMs = 45 * 1000;
 }
 
 function getFreshMemory<T = any>(key: string): T | null {
@@ -342,6 +348,7 @@ export async function readDocWithCache<T = Record<string, any>>(
       }
       const json = await res.json();
       const decoded = fromFirestoreDocument(json) as T | null;
+      resetServerFirestoreQuota();
       if (decoded) {
         setMemory(cacheKey, decoded);
         if (hasKvConfigured()) {
@@ -463,6 +470,7 @@ export async function listCollectionWithCache<T = Record<string, any>>(
         if (!json?.nextPageToken) break;
         pageToken = json.nextPageToken;
       }
+      resetServerFirestoreQuota();
       setMemory(cacheKey, docs);
       if (hasKvConfigured()) {
         void kvSetJson(cacheKey, docs);
@@ -597,6 +605,7 @@ export async function writeDocWithCache(
         error: txt.slice(0, 300),
       };
     }
+    resetServerFirestoreQuota();
     return {
       ok: true,
       firestoreSynced: true,

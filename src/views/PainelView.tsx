@@ -1,7 +1,16 @@
 import React, { useMemo, useState } from 'react';
 import { Student, TeamStore } from '../types';
 import { LIFTS, getPaymentStatus, formatDateBR, formatBRL, getExerciseSetsCount } from '../utils/calc';
-import { exportBackupJSON, importBackupJSON, updateStudentInStore, deliverBatchStudentWorkoutsToServer, setAllowSelfRegistration } from '../utils/storage';
+import {
+  exportBackupJSON,
+  importBackupJSON,
+  updateStudentInStore,
+  deliverBatchStudentWorkoutsToServer,
+  setAllowSelfRegistration,
+  getLatestSignificantAutoBackupMetadata,
+  getLatestSignificantAutoBackup,
+  restoreFromSignificantAutoBackup,
+} from '../utils/storage';
 import { IMAGE_ACCEPT_ATTR } from '../utils/imageUpload';
 import { exportFinancialReportPDF } from '../utils/pdf';
 import { appConfirm, appToast } from '../components/AppDialogHost';
@@ -35,6 +44,7 @@ import {
   Lock,
   Unlock,
   Upload,
+  ShieldCheck,
 } from 'lucide-react';
 import { MonthlyPerformanceReportModal } from '../components/MonthlyPerformanceReportModal';
 import { TrainingCalendar } from '../components/TrainingCalendar';
@@ -150,6 +160,44 @@ export const PainelView: React.FC<PainelViewProps> = ({
         appToast('Backup geral da consultoria restaurado com sucesso!', 'success');
       } catch (err: any) {
         appToast(err?.message || 'Falha ao importar arquivo JSON de backup.', 'error');
+      }
+    }
+  };
+
+  const handleRestoreAutoBackup = async () => {
+    const meta = getLatestSignificantAutoBackupMetadata();
+    const autoRec = getLatestSignificantAutoBackup();
+    if (!autoRec || !autoRec.store) {
+      appToast('Nenhum backup automático encontrado no armazenamento deste navegador.', 'info');
+      return;
+    }
+    const dateFormatted = meta?.timestamp
+      ? `${formatDateBR(meta.timestamp.slice(0, 10))} às ${new Date(meta.timestamp).toLocaleTimeString('pt-BR', {
+          hour: '2-digit',
+          minute: '2-digit',
+        })}`
+      : 'recente';
+    const reasonText = meta?.reason || 'Alterações consolidadas';
+    const summaryText = meta?.summary || `${autoRec.store.students.length} aluno(s)`;
+
+    if (
+      await appConfirm(
+        `Deseja restaurar o backup automático gravado em ${dateFormatted}?\n\nMotivo: ${reasonText}\nConteúdo: ${summaryText}\n\nOs dados da plataforma serão sincronizados com esse ponto seguro.`,
+        { title: 'Restaurar Backup Automático', confirmLabel: 'Restaurar', danger: true }
+      )
+    ) {
+      try {
+        const restored = restoreFromSignificantAutoBackup(autoRec);
+        if (restored) {
+          if (onUpdateStore) {
+            onUpdateStore(restored);
+          }
+          appToast('Backup automático restaurado com sucesso!', 'success');
+        } else {
+          appToast('Não foi possível restaurar os dados do backup automático.', 'error');
+        }
+      } catch (err: any) {
+        appToast(err?.message || 'Erro ao restaurar backup automático.', 'error');
       }
     }
   };
@@ -683,6 +731,15 @@ export const PainelView: React.FC<PainelViewProps> = ({
                 }}
               />
             </label>
+
+            <button
+              onClick={() => void handleRestoreAutoBackup()}
+              className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[#211312] border border-blue-500/60 hover:bg-blue-500/20 text-blue-300 font-bold text-xs flex items-center gap-2 transition-all cursor-pointer whitespace-nowrap"
+              title="Restaurar dados a partir do último backup automático gerado em alterações significativas no navegador"
+            >
+              <ShieldCheck className="w-4 h-4 text-blue-400 shrink-0" />
+              <span>Auto-Backup Seguro</span>
+            </button>
           </div>
         </div>
 

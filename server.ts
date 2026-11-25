@@ -545,7 +545,7 @@ async function startServer() {
     '/api/chat/upload',
     express.raw({
       type: '*/*',
-      limit: '100mb',
+      limit: '250mb',
     }),
     async (req, res) => {
       try {

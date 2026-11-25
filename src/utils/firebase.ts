@@ -443,7 +443,7 @@ export async function checkFirestoreConnectivity(): Promise<{ ok: boolean; reaso
     }
     const msg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
     if (msg.includes('resource-exhausted') || msg.includes('quota')) {
-      setQuotaStorageFlag(30 * 60 * 1000);
+      setQuotaStorageFlag(45 * 1000);
       void pauseFirestoreNetwork();
       return { ok: false, reason: 'quota' };
     }
@@ -478,7 +478,7 @@ export async function testConnection() {
     }
     const msg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
     if (msg.includes('resource-exhausted') || msg.includes('quota')) {
-      setQuotaStorageFlag(30 * 60 * 1000);
+      setQuotaStorageFlag(45 * 1000);
       void pauseFirestoreNetwork();
       return;
     }

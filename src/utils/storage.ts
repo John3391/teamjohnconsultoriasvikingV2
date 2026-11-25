@@ -1918,7 +1918,7 @@ const UNSYNCED_FLAG_KEY = 'tj_local_unsynced_v1';
 const UNSYNCED_STUDENTS_KEY = 'tj_local_unsynced_students_v1';
 const CHAT_OUTBOX_KEY = 'tj_chat_outbox_v1';
 const REMOTE_SYNC_DEBOUNCE_MS = 3000; // Throttles write spikes during active typing & prescribing
-const QUOTA_COOLDOWN_MS = 30 * 60 * 1000; // 30 minutes cooldown after daily write quota limit hit
+let quotaCooldownMs = 45 * 1000; // Progressive soft cooldown starting at 45 seconds (not 30 minutes)
 
 export type SyncStatusPhase = 'idle' | 'syncing' | 'synced' | 'offline' | 'quota';
 export interface SyncStatus {
@@ -2079,12 +2079,16 @@ export const isConnectionError = (err: unknown): boolean => {
 export const isRemoteSyncQuotaBlocked = (): boolean => isQuotaStorageFlagActive();
 
 export const clearQuotaCircuitBreaker = () => {
+  quotaCooldownMs = 45 * 1000;
   clearQuotaStorageFlag();
   quotaToastShown = false;
+  void ensureFirestoreNetwork();
 };
 
 const tripQuotaCircuitBreaker = () => {
-  setQuotaStorageFlag(QUOTA_COOLDOWN_MS);
+  setQuotaStorageFlag(quotaCooldownMs);
+  const activeCooldown = quotaCooldownMs;
+  quotaCooldownMs = Math.min(quotaCooldownMs * 1.5, 90 * 1000);
   void pauseFirestoreNetwork();
   if (remoteSyncTimer !== null) {
     window.clearTimeout(remoteSyncTimer);
@@ -2099,10 +2103,19 @@ const tripQuotaCircuitBreaker = () => {
     phase: 'quota',
     hasPending: pendingStudentMap.size > 0 || pendingMainConfigSync || readUnsyncedStudentIds().size > 0,
   });
+
+  // Auto-schedule self-healing probe to clear quota lockout and resume sync
+  if (typeof window !== 'undefined') {
+    window.setTimeout(() => {
+      clearQuotaCircuitBreaker();
+      void reconnectAndSyncNow(undefined, { manual: false });
+    }, activeCooldown + 1500);
+  }
+
   if (!quotaToastShown) {
     quotaToastShown = true;
     appToast(
-      'Limite diário de gravações na nuvem atingido. Seus dados continuam salvos com segurança no dispositivo e a cota reinicia no próximo dia.',
+      'Limite temporário de requisições na nuvem. Seus dados estão salvos no dispositivo e a sincronização retomará automaticamente.',
       'info'
     );
   }
@@ -2325,6 +2338,284 @@ export const restoreIndexedDBBackupIfNeeded = async (): Promise<TeamStore | null
   }
 };
 
+export const AUTO_BACKUP_SIGNIFICANT_KEY = 'tj_auto_backup_significant_v1';
+export const AUTO_BACKUP_META_KEY = 'tj_auto_backup_meta_v1';
+export const AUTO_BACKUP_HISTORY_KEY = 'tj_auto_backup_history_v1';
+
+export interface AutoBackupSnapshotMetadata {
+  id: string;
+  timestamp: string;
+  reason: string;
+  studentCount: number;
+  totalWeeks: number;
+  publishedWeeks: number;
+  totalLogs: number;
+  summary: string;
+}
+
+export interface AutoBackupSnapshotRecord {
+  version: 1;
+  id: string;
+  timestamp: string;
+  reason: string;
+  metadata: AutoBackupSnapshotMetadata;
+  store: TeamStore;
+}
+
+interface StoreSummaryMetrics {
+  studentCount: number;
+  studentIds: string[];
+  totalWeeks: number;
+  publishedWeeks: number;
+  totalLogs: number;
+  dietPlansCount: number;
+  libCount: number;
+  templateCount: number;
+}
+
+const computeStoreSummaryMetrics = (store: TeamStore): StoreSummaryMetrics => {
+  const students = store.students || [];
+  let totalWeeks = 0;
+  let publishedWeeks = 0;
+  let totalLogs = 0;
+  let dietPlansCount = 0;
+
+  for (const s of students) {
+    const weeks = s.weeks || [];
+    totalWeeks += weeks.length;
+    for (const w of weeks) {
+      if (w.pub) publishedWeeks++;
+    }
+    totalLogs += (s.logs || []).length + (s.bwLogs || []).length;
+    if (s.dietPlan && ((Array.isArray(s.dietPlan.meals) && s.dietPlan.meals.length > 0) || s.dietPlan.published)) {
+      dietPlansCount++;
+    }
+  }
+
+  return {
+    studentCount: students.length,
+    studentIds: students.map((s) => s.id).sort(),
+    totalWeeks,
+    publishedWeeks,
+    totalLogs,
+    dietPlansCount,
+    libCount: (store.lib || []).length,
+    templateCount: (store.templates || []).length,
+  };
+};
+
+let lastAutoBackupMetrics: StoreSummaryMetrics | null = null;
+let lastAutoBackupTime = 0;
+
+export const detectSignificantStoreChange = (
+  prev: StoreSummaryMetrics | null,
+  next: StoreSummaryMetrics
+): string | null => {
+  if (!prev) return 'Ponto inicial de segurança consolidado';
+  if (prev.studentCount !== next.studentCount) {
+    return next.studentCount > prev.studentCount
+      ? `Novo aluno cadastrado (${next.studentCount} alunos)`
+      : `Aluno removido (${next.studentCount} alunos restantes)`;
+  }
+  if (prev.studentIds.join(',') !== next.studentIds.join(',')) {
+    return 'Cadastro de alunos modificado';
+  }
+  if (next.publishedWeeks !== prev.publishedWeeks) {
+    return `Treinos entregues/publicados (${next.publishedWeeks} semana(s) ativas)`;
+  }
+  if (next.totalWeeks !== prev.totalWeeks) {
+    return next.totalWeeks > prev.totalWeeks
+      ? `Nova semana prescrita (${next.totalWeeks} semanas)`
+      : `Semana de treino removida (${next.totalWeeks} semanas)`;
+  }
+  if (Math.abs(next.totalLogs - prev.totalLogs) >= 3) {
+    return `Execuções de treino registradas (${next.totalLogs} logs)`;
+  }
+  if (next.dietPlansCount !== prev.dietPlansCount) {
+    return 'Plano alimentar nutricional atualizado';
+  }
+  if (next.libCount !== prev.libCount || next.templateCount !== prev.templateCount) {
+    return 'Biblioteca de exercícios ou modelos alterada';
+  }
+  return null;
+};
+
+export const checkAndSaveSignificantStoreBackup = (
+  store: TeamStore,
+  explicitReason?: string
+): boolean => {
+  if (typeof window === 'undefined') return false;
+  try {
+    const currentMetrics = computeStoreSummaryMetrics(store);
+    const reason = explicitReason || detectSignificantStoreChange(lastAutoBackupMetrics, currentMetrics);
+    if (!reason) {
+      return false;
+    }
+
+    const now = Date.now();
+    // Debounce non-explicit significant backups by 12 seconds
+    if (!explicitReason && lastAutoBackupMetrics && now - lastAutoBackupTime < 12_000) {
+      return false;
+    }
+
+    lastAutoBackupMetrics = currentMetrics;
+    lastAutoBackupTime = now;
+
+    const snapshotId = `ab_${now}`;
+    const isoDate = new Date(now).toISOString();
+    const summary = `${currentMetrics.studentCount} aluno(s) · ${currentMetrics.totalWeeks} semana(s) · ${currentMetrics.publishedWeeks} publicada(s)`;
+
+    const meta: AutoBackupSnapshotMetadata = {
+      id: snapshotId,
+      timestamp: isoDate,
+      reason,
+      studentCount: currentMetrics.studentCount,
+      totalWeeks: currentMetrics.totalWeeks,
+      publishedWeeks: currentMetrics.publishedWeeks,
+      totalLogs: currentMetrics.totalLogs,
+      summary,
+    };
+
+    const record: AutoBackupSnapshotRecord = {
+      version: 1,
+      id: snapshotId,
+      timestamp: isoDate,
+      reason,
+      metadata: meta,
+      store,
+    };
+
+    const jsonStr = JSON.stringify(record);
+
+    // 1. Primary fast localStorage slot
+    try {
+      localStorage.setItem(AUTO_BACKUP_SIGNIFICANT_KEY, jsonStr);
+      localStorage.setItem(AUTO_BACKUP_META_KEY, JSON.stringify(meta));
+    } catch (quotaErr) {
+      try {
+        localStorage.setItem(AUTO_BACKUP_META_KEY, JSON.stringify(meta));
+      } catch {}
+    }
+
+    // 2. Rolling history in localStorage (last 5 metadata entries)
+    try {
+      const rawHist = localStorage.getItem(AUTO_BACKUP_HISTORY_KEY);
+      const hist: AutoBackupSnapshotMetadata[] = rawHist ? JSON.parse(rawHist) : [];
+      const updatedHist = [meta, ...hist.filter((h) => h.id !== snapshotId)].slice(0, 5);
+      localStorage.setItem(AUTO_BACKUP_HISTORY_KEY, JSON.stringify(updatedHist));
+    } catch {}
+
+    // 3. Mirror to IndexedDB (virtually unlimited capacity)
+    if (typeof indexedDB !== 'undefined') {
+      try {
+        const req = indexedDB.open(STORE_IDB_NAME, 1);
+        req.onsuccess = () => {
+          const idb = req.result;
+          try {
+            const tx = idb.transaction(STORE_IDB_STORE, 'readwrite');
+            tx.oncomplete = () => {
+              try {
+                idb.close();
+              } catch {}
+            };
+            tx.onerror = () => {
+              try {
+                idb.close();
+              } catch {}
+            };
+            const os = tx.objectStore(STORE_IDB_STORE);
+            os.put(jsonStr, 'latest_significant');
+            os.put(jsonStr, `sig_${now}`);
+          } catch {
+            try {
+              idb.close();
+            } catch {}
+          }
+        };
+      } catch {}
+    }
+
+    // 4. Background serverless backup replication
+    if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+      void fetch('/api/backups/auto', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(store),
+      }).catch(() => {});
+    }
+
+    return true;
+  } catch (err) {
+    console.warn('Falha no backup automático significativo:', err);
+    return false;
+  }
+};
+
+export const getLatestSignificantAutoBackupMetadata = (): AutoBackupSnapshotMetadata | null => {
+  try {
+    const raw = localStorage.getItem(AUTO_BACKUP_META_KEY);
+    if (!raw) return null;
+    return JSON.parse(raw) as AutoBackupSnapshotMetadata;
+  } catch {
+    return null;
+  }
+};
+
+export const getLatestSignificantAutoBackup = (): AutoBackupSnapshotRecord | null => {
+  try {
+    const raw = localStorage.getItem(AUTO_BACKUP_SIGNIFICANT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as AutoBackupSnapshotRecord;
+    if (parsed && parsed.store && Array.isArray(parsed.store.students)) {
+      return parsed;
+    }
+  } catch {}
+  return null;
+};
+
+export const restoreFromSignificantAutoBackup = (
+  customBackup?: AutoBackupSnapshotRecord | null
+): TeamStore | null => {
+  const backup = customBackup || getLatestSignificantAutoBackup();
+  if (!backup || !backup.store || !Array.isArray(backup.store.students)) {
+    return null;
+  }
+  const norm = normalizeStore(backup.store);
+  saveStore(norm, { immediate: true });
+  return norm;
+};
+
+export const getSignificantAutoBackupHistory = (): AutoBackupSnapshotMetadata[] => {
+  try {
+    const raw = localStorage.getItem(AUTO_BACKUP_HISTORY_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+};
+
+export const downloadSignificantAutoBackupJSON = (backupRecord?: AutoBackupSnapshotRecord | null) => {
+  const target = backupRecord || getLatestSignificantAutoBackup();
+  if (!target || !target.store) {
+    appToast('Nenhum backup automático disponível para download.', 'info');
+    return;
+  }
+  const dataStr = JSON.stringify(target, null, 2);
+  const blob = new Blob([dataStr], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const dateStr = target.timestamp.replace(/[:.]/g, '-');
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `backup_automatico_team_john_${dateStr}.json`;
+  a.style.display = 'none';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+};
+
 const persistLocalStoreSnapshot = (store: TeamStore, markMainUnsynced: boolean, unsyncedStudentIds?: string[]) => {
   latestAuthoritativeStore = store;
   // Always persist small dirty markers FIRST so quota pressure on large JSON never drops pending sync flags
@@ -2343,6 +2634,7 @@ const persistLocalStoreSnapshot = (store: TeamStore, markMainUnsynced: boolean, 
   try {
     const jsonStr = JSON.stringify(store);
     if (jsonStr === lastPersistedStoreJson) {
+      checkAndSaveSignificantStoreBackup(store);
       return;
     }
     lastPersistedStoreJson = jsonStr;
@@ -2363,6 +2655,7 @@ const persistLocalStoreSnapshot = (store: TeamStore, markMainUnsynced: boolean, 
       } catch {}
     }
     saveSnapshotToIndexedDB(jsonStr);
+    checkAndSaveSignificantStoreBackup(store);
   } catch (e) {
     console.error('Failed saving store to localStorage/IndexedDB:', e);
   }
@@ -2424,11 +2717,27 @@ export const loadStore = (): TeamStore => {
       latestAuthoritativeStore = norm;
       hydratePendingSyncFromLocalStorage(norm);
       void checkAndRunDailyAutoBackup(norm);
+      if (!lastAutoBackupMetrics) {
+        lastAutoBackupMetrics = computeStoreSummaryMetrics(norm);
+      }
       return norm;
     }
   } catch (e) {
     console.error('Failed loading store from localStorage:', e);
   }
+  try {
+    const autoRec = getLatestSignificantAutoBackup();
+    if (autoRec && autoRec.store && Array.isArray(autoRec.store.students) && autoRec.store.students.length > 0) {
+      const norm = normalizeStore(autoRec.store);
+      latestAuthoritativeStore = norm;
+      hydratePendingSyncFromLocalStorage(norm);
+      if (!lastAutoBackupMetrics) {
+        lastAutoBackupMetrics = computeStoreSummaryMetrics(norm);
+      }
+      console.info('Store recuperada automaticamente a partir do backup seguro de alterações significativas.');
+      return norm;
+    }
+  } catch (e) {}
   try {
     const rawBackup = localStorage.getItem(STORAGE_BACKUP_KEY);
     if (rawBackup) {
@@ -2554,15 +2863,23 @@ const buildMergedRemoteStore = (
 const compactStudentForRemote = (student: Student): Student => {
   const cloned: Student = JSON.parse(JSON.stringify(student));
   if (cloned.dietPlan) {
-    if (Array.isArray(cloned.dietPlan.versions) && cloned.dietPlan.versions.length > 8) {
-      cloned.dietPlan.versions = cloned.dietPlan.versions.slice(0, 8);
+    if (Array.isArray(cloned.dietPlan.versions) && cloned.dietPlan.versions.length > 5) {
+      cloned.dietPlan.versions = cloned.dietPlan.versions.slice(0, 5);
     }
-    if (Array.isArray(cloned.dietPlan.auditLog) && cloned.dietPlan.auditLog.length > 20) {
-      cloned.dietPlan.auditLog = cloned.dietPlan.auditLog.slice(0, 20);
+    if (Array.isArray(cloned.dietPlan.auditLog) && cloned.dietPlan.auditLog.length > 15) {
+      cloned.dietPlan.auditLog = cloned.dietPlan.auditLog.slice(0, 15);
     }
   }
   if (Array.isArray(cloned.workoutDeliveryNotifications) && cloned.workoutDeliveryNotifications.length > 10) {
     cloned.workoutDeliveryNotifications = cloned.workoutDeliveryNotifications.slice(0, 10);
+  }
+  if (Array.isArray(cloned.weeks)) {
+    cloned.weeks = cloned.weeks.map((w) => {
+      if (Array.isArray(w.activityLog) && w.activityLog.length > 15) {
+        return { ...w, activityLog: w.activityLog.slice(0, 15) };
+      }
+      return w;
+    });
   }
   return cloned;
 };
@@ -4921,7 +5238,7 @@ export const deleteChatMessage = async (messageId: string): Promise<void> => {
 };
 
 const FIRESTORE_MEDIA_PREFIX = 'firestore-media://';
-const FIRESTORE_MEDIA_MAX_BYTES = 95 * 1024 * 1024; // 95 MB
+const FIRESTORE_MEDIA_MAX_BYTES = 250 * 1024 * 1024; // 250 MB
 const FIRESTORE_MEDIA_CHUNK_BYTES = 600 * 1024; // 600 KB binary (< 1 MB Firestore doc limit)
 
 const resolvedFirestoreMediaCache = new Map<
