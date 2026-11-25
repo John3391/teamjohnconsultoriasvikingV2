@@ -219,12 +219,28 @@ export const InicioView: React.FC<InicioViewProps> = ({
   const offlineProgressPercent =
     offlineTotalSets > 0 ? Math.round((offlineDoneSets / offlineTotalSets) * 100) : 0;
 
+  // Next uncompleted workout tab & exercise for 1-tap dynamic workout launch
+  const smartNextTab = activeWeek
+    ? activeWeek.tr.find((t) => !activeWeek.completedTabs?.includes(t)) || activeWeek.tr[0] || 'A'
+    : 'A';
+  const smartNextExIdx = (() => {
+    if (!activeWeek) return 0;
+    const dayEx = activeWeek.ex.filter((x) => x.d === smartNextTab);
+    const pendingIdx = dayEx.findIndex((exItem) => {
+      const total = getExerciseSetsCount(exItem, store.lib);
+      const dnMap = exItem.dn || {};
+      const done = Object.keys(dnMap).filter((k) => k.startsWith('s') && dnMap[k]).length;
+      return total === 0 || done < total;
+    });
+    return pendingIdx >= 0 ? pendingIdx : 0;
+  })();
+
   return (
-    <div className="space-y-6 animate-fade-in">
+    <div className="space-y-3 sm:space-y-5 animate-fade-in">
       {/* Overdue Payment Alert Banner */}
       {student.overdueMessage && (
-        <div className="card-viking p-4 border-[#c0261c] bg-gradient-to-r from-[#3b1313] to-[#1c0a0a] space-y-1.5 shadow-lg animate-fade-in">
-          <div className="flex items-center gap-2 font-cinzel text-sm font-bold text-[#f87171]">
+        <div className="card-viking p-3 sm:p-4 border-[#c0261c] bg-gradient-to-r from-[#3b1313] to-[#1c0a0a] space-y-1 shadow-lg animate-fade-in">
+          <div className="flex items-center gap-2 font-cinzel text-xs sm:text-sm font-bold text-[#f87171]">
             <span>⚠️ Aviso Importante do Treinador · Pendência Financeira</span>
           </div>
           <p className="text-xs text-[#f2e8d2] leading-relaxed">
@@ -233,29 +249,48 @@ export const InicioView: React.FC<InicioViewProps> = ({
         </div>
       )}
 
-      {/* Hero Welcome Card */}
-      <div className="card-viking p-6 flex items-center gap-5">
-        <div className="w-20 h-20 md:w-24 md:h-24 rounded-full border-2 border-[#d9ac3c] bg-[#211312] overflow-hidden flex items-center justify-center font-cinzel text-3xl font-bold text-[#d9ac3c] flex-none shadow-md">
-          {student.photo ? (
-            <img src={student.photo} alt={student.name} className="w-full h-full object-cover" />
-          ) : (
-            student.name[0] || '?'
-          )}
-        </div>
-        <div>
-          <h2 className="font-cinzel text-xl md:text-2xl font-bold text-[#f2e8d2]">
-            Olá, {student.name.split(' ')[0]}!
-          </h2>
-          <span className="text-xs text-[#ab9a86] block font-semibold uppercase tracking-wider">
-            {student.mod}
-            {student.mod === 'Powerlifting'
-              ? ` · ${getDivisionMeta(student.division).badge}`
-              : ''}
-          </span>
-          <div className="text-sm text-[#d9ac3c] font-bold mt-1">
-            Total 1RM: {totalRm} kg
+      {/* Slim Hero Welcome Card + 1-Tap Workout Launcher */}
+      <div className="card-viking p-3.5 sm:p-5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 sm:gap-4">
+        <div className="flex items-center gap-3 sm:gap-4 min-w-0 flex-1">
+          <div className="w-12 h-12 sm:w-16 sm:h-16 rounded-full border-2 border-[#d9ac3c] bg-[#211312] overflow-hidden flex items-center justify-center font-cinzel text-xl sm:text-2xl font-bold text-[#d9ac3c] flex-none shadow-md">
+            {student.photo ? (
+              <img src={student.photo} alt={student.name} className="w-full h-full object-cover" />
+            ) : (
+              student.name[0] || '?'
+            )}
+          </div>
+          <div className="min-w-0 flex-1">
+            <h2 className="font-cinzel text-base sm:text-xl font-bold text-[#f2e8d2] truncate">
+              Olá, {student.name.split(' ')[0]}!
+            </h2>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] sm:text-xs text-[#ab9a86] font-semibold">
+              <span className="uppercase tracking-wider truncate">
+                {student.mod}
+                {student.mod === 'Powerlifting'
+                  ? ` · ${getDivisionMeta(student.division).badge}`
+                  : ''}
+              </span>
+              <span aria-hidden="true" className="text-[#3b1b18]">·</span>
+              <span className="text-[#d9ac3c] font-bold tabular-nums whitespace-nowrap">
+                1RM: {totalRm} kg
+              </span>
+            </div>
           </div>
         </div>
+
+        {activeWeek && activeWeekIndex >= 0 && (
+          <button
+            type="button"
+            onClick={() =>
+              onOpenWorkoutSheet(activeWeekIndex, smartNextTab, true, smartNextExIdx)
+            }
+            className="w-full sm:w-auto min-h-[42px] px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] text-xs font-bold flex items-center justify-center gap-1.5 hover:brightness-110 shadow-md cursor-pointer shrink-0 whitespace-nowrap"
+          >
+            <Smartphone className="w-4 h-4 shrink-0" />
+            <span>Abrir Treino {smartNextTab} (Tela Cheia)</span>
+            <ChevronRight className="w-3.5 h-3.5 shrink-0" />
+          </button>
+        )}
       </div>
 
       {/* New Workout Notification Banner */}
@@ -306,14 +341,14 @@ export const InicioView: React.FC<InicioViewProps> = ({
       <div
         role="tablist"
         aria-label="Seções do Início"
-        className="grid grid-cols-2 gap-2 p-1.5 rounded-2xl bg-[#140b0b] border border-[#3b1b18]"
+        className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#140b0b] border border-[#3b1b18]"
       >
         <button
           type="button"
           role="tab"
           aria-selected={activeInicioTab === 'geral'}
           onClick={() => setActiveInicioTab('geral')}
-          className={`min-h-[44px] px-3 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
+          className={`min-h-[40px] px-2.5 py-1.5 rounded-lg text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
             activeInicioTab === 'geral'
               ? 'bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] shadow-sm'
               : 'text-[#ab9a86] hover:text-[#f2e8d2] hover:bg-[#1e1210]'
@@ -336,7 +371,7 @@ export const InicioView: React.FC<InicioViewProps> = ({
               }
             }
           }}
-          className={`min-h-[44px] px-3 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
+          className={`min-h-[40px] px-2.5 py-1.5 rounded-lg text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
             activeInicioTab === 'offline'
               ? 'bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] shadow-sm'
               : 'text-[#ab9a86] hover:text-[#f2e8d2] hover:bg-[#1e1210]'
@@ -355,7 +390,8 @@ export const InicioView: React.FC<InicioViewProps> = ({
               }`}
             />
           )}
-          <span className="truncate">Acesso Rápido Offline</span>
+          <span className="truncate sm:hidden">Modo Offline</span>
+          <span className="hidden sm:inline truncate">Acesso Rápido Offline</span>
           {!isOnline ? (
             <span
               className={`px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0 ${
@@ -727,6 +763,9 @@ export const InicioView: React.FC<InicioViewProps> = ({
               onOpenVideoEdit={() => {}}
               onOpenImageZoom={onOpenImageZoom || (() => {})}
               onOpenChatWithExercise={onOpenChatWithExercise}
+              onRequestFullscreen={(wkIdx, tabLabel, exIdx) =>
+                onOpenWorkoutSheet(wkIdx, tabLabel, true, exIdx)
+              }
             />
           ) : (
             <div className="card-viking p-8 text-center text-[#ab9a86]">

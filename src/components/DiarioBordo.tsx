@@ -238,17 +238,17 @@ export const DiarioBordo: React.FC<DiarioBordoProps> = ({
   const visibleHistory = showAllHistory ? diaryEntries : diaryEntries.slice(0, compact ? 3 : 6);
 
   return (
-    <section className="card-viking p-4 sm:p-5 space-y-4">
+    <section className={`card-viking ${compact ? 'p-3 sm:p-4 space-y-3' : 'p-4 sm:p-5 space-y-4'}`}>
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="space-y-0.5 min-w-0">
-          <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
+        <div className="space-y-0.5 min-w-0 flex-1">
+          <div className="flex items-center gap-1.5 sm:gap-2">
             <BookOpen className="w-4 h-4 text-[#d9ac3c] flex-none" />
-            <h3 className="font-cinzel text-base sm:text-lg font-bold text-[#d9ac3c]">
+            <h3 className="font-cinzel text-sm sm:text-lg font-bold text-[#d9ac3c] truncate">
               Diário de Bordo Pré-Treino
             </h3>
           </div>
-          <p className="text-xs text-[#ab9a86]">
+          <p className="text-[11px] sm:text-xs text-[#ab9a86] leading-snug">
             {todayEntry ? (
               <span className="tabular-nums">
                 Hoje ({formatDateBR(todayEntry.d)}): Sono {todayEntry.sleepQuality ?? '-'}/5 · Estresse{' '}
@@ -262,7 +262,7 @@ export const DiarioBordo: React.FC<DiarioBordoProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2 shrink-0">
           {recentStats && !compact && (
             <div className="hidden sm:flex items-center gap-2 text-xs text-[#ab9a86] tabular-nums">
               <span>Média ({recentStats.count}d):</span>
@@ -278,9 +278,9 @@ export const DiarioBordo: React.FC<DiarioBordoProps> = ({
             <button
               type="button"
               onClick={() => setIsExpanded((prev) => !prev)}
-              className="px-3 py-2 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-xs font-semibold text-[#d9ac3c] flex items-center gap-1.5 cursor-pointer transition-colors"
+              className="min-h-[38px] px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[11px] sm:text-xs font-semibold text-[#d9ac3c] flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
             >
-              <span>{isExpanded ? 'Recolher' : todayEntry ? 'Editar Diário' : 'Registrar Agora'}</span>
+              <span>{isExpanded ? 'Recolher' : todayEntry ? 'Editar' : 'Registrar'}</span>
               {isExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
             </button>
           )}

@@ -154,6 +154,7 @@ import {
   Link2,
   Target,
   Download,
+  Maximize2,
 } from 'lucide-react';
 
 const splitSrSetsReps = (sr?: string): { sets: string; reps: string } => {
@@ -404,6 +405,7 @@ interface PeriodizacaoViewProps {
   onClearWorkoutConfig?: () => void;
   onOpenChatWithExercise?: (exerciseRef: string) => void;
   studentHomeEmbedded?: boolean;
+  onRequestFullscreen?: (weekIndex: number, tabLabel: string, exerciseIndex: number) => void;
 }
 
 export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
@@ -420,6 +422,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
   onClearWorkoutConfig,
   onOpenChatWithExercise,
   studentHomeEmbedded = false,
+  onRequestFullscreen,
 }) => {
   const embeddedActiveWeekIndex = (() => {
     if (!studentHomeEmbedded) return null;
@@ -430,11 +433,36 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
   const [activeWeekIndex, setActiveWeekIndex] = useState<number | null>(() =>
     studentHomeEmbedded && embeddedActiveWeekIndex !== null ? embeddedActiveWeekIndex : null
   );
+  const embeddedInitStudentRef = useRef<string | null>(null);
+  const [activeTab, setActiveTab] = useState<string>(() => {
+    if (studentHomeEmbedded && embeddedActiveWeekIndex !== null) {
+      const wk = student.weeks[embeddedActiveWeekIndex];
+      if (wk) {
+        return wk.tr.find((t) => !wk.completedTabs?.includes(t)) || wk.tr[0] || 'A';
+      }
+    }
+    return 'A';
+  });
   useEffect(() => {
     if (!studentHomeEmbedded) return;
     setActiveWeekIndex(embeddedActiveWeekIndex);
+    if (embeddedInitStudentRef.current !== student.id && embeddedActiveWeekIndex !== null) {
+      embeddedInitStudentRef.current = student.id;
+      const wk = student.weeks[embeddedActiveWeekIndex];
+      if (wk) {
+        const nextTab = wk.tr.find((t) => !wk.completedTabs?.includes(t)) || wk.tr[0] || 'A';
+        setActiveTab(nextTab);
+        const dayEx = wk.ex.filter((x) => x.d === nextTab);
+        const pendingIdx = dayEx.findIndex((exItem) => {
+          const total = getExerciseSetsCount(exItem, store.lib);
+          const dnMap = exItem.dn || {};
+          const done = Object.keys(dnMap).filter((k) => k.startsWith('s') && dnMap[k]).length;
+          return total === 0 || done < total;
+        });
+        setCurrentExIndex(pendingIdx >= 0 ? pendingIdx : 0);
+      }
+    }
   }, [studentHomeEmbedded, embeddedActiveWeekIndex, student.id]);
-  const [activeTab, setActiveTab] = useState<string>('A');
   const [chartSelectedWeekIndex, setChartSelectedWeekIndex] = useState<number | null>(null);
   const [newlyPublishedWeekIndex, setNewlyPublishedWeekIndex] = useState<number | null>(null);
   const [showNewPublicationBanner, setShowNewPublicationBanner] = useState<boolean>(true);
@@ -589,7 +617,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
   useEffect(() => {
     if (prevStudentIdRef.current !== student.id) {
       prevStudentIdRef.current = student.id;
-      if (!initialWorkoutConfig) {
+      if (!initialWorkoutConfig && !studentHomeEmbedded) {
         setActiveWeekIndex(null);
         setActiveTab(student.weeks[0]?.tr[0] || 'A');
         setCurrentExIndex(0);
@@ -614,7 +642,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
       setShareTargetStudentIds([]);
       setExportModalConfig(null);
     }
-  }, [student.id, initialWorkoutConfig, student.weeks]);
+  }, [student.id, initialWorkoutConfig, student.weeks, studentHomeEmbedded]);
 
   useEffect(() => {
     if (activeWeekIndex === null) {
@@ -6024,7 +6052,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
           >
             {/* Sheet Header with Live Session Progress */}
             <div className="shrink-0 border-b border-[#3b1b18] bg-[#211312]">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 px-3.5 py-3 md:px-6 md:py-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-3 py-2.5 sm:px-5 sm:py-3.5 md:px-6 md:py-4">
                 <div className="min-w-0 flex-1">
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
@@ -6152,6 +6180,17 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between sm:justify-end gap-1.5 flex-none">
+                  {studentHomeEmbedded && readOnly && onRequestFullscreen && (
+                    <button
+                      type="button"
+                      onClick={() => onRequestFullscreen(activeWeekIndex, activeTab, currentExIndex)}
+                      className="min-h-[36px] px-2.5 py-1.5 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] hover:brightness-110 text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-all whitespace-nowrap shadow-sm"
+                      title="Abrir treino em tela cheia para focar na execução"
+                    >
+                      <Maximize2 className="w-3.5 h-3.5" />
+                      <span>Tela Cheia</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() =>
@@ -6161,7 +6200,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                         tab: activeTab,
                       })
                     }
-                    className="min-h-[38px] px-2.5 py-1.5 rounded-xl bg-[#150c0c] border border-[#d9ac3c]/60 text-[#d9ac3c] hover:bg-[#d9ac3c] hover:text-black text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap"
+                    className="min-h-[36px] px-2.5 py-1.5 rounded-xl bg-[#150c0c] border border-[#d9ac3c]/60 text-[#d9ac3c] hover:bg-[#d9ac3c] hover:text-black text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap"
                     title={`Exportar Treino ${activeTab} em Imagem ou PDF`}
                   >
                     <Share2 className="w-3.5 h-3.5" />
@@ -6236,7 +6275,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                   />
                 </div>
               )}
-              {(activeWeek.firstPublishedAt || activeWeek.pub || activeWeek.firstDeliveredAt || (activeWeek.activityLog && activeWeek.activityLog.length > 0)) && (
+              {!(studentHomeEmbedded && readOnly) && (activeWeek.firstPublishedAt || activeWeek.pub || activeWeek.firstDeliveredAt || (activeWeek.activityLog && activeWeek.activityLog.length > 0)) && (
                 <div className="px-3.5 sm:px-6 py-1.5 bg-[#120a0a] border-t border-[#3b1b18]/60 flex flex-wrap items-center justify-between gap-2 text-[10px] sm:text-[11px] text-[#ab9a86] tabular-nums">
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
                     {(activeWeek.firstPublishedAt || activeWeek.pub) && (
@@ -6324,8 +6363,8 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
               ref={sheetBodyRef}
               className={
                 studentHomeEmbedded
-                  ? 'p-3.5 sm:p-5 space-y-3.5 sm:space-y-4'
-                  : 'flex-1 overflow-y-auto p-3.5 sm:p-6 space-y-3.5 sm:space-y-4'
+                  ? 'p-2.5 sm:p-4 space-y-2.5 sm:space-y-3.5'
+                  : 'flex-1 overflow-y-auto p-2.5 sm:p-6 space-y-2.5 sm:space-y-3.5'
               }
             >
               {/* Library Exercise Picker Overlay */}
@@ -7866,10 +7905,10 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
               ) : (
                 <>
                   {/* Workout Tabs A B C D E... & Completion Status */}
-                  <div className="flex flex-wrap items-center justify-between gap-3 pb-2 border-b border-[#3b1b18]">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-[#3b1b18]">
                     <div
                       data-no-day-swipe="true"
-                      className="flex gap-2 overflow-x-auto no-scrollbar py-1 min-w-0 max-w-full flex-1"
+                      className="flex gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar py-0.5 min-w-0 max-w-full flex-1"
                     >
                       {(() => {
                         const workoutAlphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
@@ -7972,7 +8011,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                         ? 'Toque para abrir · Aperte e arraste para o lado para trocar os dias'
                                         : undefined
                                     }
-                                    className={`px-3.5 py-2 text-xs font-bold flex-none flex items-center gap-1.5 ${
+                                    className={`px-3 py-1.5 min-h-[38px] text-xs font-bold flex-none flex items-center gap-1.5 ${
                                       isDraggingThis
                                         ? 'transition-none select-none cursor-grabbing ring-2 ring-[#d9ac3c] shadow-xl brightness-110'
                                         : canReorderTabs
@@ -8054,7 +8093,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                       <button
                         type="button"
                         onClick={() => activeWeekIndex !== null && handleFinishWorkoutTab(activeWeekIndex, activeTab)}
-                        className={`min-h-[48px] sm:min-h-[38px] px-4 py-2 rounded-xl text-sm sm:text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer shadow-sm flex-none ${
+                        className={`min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer shadow-sm flex-none whitespace-nowrap ${
                           activeWeek.completedTabs?.includes(activeTab)
                             ? 'bg-[#211312] border border-[#3b1b18] text-[#d9ac3c]'
                             : 'bg-[#d9ac3c] text-black hover:brightness-110'
@@ -8280,7 +8319,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                         )}
 
                         {activeWeek.tr.length > 1 && (
-                          <div className="flex items-center justify-between gap-2 px-1 text-[11px] text-[#ab9a86]">
+                          <div className="hidden sm:flex items-center justify-between gap-2 px-1 text-[11px] text-[#ab9a86]">
                             <button
                               type="button"
                               disabled={!prevDayLetter}
@@ -8547,17 +8586,17 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                           }
                           className={`rounded-xl border transition-all ${
                             isFocus
-                              ? 'p-3 sm:p-5 bg-gradient-to-b from-[#180d0c] to-[#100706] border-[#d9ac3c] shadow-xl'
+                              ? 'p-2.5 sm:p-5 bg-gradient-to-b from-[#180d0c] to-[#100706] border-[#d9ac3c] shadow-xl'
                               : isAllDone
-                              ? 'p-3 sm:p-4 bg-[#140c0b] border-[#d9ac3c]/40'
-                              : 'p-3 sm:p-4 bg-[#120a09] border-[#3b1b18]'
-                          } space-y-3`}
+                              ? 'p-2.5 sm:p-4 bg-[#140c0b] border-[#d9ac3c]/40'
+                              : 'p-2.5 sm:p-4 bg-[#120a09] border-[#3b1b18]'
+                          } space-y-2.5 sm:space-y-3`}
                         >
                           {/* Card Header (Clean, Aligned & Mobile-First) */}
-                          <div className="flex flex-col gap-2.5">
-                            {/* Row 1: Identity + Progress + Collapse */}
+                          <div className="flex flex-col gap-2">
+                            {/* Row 1: Identity + Progress + Quick Controls (Wraps cleanly on narrow phones) */}
                             <div
-                              className={`flex items-start justify-between gap-2.5 ${
+                              className={`flex flex-wrap items-start justify-between gap-x-2 gap-y-1.5 ${
                                 !isFocus ? 'cursor-pointer' : ''
                               }`}
                               onClick={() => {
@@ -8686,7 +8725,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                 </div>
                               </div>
 
-                              <div className="flex items-center gap-1.5 shrink-0 pt-0.5">
+                              <div className="flex flex-wrap items-center justify-end gap-1.5 shrink-0 pt-0.5 ml-auto">
                                 {isCardSetsOnly && hasExerciseVideo && (
                                   <button
                                     type="button"
@@ -11617,7 +11656,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                               }
                                             : undefined
                                         }
-                                        className={`flex items-center justify-between gap-2 px-2.5 py-2 sm:px-3 sm:py-2.5 rounded-xl text-xs transition-all duration-300 ${
+                                        className={`flex items-center justify-between gap-1.5 sm:gap-2 px-2 py-2 sm:px-3 sm:py-2.5 rounded-xl text-xs transition-all duration-300 ${
                                           isFailedSet
                                             ? 'bg-[#2a0b09] border border-[#c0261c]/80 text-[#f2e8d2]'
                                             : isDone
@@ -11642,7 +11681,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                               </span>
                                             )}
                                           </div>
-                                          <b className="text-[#d9ac3c] text-sm sm:text-lg font-bold tabular-nums truncate">
+                                          <b className="text-[#d9ac3c] text-[13px] sm:text-lg font-bold tabular-nums truncate">
                                             {parsedRx.unitLabel === 'min'
                                               ? `${repsCount} min${targetLoad ? ` · ${targetLoad} kg` : ''}`
                                               : parsedRx.isIsometry
@@ -11653,7 +11692,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                           </b>
                                         </div>
                                         {readOnly ? (
-                                          <div className="flex items-center gap-1.5 shrink-0">
+                                          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
                                             {(!isCardSetsOnly || setsOnlyShowRpeFailure) && (
                                               <div
                                                 style={
@@ -11661,10 +11700,10 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                                     ? { borderColor: setRpeStyle.badgeBorder }
                                                     : undefined
                                                 }
-                                                className="flex items-center gap-1 bg-[#150c0c] border border-[#3b1b18] px-2 h-10 sm:h-9 rounded-xl focus-within:border-[#d9ac3c]"
+                                                className="flex items-center gap-0.5 sm:gap-1 bg-[#150c0c] border border-[#3b1b18] px-1.5 sm:px-2 h-9 rounded-xl focus-within:border-[#d9ac3c]"
                                                 title="Registrar RPE percebido nesta série"
                                               >
-                                                <span className="text-[10px] text-[#ab9a86] font-semibold uppercase">
+                                                <span className="text-[9px] sm:text-[10px] text-[#ab9a86] font-semibold uppercase">
                                                   RPE
                                                 </span>
                                                 <input
@@ -11685,7 +11724,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                                   style={
                                                     setRpeStyle ? { color: setRpeStyle.color } : undefined
                                                   }
-                                                  className="w-8 sm:w-10 bg-transparent text-center text-sm font-bold text-[#d9ac3c] focus:outline-none tabular-nums"
+                                                  className="w-7 sm:w-10 bg-transparent text-center text-sm font-bold text-[#d9ac3c] focus:outline-none tabular-nums"
                                                 />
                                               </div>
                                             )}
@@ -11705,7 +11744,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                                     st.weeks[activeWeekIndex].ex[j].fp = sIdx;
                                                   })
                                                 }
-                                                className="w-9 h-9 flex-none rounded-full flex items-center justify-center border border-[#c0261c]/80 text-[#c0261c] hover:bg-[#c0261c] hover:text-white text-xs font-bold cursor-pointer"
+                                                className="w-8 h-8 sm:w-9 sm:h-9 flex-none rounded-full flex items-center justify-center border border-[#c0261c]/80 text-[#c0261c] hover:bg-[#c0261c] hover:text-white text-xs font-bold cursor-pointer"
                                                 title="Registrar falha nesta série"
                                                 aria-label="Registrar falha nesta série"
                                               >
@@ -12465,21 +12504,29 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                 : null;
 
                             return (
-                              <div className="space-y-3">
+                              <div className="space-y-2">
                                 {/* Exercise Tabs Bar (1 exercise at a time) */}
-                                <div className="space-y-1.5">
+                                <div className="space-y-1">
                                   <div className="flex items-center justify-between gap-2 px-0.5">
-                                    <span className="text-[11px] font-bold uppercase tracking-wider text-[#d9ac3c]">
-                                      Abas · Treino {activeTab} (1 exercício por vez)
+                                    <span className="text-[11px] font-bold uppercase tracking-wider text-[#d9ac3c] truncate">
+                                      Treino {activeTab} · Exercício {safeExIndex + 1}/{workoutExercises.length}
                                     </span>
-                                    <span className="text-[11px] text-[#ab9a86] tabular-nums">
-                                      {safeExIndex + 1} de {workoutExercises.length}
-                                    </span>
+                                    {workoutExercises.length > 1 && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          changeWorkoutViewMode('list', workoutExercises)
+                                        }
+                                        className="text-[11px] text-[#d9ac3c] font-semibold hover:underline cursor-pointer shrink-0"
+                                      >
+                                        Ver lista
+                                      </button>
+                                    )}
                                   </div>
                                   <div
                                     ref={stepperContainerRef}
                                     data-no-swipe="true"
-                                    className="flex gap-2 overflow-x-auto no-scrollbar py-1 scroll-smooth"
+                                    className="flex gap-1.5 overflow-x-auto no-scrollbar py-0.5 scroll-smooth"
                                   >
                                   {workoutExercises.map(({ x: exItem }, idx) => {
                                     const total = getExerciseSetsCount(exItem, store.lib);
@@ -12505,9 +12552,9 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                             ? { borderColor: itemRpeStyle.borderColor }
                                             : undefined
                                         }
-                                        className={`px-3 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap transition-all cursor-pointer flex-none ${
+                                        className={`px-2.5 py-1.5 min-h-[36px] rounded-lg text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap transition-all cursor-pointer flex-none ${
                                           isActive
-                                            ? 'bg-[#d9ac3c] text-black font-bold shadow-md ring-2 ring-[#d9ac3c]/50'
+                                            ? 'bg-[#d9ac3c] text-black font-bold shadow-md ring-1 ring-[#d9ac3c]/60'
                                             : isDone
                                             ? 'bg-[#2a2008] border border-[#d9ac3c]/50 text-[#d9ac3c]'
                                             : 'bg-[#211312] border border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2]'
@@ -12522,8 +12569,8 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                         )}
                                         <span>
                                           {idx + 1}.{' '}
-                                          {exItem.n.length > 18
-                                            ? exItem.n.slice(0, 16) + '…'
+                                          {exItem.n.length > 16
+                                            ? exItem.n.slice(0, 14) + '…'
                                             : exItem.n}
                                         </span>
                                         {isDone && <span className="font-bold">✔</span>}
@@ -12533,47 +12580,33 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                   </div>
                                 </div>
 
-                                {/* Mobile Pagination Dots & Quick Swipe Bar */}
+                                {/* Slim Mobile Pagination Dots */}
                                 {workoutExercises.length > 1 && (
-                                  <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-                                    <div className="flex flex-wrap items-center gap-1.5">
-                                      {workoutExercises.map(({ x: dotEx }, dIdx) => {
-                                        const total = getExerciseSetsCount(dotEx, store.lib);
-                                        const dnMap = dotEx.dn || {};
-                                        const done = Object.keys(dnMap).filter(
-                                          (k) => k.startsWith('s') && dnMap[k]
-                                        ).length;
-                                        const dotDone = total > 0 && done >= total;
-                                        const dotActive = dIdx === safeExIndex;
-                                        return (
-                                          <button
-                                            key={dIdx}
-                                            type="button"
-                                            onClick={() => goToExercise(dIdx)}
-                                            aria-label={`Ir para exercício ${dIdx + 1}: ${dotEx.n}`}
-                                            className={`h-2 rounded-full transition-all cursor-pointer ${
-                                              dotActive
-                                                ? 'w-6 bg-[#d9ac3c]'
-                                                : dotDone
-                                                ? 'w-2 bg-emerald-400/80'
-                                                : 'w-2 bg-[#3b1b18] hover:bg-[#ab9a86]'
-                                            }`}
-                                          />
-                                        );
-                                      })}
-                                    </div>
-                                    <div className="flex items-center gap-2 text-[10px] text-[#ab9a86]">
-                                      <span className="sm:hidden">← Deslize no cartão →</span>
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          changeWorkoutViewMode('list', workoutExercises)
-                                        }
-                                        className="text-[#d9ac3c] font-semibold underline cursor-pointer"
-                                      >
-                                        Ver lista
-                                      </button>
-                                    </div>
+                                  <div className="flex items-center justify-center gap-1.5 px-1">
+                                    {workoutExercises.map(({ x: dotEx }, dIdx) => {
+                                      const total = getExerciseSetsCount(dotEx, store.lib);
+                                      const dnMap = dotEx.dn || {};
+                                      const done = Object.keys(dnMap).filter(
+                                        (k) => k.startsWith('s') && dnMap[k]
+                                      ).length;
+                                      const dotDone = total > 0 && done >= total;
+                                      const dotActive = dIdx === safeExIndex;
+                                      return (
+                                        <button
+                                          key={dIdx}
+                                          type="button"
+                                          onClick={() => goToExercise(dIdx)}
+                                          aria-label={`Ir para exercício ${dIdx + 1}: ${dotEx.n}`}
+                                          className={`h-1.5 rounded-full transition-all cursor-pointer ${
+                                            dotActive
+                                              ? 'w-5 bg-[#d9ac3c]'
+                                              : dotDone
+                                              ? 'w-1.5 bg-emerald-400/80'
+                                              : 'w-1.5 bg-[#3b1b18] hover:bg-[#ab9a86]'
+                                          }`}
+                                        />
+                                      );
+                                    })}
                                   </div>
                                 )}
 
@@ -12784,39 +12817,39 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                 })()}
 
                                 {/* Inline Step Navigation Bar */}
-                                <div className={`${studentHomeEmbedded ? 'flex' : 'hidden md:flex'} items-center justify-between gap-2 sm:gap-3 pt-2`}>
+                                <div className={`${studentHomeEmbedded ? 'flex' : 'hidden md:flex'} items-center justify-between gap-2 pt-1.5`}>
                                   <button
                                     type="button"
                                     disabled={safeExIndex === 0}
                                     onClick={() => goToExercise(Math.max(0, safeExIndex - 1))}
-                                    className="px-4 py-2.5 rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] text-xs font-bold disabled:opacity-40 disabled:cursor-not-allowed hover:border-[#d9ac3c] flex items-center gap-1.5 cursor-pointer shadow-sm"
+                                    className="min-h-[40px] px-3 sm:px-4 py-2 rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] text-xs font-bold disabled:opacity-40 disabled:cursor-not-allowed hover:border-[#d9ac3c] flex items-center gap-1.5 cursor-pointer shadow-sm max-w-[44%]"
                                   >
-                                    <ChevronLeft className="w-4 h-4" />
-                                    <span>
-                                      Anterior{prevExercise ? ` (${prevExercise.n})` : ''}
+                                    <ChevronLeft className="w-4 h-4 shrink-0" />
+                                    <span className="truncate">
+                                      Anterior{prevExercise ? <span className="hidden sm:inline"> ({prevExercise.n})</span> : null}
                                     </span>
                                   </button>
 
-                                  <span className="text-xs text-[#ab9a86] font-semibold tabular-nums">
-                                    {safeExIndex + 1} de {workoutExercises.length}
+                                  <span className="text-xs text-[#ab9a86] font-semibold tabular-nums whitespace-nowrap shrink-0">
+                                    {safeExIndex + 1} / {workoutExercises.length}
                                   </span>
 
                                   {safeExIndex < workoutExercises.length - 1 ? (
                                     <button
                                       type="button"
                                       onClick={() => goToExercise(safeExIndex + 1)}
-                                      className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] text-xs font-bold hover:brightness-110 flex items-center gap-1.5 shadow-md cursor-pointer"
+                                      className="min-h-[40px] px-3 sm:px-4 py-2 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] text-xs font-bold hover:brightness-110 flex items-center gap-1.5 shadow-md cursor-pointer max-w-[44%]"
                                     >
-                                      <span>
-                                        Próximo{nextExercise ? ` (${nextExercise.n})` : ''}
+                                      <span className="truncate">
+                                        Próximo{nextExercise ? <span className="hidden sm:inline"> ({nextExercise.n})</span> : null}
                                       </span>
-                                      <ChevronRight className="w-4 h-4" />
+                                      <ChevronRight className="w-4 h-4 shrink-0" />
                                     </button>
                                   ) : readOnly ? (
                                     <button
                                       type="button"
                                       onClick={() => handleFinishWorkoutTab(activeWeekIndex, activeTab)}
-                                      className={`px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-md cursor-pointer ${
+                                      className={`min-h-[40px] px-3 sm:px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-md cursor-pointer whitespace-nowrap ${
                                         activeWeek.completedTabs?.includes(activeTab)
                                           ? 'bg-[#211312] border border-[#d9ac3c] text-[#d9ac3c]'
                                           : 'bg-[#c0261c] text-white hover:bg-[#a01f17]'
@@ -12824,16 +12857,16 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                     >
                                       <span>
                                         {activeWeek.completedTabs?.includes(activeTab)
-                                          ? `Reabrir Treino ${activeTab}`
-                                          : `Concluir Treino ${activeTab}`}
+                                          ? `Reabrir ${activeTab}`
+                                          : `Concluir ${activeTab}`}
                                       </span>
-                                      <Check className="w-4 h-4" />
+                                      <Check className="w-4 h-4 shrink-0" />
                                     </button>
                                   ) : (
                                     <button
                                       type="button"
                                       onClick={() => setActiveWeekIndex(null)}
-                                      className="px-4 py-2.5 rounded-xl bg-[#211312] border border-[#d9ac3c]/60 text-[#d9ac3c] text-xs font-bold hover:bg-[#d9ac3c] hover:text-black flex items-center gap-1.5 shadow-md cursor-pointer"
+                                      className="min-h-[40px] px-3 sm:px-4 py-2 rounded-xl bg-[#211312] border border-[#d9ac3c]/60 text-[#d9ac3c] text-xs font-bold hover:bg-[#d9ac3c] hover:text-black flex items-center gap-1.5 shadow-md cursor-pointer whitespace-nowrap"
                                     >
                                       <span>Fechar Prescrição</span>
                                     </button>

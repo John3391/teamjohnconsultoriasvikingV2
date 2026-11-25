@@ -1299,36 +1299,37 @@ export default function App() {
 
         {/* View Main Wrapper */}
         <main
-          className={`px-2.5 py-3.5 sm:p-5 md:p-8 max-w-6xl mx-auto ${
+          className={`px-2 py-2.5 sm:p-5 md:p-8 max-w-6xl mx-auto ${
             currentView === 'chat'
               ? 'pb-[calc(4.5rem+env(safe-area-inset-bottom,0px))] md:pb-4'
               : 'pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] md:pb-12'
-          } space-y-4 overflow-x-clip`}
+          } space-y-3 sm:space-y-4 overflow-x-clip`}
         >
           {isStudentViewer && (
             <section
               aria-label="Dieta e Calculadoras"
-              className="rounded-2xl bg-[#150c0c] border border-[#3b1b18] p-3 sm:p-3.5"
+              className="rounded-xl sm:rounded-2xl bg-[#150c0c] border border-[#3b1b18] p-1.5 sm:p-3"
             >
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <div className="grid grid-cols-3 gap-1.5 sm:gap-2.5">
                 <button
                   type="button"
                   onClick={() => {
                     setMacroDietInitialTab(currentStudent.dietPlan?.published ? 'dieta' : 'dia');
                     setShowMacroDietModal(true);
                   }}
-                  className="flex items-center gap-3 px-3.5 py-2.5 min-h-[46px] rounded-xl bg-[#1c1110] border border-[#34d399]/50 hover:border-[#34d399] hover:bg-[#211513] text-left transition-colors cursor-pointer"
+                  className="flex flex-col sm:flex-row items-center justify-center sm:justify-start gap-1 sm:gap-3 px-2 py-2 sm:px-3.5 sm:py-2.5 min-h-[50px] sm:min-h-[46px] rounded-lg sm:rounded-xl bg-[#1c1110] border border-[#34d399]/50 hover:border-[#34d399] hover:bg-[#211513] text-center sm:text-left transition-colors cursor-pointer min-w-0"
                 >
-                  <span className="w-9 h-9 rounded-lg bg-[#34d399]/15 border border-[#34d399]/40 flex items-center justify-center shrink-0">
-                    <Utensils className="w-4 h-4 text-[#34d399]" />
+                  <span className="w-7 h-7 sm:w-9 sm:h-9 rounded-lg bg-[#34d399]/15 border border-[#34d399]/40 flex items-center justify-center shrink-0">
+                    <Utensils className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#34d399]" />
                   </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5">
-                      <strong className="text-xs font-bold text-[#f2e8d2] block truncate">
-                        Minha Dieta & Refeições
+                  <div className="min-w-0 w-full sm:flex-1">
+                    <div className="flex items-center justify-center sm:justify-start gap-1.5">
+                      <strong className="text-[11px] sm:text-xs font-bold text-[#f2e8d2] block truncate">
+                        <span className="sm:hidden">Dieta</span>
+                        <span className="hidden sm:inline">Minha Dieta & Refeições</span>
                       </strong>
                       {currentStudent.dietPlan?.published && (
-                        <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/50 text-[9px] font-bold text-emerald-300 shrink-0">
+                        <span className="hidden sm:inline-block px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/50 text-[9px] font-bold text-emerald-300 shrink-0">
                           {currentStudent.dietPlan.publishedAt &&
                           currentStudent.dietPlan.publishedAt !== currentStudent.dietPlanSeenAt
                             ? 'Nova'
@@ -1336,7 +1337,7 @@ export default function App() {
                         </span>
                       )}
                     </div>
-                    <span className="text-[11px] text-[#ab9a86] block truncate tabular-nums">
+                    <span className="hidden sm:block text-[11px] text-[#ab9a86] truncate tabular-nums">
                       {(() => {
                         const todayStr = new Date().toLocaleDateString('en-CA');
                         const todayKcal = (currentStudent.mealLogs || [])
@@ -1361,16 +1362,17 @@ export default function App() {
                     setCalculatorTab('1rm');
                     setShow1RMCalculator(true);
                   }}
-                  className="flex items-center gap-3 px-3.5 py-2.5 min-h-[46px] rounded-xl bg-[#1c1110] border border-[#d9ac3c]/50 hover:border-[#d9ac3c] hover:bg-[#211513] text-left transition-colors cursor-pointer"
+                  className="flex flex-col sm:flex-row items-center justify-center sm:justify-start gap-1 sm:gap-3 px-2 py-2 sm:px-3.5 sm:py-2.5 min-h-[50px] sm:min-h-[46px] rounded-lg sm:rounded-xl bg-[#1c1110] border border-[#d9ac3c]/50 hover:border-[#d9ac3c] hover:bg-[#211513] text-center sm:text-left transition-colors cursor-pointer min-w-0"
                 >
-                  <span className="w-9 h-9 rounded-lg bg-[#d9ac3c]/15 border border-[#d9ac3c]/40 flex items-center justify-center shrink-0">
-                    <Calculator className="w-4 h-4 text-[#d9ac3c]" />
+                  <span className="w-7 h-7 sm:w-9 sm:h-9 rounded-lg bg-[#d9ac3c]/15 border border-[#d9ac3c]/40 flex items-center justify-center shrink-0">
+                    <Calculator className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#d9ac3c]" />
                   </span>
-                  <div className="min-w-0 flex-1">
-                    <strong className="text-xs font-bold text-[#f2e8d2] block truncate">
-                      Calculadora 1RM & RPE
+                  <div className="min-w-0 w-full sm:flex-1">
+                    <strong className="text-[11px] sm:text-xs font-bold text-[#f2e8d2] block truncate">
+                      <span className="sm:hidden">1RM & RPE</span>
+                      <span className="hidden sm:inline">Calculadora 1RM & RPE</span>
                     </strong>
-                    <span className="text-[11px] text-[#ab9a86] block truncate">
+                    <span className="hidden sm:block text-[11px] text-[#ab9a86] truncate">
                       Estimar 1RM e consultar matriz Reps × RPE
                     </span>
                   </div>
@@ -1382,16 +1384,17 @@ export default function App() {
                     setCalculatorTab('plates');
                     setShow1RMCalculator(true);
                   }}
-                  className="flex items-center gap-3 px-3.5 py-2.5 min-h-[46px] rounded-xl bg-[#1c1110] border border-[#6fa8bf]/50 hover:border-[#6fa8bf] hover:bg-[#211513] text-left transition-colors cursor-pointer"
+                  className="flex flex-col sm:flex-row items-center justify-center sm:justify-start gap-1 sm:gap-3 px-2 py-2 sm:px-3.5 sm:py-2.5 min-h-[50px] sm:min-h-[46px] rounded-lg sm:rounded-xl bg-[#1c1110] border border-[#6fa8bf]/50 hover:border-[#6fa8bf] hover:bg-[#211513] text-center sm:text-left transition-colors cursor-pointer min-w-0"
                 >
-                  <span className="w-9 h-9 rounded-lg bg-[#6fa8bf]/15 border border-[#6fa8bf]/40 flex items-center justify-center shrink-0">
-                    <Disc className="w-4 h-4 text-[#6fa8bf]" />
+                  <span className="w-7 h-7 sm:w-9 sm:h-9 rounded-lg bg-[#6fa8bf]/15 border border-[#6fa8bf]/40 flex items-center justify-center shrink-0">
+                    <Disc className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#6fa8bf]" />
                   </span>
-                  <div className="min-w-0 flex-1">
-                    <strong className="text-xs font-bold text-[#f2e8d2] block truncate">
-                      Calculadora %1RM & Anilhas
+                  <div className="min-w-0 w-full sm:flex-1">
+                    <strong className="text-[11px] sm:text-xs font-bold text-[#f2e8d2] block truncate">
+                      <span className="sm:hidden">% & Anilhas</span>
+                      <span className="hidden sm:inline">Calculadora %1RM & Anilhas</span>
                     </strong>
-                    <span className="text-[11px] text-[#ab9a86] block truncate">
+                    <span className="hidden sm:block text-[11px] text-[#ab9a86] truncate">
                       Calcular carga por % e anilhas na barra
                     </span>
                   </div>
