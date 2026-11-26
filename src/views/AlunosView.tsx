@@ -43,6 +43,7 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
   const [editingStudent, setEditingStudent] = useState<Student | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedTagFilter, setSelectedTagFilter] = useState<string>('all');
+  const [selectedModalityFilter, setSelectedModalityFilter] = useState<string>('all');
 
   // New Student state
   const [newName, setNewName] = useState('');
@@ -368,6 +369,9 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
   const filteredStudents = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return store.students.filter((s) => {
+      if (selectedModalityFilter !== 'all' && s.mod !== selectedModalityFilter) {
+        return false;
+      }
       const tags = s.tags || [];
       if (selectedTagFilter === '__none__' && tags.length > 0) return false;
       if (
@@ -387,7 +391,7 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
       }
       return true;
     });
-  }, [store.students, selectedTagFilter, searchQuery]);
+  }, [store.students, selectedModalityFilter, selectedTagFilter, searchQuery]);
 
   return (
     <div className="space-y-6 animate-fade-in">
@@ -405,21 +409,37 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
       {/* Search + Tag Filters + Create Button */}
       <div className="space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="relative flex-1 max-w-sm">
-            <Search className="w-4 h-4 text-[#ab9a86] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Buscar aluno por nome, modalidade ou tag..."
-              className="w-full bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-xl pl-10 pr-4 py-2 text-xs text-[#f2e8d2] focus:outline-none"
-            />
+          <div className="flex flex-wrap items-center gap-2 flex-1">
+            <div className="relative flex-1 min-w-[220px] max-w-sm">
+              <Search className="w-4 h-4 text-[#ab9a86] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Buscar aluno por nome, modalidade ou tag..."
+                className="w-full bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-xl pl-10 pr-4 py-2 text-xs text-[#f2e8d2] focus:outline-none"
+              />
+            </div>
+
+            {/* Category / Training Modality filter dropdown */}
+            <select
+              value={selectedModalityFilter}
+              onChange={(e) => setSelectedModalityFilter(e.target.value)}
+              className="bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-xl px-3 py-2 text-xs text-[#f2e8d2] focus:outline-none cursor-pointer"
+            >
+              <option value="all">Todas as Categorias</option>
+              <option value="Powerlifting">Powerlifting</option>
+              <option value="Hipertrofia">Hipertrofia</option>
+              <option value="Funcional">Funcional</option>
+              <option value="Emagrecimento">Emagrecimento</option>
+              <option value="Crossfit">Crossfit</option>
+            </select>
           </div>
 
           {!readOnly && (
             <button
               onClick={() => setShowCreateModal(true)}
-              className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-sm hover:brightness-110 flex items-center justify-center gap-2 shadow-md cursor-pointer"
+              className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-sm hover:brightness-110 flex items-center justify-center gap-2 shadow-md cursor-pointer shrink-0"
             >
               <Plus className="w-4 h-4" />
               <span>Novo Aluno</span>

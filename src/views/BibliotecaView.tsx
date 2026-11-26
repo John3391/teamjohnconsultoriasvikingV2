@@ -1253,11 +1253,9 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
                           alt={e.n}
                           className="w-full h-full object-cover group-hover:scale-105 transition-transform"
                         />
-                        {e.v && (
-                          <div className="absolute bottom-1.5 right-1.5 bg-black/75 px-1.5 py-0.5 rounded text-[10px] font-bold text-[#d9ac3c] flex items-center gap-1 border border-[#d9ac3c]/30">
-                            <Play className="w-2.5 h-2.5 fill-current" /> Vídeo
-                          </div>
-                        )}
+                        <div className="absolute bottom-1.5 right-1.5 bg-black/75 px-1.5 py-0.5 rounded text-[10px] font-bold text-[#d9ac3c] flex items-center gap-1 border border-[#d9ac3c]/30">
+                          <Play className="w-2.5 h-2.5 fill-current" /> Vídeo
+                        </div>
                       </>
                     ) : (
                       <span className="font-cinzel text-3xl text-[#d9ac3c] opacity-60">
@@ -1322,16 +1320,15 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
 
                   {/* Action Controls */}
                   <div className="flex flex-wrap items-center gap-1 pt-1 border-t border-[#3b1b18]">
-                    {(e.v || e.vf) && (
                       <button
                         type="button"
                         onClick={() => onOpenVideoPlayer(e.n)}
-                        className="p-1.5 rounded bg-[#d9ac3c] text-black font-bold text-xs cursor-pointer"
-                        title="Ver vídeo"
+                        className="p-1.5 rounded bg-[#d9ac3c] text-black font-bold text-xs cursor-pointer flex items-center gap-1"
+                        title="Ver vídeo demonstrativo"
                       >
-                        <Play className="w-3.5 h-3.5" />
+                        <Play className="w-3.5 h-3.5 fill-current" />
+                        {readOnly && <span className="text-[10px] font-bold">Vídeo</span>}
                       </button>
-                    )}
 
                     {readOnly ? (
                       <button

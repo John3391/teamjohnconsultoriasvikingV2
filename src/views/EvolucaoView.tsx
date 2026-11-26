@@ -11,6 +11,7 @@ import { appConfirm, appPrompt, appToast } from '../components/AppDialogHost';
 import { DiarioBordo, isDiarioLogEntry } from '../components/DiarioBordo';
 import { RmHistoryChart } from '../components/RmHistoryChart';
 import { Last12WeeksLoadChart } from '../components/Last12WeeksLoadChart';
+import { MonthlyProgressSummaryCard } from '../components/MonthlyProgressSummaryCard';
 import { WeightRpeScatterChart } from '../components/WeightRpeScatterChart';
 import { RpeTrendSection } from '../components/RpeTrendSection';
 import { BodyWeightChart } from '../components/BodyWeightChart';
@@ -1021,6 +1022,9 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
             );
           })}
         </div>
+
+        {/* Resumo de Progresso Mensal (Média de Carga e Volume vs Mês Anterior) */}
+        <MonthlyProgressSummaryCard sessions={unifiedSessions} />
 
         {/* Resumo de Volume dos Levantamentos Principais (Últimas 4 Semanas) */}
         <div className="card-viking p-5 space-y-4 border-[#d9ac3c]">
