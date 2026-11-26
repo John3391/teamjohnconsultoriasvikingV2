@@ -98,6 +98,7 @@ export const PainelView: React.FC<PainelViewProps> = ({
       setInternalTab(tab);
     }
   };
+  const [painelSubTab, setPainelSubTab] = useState<'alunos' | 'agenda' | 'gestao'>('alunos');
   const [isGeneratingPDF, setIsGeneratingPDF] = useState(false);
   const [isReleasingBatch, setIsReleasingBatch] = useState(false);
   const [isMonthlyReportModalOpen, setIsMonthlyReportModalOpen] = useState(false);
@@ -620,7 +621,7 @@ export const PainelView: React.FC<PainelViewProps> = ({
               Resumo de Performance & Negócio
             </h2>
             <p className="text-xs text-[#ab9a86]">
-              Visão rápida de engajamento dos atletas, execução de treinos e saúde financeira
+              Navegue pelas abas abaixo para acompanhar alunos, agenda de treinos ou relatórios e backups
             </p>
           </div>
 
@@ -639,7 +640,7 @@ export const PainelView: React.FC<PainelViewProps> = ({
                     'info'
                   );
                 }}
-                className={`min-h-[44px] px-3.5 py-2 rounded-xl border font-bold text-xs flex items-center gap-2 transition-all cursor-pointer whitespace-nowrap ${
+                className={`min-h-[40px] px-3 py-1.5 rounded-xl border font-bold text-xs flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
                   store.allowSelfRegistration === false
                     ? 'bg-[#c0261c]/15 border-[#c0261c] text-[#f87171] hover:bg-[#c0261c]/25'
                     : 'bg-emerald-500/15 border-emerald-500/50 text-emerald-300 hover:bg-emerald-500/25'
@@ -648,12 +649,12 @@ export const PainelView: React.FC<PainelViewProps> = ({
               >
                 {store.allowSelfRegistration === false ? (
                   <>
-                    <Lock className="w-4 h-4" />
+                    <Lock className="w-3.5 h-3.5" />
                     <span>Cadastro: Bloqueado</span>
                   </>
                 ) : (
                   <>
-                    <Unlock className="w-4 h-4" />
+                    <Unlock className="w-3.5 h-3.5" />
                     <span>Cadastro: Liberado</span>
                   </>
                 )}
@@ -665,9 +666,9 @@ export const PainelView: React.FC<PainelViewProps> = ({
                 type="button"
                 disabled={isReleasingBatch}
                 onClick={() => void handleReleaseAllStudentsWeeks()}
-                className="min-h-[44px] px-3.5 py-2 rounded-xl bg-emerald-500/20 border border-emerald-400/60 text-emerald-300 hover:bg-emerald-500/30 font-bold text-xs flex items-center gap-2 shadow-md transition-all cursor-pointer disabled:opacity-60 whitespace-nowrap"
+                className="min-h-[40px] px-3 py-1.5 rounded-xl bg-emerald-500/20 border border-emerald-400/60 text-emerald-300 hover:bg-emerald-500/30 font-bold text-xs flex items-center gap-1.5 shadow-md transition-all cursor-pointer disabled:opacity-60 whitespace-nowrap"
               >
-                <Send className="w-4 h-4" />
+                <Send className="w-3.5 h-3.5" />
                 <span>
                   {isReleasingBatch
                     ? 'Entregando...'
@@ -678,155 +679,11 @@ export const PainelView: React.FC<PainelViewProps> = ({
 
             <button
               onClick={() => setIsMonthlyReportModalOpen(true)}
-              className="min-h-[44px] px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#d9ac3c] to-[#b88a22] text-[#17130a] font-bold text-xs hover:brightness-110 flex items-center gap-2 shadow-md transition-all cursor-pointer whitespace-nowrap"
+              className="min-h-[40px] px-3 py-1.5 rounded-xl bg-gradient-to-r from-[#d9ac3c] to-[#b88a22] text-[#17130a] font-bold text-xs hover:brightness-110 flex items-center gap-1.5 shadow-md transition-all cursor-pointer whitespace-nowrap"
             >
-              <BarChart2 className="w-4 h-4" />
-              <span>Relatório RPE & Cargas (PDF)</span>
+              <BarChart2 className="w-3.5 h-3.5" />
+              <span>Relatório RPE & Cargas</span>
             </button>
-
-            <button
-              onClick={handleExportFinancialPDF}
-              disabled={isGeneratingPDF}
-              className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#f2e8d2] font-bold text-xs flex items-center gap-2 disabled:opacity-50 transition-all cursor-pointer whitespace-nowrap"
-            >
-              {isGeneratingPDF ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>Gerando PDF...</span>
-                </>
-              ) : (
-                <>
-                  <FileDown className="w-4 h-4 text-[#d9ac3c]" />
-                  <span>Financeiro (PDF)</span>
-                </>
-              )}
-            </button>
-
-            <button
-              onClick={() => {
-                exportBackupJSON(store);
-                appToast('Backup estruturado .json exportado com sucesso!', 'success');
-              }}
-              className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#f2e8d2] font-bold text-xs flex items-center gap-2 transition-all cursor-pointer whitespace-nowrap"
-              title="Baixar cópia de segurança completa do estado de todos os alunos e treinos em formato JSON estruturado"
-            >
-              <Download className="w-4 h-4 text-[#d9ac3c]" />
-              <span>Backup JSON</span>
-            </button>
-
-            <label
-              className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[#211312] border border-emerald-500/60 hover:bg-emerald-500/20 text-emerald-300 font-bold text-xs flex items-center gap-2 transition-all cursor-pointer whitespace-nowrap"
-              title="Restaurar dados completos da consultoria a partir de arquivo de backup JSON"
-            >
-              <Upload className="w-4 h-4 text-emerald-400 shrink-0" />
-              <span>Restaurar Backup</span>
-              <input
-                type="file"
-                accept=".json,application/json"
-                className="hidden"
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  if (f) void handleImportBackup(f);
-                  e.target.value = '';
-                }}
-              />
-            </label>
-
-            <button
-              onClick={() => void handleRestoreAutoBackup()}
-              className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[#211312] border border-blue-500/60 hover:bg-blue-500/20 text-blue-300 font-bold text-xs flex items-center gap-2 transition-all cursor-pointer whitespace-nowrap"
-              title="Restaurar dados a partir do último backup automático gerado em alterações significativas no navegador"
-            >
-              <ShieldCheck className="w-4 h-4 text-blue-400 shrink-0" />
-              <span>Auto-Backup Seguro</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Seletor de Filtros do Painel (Status de Pagamento & Categoria de Treinamento) */}
-        <div className="card-viking p-3.5 sm:p-4 border-[#3b1b18] space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-xs font-bold text-[#d9ac3c]">
-              <Filter className="w-4 h-4" />
-              <span>Filtros do Painel</span>
-              <span className="px-2 py-0.5 rounded-md bg-[#211312] border border-[#3b1b18] text-[11px] font-semibold text-[#f2e8d2] tabular-nums">
-                Exibindo {students.length} de {allStudents.length} aluno(s)
-              </span>
-            </div>
-
-            {hasActiveFilters && (
-              <button
-                type="button"
-                onClick={() => {
-                  setPaymentFilter('all');
-                  setCategoryFilter('all');
-                }}
-                className="min-h-[34px] px-2.5 py-1 rounded-lg bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[11px] font-semibold text-[#d9ac3c] flex items-center gap-1.5 cursor-pointer transition-colors"
-              >
-                <RotateCcw className="w-3 h-3" />
-                <span>Limpar filtros</span>
-              </button>
-            )}
-          </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-center">
-            {/* Payment Status Filter Pills */}
-            <div className="lg:col-span-8 flex flex-wrap items-center gap-1.5">
-              <span className="text-[11px] font-semibold text-[#ab9a86] mr-1">
-                Pagamento:
-              </span>
-              {(
-                [
-                  { id: 'all', label: `Todos (${paymentCounts.all})` },
-                  { id: 'ok', label: `Em dia (${paymentCounts.ok})` },
-                  { id: 'atr', label: `Atrasado (${paymentCounts.atr})` },
-                  { id: 'ven', label: `Vence logo (${paymentCounts.ven})` },
-                  ...(paymentCounts.sem > 0
-                    ? [{ id: 'sem' as const, label: `Sem vencimento (${paymentCounts.sem})` }]
-                    : []),
-                ] satisfies { id: 'all' | 'ok' | 'atr' | 'ven' | 'sem'; label: string }[]
-              ).map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => setPaymentFilter(opt.id)}
-                  className={`min-h-[36px] px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer tabular-nums ${
-                    paymentFilter === opt.id
-                      ? opt.id === 'atr'
-                        ? 'bg-[#c0261c] border-[#c0261c] text-white shadow'
-                        : opt.id === 'ok'
-                        ? 'bg-emerald-500 border-emerald-400 text-[#071810] shadow'
-                        : 'bg-[#d9ac3c] border-[#d9ac3c] text-[#17130a] shadow'
-                      : 'bg-[#160d0d] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2] hover:border-[#d9ac3c]/50'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-
-            {/* Training Category Filter Select */}
-            <div className="lg:col-span-4 flex items-center gap-2 min-w-0">
-              <label
-                htmlFor="painel-category-filter"
-                className="text-[11px] font-semibold text-[#ab9a86] shrink-0"
-              >
-                Categoria:
-              </label>
-              <select
-                id="painel-category-filter"
-                value={categoryFilter}
-                onChange={(e) => setCategoryFilter(e.target.value)}
-                className="w-full min-w-0 flex-1 min-h-[40px] px-3 py-1.5 rounded-xl bg-[#160d0d] border border-[#3b1b18] focus:border-[#d9ac3c] text-xs font-semibold text-[#f2e8d2] truncate focus:outline-none"
-              >
-                <option value="all">Todas as Categorias</option>
-                {categoryOptions.map((cat) => (
-                  <option key={cat} value={cat}>
-                    {cat === 'Funcional' ? 'Treino Funcional' : cat}
-                  </option>
-                ))}
-              </select>
-            </div>
           </div>
         </div>
 
@@ -1009,415 +866,84 @@ export const PainelView: React.FC<PainelViewProps> = ({
             </div>
           </div>
         </div>
-
-        {/* Resumo de Performance Semanal (Recharts - Últimos 7 dias por aluno & por dia) */}
-        <WeeklyPerformanceSummaryCard
-          store={filteredStore}
-          onSelectStudent={onSelectStudent}
-        />
-
-        {/* Dashboard de Crescimento Mensal de Alunos & Média de Engajamento nos Treinos */}
-        <CoachGrowthEngagementDashboard store={filteredStore} />
-
-        {/* Metas Macro Nutricionais Personalizadas por Aluno (Proteína, Carboidratos, Gorduras -> Objetivo Diário Automático) */}
-        <CoachMacroGoalsSection
-          store={filteredStore}
-          onUpdateStore={onUpdateStore}
-          onOpenDietPrescription={() => setPainelTab('dieta')}
-        />
       </section>
 
-      {/* 2. Unread Student Feedbacks Inbox (Synced with HTML prototype) */}
-      {unreadFeedbacks.length > 0 && (
-        <div className="card-viking p-5 border-[#d9ac3c]/80 space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="font-cinzel text-base md:text-lg font-bold text-[#d9ac3c] flex items-center gap-2 tabular-nums">
-              <MessageSquare className="w-5 h-5" />
-              <span>Feedbacks dos Alunos ({unreadFeedbacks.length})</span>
-            </h3>
-          </div>
-
-          <div className="space-y-2.5">
-            {unreadFeedbacks.slice(0, 8).map((fb, idx) => (
-              <div
-                key={`${fb.student.id}-${fb.weekIndex}-${fb.exIndex}-${idx}`}
-                className="p-3.5 rounded-xl bg-[#211312] border border-[#3b1b18] space-y-2"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <strong className="text-sm text-[#f2e8d2]">{fb.student.name}</strong>
-                  <span className="text-[#ab9a86] tabular-nums">
-                    S{fb.weekIndex + 1} · Treino {fb.tab} · {fb.exName} ·{' '}
-                    {formatDateBR(fb.date)}
-                  </span>
-                </div>
-                <p className="text-xs text-[#efe6d2] leading-relaxed bg-[#150c0c] p-2.5 rounded-lg border border-[#3b1b18]/80">
-                  "{fb.text}"
-                </p>
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (onOpenWorkoutSheet) {
-                        onOpenWorkoutSheet(fb.student.id, fb.weekIndex, fb.tab);
-                      } else {
-                        onSelectStudent(fb.student.id, 'per');
-                      }
-                    }}
-                    className="px-3.5 py-1.5 rounded-lg bg-[#d9ac3c] text-black font-bold text-xs hover:brightness-110 cursor-pointer whitespace-nowrap"
-                  >
-                    Abrir e responder
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      handleMarkFeedbackRead(fb.student.id, fb.weekIndex, fb.exIndex)
-                    }
-                    className="px-3.5 py-1.5 rounded-lg bg-[#150c0c] border border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2] hover:border-[#d9ac3c] font-semibold text-xs cursor-pointer whitespace-nowrap"
-                  >
-                    Marcar lido
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* 3. Priority Alerts Grid (Overdue + Inactivity) */}
-      {(overdueStudents.length > 0 || inactiveStudents.length > 0) && (
-        <div
-          className={`grid grid-cols-1 ${
-            overdueStudents.length > 0 && inactiveStudents.length > 0 ? 'lg:grid-cols-2' : ''
-          } gap-4`}
-        >
-          {overdueStudents.length > 0 && (
-            <div className="card-viking p-4 sm:p-5 border-[#c0261c]">
-              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-                <h3 className="font-cinzel text-base font-bold text-[#c0261c] flex items-center gap-2 tabular-nums">
-                  <AlertTriangle className="w-5 h-5 shrink-0" />
-                  <span>Pagamentos em Atraso ({overdueStudents.length})</span>
-                </h3>
-                <button
-                  onClick={onNavigateToFinancial}
-                  className="px-3 py-1 rounded-lg bg-[#c0261c] text-white text-xs font-semibold hover:bg-[#a01f17] cursor-pointer whitespace-nowrap"
-                >
-                  Ver Financeiro
-                </button>
-              </div>
-              <div className="space-y-2">
-                {overdueStudents.map((s) => (
-                  <div
-                    key={s.id}
-                    className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg bg-[#211312] border border-[#3b1b18] text-xs tabular-nums"
-                  >
-                    <span className="font-bold text-[#f2e8d2] min-w-0 truncate">{s.name}</span>
-                    <div className="flex items-center gap-2.5 shrink-0">
-                      <span className="text-[#ab9a86]">{formatBRL(s.pay?.val || 0)}</span>
-                      <span className="text-[#c0261c] font-semibold">{getPaymentStatus(s).t}</span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {inactiveStudents.length > 0 && (
-            <div className="card-viking p-4 sm:p-5 border-[#d9ac3c]/60">
-              <h3 className="font-cinzel text-base font-bold text-[#d9ac3c] mb-3 tabular-nums">
-                Alertas de Inatividade · +3 dias ({inactiveStudents.length})
-              </h3>
-              <div className="space-y-2">
-                {inactiveStudents.map((s) => (
-                  <div
-                    key={s.id}
-                    className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-[#211312] border border-[#3b1b18] text-xs"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <strong className="text-sm font-bold text-[#f2e8d2] block truncate">{s.name}</strong>
-                      <span className="text-[#ab9a86] block truncate">{s.mod}</span>
-                    </div>
-                    <button
-                      onClick={() => onSelectStudent(s.id, 'per')}
-                      className="px-3 py-1.5 rounded-lg bg-[#d9ac3c] text-black font-bold text-xs hover:brightness-110 cursor-pointer whitespace-nowrap shrink-0"
-                    >
-                      Abrir Treinos
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* 3.5 Resumo Financeiro Mensal - Projetado vs Recebido */}
-      <MonthlyFinancialSummary
-        store={filteredStore}
-        onNavigateToFinancial={onNavigateToFinancial}
-      />
-
-      {/* 4. Clan Overview Quick Stats */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="card-viking p-3.5 text-center">
-          <b className="font-cinzel text-xl sm:text-2xl font-bold text-[#d9ac3c] block tabular-nums">
-            {students.length}
-          </b>
-          <span className="text-[11px] text-[#ab9a86] uppercase tracking-wider">Guerreiros</span>
-        </div>
-        <div className="card-viking p-3.5 text-center">
-          <b className="font-cinzel text-xl sm:text-2xl font-bold text-[#d9ac3c] block tabular-nums">
-            {totalWeeks}
-          </b>
-          <span className="text-[11px] text-[#ab9a86] uppercase tracking-wider">
-            Semanas Prescritas
-          </span>
-        </div>
-        <div className="card-viking p-3.5 text-center">
-          <b className="font-cinzel text-xl sm:text-2xl font-bold text-[#d9ac3c] block tabular-nums">
-            {totalLogs}
-          </b>
-          <span className="text-[11px] text-[#ab9a86] uppercase tracking-wider">
-            Registros de Carga
-          </span>
-        </div>
-        <div className="card-viking p-3.5 text-center">
-          <b className="font-cinzel text-xl sm:text-2xl font-bold text-[#d9ac3c] block tabular-nums">
-            {(store.templates || []).length}
-          </b>
-          <span className="text-[11px] text-[#ab9a86] uppercase tracking-wider">
-            Templates Salvos
-          </span>
-        </div>
-      </div>
-
-      {/* 5. Resumo de Performance - Evolução Semanal de Volume de Carga (D3.js) */}
-      <ResumoPerformance
-        store={filteredStore}
-        onSelectStudent={onSelectStudent}
-      />
-
-      {/* 6. Recent Activity & Engagement */}
-      <div className="card-viking p-5">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
-          <div className="flex items-center gap-2.5">
-            <span className="p-2 rounded-xl bg-[#d9ac3c]/15 text-[#d9ac3c]">
-              <Clock className="w-5 h-5" />
-            </span>
-            <div>
-              <h3 className="font-cinzel text-base md:text-lg font-bold text-[#f2e8d2]">
-                Atividade Recente & Engajamento
-              </h3>
-              <p className="text-xs text-[#ab9a86] tabular-nums">
-                {students.length} atletas · {recentActivityCounts.activeToday} ativo(s) hoje ·{' '}
-                {recentActivityCounts.inactiveOver3Days} inativo(s)
-              </p>
-            </div>
-          </div>
-        </div>
-
-        {students.length === 0 ? (
-          <div className="p-4 rounded-xl bg-[#170e0e] border border-[#3b1b18] text-center text-xs text-[#ab9a86]">
-            Nenhum atleta corresponde aos filtros selecionados.
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            {students.map((s) => {
-              const act = formatRelativeActivity(s.lastWorkoutTime, s.lastWorkoutDate);
-              const lastDel = s.lastWorkoutDelivery;
-              const hasDrafts = (s.weeks || []).some((w) => !w.pub);
-              const deliveryBadge = lastDel?.studentSeenAt
-                ? { text: 'Visualizado ✓', cls: 'text-emerald-300 border-emerald-500/40 bg-emerald-500/10' }
-                : lastDel?.studentReceivedAt
-                ? { text: 'Recebido ✓', cls: 'text-sky-300 border-sky-500/40 bg-sky-500/10' }
-                : lastDel?.cloudConfirmedAt
-                ? { text: 'Entregue ✓', cls: 'text-[#d9ac3c] border-[#d9ac3c]/40 bg-[#d9ac3c]/10' }
-                : hasDrafts
-                ? { text: 'Rascunho', cls: 'text-amber-300 border-amber-500/40 bg-amber-500/10' }
-                : null;
-              return (
-                <div
-                  key={s.id}
-                  className="p-3 rounded-xl bg-[#170e0e] border border-[#3b1b18] flex items-center justify-between gap-3 hover:border-[#d9ac3c]/50 transition-colors"
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="relative flex-none">
-                      <div className="w-10 h-10 rounded-full border border-[#d9ac3c] bg-[#140b0b] overflow-hidden flex items-center justify-center font-cinzel text-sm font-bold text-[#d9ac3c]">
-                        {s.photo ? (
-                          <img src={s.photo} alt={s.name} className="w-full h-full object-cover" />
-                        ) : (
-                          s.name[0] || '?'
-                        )}
-                      </div>
-                      <span
-                        className={`absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full border-2 border-[#170e0e] ${act.dotClass}`}
-                      />
-                    </div>
-                    <div className="min-w-0">
-                      <strong className="text-xs font-bold text-[#f2e8d2] block truncate">
-                        {s.name}
-                      </strong>
-                      <span className={`text-[11px] font-semibold block truncate ${act.toneClass}`}>
-                        {act.text}
-                      </span>
-                      {deliveryBadge && (
-                        <span
-                          className={`inline-block mt-0.5 px-1.5 py-0.2 rounded border text-[9px] font-bold ${deliveryBadge.cls}`}
-                        >
-                          {deliveryBadge.text}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-
-                  <button
-                    onClick={() => onSelectStudent(s.id, 'per')}
-                    className="px-2.5 py-1.5 rounded-lg bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[11px] font-semibold text-[#f2e8d2] hover:text-[#d9ac3c] transition-colors cursor-pointer flex-none"
-                  >
-                    Treino
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
-
-      {/* 6. Training Calendar */}
-      <TrainingCalendar
-        students={students}
-        store={filteredStore}
-        onUpdateStore={onUpdateStore}
-        onOpenWorkout={(studentId, weekIndex, tab) => {
-          if (onOpenWorkoutSheet) {
-            onOpenWorkoutSheet(studentId, weekIndex, tab);
-          } else {
-            onSelectStudent(studentId, 'per');
-          }
-        }}
-        onOpenStudentView={(studentId, view) => onSelectStudent(studentId, view)}
-      />
-
-      {/* 7. Clan Performance Goals (Modularized) */}
-      <GoalsSection
-        store={filteredStore}
-        studentFilter={effectiveGoalStudentFilter}
-        onChangeStudentFilter={setGoalStudentFilter}
-        onUpdateStore={onUpdateStore}
-        onOpenMonthlyReport={() => setIsMonthlyReportModalOpen(true)}
-      />
-
-      {/* 7.5 Progressão de Cargas, Histórico & Sugestões do Treinador */}
-      <ProgressionTrackerSection
-        store={filteredStore}
-        onUpdateStore={(nextStore) => onUpdateStore?.(nextStore)}
-        onOpenStudentWorkout={(studentId, weekIndex, tab) => {
-          if (onOpenWorkoutSheet && weekIndex !== undefined && tab) {
-            onOpenWorkoutSheet(studentId, weekIndex, tab);
-          } else {
-            onSelectStudent(studentId, 'per');
-          }
-        }}
-      />
-
-      {/* 7.6 Quick shortcut to Prescrição de Dieta Tab */}
-      <div className="card-viking p-4 border-[#d9ac3c]/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <span className="p-2.5 rounded-xl bg-[#34d399]/15 text-[#34d399] border border-[#34d399]/40 shrink-0">
-            <Utensils className="w-5 h-5" />
-          </span>
-          <div>
-            <strong className="font-cinzel text-sm sm:text-base font-bold text-[#d9ac3c] block">
-              Prescrição de Dieta dos Alunos ({publishedDietCount}/{allStudents.length} postadas)
-            </strong>
-            <span className="text-xs text-[#ab9a86]">
-              Monte o cardápio semanal, pré-visualize a tela do aluno e acompanhe os registros na aba exclusiva de Dieta.
-            </span>
-          </div>
-        </div>
+      {/* Sub-Tabs Navigation Bar ("Abas do Painel Técnico") */}
+      <div className="p-1.5 rounded-2xl bg-[#110909] border border-[#3b1b18] grid grid-cols-3 gap-1.5">
         <button
           type="button"
-          onClick={() => setPainelTab('dieta')}
-          className="min-h-[42px] px-4 py-2 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-xs hover:brightness-110 flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+          onClick={() => setPainelSubTab('alunos')}
+          className={`min-h-[42px] px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+            painelSubTab === 'alunos'
+              ? 'bg-[#d9ac3c] text-black shadow-md'
+              : 'bg-[#170c0b] text-[#ab9a86] border border-[#3b1b18]/80 hover:text-[#f2e8d2]'
+          }`}
         >
-          <Utensils className="w-4 h-4" />
-          <span>Abrir Prescrição de Dieta</span>
+          <Users className="w-3.5 h-3.5 shrink-0" />
+          <span className="truncate">Clã & Alunos</span>
+          <span
+            className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold tabular-nums shrink-0 ${
+              painelSubTab === 'alunos'
+                ? 'bg-black/20 text-black'
+                : 'bg-[#211312] text-[#d9ac3c]'
+            }`}
+          >
+            {students.length}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setPainelSubTab('agenda')}
+          className={`min-h-[42px] px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+            painelSubTab === 'agenda'
+              ? 'bg-[#d9ac3c] text-black shadow-md'
+              : 'bg-[#170c0b] text-[#ab9a86] border border-[#3b1b18]/80 hover:text-[#f2e8d2]'
+          }`}
+        >
+          <Calendar className="w-3.5 h-3.5 shrink-0" />
+          <span className="truncate">Agenda & Metas</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setPainelSubTab('gestao')}
+          className={`min-h-[42px] px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+            painelSubTab === 'gestao'
+              ? 'bg-[#d9ac3c] text-black shadow-md'
+              : 'bg-[#170c0b] text-[#ab9a86] border border-[#3b1b18]/80 hover:text-[#f2e8d2]'
+          }`}
+        >
+          <BarChart2 className="w-3.5 h-3.5 shrink-0" />
+          <span className="truncate">Análises & Backups</span>
+          {(overdueStudents.length > 0 || inactiveStudents.length > 0) && (
+            <span
+              className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold tabular-nums shrink-0 ${
+                painelSubTab === 'gestao'
+                  ? 'bg-black/20 text-black'
+                  : 'bg-[#c0261c]/30 text-[#f87171]'
+              }`}
+            >
+              {overdueStudents.length + inactiveStudents.length}
+            </span>
+          )}
         </button>
       </div>
 
-      {/* 8. Load Updates & Upcoming Competitions */}
-      {(loadUpdates.length > 0 || upcomingComps.length > 0) && (
-        <div
-          className={`grid grid-cols-1 ${
-            loadUpdates.length > 0 && upcomingComps.length > 0 ? 'lg:grid-cols-2' : ''
-          } gap-4`}
-        >
-          {loadUpdates.length > 0 && (
-            <div className="card-viking p-5">
-              <h3 className="font-cinzel text-base font-bold text-[#d9ac3c] mb-3">
-                Cargas Atualizadas pelos Alunos
-              </h3>
-              <div className="space-y-2">
-                {loadUpdates.slice(0, 6).map((u, idx) => (
-                  <div
-                    key={idx}
-                    className="p-2.5 rounded-lg bg-[#211312] border border-[#3b1b18] text-xs flex items-center justify-between tabular-nums"
-                  >
-                    <div>
-                      <strong className="text-[#f2e8d2] block">{u.studentName}</strong>
-                      <span className="text-[#ab9a86]">{u.exercise}</span>
-                    </div>
-                    <div className="text-right">
-                      <span className="text-[#d9ac3c] font-bold block">{u.weight} kg</span>
-                      <span className="text-[10px] text-[#ab9a86]">
-                        S{u.week} · {formatDateBR(u.date.slice(0, 10))}
-                      </span>
-                    </div>
-                  </div>
-                ))}
+      {/* Sub-Tab 1 Window: Clã, Filtros, Feedbacks & Atividade */}
+      {painelSubTab === 'alunos' && (
+        <div className="space-y-5 animate-fade-in">
+          {/* Seletor de Filtros do Painel (Status de Pagamento & Categoria de Treinamento) */}
+          <div className="card-viking p-3.5 sm:p-4 border-[#3b1b18] space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-bold text-[#d9ac3c]">
+                <Filter className="w-4 h-4" />
+                <span>Filtros do Clã</span>
+                <span className="px-2 py-0.5 rounded-md bg-[#211312] border border-[#3b1b18] text-[11px] font-semibold text-[#f2e8d2] tabular-nums">
+                  {students.length} de {allStudents.length} aluno(s)
+                </span>
               </div>
-            </div>
-          )}
 
-          {upcomingComps.length > 0 && (
-            <div className="card-viking p-5">
-              <h3 className="font-cinzel text-base font-bold text-[#d9ac3c] mb-3 flex items-center gap-2">
-                <Trophy className="w-5 h-5 text-[#d9ac3c]" />
-                <span>Próximas Competições do Clã</span>
-              </h3>
-              <div className="space-y-2">
-                {upcomingComps.slice(0, 6).map((c, idx) => (
-                  <div
-                    key={idx}
-                    className="flex items-center justify-between p-2.5 rounded-lg bg-[#211312] border border-[#3b1b18] text-xs tabular-nums"
-                  >
-                    <div>
-                      <strong className="text-[#f2e8d2] block">{c.studentName}</strong>
-                      <span className="text-[#ab9a86]">{c.compName}</span>
-                    </div>
-                    <span className="text-[#d9ac3c] font-semibold">{formatDateBR(c.date)}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* 9. Clan Warriors Directory */}
-      <div>
-        <div className="flex items-center justify-between mb-4">
-          <h2 className="font-cinzel text-xl font-bold text-[#d9ac3c]">Seu Clã</h2>
-          <span className="text-xs text-[#ab9a86] tabular-nums">
-            {students.length} Guerreiros Cadastrados
-          </span>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {students.length === 0 ? (
-            <div className="sm:col-span-2 lg:col-span-3 card-viking p-6 text-center space-y-2.5">
-              <p className="text-sm font-semibold text-[#f2e8d2]">
-                Nenhum aluno encontrado para os filtros selecionados.
-              </p>
               {hasActiveFilters && (
                 <button
                   type="button"
@@ -1425,129 +951,685 @@ export const PainelView: React.FC<PainelViewProps> = ({
                     setPaymentFilter('all');
                     setCategoryFilter('all');
                   }}
-                  className="min-h-[38px] px-4 py-1.5 rounded-xl bg-[#d9ac3c] text-black text-xs font-bold cursor-pointer hover:brightness-110"
+                  className="min-h-[32px] px-2.5 py-1 rounded-lg bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[11px] font-semibold text-[#d9ac3c] flex items-center gap-1.5 cursor-pointer transition-colors"
                 >
-                  Limpar filtros
+                  <RotateCcw className="w-3 h-3" />
+                  <span>Limpar filtros</span>
                 </button>
               )}
             </div>
-          ) : (
-          students.map((s) => {
-            const totalRm = LIFTS.reduce((acc, L) => acc + (s.rm[L] || 0), 0);
-            const activeCount = (s.goals || []).filter((g) => g.status === 'em_andamento').length;
-            const paySt = getPaymentStatus(s);
 
-            return (
-              <div key={s.id} className="card-viking p-5 flex flex-col justify-between">
-                <div>
-                  <div className="flex items-center gap-4">
-                    <div className="w-14 h-14 rounded-full border-2 border-[#d9ac3c] bg-[#211312] overflow-hidden flex items-center justify-center font-cinzel text-xl font-bold text-[#d9ac3c] flex-none">
-                      {s.photo ? (
-                        <img src={s.photo} alt={s.name} className="w-full h-full object-cover" />
-                      ) : (
-                        s.name[0] || '?'
-                      )}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-center">
+              <div className="lg:col-span-8 flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] font-semibold text-[#ab9a86] mr-1">
+                  Pagamento:
+                </span>
+                {(
+                  [
+                    { id: 'all', label: `Todos (${paymentCounts.all})` },
+                    { id: 'ok', label: `Em dia (${paymentCounts.ok})` },
+                    { id: 'atr', label: `Atrasado (${paymentCounts.atr})` },
+                    { id: 'ven', label: `Vence logo (${paymentCounts.ven})` },
+                    ...(paymentCounts.sem > 0
+                      ? [{ id: 'sem' as const, label: `Sem vencimento (${paymentCounts.sem})` }]
+                      : []),
+                  ] satisfies { id: 'all' | 'ok' | 'atr' | 'ven' | 'sem'; label: string }[]
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setPaymentFilter(opt.id)}
+                    className={`min-h-[34px] px-3 py-1 rounded-xl text-xs font-bold border transition-all cursor-pointer tabular-nums ${
+                      paymentFilter === opt.id
+                        ? opt.id === 'atr'
+                          ? 'bg-[#c0261c] border-[#c0261c] text-white shadow'
+                          : opt.id === 'ok'
+                          ? 'bg-emerald-500 border-emerald-400 text-[#071810] shadow'
+                          : 'bg-[#d9ac3c] border-[#d9ac3c] text-[#17130a] shadow'
+                        : 'bg-[#160d0d] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2] hover:border-[#d9ac3c]/50'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="lg:col-span-4 flex items-center gap-2 min-w-0">
+                <label
+                  htmlFor="painel-category-filter"
+                  className="text-[11px] font-semibold text-[#ab9a86] shrink-0"
+                >
+                  Categoria:
+                </label>
+                <select
+                  id="painel-category-filter"
+                  value={categoryFilter}
+                  onChange={(e) => setCategoryFilter(e.target.value)}
+                  className="w-full min-w-0 flex-1 min-h-[38px] px-3 py-1 rounded-xl bg-[#160d0d] border border-[#3b1b18] focus:border-[#d9ac3c] text-xs font-semibold text-[#f2e8d2] truncate focus:outline-none"
+                >
+                  <option value="all">Todas as Categorias</option>
+                  {categoryOptions.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat === 'Funcional' ? 'Treino Funcional' : cat}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          </div>
+
+          {/* Clan Warriors Directory */}
+          <div>
+            <div className="flex items-center justify-between mb-3">
+              <h2 className="font-cinzel text-lg sm:text-xl font-bold text-[#d9ac3c]">Seu Clã</h2>
+              <span className="text-xs text-[#ab9a86] tabular-nums">
+                {students.length} Guerreiros Cadastrados
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {students.length === 0 ? (
+                <div className="sm:col-span-2 lg:col-span-3 card-viking p-6 text-center space-y-2.5">
+                  <p className="text-sm font-semibold text-[#f2e8d2]">
+                    Nenhum aluno encontrado para os filtros selecionados.
+                  </p>
+                  {hasActiveFilters && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPaymentFilter('all');
+                        setCategoryFilter('all');
+                      }}
+                      className="min-h-[38px] px-4 py-1.5 rounded-xl bg-[#d9ac3c] text-black text-xs font-bold cursor-pointer hover:brightness-110"
+                    >
+                      Limpar filtros
+                    </button>
+                  )}
+                </div>
+              ) : (
+              students.map((s) => {
+                const totalRm = LIFTS.reduce((acc, L) => acc + (s.rm[L] || 0), 0);
+                const activeCount = (s.goals || []).filter((g) => g.status === 'em_andamento').length;
+                const paySt = getPaymentStatus(s);
+
+                return (
+                  <div key={s.id} className="card-viking p-4 sm:p-5 flex flex-col justify-between">
+                    <div>
+                      <div className="flex items-center gap-3.5">
+                        <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-full border-2 border-[#d9ac3c] bg-[#211312] overflow-hidden flex items-center justify-center font-cinzel text-lg sm:text-xl font-bold text-[#d9ac3c] flex-none">
+                          {s.photo ? (
+                            <img src={s.photo} alt={s.name} className="w-full h-full object-cover" />
+                          ) : (
+                            s.name[0] || '?'
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <h3 className="font-cinzel text-base font-bold text-[#f2e8d2] leading-tight truncate">
+                            {s.name}
+                          </h3>
+                          <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+                            <span className="text-xs text-[#ab9a86]">
+                              {s.mod === 'Funcional' ? 'Treino Funcional' : s.mod}
+                            </span>
+                            <span
+                              className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${
+                                paySt.k === 'atr'
+                                  ? 'bg-[#c0261c]/15 border-[#c0261c]/50 text-[#f87171]'
+                                  : paySt.k === 'ven'
+                                  ? 'bg-[#d9ac3c]/15 border-[#d9ac3c]/50 text-[#d9ac3c]'
+                                  : paySt.k === 'ok'
+                                  ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                                  : 'bg-[#211312] border-[#3b1b18] text-[#ab9a86]'
+                              }`}
+                            >
+                              {paySt.t}
+                            </span>
+                          </div>
+                          <div className="text-xs text-[#d9ac3c] font-semibold mt-0.5 tabular-nums">
+                            Total 1RM: {totalRm} kg
+                          </div>
+                        </div>
+                      </div>
+
+                      <button
+                        onClick={() => {
+                          setGoalStudentFilter(s.id);
+                          setPainelSubTab('agenda');
+                          setTimeout(() => {
+                            document
+                              .getElementById('clan-goals-section')
+                              ?.scrollIntoView({ behavior: 'smooth' });
+                          }, 80);
+                        }}
+                        className="mt-3 w-full p-2.5 rounded-lg bg-[#190e0e] border border-[#3b1b18] hover:border-[#d9ac3c] text-left transition-all group cursor-pointer"
+                      >
+                        <div className="flex items-center justify-between text-xs tabular-nums">
+                          <span className="text-[#f2e8d2] flex items-center gap-1.5 font-semibold group-hover:text-[#d9ac3c]">
+                            <Target className="w-3.5 h-3.5 text-[#d9ac3c]" />
+                            <span>
+                              {activeCount} {activeCount === 1 ? 'Meta Ativa' : 'Metas Ativas'}
+                            </span>
+                          </span>
+                          <span className="text-[10px] text-[#ab9a86] group-hover:text-[#f2e8d2] flex items-center gap-1">
+                            Ver metas <ArrowUpRight className="w-3 h-3" />
+                          </span>
+                        </div>
+                      </button>
                     </div>
-                    <div className="min-w-0 flex-1">
-                      <h3 className="font-cinzel text-base font-bold text-[#f2e8d2] leading-tight truncate">
-                        {s.name}
-                      </h3>
-                      <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
-                        <span className="text-xs text-[#ab9a86]">
-                          {s.mod === 'Funcional' ? 'Treino Funcional' : s.mod}
-                        </span>
-                        <span
-                          className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${
-                            paySt.k === 'atr'
-                              ? 'bg-[#c0261c]/15 border-[#c0261c]/50 text-[#f87171]'
-                              : paySt.k === 'ven'
-                              ? 'bg-[#d9ac3c]/15 border-[#d9ac3c]/50 text-[#d9ac3c]'
-                              : paySt.k === 'ok'
-                              ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
-                              : 'bg-[#211312] border-[#3b1b18] text-[#ab9a86]'
-                          }`}
-                        >
-                          {paySt.t}
-                        </span>
-                      </div>
-                      <div className="text-xs text-[#d9ac3c] font-semibold mt-0.5 tabular-nums">
-                        Total 1RM: {totalRm} kg
-                      </div>
+
+                    <div className="flex flex-wrap gap-2 mt-3.5 pt-3.5 border-t border-[#3b1b18]">
+                      <button
+                        onClick={() => onSelectStudent(s.id, 'per')}
+                        className="px-3 py-1.5 rounded-lg bg-[#d9ac3c] text-black font-semibold text-xs flex items-center gap-1 hover:brightness-110 cursor-pointer"
+                      >
+                        <Calendar className="w-3.5 h-3.5" /> Semanas
+                      </button>
+                      <button
+                        onClick={() => onSelectStudent(s.id, 'evol')}
+                        className="px-3 py-1.5 rounded-lg border border-[#3b1b18] text-[#f2e8d2] font-semibold text-xs flex items-center gap-1 hover:border-[#d9ac3c] cursor-pointer"
+                      >
+                        <TrendingUp className="w-3.5 h-3.5" /> Evolução
+                      </button>
+
+                      <label className="p-1.5 rounded-lg border border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c] cursor-pointer flex items-center justify-center">
+                        <Camera className="w-4 h-4 text-[#d9ac3c]" />
+                        <input
+                          type="file"
+                          accept={IMAGE_ACCEPT_ATTR}
+                          className="sr-only"
+                          onChange={(e) => {
+                            if (e.target.files?.[0]) onUpdatePhoto(s.id, e.target.files[0]);
+                            e.target.value = '';
+                          }}
+                        />
+                      </label>
+
+                      <button
+                        onClick={() => onEditStudent(s)}
+                        className="p-1.5 rounded-lg border border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c] cursor-pointer"
+                        title="Editar aluno"
+                      >
+                        <Edit className="w-4 h-4 text-[#d9ac3c]" />
+                      </button>
+
+                      <button
+                        onClick={() => onDeleteStudent(s.id)}
+                        className="p-1.5 rounded-lg border border-[#3b1b18] text-[#c0261c] hover:bg-[#c0261c] hover:text-white cursor-pointer"
+                        title="Excluir aluno"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
                     </div>
                   </div>
+                );
+              })
+              )}
+            </div>
+          </div>
 
-                  <button
-                    onClick={() => {
-                      setGoalStudentFilter(s.id);
-                      document
-                        .getElementById('clan-goals-section')
-                        ?.scrollIntoView({ behavior: 'smooth' });
-                    }}
-                    className="mt-3.5 w-full p-2.5 rounded-lg bg-[#190e0e] border border-[#3b1b18] hover:border-[#d9ac3c] text-left transition-all group cursor-pointer"
+          {/* Unread Student Feedbacks Inbox */}
+          {unreadFeedbacks.length > 0 && (
+            <div className="card-viking p-5 border-[#d9ac3c]/80 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="font-cinzel text-base md:text-lg font-bold text-[#d9ac3c] flex items-center gap-2 tabular-nums">
+                  <MessageSquare className="w-5 h-5" />
+                  <span>Feedbacks dos Alunos ({unreadFeedbacks.length})</span>
+                </h3>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {unreadFeedbacks.slice(0, 8).map((fb, idx) => (
+                  <div
+                    key={`${fb.student.id}-${fb.weekIndex}-${fb.exIndex}-${idx}`}
+                    className="p-3.5 rounded-xl bg-[#211312] border border-[#3b1b18] space-y-2 flex flex-col justify-between"
                   >
-                    <div className="flex items-center justify-between text-xs tabular-nums">
-                      <span className="text-[#f2e8d2] flex items-center gap-1.5 font-semibold group-hover:text-[#d9ac3c]">
-                        <Target className="w-3.5 h-3.5 text-[#d9ac3c]" />
-                        <span>
-                          {activeCount} {activeCount === 1 ? 'Meta Ativa' : 'Metas Ativas'}
+                    <div className="space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <strong className="text-sm text-[#f2e8d2]">{fb.student.name}</strong>
+                        <span className="text-[#ab9a86] tabular-nums">
+                          S{fb.weekIndex + 1} · Treino {fb.tab} · {fb.exName} ·{' '}
+                          {formatDateBR(fb.date)}
                         </span>
-                      </span>
-                      <span className="text-[10px] text-[#ab9a86] group-hover:text-[#f2e8d2] flex items-center gap-1">
-                        Ver metas <ArrowUpRight className="w-3 h-3" />
-                      </span>
+                      </div>
+                      <p className="text-xs text-[#efe6d2] leading-relaxed bg-[#150c0c] p-2.5 rounded-lg border border-[#3b1b18]/80">
+                        "{fb.text}"
+                      </p>
                     </div>
-                  </button>
-                </div>
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (onOpenWorkoutSheet) {
+                            onOpenWorkoutSheet(fb.student.id, fb.weekIndex, fb.tab);
+                          } else {
+                            onSelectStudent(fb.student.id, 'per');
+                          }
+                        }}
+                        className="px-3.5 py-1.5 rounded-lg bg-[#d9ac3c] text-black font-bold text-xs hover:brightness-110 cursor-pointer whitespace-nowrap"
+                      >
+                        Abrir e responder
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleMarkFeedbackRead(fb.student.id, fb.weekIndex, fb.exIndex)
+                        }
+                        className="px-3.5 py-1.5 rounded-lg bg-[#150c0c] border border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2] hover:border-[#d9ac3c] font-semibold text-xs cursor-pointer whitespace-nowrap"
+                      >
+                        Marcar lido
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
-                <div className="flex flex-wrap gap-2 mt-4 pt-4 border-t border-[#3b1b18]">
-                  <button
-                    onClick={() => onSelectStudent(s.id, 'per')}
-                    className="px-3 py-1.5 rounded-lg bg-[#d9ac3c] text-black font-semibold text-xs flex items-center gap-1 hover:brightness-110 cursor-pointer"
-                  >
-                    <Calendar className="w-3.5 h-3.5" /> Semanas
-                  </button>
-                  <button
-                    onClick={() => onSelectStudent(s.id, 'evol')}
-                    className="px-3 py-1.5 rounded-lg border border-[#3b1b18] text-[#f2e8d2] font-semibold text-xs flex items-center gap-1 hover:border-[#d9ac3c] cursor-pointer"
-                  >
-                    <TrendingUp className="w-3.5 h-3.5" /> Evolução
-                  </button>
-
-                  <label className="p-1.5 rounded-lg border border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c] cursor-pointer flex items-center justify-center">
-                    <Camera className="w-4 h-4 text-[#d9ac3c]" />
-                    <input
-                      type="file"
-                      accept={IMAGE_ACCEPT_ATTR}
-                      className="sr-only"
-                      onChange={(e) => {
-                        if (e.target.files?.[0]) onUpdatePhoto(s.id, e.target.files[0]);
-                        e.target.value = '';
-                      }}
-                    />
-                  </label>
-
-                  <button
-                    onClick={() => onEditStudent(s)}
-                    className="p-1.5 rounded-lg border border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c] cursor-pointer"
-                    title="Editar aluno"
-                  >
-                    <Edit className="w-4 h-4 text-[#d9ac3c]" />
-                  </button>
-
-                  <button
-                    onClick={() => onDeleteStudent(s.id)}
-                    className="p-1.5 rounded-lg border border-[#3b1b18] text-[#c0261c] hover:bg-[#c0261c] hover:text-white cursor-pointer"
-                    title="Excluir aluno"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
+          {/* Recent Activity & Engagement */}
+          <div className="card-viking p-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+              <div className="flex items-center gap-2.5">
+                <span className="p-2 rounded-xl bg-[#d9ac3c]/15 text-[#d9ac3c]">
+                  <Clock className="w-5 h-5" />
+                </span>
+                <div>
+                  <h3 className="font-cinzel text-base md:text-lg font-bold text-[#f2e8d2]">
+                    Atividade Recente & Engajamento
+                  </h3>
+                  <p className="text-xs text-[#ab9a86] tabular-nums">
+                    {students.length} atletas · {recentActivityCounts.activeToday} ativo(s) hoje ·{' '}
+                    {recentActivityCounts.inactiveOver3Days} inativo(s)
+                  </p>
                 </div>
               </div>
-            );
-          })
-          )}
+            </div>
+
+            {students.length === 0 ? (
+              <div className="p-4 rounded-xl bg-[#170e0e] border border-[#3b1b18] text-center text-xs text-[#ab9a86]">
+                Nenhum atleta corresponde aos filtros selecionados.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {students.map((s) => {
+                  const act = formatRelativeActivity(s.lastWorkoutTime, s.lastWorkoutDate);
+                  const lastDel = s.lastWorkoutDelivery;
+                  const hasDrafts = (s.weeks || []).some((w) => !w.pub);
+                  const deliveryBadge = lastDel?.studentSeenAt
+                    ? { text: 'Visualizado ✓', cls: 'text-emerald-300 border-emerald-500/40 bg-emerald-500/10' }
+                    : lastDel?.studentReceivedAt
+                    ? { text: 'Recebido ✓', cls: 'text-sky-300 border-sky-500/40 bg-sky-500/10' }
+                    : lastDel?.cloudConfirmedAt
+                    ? { text: 'Entregue ✓', cls: 'text-[#d9ac3c] border-[#d9ac3c]/40 bg-[#d9ac3c]/10' }
+                    : hasDrafts
+                    ? { text: 'Rascunho', cls: 'text-amber-300 border-amber-500/40 bg-amber-500/10' }
+                    : null;
+                  return (
+                    <div
+                      key={s.id}
+                      className="p-3 rounded-xl bg-[#170e0e] border border-[#3b1b18] flex items-center justify-between gap-3 hover:border-[#d9ac3c]/50 transition-colors"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="relative flex-none">
+                          <div className="w-10 h-10 rounded-full border border-[#d9ac3c] bg-[#140b0b] overflow-hidden flex items-center justify-center font-cinzel text-sm font-bold text-[#d9ac3c]">
+                            {s.photo ? (
+                              <img src={s.photo} alt={s.name} className="w-full h-full object-cover" />
+                            ) : (
+                              s.name[0] || '?'
+                            )}
+                          </div>
+                          <span
+                            className={`absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full border-2 border-[#170e0e] ${act.dotClass}`}
+                          />
+                        </div>
+                        <div className="min-w-0">
+                          <strong className="text-xs font-bold text-[#f2e8d2] block truncate">
+                            {s.name}
+                          </strong>
+                          <span className={`text-[11px] font-semibold block truncate ${act.toneClass}`}>
+                            {act.text}
+                          </span>
+                          {deliveryBadge && (
+                            <span
+                              className={`inline-block mt-0.5 px-1.5 py-0.2 rounded border text-[9px] font-bold ${deliveryBadge.cls}`}
+                            >
+                              {deliveryBadge.text}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <button
+                        onClick={() => onSelectStudent(s.id, 'per')}
+                        className="px-2.5 py-1.5 rounded-lg bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[11px] font-semibold text-[#f2e8d2] hover:text-[#d9ac3c] transition-colors cursor-pointer flex-none"
+                      >
+                        Treino
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </div>
-      </div>
+      )}
+
+      {/* Sub-Tab 2 Window: Agenda, Metas & Progressões */}
+      {painelSubTab === 'agenda' && (
+        <div className="space-y-5 animate-fade-in">
+          <TrainingCalendar
+            students={students}
+            store={filteredStore}
+            onUpdateStore={onUpdateStore}
+            onOpenWorkout={(studentId, weekIndex, tab) => {
+              if (onOpenWorkoutSheet) {
+                onOpenWorkoutSheet(studentId, weekIndex, tab);
+              } else {
+                onSelectStudent(studentId, 'per');
+              }
+            }}
+            onOpenStudentView={(studentId, view) => onSelectStudent(studentId, view)}
+          />
+
+          <GoalsSection
+            store={filteredStore}
+            studentFilter={effectiveGoalStudentFilter}
+            onChangeStudentFilter={setGoalStudentFilter}
+            onUpdateStore={onUpdateStore}
+            onOpenMonthlyReport={() => setIsMonthlyReportModalOpen(true)}
+          />
+
+          <ProgressionTrackerSection
+            store={filteredStore}
+            onUpdateStore={(nextStore) => onUpdateStore?.(nextStore)}
+            onOpenStudentWorkout={(studentId, weekIndex, tab) => {
+              if (onOpenWorkoutSheet && weekIndex !== undefined && tab) {
+                onOpenWorkoutSheet(studentId, weekIndex, tab);
+              } else {
+                onSelectStudent(studentId, 'per');
+              }
+            }}
+          />
+
+          <CoachMacroGoalsSection
+            store={filteredStore}
+            onUpdateStore={onUpdateStore}
+            onOpenDietPrescription={() => setPainelTab('dieta')}
+          />
+
+          {(loadUpdates.length > 0 || upcomingComps.length > 0) && (
+            <div
+              className={`grid grid-cols-1 ${
+                loadUpdates.length > 0 && upcomingComps.length > 0 ? 'lg:grid-cols-2' : ''
+              } gap-4`}
+            >
+              {loadUpdates.length > 0 && (
+                <div className="card-viking p-5">
+                  <h3 className="font-cinzel text-base font-bold text-[#d9ac3c] mb-3">
+                    Cargas Atualizadas pelos Alunos
+                  </h3>
+                  <div className="space-y-2">
+                    {loadUpdates.slice(0, 6).map((u, idx) => (
+                      <div
+                        key={idx}
+                        className="p-2.5 rounded-lg bg-[#211312] border border-[#3b1b18] text-xs flex items-center justify-between tabular-nums"
+                      >
+                        <div>
+                          <strong className="text-[#f2e8d2] block">{u.studentName}</strong>
+                          <span className="text-[#ab9a86]">{u.exercise}</span>
+                        </div>
+                        <div className="text-right">
+                          <span className="text-[#d9ac3c] font-bold block">{u.weight} kg</span>
+                          <span className="text-[10px] text-[#ab9a86]">
+                            S{u.week} · {formatDateBR(u.date.slice(0, 10))}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {upcomingComps.length > 0 && (
+                <div className="card-viking p-5">
+                  <h3 className="font-cinzel text-base font-bold text-[#d9ac3c] mb-3 flex items-center gap-2">
+                    <Trophy className="w-5 h-5 text-[#d9ac3c]" />
+                    <span>Próximas Competições do Clã</span>
+                  </h3>
+                  <div className="space-y-2">
+                    {upcomingComps.slice(0, 6).map((c, idx) => (
+                      <div
+                        key={idx}
+                        className="flex items-center justify-between p-2.5 rounded-lg bg-[#211312] border border-[#3b1b18] text-xs tabular-nums"
+                      >
+                        <div>
+                          <strong className="text-[#f2e8d2] block">{c.studentName}</strong>
+                          <span className="text-[#ab9a86]">{c.compName}</span>
+                        </div>
+                        <span className="text-[#d9ac3c] font-semibold">{formatDateBR(c.date)}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="card-viking p-4 border-[#d9ac3c]/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <span className="p-2.5 rounded-xl bg-[#34d399]/15 text-[#34d399] border border-[#34d399]/40 shrink-0">
+                <Utensils className="w-5 h-5" />
+              </span>
+              <div>
+                <strong className="font-cinzel text-sm sm:text-base font-bold text-[#d9ac3c] block">
+                  Prescrição de Dieta dos Alunos ({publishedDietCount}/{allStudents.length} postadas)
+                </strong>
+                <span className="text-xs text-[#ab9a86]">
+                  Monte o cardápio semanal e acompanhe os registros na aba exclusiva de Dieta.
+                </span>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setPainelTab('dieta')}
+              className="min-h-[40px] px-4 py-2 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-xs hover:brightness-110 flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+            >
+              <Utensils className="w-4 h-4" />
+              <span>Abrir Prescrição de Dieta</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Sub-Tab 3 Window: Análises, Alertas, Financeiro & Backups */}
+      {painelSubTab === 'gestao' && (
+        <div className="space-y-5 animate-fade-in">
+          {/* Quick Export & Backup Box */}
+          <div className="card-viking p-4 sm:p-5 border-[#3b1b18] space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="font-cinzel text-base font-bold text-[#d9ac3c]">
+                  Central de Relatórios & Backups
+                </h3>
+                <p className="text-xs text-[#ab9a86]">
+                  Exportação financeira em PDF e cópias de segurança dos dados da consultoria
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+              <button
+                onClick={handleExportFinancialPDF}
+                disabled={isGeneratingPDF}
+                className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#f2e8d2] font-bold text-xs flex items-center justify-center gap-2 disabled:opacity-50 transition-all cursor-pointer"
+              >
+                {isGeneratingPDF ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Gerando PDF...</span>
+                  </>
+                ) : (
+                  <>
+                    <FileDown className="w-4 h-4 text-[#d9ac3c]" />
+                    <span>Financeiro (PDF)</span>
+                  </>
+                )}
+              </button>
+
+              <button
+                onClick={() => {
+                  exportBackupJSON(store);
+                  appToast('Backup estruturado .json exportado com sucesso!', 'success');
+                }}
+                className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#f2e8d2] font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer"
+              >
+                <Download className="w-4 h-4 text-[#d9ac3c]" />
+                <span>Backup JSON</span>
+              </button>
+
+              <label className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[#211312] border border-emerald-500/50 hover:bg-emerald-500/20 text-emerald-300 font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer">
+                <Upload className="w-4 h-4 text-emerald-400 shrink-0" />
+                <span>Restaurar Backup</span>
+                <input
+                  type="file"
+                  accept=".json,application/json"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) void handleImportBackup(f);
+                    e.target.value = '';
+                  }}
+                />
+              </label>
+
+              <button
+                onClick={() => void handleRestoreAutoBackup()}
+                className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[#211312] border border-blue-500/50 hover:bg-blue-500/20 text-blue-300 font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer"
+              >
+                <ShieldCheck className="w-4 h-4 text-blue-400 shrink-0" />
+                <span>Auto-Backup Seguro</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Priority Alerts Grid (Overdue + Inactivity) */}
+          {(overdueStudents.length > 0 || inactiveStudents.length > 0) && (
+            <div
+              className={`grid grid-cols-1 ${
+                overdueStudents.length > 0 && inactiveStudents.length > 0 ? 'lg:grid-cols-2' : ''
+              } gap-4`}
+            >
+              {overdueStudents.length > 0 && (
+                <div className="card-viking p-4 sm:p-5 border-[#c0261c]">
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                    <h3 className="font-cinzel text-base font-bold text-[#c0261c] flex items-center gap-2 tabular-nums">
+                      <AlertTriangle className="w-5 h-5 shrink-0" />
+                      <span>Pagamentos em Atraso ({overdueStudents.length})</span>
+                    </h3>
+                    <button
+                      onClick={onNavigateToFinancial}
+                      className="px-3 py-1 rounded-lg bg-[#c0261c] text-white text-xs font-semibold hover:bg-[#a01f17] cursor-pointer whitespace-nowrap"
+                    >
+                      Ver Financeiro
+                    </button>
+                  </div>
+                  <div className="space-y-2">
+                    {overdueStudents.map((s) => (
+                      <div
+                        key={s.id}
+                        className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg bg-[#211312] border border-[#3b1b18] text-xs tabular-nums"
+                      >
+                        <span className="font-bold text-[#f2e8d2] min-w-0 truncate">{s.name}</span>
+                        <div className="flex items-center gap-2.5 shrink-0">
+                          <span className="text-[#ab9a86]">{formatBRL(s.pay?.val || 0)}</span>
+                          <span className="text-[#c0261c] font-semibold">{getPaymentStatus(s).t}</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {inactiveStudents.length > 0 && (
+                <div className="card-viking p-4 sm:p-5 border-[#d9ac3c]/60">
+                  <h3 className="font-cinzel text-base font-bold text-[#d9ac3c] mb-3 tabular-nums">
+                    Alertas de Inatividade · +3 dias ({inactiveStudents.length})
+                  </h3>
+                  <div className="space-y-2">
+                    {inactiveStudents.map((s) => (
+                      <div
+                        key={s.id}
+                        className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-[#211312] border border-[#3b1b18] text-xs"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <strong className="text-sm font-bold text-[#f2e8d2] block truncate">{s.name}</strong>
+                          <span className="text-[#ab9a86] block truncate">{s.mod}</span>
+                        </div>
+                        <button
+                          onClick={() => onSelectStudent(s.id, 'per')}
+                          className="px-3 py-1.5 rounded-lg bg-[#d9ac3c] text-black font-bold text-xs hover:brightness-110 cursor-pointer whitespace-nowrap shrink-0"
+                        >
+                          Abrir Treinos
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Clan Overview Quick Stats */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="card-viking p-3.5 text-center">
+              <b className="font-cinzel text-xl sm:text-2xl font-bold text-[#d9ac3c] block tabular-nums">
+                {students.length}
+              </b>
+              <span className="text-[11px] text-[#ab9a86] uppercase tracking-wider">Guerreiros</span>
+            </div>
+            <div className="card-viking p-3.5 text-center">
+              <b className="font-cinzel text-xl sm:text-2xl font-bold text-[#d9ac3c] block tabular-nums">
+                {totalWeeks}
+              </b>
+              <span className="text-[11px] text-[#ab9a86] uppercase tracking-wider">
+                Semanas Prescritas
+              </span>
+            </div>
+            <div className="card-viking p-3.5 text-center">
+              <b className="font-cinzel text-xl sm:text-2xl font-bold text-[#d9ac3c] block tabular-nums">
+                {totalLogs}
+              </b>
+              <span className="text-[11px] text-[#ab9a86] uppercase tracking-wider">
+                Registros de Carga
+              </span>
+            </div>
+            <div className="card-viking p-3.5 text-center">
+              <b className="font-cinzel text-xl sm:text-2xl font-bold text-[#d9ac3c] block tabular-nums">
+                {(store.templates || []).length}
+              </b>
+              <span className="text-[11px] text-[#ab9a86] uppercase tracking-wider">
+                Templates Salvos
+              </span>
+            </div>
+          </div>
+
+          <WeeklyPerformanceSummaryCard
+            store={filteredStore}
+            onSelectStudent={onSelectStudent}
+          />
+
+          <CoachGrowthEngagementDashboard store={filteredStore} />
+
+          <MonthlyFinancialSummary
+            store={filteredStore}
+            onNavigateToFinancial={onNavigateToFinancial}
+          />
+
+          <ResumoPerformance
+            store={filteredStore}
+            onSelectStudent={onSelectStudent}
+          />
+        </div>
+      )}
 
         </>
       )}

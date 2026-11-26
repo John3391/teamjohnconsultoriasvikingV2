@@ -68,6 +68,7 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
   onUpdateStore,
   onSelectStudentId,
 }) => {
+  const [evolTab, setEvolTab] = useState<'graficos' | 'metas' | 'registros'>('graficos');
   const [periodFilter, setPeriodFilter] = useState<'w' | 'm' | 'y'>('m');
   const [gainMode, setGainMode] = useState<'kg' | 'pct'>('kg');
   const [focusedLift, setFocusedLift] = useState<'all' | 'Agachamento' | 'Supino' | 'Terra'>('all');
@@ -79,19 +80,25 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
   const bwWeightInputRef = useRef<HTMLInputElement>(null);
 
   const handleJumpToLoadLogger = () => {
-    const el = document.getElementById('manual-load-logger');
-    if (el) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }
-    setTimeout(() => loadWeightInputRef.current?.focus(), 250);
+    setEvolTab('registros');
+    setTimeout(() => {
+      const el = document.getElementById('manual-load-logger');
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+      setTimeout(() => loadWeightInputRef.current?.focus(), 200);
+    }, 60);
   };
 
   const handleJumpToBwLogger = () => {
-    const el = document.getElementById('bw-logger');
-    if (el) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }
-    setTimeout(() => bwWeightInputRef.current?.focus(), 250);
+    setEvolTab('registros');
+    setTimeout(() => {
+      const el = document.getElementById('bw-logger');
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+      setTimeout(() => bwWeightInputRef.current?.focus(), 200);
+    }, 60);
   };
 
   // Load logger state
@@ -851,31 +858,88 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
         </div>
       </div>
 
-      {/* Period Filter Buttons */}
-      <div className="flex gap-2">
-        {(
-          [
-            ['w', 'Semanal'],
-            ['m', 'Mensal'],
-            ['y', 'Anual'],
-          ] as const
-        ).map(([key, label]) => (
+      {/* Navigation Tabs + Period Filter Bar */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+        <div className="p-1.5 rounded-2xl bg-[#110909] border border-[#3b1b18] grid grid-cols-3 gap-1.5 flex-1">
           <button
-            key={key}
-            onClick={() => setPeriodFilter(key)}
-            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all ${
-              periodFilter === key
-                ? 'bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] shadow-md'
-                : 'bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c]'
+            type="button"
+            onClick={() => setEvolTab('graficos')}
+            className={`min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+              evolTab === 'graficos'
+                ? 'bg-[#d9ac3c] text-black shadow-md'
+                : 'bg-[#170c0b] text-[#ab9a86] border border-[#3b1b18]/80 hover:text-[#f2e8d2]'
             }`}
           >
-            {label}
+            <LineChartIcon className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">Resumo & Gráficos</span>
           </button>
-        ))}
+
+          <button
+            type="button"
+            onClick={() => setEvolTab('metas')}
+            className={`min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+              evolTab === 'metas'
+                ? 'bg-[#d9ac3c] text-black shadow-md'
+                : 'bg-[#170c0b] text-[#ab9a86] border border-[#3b1b18]/80 hover:text-[#f2e8d2]'
+            }`}
+          >
+            <Medal className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">Metas, PRs & Rankings</span>
+            {prModel.prCount > 0 && (
+              <span
+                className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold tabular-nums shrink-0 ${
+                  evolTab === 'metas' ? 'bg-black/20 text-black' : 'bg-[#211312] text-[#d9ac3c]'
+                }`}
+              >
+                {prModel.prCount}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setEvolTab('registros')}
+            className={`min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+              evolTab === 'registros'
+                ? 'bg-[#d9ac3c] text-black shadow-md'
+                : 'bg-[#170c0b] text-[#ab9a86] border border-[#3b1b18]/80 hover:text-[#f2e8d2]'
+            }`}
+          >
+            <Dumbbell className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">Registrar & Histórico</span>
+          </button>
+        </div>
+
+        {/* Period Filter Buttons */}
+        <div className="flex gap-1.5 p-1 rounded-xl bg-[#110909] border border-[#3b1b18] self-start lg:self-auto">
+          {(
+            [
+              ['w', 'Semanal'],
+              ['m', 'Mensal'],
+              ['y', 'Anual'],
+            ] as const
+          ).map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() => setPeriodFilter(key)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                periodFilter === key
+                  ? 'bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] shadow'
+                  : 'text-[#ab9a86] hover:text-[#f2e8d2]'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
       </div>
 
-      {/* Printable Report Wrapper Container */}
-      <div ref={reportRef} className="space-y-6 p-2 rounded-2xl bg-[#080505]">
+      {/* Printable Report Wrapper Container (Tab 1: Resumo & Gráficos) */}
+      <div
+        ref={reportRef}
+        className={`${evolTab === 'graficos' ? 'block' : 'hidden'} space-y-5 p-2 rounded-2xl bg-[#080505]`}
+      >
         {/* PDF Header Card */}
         <div className="card-viking p-4 sm:p-5 border-[#d9ac3c] flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0">
@@ -1082,210 +1146,6 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
           lib={store.lib}
           onLogFirstLoad={handleJumpToLoadLogger}
         />
-
-        {/* Personal Record (PR) Badges Showcase per Exercise */}
-        <div className="card-viking p-4 sm:p-5 space-y-4 border-[#d9ac3c]/60">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="space-y-0.5">
-              <div className="flex flex-wrap items-center gap-2">
-                <h3 className="font-cinzel text-base sm:text-lg font-bold text-[#d9ac3c] flex items-center gap-2">
-                  <Medal className="w-5 h-5 text-[#e8c056] shrink-0" />
-                  <span>Badges de Personal Record (PR)</span>
-                </h3>
-                {prModel.prCount > 0 && (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#d9ac3c]/20 border border-[#d9ac3c]/70 text-[#f5d478] text-xs font-bold tabular-nums">
-                    <Medal className="w-3.5 h-3.5 text-[#e8c056]" />
-                    {prModel.prCount} {prModel.prCount === 1 ? 'exercício em PR' : 'exercícios em PR'}
-                  </span>
-                )}
-              </div>
-              <p className="text-xs sm:text-sm text-[#ab9a86]">
-                Exercícios onde a carga atual superou o registro anterior recebem automaticamente a medalha de Personal Record.
-              </p>
-            </div>
-
-            {prModel.orderedList.length > 0 && (
-              <div className="flex items-center gap-1 p-1 rounded-xl bg-[#150c0c] border border-[#3b1b18] self-start sm:self-auto">
-                <button
-                  type="button"
-                  onClick={() => setPrFilterMode('all')}
-                  className={`min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
-                    prFilterMode === 'all'
-                      ? 'bg-[#d9ac3c] text-black'
-                      : 'text-[#ab9a86] hover:text-[#f2e8d2]'
-                  }`}
-                >
-                  Todos ({prModel.orderedList.length})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPrFilterMode('prs')}
-                  className={`min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5 ${
-                    prFilterMode === 'prs'
-                      ? 'bg-[#d9ac3c] text-black'
-                      : 'text-[#ab9a86] hover:text-[#f2e8d2]'
-                  }`}
-                >
-                  <Medal className="w-3.5 h-3.5" />
-                  <span>Somente PRs ({prModel.prCount})</span>
-                </button>
-              </div>
-            )}
-          </div>
-
-          {(() => {
-            const visibleExercises =
-              prFilterMode === 'prs'
-                ? prModel.orderedList.filter((item) => item.hasSurpassedPrevious)
-                : prModel.orderedList;
-
-            if (prModel.orderedList.length === 0) {
-              return (
-                <div className="p-6 text-center text-sm text-[#ab9a86] bg-[#150c0c] rounded-xl border border-[#3b1b18]">
-                  Registre cargas em dois ou mais treinos para desbloquear automaticamente seus Badges de Personal Record.
-                </div>
-              );
-            }
-
-            if (visibleExercises.length === 0) {
-              return (
-                <div className="p-6 text-center text-sm text-[#ab9a86] bg-[#150c0c] rounded-xl border border-[#3b1b18]">
-                  Nenhum exercício superou o registro anterior ainda. Continue progredindo suas cargas para conquistar a medalha de PR!
-                </div>
-              );
-            }
-
-            return (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                {visibleExercises.map((item) => {
-                  const hasPR = item.hasSurpassedPrevious;
-                  return (
-                    <div
-                      key={item.liftName}
-                      className={`p-3.5 rounded-xl border transition-all flex flex-col justify-between gap-2.5 min-w-0 ${
-                        hasPR
-                          ? 'bg-gradient-to-br from-[#261a10] via-[#1a100e] to-[#140b0b] border-[#d9ac3c] shadow-[0_0_18px_rgba(217,172,60,0.14)]'
-                          : 'bg-[#150c0c] border-[#3b1b18]'
-                      }`}
-                    >
-                      <div className="flex items-start justify-between gap-2 min-w-0">
-                        <div className="min-w-0 flex-1">
-                          <h4 className="font-bold text-sm sm:text-base text-[#f2e8d2] truncate">
-                            {item.liftName}
-                          </h4>
-                          <span className="text-[11px] text-[#ab9a86] block tabular-nums">
-                            Atualizado em {formatDateBR(item.latestDate)}
-                          </span>
-                        </div>
-
-                        {hasPR ? (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] text-[11px] font-extrabold uppercase tracking-wide shadow shrink-0">
-                            <Medal className="w-3.5 h-3.5 shrink-0" />
-                            <span>{item.isAllTimePR ? 'Personal Record' : 'Novo Avanço'}</span>
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#211312] border border-[#3b1b18] text-[#ab9a86] text-[10px] font-semibold shrink-0">
-                            {item.sessionsCount > 1 ? 'Estável' : '1º Registro'}
-                          </span>
-                        )}
-                      </div>
-
-                      <div className="flex items-baseline justify-between gap-2 pt-1 border-t border-[#3b1b18]/60">
-                        <div className="tabular-nums">
-                          <span className="text-[11px] text-[#ab9a86] block">Carga Atual</span>
-                          <strong
-                            className={`font-cinzel text-lg sm:text-xl font-bold ${
-                              hasPR ? 'text-[#e8c056]' : 'text-[#f2e8d2]'
-                            }`}
-                          >
-                            {item.latestWeight} kg
-                          </strong>
-                          <span className="text-xs text-[#ab9a86] ml-1.5">
-                            × {item.latestReps} {item.latestReps === 1 ? 'rep' : 'reps'}
-                          </span>
-                        </div>
-
-                        {item.previousWeight !== null ? (
-                          <div className="text-right tabular-nums shrink-0">
-                            <span className="text-[11px] text-[#ab9a86] block">
-                              Anterior: {item.previousWeight} kg
-                            </span>
-                            {item.deltaWeightKg !== null && (
-                              <span
-                                className={`text-xs font-bold inline-flex items-center gap-1 ${
-                                  item.deltaWeightKg > 0
-                                    ? 'text-emerald-400'
-                                    : item.deltaWeightKg < 0
-                                    ? 'text-[#f87171]'
-                                    : 'text-[#ab9a86]'
-                                }`}
-                              >
-                                {item.deltaWeightKg > 0 ? `+${item.deltaWeightKg}` : item.deltaWeightKg} kg
-                                {item.deltaWeightPct !== null && (
-                                  <span className="text-[11px] opacity-90">
-                                    ({item.deltaWeightPct > 0 ? '+' : ''}
-                                    {item.deltaWeightPct}%)
-                                  </span>
-                                )}
-                              </span>
-                            )}
-                          </div>
-                        ) : (
-                          <span className="text-[11px] text-[#ab9a86] tabular-nums">
-                            e1RM: {item.latestE1rm} kg
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            );
-          })()}
-        </div>
-
-        {/* RM Goals Section (Target Setting + Progress % Bar Chart) */}
-        <RmGoalsSection
-          student={student}
-          readOnly={readOnly}
-          currentRms={latestRmByLift}
-          onUpdateStore={onUpdateStore}
-        />
-
-        {/* Body Weight Goals Section (Target Setting + Visual Progress Line) */}
-        <BodyWeightGoalsSection
-          student={student}
-          readOnly={readOnly}
-          onUpdateStore={onUpdateStore}
-        />
-
-        {/* Water Intake Section (Daily Water Goal + Interactive Hydration Counter) */}
-        <WaterIntakeSection
-          student={student}
-          readOnly={readOnly}
-          onUpdateStore={onUpdateStore}
-        />
-
-        {/* Salão de Conquistas & Medalhas */}
-        <BadgesSection student={student} lib={store.lib} />
-
-        {/* Team Cardio Ranking Section */}
-        <CardioRankingSection students={store.students} lib={store.lib} />
-
-        {/* Team 1RM Ranking Section */}
-        <TeamRmRankingSection students={store.students} lib={store.lib} />
-
-        {/* Top 5 Team Ranking by Lift (Agachamento, Supino, Terra) */}
-        <TopLiftsRankingSection
-          students={store.students}
-          currentStudentId={student.id}
-          lib={store.lib}
-          readOnly={readOnly}
-          onSelectStudentId={onSelectStudentId}
-        />
-
-        {/* Competitive Category RM Comparison Section */}
-        <CompetitiveRmComparisonSection student={student} store={store} />
 
         {/* Interactive Recharts RM History Line Chart (All Lifts Chronological) */}
         <RmHistoryChart student={student} lib={store.lib} onLogFirstLoad={handleJumpToLoadLogger} />
@@ -2246,130 +2106,335 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
         </div>
       </div>
 
-      {/* Bodyweight Registration Form & Log List */}
-      <div id="bw-logger" className="card-viking p-5 space-y-3">
-        <h4 className="text-xs font-bold text-[#d9ac3c] uppercase tracking-wider">
-          Registrar Nova Medição de Peso Corporal
-        </h4>
-        <form onSubmit={handleAddBwLog} className="flex flex-wrap items-center gap-2">
-          <input
-            type="date"
-            value={bwDate}
-            onChange={(e) => setBwDate(e.target.value)}
-            className="bg-[#211312] border border-[#3b1b18] rounded-xl px-3 py-2 text-xs text-[#f2e8d2]"
-            required
-          />
-          <input
-            ref={bwWeightInputRef}
-            type="number"
-            step="0.1"
-            placeholder="Peso Corporal (kg)"
-            value={bwWeight}
-            onChange={(e) => setBwWeight(e.target.value)}
-            className="bg-[#211312] border border-[#3b1b18] rounded-xl px-3 py-2 text-xs text-[#f2e8d2] w-36"
-            required
-          />
-          <button
-            type="submit"
-            className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-xs hover:brightness-110 flex items-center gap-1"
-          >
-            <Plus className="w-4 h-4" /> Registrar Peso
-          </button>
-        </form>
+      {/* Tab 2 Window: Metas, PRs & Rankings */}
+      {evolTab === 'metas' && (
+        <div className="space-y-5 animate-fade-in">
+          {/* Personal Record (PR) Badges Showcase per Exercise */}
+          <div className="card-viking p-4 sm:p-5 space-y-4 border-[#d9ac3c]/60">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-0.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="font-cinzel text-base sm:text-lg font-bold text-[#d9ac3c] flex items-center gap-2">
+                    <Medal className="w-5 h-5 text-[#e8c056] shrink-0" />
+                    <span>Badges de Personal Record (PR)</span>
+                  </h3>
+                  {prModel.prCount > 0 && (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#d9ac3c]/20 border border-[#d9ac3c]/70 text-[#f5d478] text-xs font-bold tabular-nums">
+                      <Medal className="w-3.5 h-3.5 text-[#e8c056]" />
+                      {prModel.prCount} {prModel.prCount === 1 ? 'exercício em PR' : 'exercícios em PR'}
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs sm:text-sm text-[#ab9a86]">
+                  Exercícios onde a carga atual superou o registro anterior recebem automaticamente a medalha de Personal Record.
+                </p>
+              </div>
 
-        {/* BW Log History Table */}
-        {bwLogsList.length > 0 && (
-          <div className="overflow-x-auto pt-2">
-            <table className="w-full text-left text-xs border-collapse">
-              <thead>
-                <tr className="text-[#ab9a86] border-b border-[#3b1b18] uppercase tracking-wider text-[10px]">
-                  <th className="py-2 px-2">Data</th>
-                  <th className="py-2 px-2">Peso Corporal</th>
-                  <th className="py-2 px-2 text-right">Ação</th>
-                </tr>
-              </thead>
-              <tbody>
-                {[...bwLogsList].reverse().map((item, idx) => {
-                  const actualIdx = bwLogsList.indexOf(item);
-                  return (
-                    <tr key={idx} className="border-b border-[#3b1b18]/50 hover:bg-[#211312]">
-                      <td className="py-2 px-2 text-[#f2e8d2]">{formatDateBR(item.d)}</td>
-                      <td className="py-2 px-2 text-[#34d399] font-bold">{item.bw} kg</td>
-                      <td className="py-2 px-2 text-right">
-                        <button
-                          onClick={() => handleDeleteBwLog(actualIdx)}
-                          className="p-1 text-[#c0261c] hover:bg-[#c0261c]/20 rounded"
-                          title="Excluir medição"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+              {prModel.orderedList.length > 0 && (
+                <div className="flex items-center gap-1 p-1 rounded-xl bg-[#150c0c] border border-[#3b1b18] self-start sm:self-auto">
+                  <button
+                    type="button"
+                    onClick={() => setPrFilterMode('all')}
+                    className={`min-h-[38px] px-3 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                      prFilterMode === 'all'
+                        ? 'bg-[#d9ac3c] text-black'
+                        : 'text-[#ab9a86] hover:text-[#f2e8d2]'
+                    }`}
+                  >
+                    Todos ({prModel.orderedList.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPrFilterMode('prs')}
+                    className={`min-h-[38px] px-3 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5 ${
+                      prFilterMode === 'prs'
+                        ? 'bg-[#d9ac3c] text-black'
+                        : 'text-[#ab9a86] hover:text-[#f2e8d2]'
+                    }`}
+                  >
+                    <Medal className="w-3.5 h-3.5" />
+                    <span>Somente PRs ({prModel.prCount})</span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {(() => {
+              const visibleExercises =
+                prFilterMode === 'prs'
+                  ? prModel.orderedList.filter((item) => item.hasSurpassedPrevious)
+                  : prModel.orderedList;
+
+              if (prModel.orderedList.length === 0) {
+                return (
+                  <div className="p-6 text-center text-sm text-[#ab9a86] bg-[#150c0c] rounded-xl border border-[#3b1b18]">
+                    Registre cargas em dois ou mais treinos para desbloquear automaticamente seus Badges de Personal Record.
+                  </div>
+                );
+              }
+
+              if (visibleExercises.length === 0) {
+                return (
+                  <div className="p-6 text-center text-sm text-[#ab9a86] bg-[#150c0c] rounded-xl border border-[#3b1b18]">
+                    Nenhum exercício superou o registro anterior ainda. Continue progredindo suas cargas para conquistar a medalha de PR!
+                  </div>
+                );
+              }
+
+              return (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {visibleExercises.map((item) => {
+                    const hasPR = item.hasSurpassedPrevious;
+                    return (
+                      <div
+                        key={item.liftName}
+                        className={`p-3.5 rounded-xl border transition-all flex flex-col justify-between gap-2.5 min-w-0 ${
+                          hasPR
+                            ? 'bg-gradient-to-br from-[#261a10] via-[#1a100e] to-[#140b0b] border-[#d9ac3c] shadow-[0_0_18px_rgba(217,172,60,0.14)]'
+                            : 'bg-[#150c0c] border-[#3b1b18]'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2 min-w-0">
+                          <div className="min-w-0 flex-1">
+                            <h4 className="font-bold text-sm sm:text-base text-[#f2e8d2] truncate">
+                              {item.liftName}
+                            </h4>
+                            <span className="text-[11px] text-[#ab9a86] block tabular-nums">
+                              Atualizado em {formatDateBR(item.latestDate)}
+                            </span>
+                          </div>
+
+                          {hasPR ? (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] text-[11px] font-extrabold uppercase tracking-wide shadow shrink-0">
+                              <Medal className="w-3.5 h-3.5 shrink-0" />
+                              <span>{item.isAllTimePR ? 'Personal Record' : 'Novo Avanço'}</span>
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#211312] border border-[#3b1b18] text-[#ab9a86] text-[10px] font-semibold shrink-0">
+                              {item.sessionsCount > 1 ? 'Estável' : '1º Registro'}
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex items-baseline justify-between gap-2 pt-1 border-t border-[#3b1b18]/60">
+                          <div className="tabular-nums">
+                            <span className="text-[11px] text-[#ab9a86] block">Carga Atual</span>
+                            <strong
+                              className={`font-cinzel text-lg sm:text-xl font-bold ${
+                                hasPR ? 'text-[#e8c056]' : 'text-[#f2e8d2]'
+                              }`}
+                            >
+                              {item.latestWeight} kg
+                            </strong>
+                            <span className="text-xs text-[#ab9a86] ml-1.5">
+                              × {item.latestReps} {item.latestReps === 1 ? 'rep' : 'reps'}
+                            </span>
+                          </div>
+
+                          {item.previousWeight !== null ? (
+                            <div className="text-right tabular-nums shrink-0">
+                              <span className="text-[11px] text-[#ab9a86] block">
+                                Anterior: {item.previousWeight} kg
+                              </span>
+                              {item.deltaWeightKg !== null && (
+                                <span
+                                  className={`text-xs font-bold inline-flex items-center gap-1 ${
+                                    item.deltaWeightKg > 0
+                                      ? 'text-emerald-400'
+                                      : item.deltaWeightKg < 0
+                                      ? 'text-[#f87171]'
+                                      : 'text-[#ab9a86]'
+                                  }`}
+                                >
+                                  {item.deltaWeightKg > 0 ? `+${item.deltaWeightKg}` : item.deltaWeightKg} kg
+                                  {item.deltaWeightPct !== null && (
+                                    <span className="text-[11px] opacity-90">
+                                      ({item.deltaWeightPct > 0 ? '+' : ''}
+                                      {item.deltaWeightPct}%)
+                                    </span>
+                                  )}
+                                </span>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-[11px] text-[#ab9a86] tabular-nums">
+                              e1RM: {item.latestE1rm} kg
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })()}
           </div>
-        )}
-      </div>
 
-      {/* Manual Load Logger */}
-      <div id="manual-load-logger" className="card-viking p-5 space-y-3">
-        <h3 className="font-cinzel text-base font-bold text-[#d9ac3c]">
-          Registrar Carga de Treino
-        </h3>
-        <form onSubmit={handleAddLog} className="flex flex-wrap items-center gap-2">
-          <input
-            type="date"
-            value={logDate}
-            onChange={(e) => setLogDate(e.target.value)}
-            className="bg-[#211312] border border-[#3b1b18] rounded-xl px-3 py-2 text-xs text-[#f2e8d2]"
+          <RmGoalsSection
+            student={student}
+            readOnly={readOnly}
+            currentRms={latestRmByLift}
+            onUpdateStore={onUpdateStore}
           />
-          <select
-            value={logLift}
-            onChange={(e) => setLogLift(e.target.value)}
-            className="bg-[#211312] border border-[#3b1b18] rounded-xl px-3 py-2 text-xs text-[#f2e8d2]"
-          >
-            {Array.from(
-              new Set([
-                ...LIFTS,
-                ...store.lib.map((item) => item.n),
-              ])
-            ).map((l) => (
-              <option key={l} value={l}>
-                {l}
-              </option>
-            ))}
-          </select>
-          <input
-            ref={loadWeightInputRef}
-            type="number"
-            step="0.5"
-            placeholder="Carga (kg)"
-            value={logWeight}
-            onChange={(e) => setLogWeight(e.target.value)}
-            className="bg-[#211312] border border-[#3b1b18] rounded-xl px-3 py-2 text-xs text-[#f2e8d2] w-28"
-            required
-          />
-          <input
-            type="number"
-            placeholder="Reps"
-            value={logReps}
-            onChange={(e) => setLogReps(e.target.value)}
-            className="bg-[#211312] border border-[#3b1b18] rounded-xl px-3 py-2 text-xs text-[#f2e8d2] w-20"
-            required
-          />
-          <button
-            type="submit"
-            className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-xs hover:brightness-110 flex items-center gap-1"
-          >
-            <Plus className="w-4 h-4" /> Salvar Carga
-          </button>
-        </form>
-      </div>
 
-      {/* Log History Table (Full Management) */}
-      <div className="card-viking p-5 space-y-3">
+          <BodyWeightGoalsSection
+            student={student}
+            readOnly={readOnly}
+            onUpdateStore={onUpdateStore}
+          />
+
+          <WaterIntakeSection
+            student={student}
+            readOnly={readOnly}
+            onUpdateStore={onUpdateStore}
+          />
+
+          <BadgesSection student={student} lib={store.lib} />
+
+          <CardioRankingSection students={store.students} lib={store.lib} />
+
+          <TeamRmRankingSection students={store.students} lib={store.lib} />
+
+          <TopLiftsRankingSection
+            students={store.students}
+            currentStudentId={student.id}
+            lib={store.lib}
+            readOnly={readOnly}
+            onSelectStudentId={onSelectStudentId}
+          />
+
+          <CompetitiveRmComparisonSection student={student} store={store} />
+        </div>
+      )}
+
+      {/* Tab 3 Window: Registrar & Histórico */}
+      {evolTab === 'registros' && (
+        <div className="space-y-5 animate-fade-in">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
+            {/* Manual Load Logger */}
+            <div id="manual-load-logger" className="card-viking p-4 sm:p-5 space-y-3">
+              <h3 className="font-cinzel text-base font-bold text-[#d9ac3c]">
+                Registrar Carga de Treino
+              </h3>
+              <form onSubmit={handleAddLog} className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                <input
+                  type="date"
+                  value={logDate}
+                  onChange={(e) => setLogDate(e.target.value)}
+                  className="col-span-2 sm:col-span-2 bg-[#211312] border border-[#3b1b18] rounded-xl px-3 py-2 text-xs text-[#f2e8d2]"
+                />
+                <select
+                  value={logLift}
+                  onChange={(e) => setLogLift(e.target.value)}
+                  className="col-span-2 sm:col-span-2 bg-[#211312] border border-[#3b1b18] rounded-xl px-3 py-2 text-xs text-[#f2e8d2]"
+                >
+                  {Array.from(
+                    new Set([
+                      ...LIFTS,
+                      ...store.lib.map((item) => item.n),
+                    ])
+                  ).map((l) => (
+                    <option key={l} value={l}>
+                      {l}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  ref={loadWeightInputRef}
+                  type="number"
+                  step="0.5"
+                  placeholder="Carga (kg)"
+                  value={logWeight}
+                  onChange={(e) => setLogWeight(e.target.value)}
+                  className="bg-[#211312] border border-[#3b1b18] rounded-xl px-3 py-2 text-xs text-[#f2e8d2]"
+                  required
+                />
+                <input
+                  type="number"
+                  placeholder="Reps"
+                  value={logReps}
+                  onChange={(e) => setLogReps(e.target.value)}
+                  className="bg-[#211312] border border-[#3b1b18] rounded-xl px-3 py-2 text-xs text-[#f2e8d2]"
+                  required
+                />
+                <button
+                  type="submit"
+                  className="col-span-2 px-4 py-2 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-xs hover:brightness-110 flex items-center justify-center gap-1 cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" /> Salvar Carga
+                </button>
+              </form>
+            </div>
+
+            {/* Bodyweight Registration Form & Log List */}
+            <div id="bw-logger" className="card-viking p-4 sm:p-5 space-y-3">
+              <h3 className="font-cinzel text-base font-bold text-[#d9ac3c]">
+                Registrar Peso Corporal
+              </h3>
+              <form onSubmit={handleAddBwLog} className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                <input
+                  type="date"
+                  value={bwDate}
+                  onChange={(e) => setBwDate(e.target.value)}
+                  className="bg-[#211312] border border-[#3b1b18] rounded-xl px-3 py-2 text-xs text-[#f2e8d2]"
+                  required
+                />
+                <input
+                  ref={bwWeightInputRef}
+                  type="number"
+                  step="0.1"
+                  placeholder="Peso (kg)"
+                  value={bwWeight}
+                  onChange={(e) => setBwWeight(e.target.value)}
+                  className="bg-[#211312] border border-[#3b1b18] rounded-xl px-3 py-2 text-xs text-[#f2e8d2]"
+                  required
+                />
+                <button
+                  type="submit"
+                  className="col-span-2 sm:col-span-1 px-4 py-2 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-xs hover:brightness-110 flex items-center justify-center gap-1 cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" /> Registrar Peso
+                </button>
+              </form>
+
+              {bwLogsList.length > 0 && (
+                <div className="overflow-x-auto pt-1 max-h-48 overflow-y-auto">
+                  <table className="w-full text-left text-xs border-collapse">
+                    <thead>
+                      <tr className="text-[#ab9a86] border-b border-[#3b1b18] uppercase tracking-wider text-[10px]">
+                        <th className="py-1.5 px-2">Data</th>
+                        <th className="py-1.5 px-2">Peso Corporal</th>
+                        <th className="py-1.5 px-2 text-right">Ação</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {[...bwLogsList].reverse().map((item, idx) => {
+                        const actualIdx = bwLogsList.indexOf(item);
+                        return (
+                          <tr key={idx} className="border-b border-[#3b1b18]/50 hover:bg-[#211312]">
+                            <td className="py-1.5 px-2 text-[#f2e8d2]">{formatDateBR(item.d)}</td>
+                            <td className="py-1.5 px-2 text-[#34d399] font-bold">{item.bw} kg</td>
+                            <td className="py-1.5 px-2 text-right">
+                              <button
+                                onClick={() => handleDeleteBwLog(actualIdx)}
+                                className="p-1 text-[#c0261c] hover:bg-[#c0261c]/20 rounded cursor-pointer"
+                                title="Excluir medição"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Log History Table (Full Management) */}
+          <div className="card-viking p-5 space-y-3">
         <h3 className="font-cinzel text-base font-bold text-[#d9ac3c]">Todos os Registros de Carga</h3>
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs border-collapse">
@@ -2454,6 +2519,8 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
         onUpdateStore={onUpdateStore}
         canEdit={readOnly}
       />
+        </div>
+      )}
 
       {/* Bottom Comprehensive PDF Export Banner (Load Gains, Volume Chart & Medals) */}
       <div className="pt-6 pb-4 flex justify-center">
