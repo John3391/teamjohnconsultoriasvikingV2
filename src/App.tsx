@@ -282,7 +282,7 @@ export default function App() {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
       const now = Date.now();
-      if (now - lastResumeSyncAt < 120_000) return;
+      if (now - lastResumeSyncAt < 900_000) return;
       lastResumeSyncAt = now;
       if (getPendingSyncCount() > 0) {
         void flushPendingStoreSync();
@@ -306,7 +306,7 @@ export default function App() {
     const triggerOnlineReconnect = () => {
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
       const now = Date.now();
-      if (now - lastResumeSyncAt < 15_000) return;
+      if (now - lastResumeSyncAt < 60_000) return;
       lastResumeSyncAt = now;
       if (getPendingSyncCount() > 0) {
         void flushPendingStoreSync();
@@ -346,11 +346,9 @@ export default function App() {
         },
         filterStudentId
       );
-    }, 300_000);
+    }, 1_800_000);
 
     document.addEventListener('visibilitychange', triggerResumeSync);
-    window.addEventListener('focus', triggerResumeSync);
-    window.addEventListener('pageshow', triggerResumeSync);
     window.addEventListener('online', triggerOnlineReconnect);
 
     return () => {
@@ -360,8 +358,6 @@ export default function App() {
       unsubscribeAppUpdate();
       unsubscribe();
       document.removeEventListener('visibilitychange', triggerResumeSync);
-      window.removeEventListener('focus', triggerResumeSync);
-      window.removeEventListener('pageshow', triggerResumeSync);
       window.removeEventListener('online', triggerOnlineReconnect);
     };
   }, [storeFilterStudentId]);

@@ -3643,7 +3643,7 @@ const startStoreRestFallbackPolling = (onUpdate: (store: TeamStore) => void, fil
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
     if (isRemoteSyncQuotaBlocked()) return;
     void refreshStoreFromServer(onUpdate, { filterStudentId });
-  }, 120_000);
+  }, 900_000);
 };
 
 const attachStoreListeners = (
