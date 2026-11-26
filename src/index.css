@@ -127,12 +127,10 @@
 
 @keyframes viewEnter {
   from {
-    opacity: 0.65;
-    transform: translateY(4px);
+    opacity: 0.72;
   }
   to {
     opacity: 1;
-    transform: translateY(0);
   }
 }
 
@@ -141,8 +139,7 @@
 }
 
 .animate-view-enter {
-  animation: viewEnter 150ms cubic-bezier(0.22, 1, 0.36, 1) both;
-  will-change: opacity, transform;
+  animation: viewEnter 140ms ease-out;
 }
 
 .animate-slide-up {

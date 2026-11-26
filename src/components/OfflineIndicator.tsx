@@ -108,7 +108,7 @@ export const OfflineIndicator: React.FC<OfflineIndicatorProps> = ({ restTargetTi
 
   return (
     <div
-      className={`fixed left-1/2 -translate-x-1/2 z-40 flex flex-col items-center gap-2 max-w-[calc(100vw-2rem)] transition-all duration-200 ${
+      className={`fixed left-1/2 -translate-x-1/2 md:left-auto md:right-5 md:translate-x-0 z-40 flex flex-col items-center md:items-end gap-2 max-w-[calc(100vw-2rem)] transition-all duration-200 ${
         isRestTimerActive
           ? 'bottom-[calc(8.75rem+env(safe-area-inset-bottom,0px))] md:bottom-24'
           : 'bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))] md:bottom-4'

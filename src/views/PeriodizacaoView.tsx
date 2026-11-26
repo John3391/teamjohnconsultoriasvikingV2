@@ -6077,19 +6077,19 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
           className={
             studentHomeEmbedded
               ? 'w-full'
-              : 'fixed inset-0 z-50 bg-black/85 backdrop-blur-xs flex items-end md:items-center justify-center p-0 md:p-4'
+              : 'fixed inset-0 z-50 bg-black/85 backdrop-blur-xs flex items-end md:items-center justify-center p-0 md:p-5 lg:p-8'
           }
         >
           <div
             className={
               studentHomeEmbedded
                 ? 'card-viking border-[#d9ac3c]/60 rounded-2xl w-full flex flex-col shadow-xl overflow-hidden'
-                : 'bg-[#150c0c] border-t md:border border-[#d9ac3c] rounded-none md:rounded-2xl w-full max-w-3xl h-[100dvh] md:h-auto md:max-h-[92dvh] flex flex-col shadow-2xl overflow-hidden animate-slide-up'
+                : 'bg-[#150c0c] border-t md:border border-[#d9ac3c] rounded-none md:rounded-2xl w-full max-w-3xl lg:max-w-5xl xl:max-w-6xl h-[100dvh] md:h-[90dvh] md:max-h-[900px] flex flex-col shadow-2xl overflow-hidden animate-slide-up'
             }
           >
             {/* Sheet Header with Live Session Progress */}
             <div className="shrink-0 border-b border-[#3b1b18] bg-[#211312]">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-3 py-2.5 sm:px-5 sm:py-3.5 md:px-6 md:py-4">
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 px-3 py-2.5 sm:px-5 sm:py-3.5 lg:px-6">
                 <div className="min-w-0 flex-1">
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
@@ -6190,14 +6190,14 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                       </button>
                     )}
                   </div>
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] sm:text-xs text-[#ab9a86] tabular-nums mt-0.5">
-                    <span className="truncate">
+                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] sm:text-xs text-[#ab9a86] tabular-nums mt-1">
+                    <span>
                       Treino {activeTab}: {tabCompletedExercises}/{tabExercises.length} exerc. ·{' '}
                       {tabDoneSets}/{tabTotalSets} séries ·{' '}
                       {getWeekPctMetrics(activeWeek).effectivePct}% 1RM · RPE {activeWeek.r}
                     </span>
                     {!readOnly && (
-                      <label className="inline-flex items-center gap-1 text-[10px] text-[#ab9a86]">
+                      <label className="inline-flex items-center gap-1 text-[10px] sm:text-[11px] text-[#ab9a86]">
                         <span>Base %:</span>
                         <input
                           type="number"
@@ -8356,7 +8356,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                         )}
 
                         {activeWeek.tr.length > 1 && (
-                          <div className="hidden sm:flex items-center justify-between gap-2 px-1 text-[11px] text-[#ab9a86]">
+                          <div className="hidden sm:flex md:hidden items-center justify-between gap-2 px-1 text-[11px] text-[#ab9a86]">
                             <button
                               type="button"
                               disabled={!prevDayLetter}
@@ -8461,7 +8461,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                       </button>
                     </div>
                   ) : !activeWeek.notes?.[activeTab] && !readOnly ? (
-                      <div className="flex justify-end">
+                      <div className="flex justify-end md:hidden">
                         <button
                           onClick={() => {
                             setNoteInput('');
@@ -12461,6 +12461,19 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
 
                               {!readOnly && workoutExercises.length > 0 && (
                                 <div className="flex flex-wrap items-center gap-1.5">
+                                  {!activeWeek.notes?.[activeTab] && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setNoteInput('');
+                                        setShowNoteModal(true);
+                                      }}
+                                      className="hidden md:inline-flex px-2.5 py-1.5 rounded-lg bg-[#150c0c] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#d9ac3c] text-xs font-semibold items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                                      title={`Adicionar nota rápida ao Treino ${activeTab}`}
+                                    >
+                                      <span>📝 Nota</span>
+                                    </button>
+                                  )}
                                   <button
                                     type="button"
                                     onClick={() =>
@@ -12563,7 +12576,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                   <div
                                     ref={stepperContainerRef}
                                     data-no-swipe="true"
-                                    className="flex gap-1.5 overflow-x-auto no-scrollbar py-0.5 scroll-smooth"
+                                    className="flex md:flex-wrap gap-1.5 overflow-x-auto md:overflow-visible no-scrollbar py-0.5 scroll-smooth"
                                   >
                                   {workoutExercises.map(({ x: exItem }, idx) => {
                                     const total = getExerciseSetsCount(exItem, store.lib);
@@ -12604,11 +12617,8 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                             title={`RPE ${itemRpeStats.effectiveRpe} (${itemRpeStyle.label})`}
                                           />
                                         )}
-                                        <span>
-                                          {idx + 1}.{' '}
-                                          {exItem.n.length > 16
-                                            ? exItem.n.slice(0, 14) + '…'
-                                            : exItem.n}
+                                        <span className="max-w-[140px] md:max-w-[230px] truncate">
+                                          {idx + 1}. {exItem.n}
                                         </span>
                                         {isDone && <span className="font-bold">✔</span>}
                                       </button>
@@ -12619,7 +12629,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
 
                                 {/* Slim Mobile Pagination Dots */}
                                 {workoutExercises.length > 1 && (
-                                  <div className="flex items-center justify-center gap-1.5 px-1">
+                                  <div className="flex md:hidden items-center justify-center gap-1.5 px-1">
                                     {workoutExercises.map(({ x: dotEx }, dIdx) => {
                                       const total = getExerciseSetsCount(dotEx, store.lib);
                                       const dnMap = dotEx.dn || {};
@@ -12927,13 +12937,19 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                             </div>
                           )
                         ) : (
-                          /* Full List or Accordion Mode */
-                          <div className="space-y-3">
+                          /* Full List or Accordion Mode (2-col on wide desktop screens for faster scanning/editing) */
+                          <div
+                            className={
+                              workoutExercises.length > 1 && workoutViewMode === 'list'
+                                ? 'grid grid-cols-1 xl:grid-cols-2 gap-3.5 items-start'
+                                : 'space-y-3'
+                            }
+                          >
                             {workoutExercises.map((item, idx) =>
                               renderExerciseCard(item, idx, false)
                             )}
                             {workoutExercises.length === 0 && (
-                              <div className="card-viking p-8 text-center text-[#ab9a86] text-xs space-y-3">
+                              <div className="xl:col-span-2 card-viking p-8 text-center text-[#ab9a86] text-xs space-y-3">
                                 <p>Nenhum exercício cadastrado no Treino {activeTab}.</p>
                                 {!readOnly && (
                                   <button
