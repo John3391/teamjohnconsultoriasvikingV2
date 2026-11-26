@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, useRef, lazy, Suspense, startTransition } from 'react';
+import React, { useState, useEffect, useRef, lazy, Suspense, startTransition, useMemo } from 'react';
 import { TeamStore, UserSession, Student, ExerciseLibraryItem, ChatMessage } from './types';
 import {
   genWeeks,
@@ -240,7 +240,10 @@ export default function App() {
   const [loginMessage, setLoginMessage] = useState<string | null>(null);
   const [hasSyncedServer, setHasSyncedServer] = useState<boolean>(false);
 
-  const storeFilterStudentId = session?.r === 'a' ? session.id : null;
+  const storeFilterStudentId = useMemo(
+    () => (session?.r === 'a' ? session.id : null),
+    [session?.r, session?.id]
+  );
 
   // Subscribe to real-time Firebase Firestore database updates, PC IndexedDB recovery, sync & app update status
   useEffect(() => {
