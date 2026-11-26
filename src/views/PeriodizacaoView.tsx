@@ -561,6 +561,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
   const [exportModalConfig, setExportModalConfig] =
     useState<WorkoutExportModalConfig | null>(null);
   const [isSmartPlanningOpen, setIsSmartPlanningOpen] = useState<boolean>(false);
+  const [showMobileReferenceOverview, setShowMobileReferenceOverview] = useState<boolean>(false);
 
   const lastConfettiRef = useRef<{ key: string; at: number } | null>(null);
   const triggerWorkoutConfetti = (sessionKey: string, force = false) => {
@@ -3431,25 +3432,25 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
   const activeWeek = activeWeekIndex !== null ? student.weeks[activeWeekIndex] : null;
 
   return (
-    <div className="space-y-6 animate-fade-in">
+    <div className="space-y-3.5 sm:space-y-6 animate-fade-in">
       {!studentHomeEmbedded && (
         <>
       {/* Automatic Inactivity Reminder Banner (> 3 days without workout) */}
       {isInactiveAlert && (
-        <div className="card-viking p-4 border-[#c0261c] bg-gradient-to-r from-[#2a0b09] to-[#1a0706] flex flex-wrap items-center justify-between gap-4 shadow-lg animate-fade-in">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-full bg-[#c0261c]/20 border border-[#c0261c] flex items-center justify-center text-xl flex-none">
+        <div className="card-viking p-3 sm:p-4 border-[#c0261c] bg-gradient-to-r from-[#2a0b09] to-[#1a0706] flex flex-wrap items-center justify-between gap-2.5 sm:gap-4 shadow-lg animate-fade-in">
+          <div className="flex items-center gap-2.5 sm:gap-3">
+            <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-full bg-[#c0261c]/20 border border-[#c0261c] flex items-center justify-center text-base sm:text-xl flex-none">
               ⚠️
             </div>
             <div>
-              <strong className="text-sm text-[#f2e8d2] block font-bold">
+              <strong className="text-xs sm:text-sm text-[#f2e8d2] block font-bold leading-snug">
                 {readOnly
-                  ? `⚔️ Lembrete de Treino: Você não registra um treino há ${daysInactive} dias!`
+                  ? `${daysInactive} dias sem registro de treino`
                   : `⚠️ Alerta de Inatividade: ${student.name} está sem registrar treinos há ${daysInactive} dias!`}
               </strong>
-              <span className="text-xs text-[#ab9a86]">
+              <span className="text-[11px] sm:text-xs text-[#ab9a86]">
                 {readOnly
-                  ? 'Abra a semana ativa para registrar suas séries e manter o ritmo de periodização!'
+                  ? 'Abra sua semana ativa abaixo para registrar as séries.'
                   : `Último registro de treino em ${formatDateBR(iso(lastWorkoutDateObj))}.`}
               </span>
             </div>
@@ -3492,6 +3493,41 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
         </div>
       )}
 
+      {/* Mobile Objective Toggle for Secondary Reference Cards (Student View) */}
+      {readOnly && (
+        <button
+          type="button"
+          onClick={() => setShowMobileReferenceOverview((prev) => !prev)}
+          className="md:hidden w-full min-h-[42px] px-3 py-2 rounded-xl bg-[#150c0c] border border-[#3b1b18] hover:border-[#d9ac3c]/60 flex items-center justify-between gap-2 text-left transition-colors cursor-pointer"
+        >
+          <span className="flex items-center gap-2 min-w-0">
+            <TrendingUp className="w-4 h-4 text-[#d9ac3c] shrink-0" />
+            <span className="text-xs font-semibold text-[#f2e8d2] truncate">
+              {showMobileReferenceOverview
+                ? 'Ocultar Mapa de Cargas e 1RMs'
+                : 'Mapa de Cargas, 1RMs e Competições'}
+            </span>
+          </span>
+          <span className="flex items-center gap-1.5 shrink-0">
+            {activeWeek && (
+              <span className="px-2 py-0.5 rounded bg-[#211312] border border-[#d9ac3c]/40 text-[10px] font-bold text-[#d9ac3c] tabular-nums">
+                {activeWeek.ph} · {getWeekPctMetrics(activeWeek).effectivePct}%
+              </span>
+            )}
+            {showMobileReferenceOverview ? (
+              <ChevronUp className="w-4 h-4 text-[#ab9a86]" />
+            ) : (
+              <ChevronDown className="w-4 h-4 text-[#ab9a86]" />
+            )}
+          </span>
+        </button>
+      )}
+
+      <div
+        className={`${
+          readOnly && !showMobileReferenceOverview ? 'hidden md:block' : 'block'
+        } space-y-4 sm:space-y-6`}
+      >
       {/* Powerlifting Division & Equipment 1RMs Card */}
       {student.mod === 'Powerlifting' && (() => {
         const activeDivMeta = getDivisionMeta(student.division);
@@ -4719,9 +4755,10 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
           )}
         </div>
       </div>
+      </div>
 
       {/* View Mode Toggle & Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 bg-[#211312] border border-[#3b1b18] p-3 rounded-2xl">
+      <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3 bg-[#211312] border border-[#3b1b18] p-2 sm:p-3 rounded-xl sm:rounded-2xl">
         <div className="flex items-center gap-2">
           <button
             type="button"
@@ -5558,7 +5595,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                     setActiveWeekIndex(originalIndex);
                     setActiveTab(w.tr[0] || 'A');
                   }}
-                  className="card-viking p-4 cursor-pointer hover:border-[#d9ac3c] transition-all"
+                  className="card-viking p-3 sm:p-4 cursor-pointer hover:border-[#d9ac3c] transition-all"
                 >
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                     <div className="flex items-center gap-2 sm:gap-3 flex-wrap">

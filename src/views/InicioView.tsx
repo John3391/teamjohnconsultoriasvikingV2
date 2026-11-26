@@ -295,10 +295,10 @@ export const InicioView: React.FC<InicioViewProps> = ({
 
       {/* New Workout Notification Banner */}
       {unseenNewCount > 0 && (
-        <div className="card-viking p-4 border-[#d9ac3c] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 bg-gradient-to-r from-[#2e1d08] to-[#1a100e] shadow-lg">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-full bg-[#d9ac3c]/20 border border-[#d9ac3c] flex items-center justify-center flex-none">
-              <Bell className="w-5 h-5 text-[#d9ac3c] animate-bounce" />
+        <div className="card-viking p-3 sm:p-4 border-[#d9ac3c] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 sm:gap-3 bg-gradient-to-r from-[#2e1d08] to-[#1a100e] shadow-lg">
+          <div className="flex items-center gap-2.5 sm:gap-3">
+            <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-full bg-[#d9ac3c]/20 border border-[#d9ac3c] flex items-center justify-center flex-none">
+              <Bell className="w-4 h-4 sm:w-5 sm:h-5 text-[#d9ac3c] animate-bounce" />
             </div>
             <div>
               <div className="flex items-center gap-2">
@@ -790,23 +790,25 @@ export const InicioView: React.FC<InicioViewProps> = ({
             onOpenCalculator={onOpenDiet}
           />
 
-          {/* My Plan Card */}
-          <div className="card-viking p-5">
-            <div className="flex items-center justify-between">
-              <h3 className="font-cinzel text-base font-bold text-[#d9ac3c]">Meu Plano</h3>
+          {/* My Plan Card (Slim 1-row bar on mobile) */}
+          <div className="card-viking p-3 sm:p-4 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <h3 className="font-cinzel text-xs sm:text-sm font-bold text-[#d9ac3c] shrink-0">
+                Meu Plano
+              </h3>
+              <span className="text-[11px] sm:text-xs text-[#f2e8d2] font-semibold truncate">
+                {student.pay?.plan || 'Mensal'} · {formatBRL(student.pay?.val || 0)}
+              </span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <span className="text-[11px] text-[#ab9a86]">
+                {student.pay?.due ? `Venc. ${formatDateBR(student.pay.due)}` : 'Sem vencimento'}
+              </span>
               <span
-                className="px-3 py-1 rounded-full text-xs font-bold border"
+                className="px-2.5 py-0.5 rounded-full text-[10px] sm:text-xs font-bold border"
                 style={{ color: paymentStat.c, borderColor: paymentStat.c }}
               >
                 {paymentStat.t}
-              </span>
-            </div>
-            <div className="flex items-center justify-between mt-2 text-xs">
-              <span className="text-[#f2e8d2] font-semibold">
-                {student.pay?.plan || 'Mensal'} · {formatBRL(student.pay?.val || 0)}
-              </span>
-              <span className="text-[#ab9a86]">
-                {student.pay?.due ? `Vencimento: ${formatDateBR(student.pay.due)}` : 'Sem vencimento'}
               </span>
             </div>
           </div>

@@ -47,6 +47,7 @@ interface SidebarProps {
   collapsed: boolean;
   isOpenMobile: boolean;
   onNavigate: (view: ViewType) => void;
+  onPreloadView?: (view: ViewType) => void;
   onCloseMobile: () => void;
   onLogout: () => void;
 }
@@ -61,6 +62,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   collapsed,
   isOpenMobile,
   onNavigate,
+  onPreloadView,
   onCloseMobile,
   onLogout,
 }) => {
@@ -164,6 +166,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <button
                 key={item.id}
                 type="button"
+                onPointerDown={() => onPreloadView?.(item.id)}
+                onMouseEnter={() => onPreloadView?.(item.id)}
                 onClick={() => {
                   onNavigate(item.id);
                   onCloseMobile();

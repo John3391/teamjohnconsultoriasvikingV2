@@ -17,6 +17,7 @@ interface MobileNavProps {
   session: UserSession | null;
   unreadChatCount?: number;
   onNavigate: (view: ViewType) => void;
+  onPreloadView?: (view: ViewType) => void;
 }
 
 export const MobileNav: React.FC<MobileNavProps> = ({
@@ -24,6 +25,7 @@ export const MobileNav: React.FC<MobileNavProps> = ({
   session,
   unreadChatCount = 0,
   onNavigate,
+  onPreloadView,
 }) => {
   const isStudent = session?.r === 'a';
 
@@ -45,7 +47,7 @@ export const MobileNav: React.FC<MobileNavProps> = ({
         ];
 
   return (
-    <nav className="flex md:hidden fixed bottom-0 left-0 right-0 z-20 bg-[#150c0c]/95 backdrop-blur-md border-t border-[#d9ac3c]/80 px-1 pt-1 pb-[max(6px,env(safe-area-inset-bottom,0px))]">
+    <nav className="flex md:hidden fixed bottom-0 left-0 right-0 z-20 bg-[#120a0a]/95 backdrop-blur-md border-t border-[#d9ac3c]/70 px-1 pt-1 pb-[max(6px,env(safe-area-inset-bottom,0px))]">
       {items.map(({ id, label, Icon }) => {
         const isActive = currentView === id;
         const isChatItem = id === 'chat';
@@ -55,8 +57,10 @@ export const MobileNav: React.FC<MobileNavProps> = ({
           <button
             key={id}
             type="button"
+            onPointerDown={() => onPreloadView?.(id)}
+            onMouseEnter={() => onPreloadView?.(id)}
             onClick={() => onNavigate(id)}
-            className={`relative flex-1 min-h-[48px] flex flex-col items-center justify-center py-1 text-[10px] font-semibold transition-colors cursor-pointer ${
+            className={`relative flex-1 min-h-[48px] flex flex-col items-center justify-center py-1 text-[10px] font-semibold transition-all duration-150 active:scale-95 cursor-pointer ${
               isActive ? 'text-[#d9ac3c]' : showChatBadge ? 'text-[#f2e8d2]' : 'text-[#ab9a86]'
             }`}
           >

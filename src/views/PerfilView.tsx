@@ -330,10 +330,10 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
   const totalPct = totalTargetRm > 0 ? Math.min(100, Math.round((totalCurrentRm / totalTargetRm) * 100)) : 0;
 
   return (
-    <div className="space-y-6 max-w-4xl mx-auto animate-fade-in">
+    <div className="space-y-3.5 sm:space-y-6 max-w-4xl mx-auto animate-fade-in">
       {/* Coach Student Switcher */}
       {effectiveViewerRole === 'c' && onSelectStudentId && store.students.length > 0 && (
-        <div className="card-viking p-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="card-viking p-3 sm:p-4 flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
           <div>
             <span className="text-[11px] font-bold uppercase tracking-wider text-[#d9ac3c] block">
               Perfil do Aluno Selecionado
@@ -358,8 +358,8 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
       )}
 
       {/* Profile Header */}
-      <div className="card-viking p-6 flex flex-col items-center text-center space-y-3">
-        <div className="w-24 h-24 rounded-full border-2 border-[#d9ac3c] bg-[#211312] overflow-hidden flex items-center justify-center font-cinzel text-3xl font-bold text-[#d9ac3c] shadow-md">
+      <div className="card-viking p-4 sm:p-6 flex flex-col items-center text-center space-y-2.5 sm:space-y-3">
+        <div className="w-18 h-18 sm:w-24 sm:h-24 rounded-full border-2 border-[#d9ac3c] bg-[#211312] overflow-hidden flex items-center justify-center font-cinzel text-2xl sm:text-3xl font-bold text-[#d9ac3c] shadow-md">
           {student.photo ? (
             <img src={student.photo} alt={student.name} className="w-full h-full object-cover" />
           ) : (
@@ -367,7 +367,7 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
           )}
         </div>
         <div>
-          <h2 className="font-cinzel text-2xl font-bold text-[#f2e8d2]">{student.name}</h2>
+          <h2 className="font-cinzel text-xl sm:text-2xl font-bold text-[#f2e8d2]">{student.name}</h2>
           <span className="text-xs text-[#ab9a86]">
             {student.mod} · @{student.user} · {student.bw || 0} kg
           </span>

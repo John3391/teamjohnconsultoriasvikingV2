@@ -792,9 +792,9 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
   };
 
   return (
-    <div className="space-y-6 animate-fade-in">
+    <div className="space-y-3.5 sm:space-y-6 animate-fade-in">
       {/* Top Header Bar & Actions */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-4">
         {/* Student Selector (Coach mode) */}
         {!readOnly ? (
           <div className="flex-1 min-w-0 max-w-full overflow-hidden flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-3 bg-[#211312] border border-[#3b1b18] p-3 rounded-xl">
@@ -820,31 +820,31 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
         )}
 
         {/* Action Buttons: Weekly Report & PDF Export */}
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 sm:gap-2.5">
           <button
             onClick={() => setIsWeeklyReportModalOpen(true)}
-            className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-xs hover:brightness-110 flex items-center gap-2 shadow-md transition-all flex-none cursor-pointer"
+            className="min-h-[42px] px-3 sm:px-4 py-2 sm:py-2.5 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-xs hover:brightness-110 flex items-center justify-center gap-1.5 sm:gap-2 shadow-md transition-all flex-none cursor-pointer"
             title="Gerar Relatório Semanal compilando recordes pessoais batidos, variações de carga e volume semanal"
           >
-            <Award className="w-4 h-4" />
-            <span>Gerar Relatório Semanal</span>
+            <Award className="w-4 h-4 shrink-0" />
+            <span className="truncate">Relatório Semanal</span>
           </button>
 
           <button
             onClick={handleExportPDF}
             disabled={isGeneratingPDF}
-            className="px-4 py-2.5 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#f2e8d2] font-bold text-xs flex items-center gap-2 shadow-md disabled:opacity-50 transition-all flex-none cursor-pointer"
+            className="min-h-[42px] px-3 sm:px-4 py-2 sm:py-2.5 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#f2e8d2] font-bold text-xs flex items-center justify-center gap-1.5 sm:gap-2 shadow-md disabled:opacity-50 transition-all flex-none cursor-pointer"
             title="Gerar relatório PDF completo de evolução"
           >
             {isGeneratingPDF ? (
               <>
-                <Loader2 className="w-4 h-4 animate-spin" />
-                <span>Gerando PDF...</span>
+                <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                <span className="truncate">Gerando PDF...</span>
               </>
             ) : (
               <>
-                <FileDown className="w-4 h-4 text-[#d9ac3c]" />
-                <span>Exportar Relatório PDF</span>
+                <FileDown className="w-4 h-4 text-[#d9ac3c] shrink-0" />
+                <span className="truncate">Exportar PDF</span>
               </>
             )}
           </button>

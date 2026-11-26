@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, useRef, lazy, Suspense } from 'react';
+import React, { useState, useEffect, useRef, lazy, Suspense, startTransition } from 'react';
 import { TeamStore, UserSession, Student, ExerciseLibraryItem, ChatMessage } from './types';
 import {
   genWeeks,
@@ -87,46 +87,71 @@ const Powerlifting1RMCalculatorModal = lazy(() =>
 const MacroDietModal = lazy(() =>
   import('./components/MacroDietModal').then((m) => ({ default: m.MacroDietModal }))
 );
-const CoachNutritionSection = lazy(() =>
-  import('./components/CoachNutritionSection').then((m) => ({ default: m.CoachNutritionSection }))
-);
-const MealMonitor = lazy(() =>
-  import('./components/MealMonitor').then((m) => ({ default: m.MealMonitor }))
-);
+const loadCoachNutritionSection = () =>
+  import('./components/CoachNutritionSection').then((m) => ({ default: m.CoachNutritionSection }));
+const loadMealMonitor = () =>
+  import('./components/MealMonitor').then((m) => ({ default: m.MealMonitor }));
+
+const CoachNutritionSection = lazy(loadCoachNutritionSection);
+const MealMonitor = lazy(loadMealMonitor);
 const AnamnesisForm = lazy(() =>
   import('./components/AnamnesisForm').then((m) => ({ default: m.AnamnesisForm }))
 );
 
-const PainelView = lazy(() =>
-  import('./views/PainelView').then((m) => ({ default: m.PainelView }))
-);
-const AlunosView = lazy(() =>
-  import('./views/AlunosView').then((m) => ({ default: m.AlunosView }))
-);
-const PeriodizacaoView = lazy(() =>
-  import('./views/PeriodizacaoView').then((m) => ({ default: m.PeriodizacaoView }))
-);
-const EvolucaoView = lazy(() =>
-  import('./views/EvolucaoView').then((m) => ({ default: m.EvolucaoView }))
-);
-const BibliotecaView = lazy(() =>
-  import('./views/BibliotecaView').then((m) => ({ default: m.BibliotecaView }))
-);
-const FinanceiroView = lazy(() =>
-  import('./views/FinanceiroView').then((m) => ({ default: m.FinanceiroView }))
-);
-const MarcaView = lazy(() =>
-  import('./views/MarcaView').then((m) => ({ default: m.MarcaView }))
-);
-const InicioView = lazy(() =>
-  import('./views/InicioView').then((m) => ({ default: m.InicioView }))
-);
-const PerfilView = lazy(() =>
-  import('./views/PerfilView').then((m) => ({ default: m.PerfilView }))
-);
-const ChatView = lazy(() =>
-  import('./views/ChatView').then((m) => ({ default: m.ChatView }))
-);
+const loadPainelView = () =>
+  import('./views/PainelView').then((m) => ({ default: m.PainelView }));
+const loadAlunosView = () =>
+  import('./views/AlunosView').then((m) => ({ default: m.AlunosView }));
+const loadPeriodizacaoView = () =>
+  import('./views/PeriodizacaoView').then((m) => ({ default: m.PeriodizacaoView }));
+const loadEvolucaoView = () =>
+  import('./views/EvolucaoView').then((m) => ({ default: m.EvolucaoView }));
+const loadBibliotecaView = () =>
+  import('./views/BibliotecaView').then((m) => ({ default: m.BibliotecaView }));
+const loadFinanceiroView = () =>
+  import('./views/FinanceiroView').then((m) => ({ default: m.FinanceiroView }));
+const loadMarcaView = () =>
+  import('./views/MarcaView').then((m) => ({ default: m.MarcaView }));
+const loadInicioView = () =>
+  import('./views/InicioView').then((m) => ({ default: m.InicioView }));
+const loadPerfilView = () =>
+  import('./views/PerfilView').then((m) => ({ default: m.PerfilView }));
+const loadChatView = () =>
+  import('./views/ChatView').then((m) => ({ default: m.ChatView }));
+
+const VIEW_LOADERS: Record<ViewType, () => Promise<unknown>> = {
+  inicio: loadInicioView,
+  painel: loadPainelView,
+  alunos: loadAlunosView,
+  per: loadPeriodizacaoView,
+  dieta: loadMealMonitor,
+  evol: loadEvolucaoView,
+  lib: loadBibliotecaView,
+  chat: loadChatView,
+  fin: loadFinanceiroView,
+  marca: loadMarcaView,
+  perfil: loadPerfilView,
+};
+
+const preloadedViews = new Set<ViewType>();
+const preloadView = (view: ViewType) => {
+  if (preloadedViews.has(view)) return;
+  preloadedViews.add(view);
+  void VIEW_LOADERS[view]?.().catch(() => {
+    preloadedViews.delete(view);
+  });
+};
+
+const PainelView = lazy(loadPainelView);
+const AlunosView = lazy(loadAlunosView);
+const PeriodizacaoView = lazy(loadPeriodizacaoView);
+const EvolucaoView = lazy(loadEvolucaoView);
+const BibliotecaView = lazy(loadBibliotecaView);
+const FinanceiroView = lazy(loadFinanceiroView);
+const MarcaView = lazy(loadMarcaView);
+const InicioView = lazy(loadInicioView);
+const PerfilView = lazy(loadPerfilView);
+const ChatView = lazy(loadChatView);
 
 const ViewLoadingFallback = () => (
   <div className="flex flex-col items-center justify-center py-16 gap-3 text-center">
@@ -473,6 +498,31 @@ export default function App() {
     }
   }, [session?.r, session?.id]);
 
+  // Idle-preload primary view chunks after login for instantaneous environment switching
+  useEffect(() => {
+    if (!session?.r) return;
+    const viewsToPreload: ViewType[] =
+      session.r === 'a'
+        ? ['inicio', 'per', 'chat', 'evol', 'perfil']
+        : ['painel', 'alunos', 'per', 'chat', 'fin'];
+
+    const runPreload = () => {
+      viewsToPreload.forEach(preloadView);
+      if (session.r === 'c') void loadCoachNutritionSection().catch(() => {});
+    };
+
+    if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
+      const idleId = window.requestIdleCallback(runPreload, { timeout: 1200 });
+      return () => {
+        if (typeof window.cancelIdleCallback === 'function') {
+          window.cancelIdleCallback(idleId);
+        }
+      };
+    }
+    const timer = globalThis.setTimeout(runPreload, 450);
+    return () => globalThis.clearTimeout(timer);
+  }, [session?.r]);
+
   // Handle browser popstate history buttons
   useEffect(() => {
     const handlePopState = () => {
@@ -541,25 +591,29 @@ export default function App() {
 
   // View navigation helper
   const navigateTo = (view: ViewType, studentId?: string) => {
+    preloadView(view);
     setMobileOpen(false);
     const newStudentId = studentId || selectedStudentId;
 
-    if (studentId) {
-      setSelectedStudentId(studentId);
-    }
+    startTransition(() => {
+      if (studentId) {
+        setSelectedStudentId(studentId);
+      }
 
-    const currentEntry = historyStack[historyIndex];
-    if (currentEntry.v !== view || currentEntry.s !== newStudentId) {
-      const newStack = historyStack.slice(0, historyIndex + 1);
-      newStack.push({ v: view, s: newStudentId });
-      setHistoryStack(newStack);
-      setHistoryIndex(newStack.length - 1);
-      try {
-        window.history.pushState({}, '');
-      } catch (e) {}
-    }
+      const currentEntry = historyStack[historyIndex];
+      if (currentEntry.v !== view || currentEntry.s !== newStudentId) {
+        const newStack = historyStack.slice(0, historyIndex + 1);
+        newStack.push({ v: view, s: newStudentId });
+        setHistoryStack(newStack);
+        setHistoryIndex(newStack.length - 1);
+        try {
+          window.history.pushState({}, '');
+        } catch (e) {}
+      }
 
-    setCurrentView(view);
+      setCurrentView(view);
+    });
+
     if (view === 'chat') {
       void refreshChatMessagesFromServer(
         (msgs) => {
@@ -568,17 +622,20 @@ export default function App() {
         session?.r === 'a' ? session.id : null
       );
     }
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    window.scrollTo({ top: 0, behavior: 'auto' });
   };
 
   const handleStepHistory = (delta: number) => {
     const nextIdx = historyIndex + delta;
     if (nextIdx >= 0 && nextIdx < historyStack.length) {
-      setHistoryIndex(nextIdx);
       const target = historyStack[nextIdx];
-      setCurrentView(target.v);
-      if (target.s) setSelectedStudentId(target.s);
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      preloadView(target.v);
+      startTransition(() => {
+        setHistoryIndex(nextIdx);
+        setCurrentView(target.v);
+        if (target.s) setSelectedStudentId(target.s);
+      });
+      window.scrollTo({ top: 0, behavior: 'auto' });
     }
   };
 
@@ -1200,6 +1257,7 @@ export default function App() {
         collapsed={sidebarCollapsed}
         isOpenMobile={mobileOpen}
         onNavigate={navigateTo}
+        onPreloadView={preloadView}
         onCloseMobile={() => setMobileOpen(false)}
         onLogout={handleLogout}
       />
@@ -1305,7 +1363,7 @@ export default function App() {
               : 'pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] md:pb-12'
           } space-y-3 sm:space-y-4 overflow-x-clip`}
         >
-          {isStudentViewer && (
+          {isStudentViewer && currentView === 'inicio' && (
             <section
               aria-label="Dieta e Calculadoras"
               className="rounded-xl sm:rounded-2xl bg-[#150c0c] border border-[#3b1b18] p-1.5 sm:p-3"
@@ -1404,6 +1462,7 @@ export default function App() {
           )}
 
           <Suspense fallback={<ViewLoadingFallback />}>
+            <div key={currentView} className="animate-view-enter">
             {currentView === 'painel' && (
               <PainelView
                 store={store}
@@ -1646,9 +1705,10 @@ export default function App() {
                 onSelectStudentId={(id) => setSelectedStudentId(id)}
                 initialExerciseRef={chatExerciseRef}
                 onClearInitialExerciseRef={() => setChatExerciseRef(null)}
-                hasTopQuickBar={isStudentViewer}
+                hasTopQuickBar={false}
               />
             )}
+            </div>
           </Suspense>
         </main>
       </div>
@@ -1659,6 +1719,7 @@ export default function App() {
         session={session}
         unreadChatCount={unreadChatCount}
         onNavigate={navigateTo}
+        onPreloadView={preloadView}
       />
 
       {/* Floating Rest Timer Bar */}
