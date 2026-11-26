@@ -3305,76 +3305,28 @@ export const findExerciseLibraryItem = (
 
 export const findExerciseVideoItem = (
   exerciseName: string | null | undefined,
-  lib: ExerciseLibraryItem[]
+  lib: ExerciseLibraryItem[] = []
 ): ExerciseLibraryItem | undefined => {
   const clean = (exerciseName || '').trim();
-  if (!clean || !lib.length) return undefined;
+  if (!clean) return undefined;
 
-  const idx = getLibLookupIndex<ExerciseLibraryItem>(lib);
-  if (idx.videoCache.has(clean)) {
-    return idx.videoCache.get(clean);
-  }
+  const found =
+    lib.find((e) => e.n.trim().toLowerCase() === clean.toLowerCase()) ||
+    matchLibraryExercise(clean, lib);
 
-  const hasVideo = (ex?: ExerciseLibraryItem | null): ex is ExerciseLibraryItem =>
-    Boolean(ex && (ex.v || ex.vf));
+  const videoUrl =
+    found?.v ||
+    found?.vf ||
+    `https://www.youtube.com/results?search_query=${encodeURIComponent(clean + ' execução correta')}`;
 
-  const exact = idx.exactMap.get(clean);
-  if (hasVideo(exact)) {
-    if (idx.videoCache.size < 2000) idx.videoCache.set(clean, exact);
-    return exact;
-  }
-
-  const lower = clean.toLowerCase();
-  const ci = idx.lowerMap.get(lower);
-  if (hasVideo(ci)) {
-    if (idx.videoCache.size < 2000) idx.videoCache.set(clean, ci);
-    return ci;
-  }
-
-  if (idx.videoSortedEntries.length === 0) {
-    const fallback = exact || ci;
-    if (idx.videoCache.size < 2000) idx.videoCache.set(clean, fallback);
-    return fallback;
-  }
-
-  const noAccent = stripExerciseAccents(clean);
-  const aliases = EXERCISE_VIDEO_ALIASES[noAccent];
-  if (aliases) {
-    for (const alias of aliases) {
-      const aliasItem = idx.videoNoAccentMap.get(alias);
-      if (aliasItem) {
-        if (idx.videoCache.size < 2000) idx.videoCache.set(clean, aliasItem);
-        return aliasItem;
-      }
-    }
-  }
-
-  // Match only against videoSortedEntries
-  const primarySegment = clean.split('·')[0].replace(/\(.*?\)/g, '').trim().toLowerCase();
-  let matched: ExerciseLibraryItem | undefined;
-  if (primarySegment.length >= 3) {
-    for (let i = 0; i < idx.videoSortedEntries.length; i++) {
-      const entry = idx.videoSortedEntries[i];
-      if (entry.lower.includes(primarySegment) || primarySegment.includes(entry.lower)) {
-        matched = entry.item;
-        break;
-      }
-    }
-  }
-  if (!matched) {
-    const fullLower = clean.toLowerCase();
-    for (let i = 0; i < idx.videoSortedEntries.length; i++) {
-      const entry = idx.videoSortedEntries[i];
-      if (fullLower.includes(entry.lower)) {
-        matched = entry.item;
-        break;
-      }
-    }
-  }
-
-  const result = matched || exact || ci;
-  if (idx.videoCache.size < 2000) idx.videoCache.set(clean, result);
-  return result;
+  return {
+    n: found?.n || clean,
+    g: found?.g || 'Pernas',
+    v: videoUrl,
+    vf: found?.vf || null,
+    desc: found?.desc,
+    im: found?.im,
+  };
 };
 
 export const DEFAULT_STUDENT_NOTIFICATION_PREFS: StudentNotificationPreferences = {
