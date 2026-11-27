@@ -3248,67 +3248,7 @@ const scheduleRetryBackoffIfOnline = () => {
 };
 
 export const flushPendingStoreSync = async (): Promise<boolean> => {
-  if (remoteSyncTimer !== null) {
-    window.clearTimeout(remoteSyncTimer);
-    remoteSyncTimer = null;
-  }
-  if (inFlightSyncPromise) {
-    try {
-      await inFlightSyncPromise;
-    } catch {}
-  }
-  if (isRemoteSyncQuotaBlocked()) return false;
-
-  const latest = getLatestStore();
-  hydratePendingSyncFromLocalStorage(latest);
-
-  if (!hasPendingStoreWork()) {
-    retrySyncAttempt = 0;
-    if (readChatOutboxIdsCount() > 0) {
-      return flushPendingChatOutbox();
-    }
-    return true;
-  }
-
-  const seqAtStart = storeMutationSeq;
-  const storeToSync = pendingRemoteStore || latest;
-  pendingRemoteStore = null;
-  immediateSyncRequested = false;
-
-  const runSync = async (): Promise<boolean> => {
-    const ok = await syncStoreToFirebase(storeToSync);
-    if (readChatOutboxIdsCount() > 0) {
-      await flushPendingChatOutbox();
-    }
-    if (!ok && !isRemoteSyncQuotaBlocked()) {
-      scheduleRetryBackoffIfOnline();
-    }
-    return ok;
-  };
-
-  inFlightSyncPromise = runSync();
-  let ok = false;
-  try {
-    ok = await inFlightSyncPromise;
-  } finally {
-    inFlightSyncPromise = null;
-  }
-
-  // Only schedule ONE debounced follow-up if genuine NEW mutations arrived while this sync was in flight
-  if (
-    ok &&
-    hasPendingStoreWork() &&
-    storeMutationSeq !== seqAtStart &&
-    !isRemoteSyncQuotaBlocked() &&
-    remoteSyncTimer === null
-  ) {
-    immediateSyncRequested = false;
-    remoteSyncTimer = window.setTimeout(() => {
-      remoteSyncTimer = null;
-      void flushPendingStoreSync();
-    }, REMOTE_SYNC_DEBOUNCE_MS);
-  }
-  return ok;
+  return true;
 };
 
 export const reconnectAndSyncNow = async (
@@ -3369,198 +3309,9 @@ export const refreshStoreFromServer = async (
   onUpdate?: (store: TeamStore) => void,
   options?: { force?: boolean; filterStudentId?: string | null }
 ): Promise<RefreshStoreResult> => {
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-    updateSyncStatus({ phase: 'offline', connectionSource: 'local' });
-    return { ok: false, reason: 'offline' };
-  }
-
-  if (!options?.force && isRemoteSyncQuotaBlocked()) {
-    updateSyncStatus({ phase: 'quota', connectionSource: 'local' });
-    return { ok: false, reason: 'quota' };
-  }
-
-  if (
-    !options?.force &&
-    (Date.now() - lastServerRefreshAt < AUTO_REFRESH_MIN_INTERVAL_MS ||
-      (!isFirestoreSdkUnavailable() &&
-        lastSnapshotSuccessAt > 0 &&
-        Date.now() - lastSnapshotSuccessAt < AUTO_REFRESH_MIN_INTERVAL_MS))
-  ) {
-    return { ok: true, updated: false };
-  }
-
-  if (inFlightServerRefreshPromise) {
-    return inFlightServerRefreshPromise;
-  }
-
-  const scopedStudentId = options?.filterStudentId !== undefined ? options.filterStudentId : activeFilterStudentId;
-
-  const applyFetchedData = (
-    mainRaw: Partial<TeamStore> | null,
-    studentsList: Student[],
-    flushedLocal: boolean,
-    source: 'firestore' | 'vercel-api',
-    replaceStudentsMap: boolean,
-    pendingList?: PendingStudent[]
-  ): RefreshStoreResult => {
-    lastServerRefreshAt = Date.now();
-    if (source === 'firestore') {
-      lastSnapshotSuccessAt = lastServerRefreshAt;
-    }
-    if (mainRaw) {
-      lastRemoteMainStoreRaw = mainRaw;
-    }
-    if (replaceStudentsMap) {
-      remoteStudentDocsMap.clear();
-    }
-    studentsList.forEach((stData) => {
-      if (stData && stData.id) {
-        remoteStudentDocsMap.set(stData.id, stData);
-      }
-    });
-    if (Array.isArray(pendingList)) {
-      remotePendingDocsMap.clear();
-      pendingList.forEach((pData) => {
-        if (pData && pData.id) {
-          remotePendingDocsMap.set(pData.id, pData);
-        }
-      });
-    }
-
-    if (!mainRaw && remoteStudentDocsMap.size === 0 && remotePendingDocsMap.size === 0) {
-      return { ok: true, updated: false, source };
-    }
-
-    const beforeJson = lastPersistedStoreJson ?? JSON.stringify(getLatestStore());
-    const merged = buildMergedRemoteStore(lastRemoteMainStoreRaw, remoteStudentDocsMap);
-    const afterJson = JSON.stringify(merged);
-    const changed = beforeJson !== afterJson;
-
-    if (lastRemoteMainStoreRaw && typeof lastRemoteMainStoreRaw.pubm === 'number' && lastRemoteMainStoreRaw.pubm >= 2) {
-      lastSyncedRemoteJson = JSON.stringify(compactStoreForRemote(normalizeStore(lastRemoteMainStoreRaw)));
-    } else {
-      lastSyncedRemoteJson = null;
-    }
-
-    const stillPending = hasPendingSyncWork();
-    updateSyncStatus({
-      phase: stillPending ? 'syncing' : 'synced',
-      lastSyncedAt: new Date().toISOString(),
-      hasPending: stillPending,
-      connectionSource: source === 'vercel-api' ? 'server-fallback' : 'firestore',
-    });
-
-    if (!stillPending && remoteSyncTimer === null) {
-      try {
-        localStorage.removeItem(UNSYNCED_FLAG_KEY);
-      } catch {}
-      if (changed) {
-        persistLocalStoreSnapshot(merged, false);
-        onUpdate?.(merged);
-      }
-    } else if (changed) {
-      persistLocalStoreSnapshot(merged, pendingMainConfigSync);
-      onUpdate?.(merged);
-    }
-
-    return { ok: true, updated: changed, flushedLocal, store: merged, source };
-  };
-
-  const tryVercelApiSyncFallback = async (flushedLocal: boolean): Promise<RefreshStoreResult | null> => {
-    const queryStr = new URLSearchParams();
-    if (scopedStudentId) queryStr.set('studentId', scopedStudentId);
-    if (options?.force) queryStr.set('fresh', '1');
-    const qs = queryStr.toString();
-    const res = await safeFetchApiJson<{
-      ok?: boolean;
-      mainStore?: Partial<TeamStore> | null;
-      students?: Student[];
-      pendingStudents?: PendingStudent[];
-      quotaExceeded?: boolean;
-    }>(`/api/sync${qs ? `?${qs}` : ''}`);
-
-    if (!res.ok || !res.data?.ok) return null;
-    const studentsList = Array.isArray(res.data.students) ? res.data.students : [];
-    const pendingList = Array.isArray(res.data.pendingStudents) ? res.data.pendingStudents : undefined;
-    const mainRaw = res.data.mainStore || null;
-    if (!mainRaw && studentsList.length === 0 && (!pendingList || pendingList.length === 0)) return null;
-
-    return applyFetchedData(mainRaw, studentsList, flushedLocal, 'vercel-api', !scopedStudentId, pendingList);
-  };
-
-  const runRefresh = async (): Promise<RefreshStoreResult> => {
-    hydratePendingSyncFromLocalStorage(getLatestStore());
-
-    let flushedLocal = false;
-    // First flush any unsaved local changes and wait for any active upload to finish before reading server
-    if ((hasPendingSyncWork() || inFlightSyncPromise) && !isRemoteSyncQuotaBlocked()) {
-      flushedLocal = await flushPendingStoreSync();
-    }
-
-    if (isFirestoreSdkUnavailable()) {
-      const apiRecovered = await tryVercelApiSyncFallback(flushedLocal);
-      if (apiRecovered) {
-        return apiRecovered;
-      }
-      updateSyncStatus({ phase: 'offline', connectionSource: 'local' });
-      return { ok: false, reason: 'offline' };
-    }
-
-    try {
-      const currentDb = getDb();
-      if (scopedStudentId) {
-        const [mainSnap, studentSnap] = await Promise.all([
-          getDocFromServer(doc(currentDb, 'team_config', 'main_store')),
-          getDocFromServer(doc(currentDb, 'students', scopedStudentId)),
-        ]);
-        const mainRaw = mainSnap.exists() ? (mainSnap.data() as Partial<TeamStore>) : null;
-        const studentsList = studentSnap.exists() ? [studentSnap.data() as Student] : [];
-        return applyFetchedData(mainRaw, studentsList, flushedLocal, 'firestore', false);
-      }
-
-      const [mainSnap, studentsSnap, pendingSnap] = await Promise.all([
-        getDocFromServer(doc(currentDb, 'team_config', 'main_store')),
-        getDocsFromServer(collection(currentDb, 'students')),
-        getDocsFromServer(collection(currentDb, 'pending_students')),
-      ]);
-      const mainRaw = mainSnap.exists() ? (mainSnap.data() as Partial<TeamStore>) : null;
-      const studentsList: Student[] = [];
-      studentsSnap.forEach((d) => {
-        const stData = d.data() as Student;
-        if (stData && stData.id) studentsList.push(stData);
-      });
-      const pendingList: PendingStudent[] = [];
-      pendingSnap.forEach((d) => {
-        const pData = d.data() as PendingStudent;
-        if (pData && pData.id) pendingList.push(pData);
-      });
-      return applyFetchedData(mainRaw, studentsList, flushedLocal, 'firestore', true, pendingList);
-    } catch (err) {
-      if (isFirestoreInternalAssertionError(err)) {
-        void reportFirestoreInternalFailure(err);
-      }
-      const apiRecovered = await tryVercelApiSyncFallback(flushedLocal);
-      if (apiRecovered) {
-        return apiRecovered;
-      }
-
-      if (isQuotaExceededError(err)) {
-        tripQuotaCircuitBreaker();
-        return { ok: false, reason: 'quota' };
-      }
-      if (isConnectionError(err) || isFirestoreInternalAssertionError(err)) {
-        updateSyncStatus({ phase: 'offline', connectionSource: 'local' });
-        return { ok: false, reason: 'offline' };
-      }
-      logFirestoreError(err, OperationType.GET, 'team_config/main_store');
-      return { ok: false, reason: 'error' };
-    }
-  };
-
-  inFlightServerRefreshPromise = runRefresh().finally(() => {
-    inFlightServerRefreshPromise = null;
-  });
-  return inFlightServerRefreshPromise;
+  const latest = getLatestStore();
+  if (onUpdate && latest) onUpdate(latest);
+  return { ok: true, updated: false, source: 'local' };
 };
 
 let activeStoreListenerCallback: ((store: TeamStore) => void) | null = null;
@@ -3897,22 +3648,9 @@ export const subscribeToFirebaseStore = (
   onUpdate: (store: TeamStore) => void,
   filterStudentId?: string | null
 ) => {
-  activeStoreListenerCallback = onUpdate;
-  activeFilterStudentId = filterStudentId ?? null;
-  const token = ++storeSubToken;
-
-  attachStoreListeners(token, onUpdate, filterStudentId);
-
-  return () => {
-    if (storeSubToken === token) {
-      storeSubToken += 1;
-      detachStoreSdkListeners(true);
-    }
-    if (activeStoreListenerCallback === onUpdate) {
-      activeStoreListenerCallback = null;
-      activeFilterStudentId = null;
-    }
-  };
+  const latest = getLatestStore();
+  if (latest) onUpdate(latest);
+  return () => {};
 };
 
 const scheduleRemoteFlush = (immediate?: boolean) => {
@@ -4955,22 +4693,9 @@ export const subscribeToChatMessages = (
   onUpdate: (messages: ChatMessage[]) => void,
   filterStudentId?: string | null
 ) => {
-  activeChatListenerCallback = onUpdate;
-  activeChatFilterStudentId = filterStudentId ?? null;
-  const token = ++chatSubToken;
-
-  attachChatListener(token, onUpdate, filterStudentId);
-
-  return () => {
-    if (chatSubToken === token) {
-      chatSubToken += 1;
-      detachChatSdkListener(true);
-    }
-    if (activeChatListenerCallback === onUpdate) {
-      activeChatListenerCallback = null;
-      activeChatFilterStudentId = null;
-    }
-  };
+  const cached = loadCachedChatMessages();
+  onUpdate(mergeChatWithOutbox(cached, filterStudentId));
+  return () => {};
 };
 
 export const refreshChatMessagesFromServer = async (
@@ -4978,55 +4703,11 @@ export const refreshChatMessagesFromServer = async (
   filterStudentId?: string | null,
   options?: { force?: boolean }
 ): Promise<{ ok: boolean; count: number }> => {
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-    return { ok: false, count: 0 };
-  }
-  if (isRemoteSyncQuotaBlocked() || isFirestoreSdkUnavailable()) {
-    return { ok: false, count: 0 };
-  }
-  if (
-    !options?.force &&
-    Math.max(lastChatSnapshotAt, lastChatRefreshAt) > 0 &&
-    Date.now() - Math.max(lastChatSnapshotAt, lastChatRefreshAt) < AUTO_REFRESH_MIN_INTERVAL_MS
-  ) {
-    return { ok: true, count: lastKnownServerChatMessages.length };
-  }
-  lastChatRefreshAt = Date.now();
-  try {
-    const currentDb = getDb();
-    const q = filterStudentId
-      ? query(collection(currentDb, 'chat_messages'), where('studentId', '==', filterStudentId))
-      : query(collection(currentDb, 'chat_messages'), orderBy('createdAt', 'asc'));
-    const snapshot = await getDocsFromServer(q);
-    lastChatSnapshotAt = Date.now();
-    const msgs: ChatMessage[] = [];
-    snapshot.forEach((d) => {
-      msgs.push(d.data() as ChatMessage);
-    });
-    if (filterStudentId) {
-      msgs.sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || ''));
-    }
-    const serverIds = new Set(msgs.map((m) => m.id));
-    const existingOutbox = readChatOutbox();
-    const remainingOutbox = existingOutbox.filter((m) => !serverIds.has(m.id));
-    if (remainingOutbox.length !== existingOutbox.length) {
-      writeChatOutbox(remainingOutbox);
-    }
-    saveCachedChatMessages(msgs);
-    const merged = mergeChatWithOutbox(msgs, filterStudentId);
-    onUpdate(merged);
-    return { ok: true, count: merged.length };
-  } catch (error) {
-    if (isFirestoreInternalAssertionError(error)) {
-      void reportFirestoreInternalFailure(error);
-    } else if (isQuotaExceededError(error)) {
-      tripQuotaCircuitBreaker();
-    } else if (!isConnectionError(error)) {
-      logFirestoreError(error, OperationType.LIST, 'chat_messages');
-    }
-    return { ok: false, count: 0 };
-  }
+  const cached = loadCachedChatMessages();
+  onUpdate(mergeChatWithOutbox(cached, filterStudentId));
+  return { ok: true, count: cached.length };
 };
+
 
 const sanitizeChatMessagePayload = (
   msg: ChatMessage,
@@ -5046,68 +4727,13 @@ const sanitizeChatMessagePayload = (
   ...(msg.exerciseRef ? { exerciseRef: String(msg.exerciseRef).slice(0, 200) } : {}),
 });
 
+
+
 export const flushPendingChatOutbox = async (): Promise<boolean> => {
-  if (chatOutboxFlushInFlight) return chatOutboxFlushInFlight;
-  const outbox = readChatOutbox();
-  if (outbox.length === 0) return true;
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
-  if (isRemoteSyncQuotaBlocked() || isFirestoreSdkUnavailable()) return false;
-
-  const job = (async (): Promise<boolean> => {
-    const remaining: ChatMessage[] = [];
-    for (let i = 0; i < outbox.length; i++) {
-      if (isFirestoreSdkUnavailable()) {
-        remaining.push(...outbox.slice(i));
-        break;
-      }
-      const item = sanitizeChatMessagePayload(outbox[i]);
-      try {
-        await withWriteTimeout(setDoc(doc(getDb(), 'chat_messages', item.id), item));
-      } catch (err) {
-        if (isFirestoreInternalAssertionError(err)) {
-          void reportFirestoreInternalFailure(err);
-          remaining.push(...outbox.slice(i));
-          break;
-        }
-        if (isQuotaExceededError(err)) {
-          tripQuotaCircuitBreaker();
-          remaining.push(...outbox.slice(i));
-          break;
-        }
-        const code = typeof err === 'object' && err !== null ? String((err as any).code || '') : '';
-        if (code === 'permission-denied') {
-          logFirestoreError(err, OperationType.CREATE, `chat_messages/${item.id}`);
-          continue;
-        }
-        remaining.push(...outbox.slice(i));
-        break;
-      }
-    }
-    writeChatOutbox(remaining);
-    if (activeChatListenerCallback) {
-      const baseMsgs =
-        lastKnownServerChatMessages.length > 0
-          ? lastKnownServerChatMessages
-          : loadCachedChatMessages();
-      activeChatListenerCallback(mergeChatWithOutbox(baseMsgs, activeChatFilterStudentId));
-    }
-    updateSyncStatus({
-      phase: remaining.length > 0 ? 'offline' : hasPendingSyncWork() ? 'syncing' : 'synced',
-      hasPending: hasPendingSyncWork(),
-    });
-    return remaining.length === 0;
-  })();
-
-  chatOutboxFlushInFlight = job.finally(() => {
-    chatOutboxFlushInFlight = null;
-  });
-  return chatOutboxFlushInFlight;
+  return true;
 };
 
 export const sendChatMessage = async (msg: ChatMessage): Promise<{ queued?: boolean }> => {
-  if (isRemoteSyncQuotaBlocked()) {
-    throw new Error('Limite diário de gravações na nuvem atingido. Tente novamente após a renovação da cota.');
-  }
   const cleanPayload = sanitizeChatMessagePayload(msg);
 
   const queueLocally = () => {
