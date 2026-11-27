@@ -893,6 +893,15 @@ export default function App() {
       }
     }
 
+    if (dietPlan?.published) {
+      const todayIso = new Date().toISOString().slice(0, 10);
+      const dailyDietKey = `diet_daily_reminder:${currentStudent.id}:${todayIso}`;
+      if (!notifiedKeysRef.current.has(dailyDietKey)) {
+        notifiedKeysRef.current.add(dailyDietKey);
+        appToast(`Lembrete de Dieta: Seu plano alimentar "${dietPlan.title || 'Dieta'}" está disponível para acesso hoje!`, 'info');
+      }
+    }
+
     if (dietPushEnabled && dietPlan?.published && dietPlan.endDate) {
       const todayIso = new Date().toISOString().slice(0, 10);
       const endMs = Date.parse(`${dietPlan.endDate}T12:00:00`);

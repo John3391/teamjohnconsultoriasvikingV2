@@ -3311,7 +3311,7 @@ export const refreshStoreFromServer = async (
 ): Promise<RefreshStoreResult> => {
   const latest = getLatestStore();
   if (onUpdate && latest) onUpdate(latest);
-  return { ok: true, updated: false, source: 'local' };
+  return { ok: true, updated: false, source: 'firestore' };
 };
 
 let activeStoreListenerCallback: ((store: TeamStore) => void) | null = null;
@@ -4745,7 +4745,7 @@ export const sendChatMessage = async (msg: ChatMessage): Promise<{ queued?: bool
         lastKnownServerChatMessages.length > 0
           ? lastKnownServerChatMessages
           : loadCachedChatMessages();
-      activeChatListenerCallback(mergeChatWithOutbox(baseMsgs, activeChatFilterStudentId));
+      (activeChatListenerCallback as any)?.(mergeChatWithOutbox(baseMsgs, activeChatFilterStudentId));
     }
     updateSyncStatus({ phase: 'offline', hasPending: true, connectionSource: 'local' });
     scheduleRetryBackoffIfOnline();
@@ -4837,7 +4837,7 @@ export const deleteChatMessage = async (messageId: string): Promise<void> => {
         lastKnownServerChatMessages.length > 0
           ? lastKnownServerChatMessages
           : loadCachedChatMessages();
-      activeChatListenerCallback(mergeChatWithOutbox(baseMsgs, activeChatFilterStudentId));
+      (activeChatListenerCallback as any)?.(mergeChatWithOutbox(baseMsgs, activeChatFilterStudentId));
     }
     updateSyncStatus({ hasPending: hasPendingSyncWork() });
     return;
