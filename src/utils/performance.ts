@@ -4,11 +4,13 @@ import {
   e1,
   findExerciseLibraryItem,
   getExerciseLoad,
+  getStudentLoadRoundingStep,
   isCardioExercise,
   isMobilityExercise,
   isRpgExercise,
   iso,
   parseExercisePrescription,
+  resolveTopSetBackOffConfig,
 } from './calc';
 import { isDiarioLogEntry } from '../components/DiarioBordo';
 
@@ -273,16 +275,24 @@ export const calculateStudentVolumeSummary = (
         });
       }
 
-      // Back-off sets volume
-      if (x.bo && (x.bo.k || 0) > 0) {
-        const boLoad = x.bo.k || 0;
-        const boReps = Math.max(1, x.bo.n || 5);
-        const boTonnage = boReps * boLoad;
+      // Back-off sets volume (supports both Top Set + Back-off and failure-added back-offs)
+      const boCfg = resolveTopSetBackOffConfig(
+        student,
+        x,
+        load,
+        reps,
+        getStudentLoadRoundingStep(student)
+      );
+      if (boCfg.enabled && boCfg.kg > 0) {
+        const boLoad = boCfg.kg;
+        const boReps = Math.max(1, boCfg.reps || 3);
+        const boSetsCount = Math.max(1, boCfg.sets || 1);
+        const boTonnage = boSetsCount * boReps * boLoad;
         weekPrescribedKg += boTonnage;
         exPrescribedKg += boTonnage;
-        weekSets += 1;
-        exTotalSets += 1;
-        weekReps += boReps;
+        weekSets += boSetsCount;
+        exTotalSets += boSetsCount;
+        weekReps += boSetsCount * boReps;
       }
 
       // Executed working sets (explicit checkmarks s0..sN, logged RPE s0..sN, or completed tab/exercise/week)
@@ -306,16 +316,23 @@ export const calculateStudentVolumeSummary = (
         const doneVol = doneCount * execReps * load;
         weekExecutedKg += doneVol;
         exExecutedKg += doneVol;
+      }
 
-        // Include back-off set if checked OR if whole exercise/week marked finished
-        if (x.bo && (x.bo.k || 0) > 0 && (x.dn?.['b0'] || isMarkedComplete)) {
-          const boLoad = x.bo.k || 0;
-          const boReps = Math.max(1, x.bo.n || 5);
-          const boDoneVol = boReps * boLoad;
+      if (boCfg.enabled && boCfg.kg > 0) {
+        const boSetsCount = Math.max(1, boCfg.sets || 1);
+        const boDoneKeys = Array.from({ length: boSetsCount }, (_, bIdx) => `b${bIdx}`).filter(
+          (k) => Boolean(x.dn?.[k]) || Number(x.rpe?.[k]) >= 1
+        );
+        const boDoneCount =
+          isMarkedComplete && boDoneKeys.length === 0 ? boSetsCount : boDoneKeys.length;
+        if (boDoneCount > 0) {
+          const boLoad = boCfg.kg;
+          const boReps = Math.max(1, boCfg.reps || 3);
+          const boDoneVol = boDoneCount * boReps * boLoad;
           weekExecutedKg += boDoneVol;
           exExecutedKg += boDoneVol;
-          weekExecutedSets += 1;
-          exDoneSets += 1;
+          weekExecutedSets += boDoneCount;
+          exDoneSets += boDoneCount;
         }
       }
 
@@ -627,8 +644,23 @@ export const extractUnifiedExerciseSessions = (
           : null;
 
       let tonnageKg = executedSets * reps * load;
-      if (x.bo && (x.bo.k || 0) > 0 && (x.dn?.['b0'] || isCompleted)) {
-        tonnageKg += (x.bo.k || 0) * Math.max(1, x.bo.n || 5);
+      const boSessionCfg = resolveTopSetBackOffConfig(
+        student,
+        x,
+        load,
+        reps,
+        getStudentLoadRoundingStep(student)
+      );
+      if (boSessionCfg.enabled && boSessionCfg.kg > 0) {
+        const boSetsCount = Math.max(1, boSessionCfg.sets || 1);
+        const boDoneCount = isCompleted
+          ? boSetsCount
+          : Array.from({ length: boSetsCount }, (_, bIdx) => `b${bIdx}`).filter(
+              (k) => Boolean(x.dn?.[k]) || Number(x.rpe?.[k]) >= 1
+            ).length;
+        if (boDoneCount > 0) {
+          tonnageKg += boDoneCount * boSessionCfg.kg * Math.max(1, boSessionCfg.reps || 3);
+        }
       }
 
       const est = Math.round(e1(load, reps) * 10) / 10;

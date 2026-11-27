@@ -50,6 +50,9 @@ export type TrainingMethodology =
 export interface BackOffSet {
   k: number; // weight kg
   n: number; // reps
+  sets?: number; // number of back-off sets
+  dropPct?: number; // % reduction from top set (e.g. 12 for -12%)
+  manualKg?: boolean; // true if coach manually set a fixed back-off load
 }
 
 export interface SetFailure {

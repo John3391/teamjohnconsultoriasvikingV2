@@ -23,6 +23,7 @@ import {
   isRpgExercise,
   iso,
   parseExercisePrescription,
+  resolveTopSetBackOffConfig,
 } from './calc';
 import {
   DIET_DAY_META,
@@ -496,8 +497,17 @@ export const exportWorkoutPDF = async ({
           }
         }
 
-        if (ex.bo && ex.bo.k > 0) {
-          subLines.push(`Back-off sugerido: ${ex.bo.k} kg x ${ex.bo.n} reps`);
+        const boCfg = resolveTopSetBackOffConfig(
+          student,
+          ex,
+          targetLoad,
+          parsedPresc.repsOrMinutes || 5,
+          getStudentLoadRoundingStep(student)
+        );
+        if (boCfg.enabled && boCfg.kg > 0) {
+          subLines.push(
+            `Back-off (${boCfg.sets}x${boCfg.reps} · -${boCfg.dropPct}%): ${boCfg.kg} kg`
+          );
         }
         if (ex.progression) {
           subLines.push(`Progressao: ${ex.progression}`);

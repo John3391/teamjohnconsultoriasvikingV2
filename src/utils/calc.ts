@@ -1571,6 +1571,264 @@ export const getExerciseLoad = (st: Student, x: ExerciseSetItem): number => {
   return +x.k || 0;
 };
 
+export interface ResolvedBackOffConfig {
+  enabled: boolean;
+  sets: number;
+  reps: number;
+  kg: number;
+  dropPct: number;
+  isManualKg: boolean;
+}
+
+export const resolveTopSetBackOffConfig = (
+  st: Student,
+  x: ExerciseSetItem,
+  targetLoadInput?: number,
+  mainRepsInput?: number,
+  stepInput?: LoadRoundingStep
+): ResolvedBackOffConfig => {
+  const step = stepInput || getStudentLoadRoundingStep(st);
+  const targetLoad = targetLoadInput !== undefined ? targetLoadInput : getExerciseLoad(st, x);
+  const parsed = parseExercisePrescription(x.sr, false, false);
+  const mainReps = mainRepsInput && mainRepsInput > 0 ? mainRepsInput : parsed.repsOrMinutes || 5;
+  const isTopSetMethod = x.method === 'Top Set + Back-off';
+  const hasExplicitBo = Boolean(x.bo && (x.bo.k > 0 || (x.bo.dropPct ?? 0) > 0 || (x.bo.sets ?? 0) > 0));
+
+  if (!isTopSetMethod && !hasExplicitBo) {
+    return { enabled: false, sets: 0, reps: 0, kg: 0, dropPct: 0, isManualKg: false };
+  }
+
+  const detail = (x.methodDetail || '').trim();
+  const dropMatch = detail.match(/-\s*(\d{1,2})\s*%/);
+  const parsedDropPct = dropMatch ? Math.min(40, Math.max(5, parseInt(dropMatch[1], 10) || 12)) : 12;
+
+  const boSrMatch = detail.match(/(\d+)\s*[x×]\s*(\d+)\s*(?:back-?off|bo)/i);
+  const boSetsLabelMatch = detail.match(/(\d+)\s*s[eé]ries?\s*(?:de\s*)?back-?off/i);
+  const parsedSets = boSrMatch
+    ? Math.min(6, Math.max(1, parseInt(boSrMatch[1], 10) || 3))
+    : boSetsLabelMatch
+    ? Math.min(6, Math.max(1, parseInt(boSetsLabelMatch[1], 10) || 3))
+    : isTopSetMethod
+    ? 3
+    : 2;
+  const parsedReps = boSrMatch
+    ? Math.max(1, parseInt(boSrMatch[2], 10) || 3)
+    : mainReps <= 2
+    ? 3
+    : mainReps;
+
+  const sets = Math.min(6, Math.max(1, x.bo?.sets || parsedSets));
+  const reps = Math.max(1, x.bo?.n || parsedReps);
+  const dropPct =
+    x.bo?.dropPct !== undefined && x.bo.dropPct > 0
+      ? x.bo.dropPct
+      : isTopSetMethod
+      ? parsedDropPct
+      : targetLoad > 0 && x.bo?.k
+      ? Math.max(1, Math.round((1 - x.bo.k / targetLoad) * 100))
+      : 10;
+
+  const isManualKg = Boolean(x.bo?.manualKg && (x.bo?.k || 0) > 0);
+  let kg = x.bo?.k || 0;
+
+  if (isManualKg) {
+    kg = x.bo!.k;
+  } else if (x.bo && !x.bo.dropPct && x.bo.k > 0 && !isTopSetMethod) {
+    kg = x.bo.k;
+  } else if (targetLoad > 0) {
+    kg = Math.max(step, roundToStep(targetLoad * (1 - dropPct / 100), step));
+  }
+
+  return {
+    enabled: true,
+    sets,
+    reps,
+    kg,
+    dropPct,
+    isManualKg,
+  };
+};
+
+export interface WaveLoadingSetInfo {
+  kg: number;
+  pctOfTop: number;
+  waveIndex: number;
+  stepIndex: number;
+  label: string;
+}
+
+export const getWaveLoadingSetLoad = (
+  targetLoad: number,
+  setIdx: number,
+  _setsCount: number,
+  methodDetail?: string,
+  step: number = 2.5
+): WaveLoadingSetInfo => {
+  const detail = (methodDetail || '').toLowerCase();
+  const isCompactWave = detail.includes('6-4-2') || detail.includes('compact');
+  const pattern = isCompactWave ? [0.94, 0.97, 1] : [0.9, 0.95, 1];
+  const waveIndex = Math.floor(setIdx / pattern.length) + 1;
+  const stepIndex = (setIdx % pattern.length) + 1;
+  const factor = pattern[setIdx % pattern.length];
+  const pctOfTop = Math.round(factor * 100);
+  const kg = targetLoad > 0 ? Math.max(step, roundToStep(targetLoad * factor, step)) : 0;
+  return {
+    kg,
+    pctOfTop,
+    waveIndex,
+    stepIndex,
+    label: `Onda ${waveIndex} · ${pctOfTop}%`,
+  };
+};
+
+export interface MethodologySequenceStep {
+  key: string;
+  badge: string;
+  title: string;
+  kg: number;
+  repsLabel: string;
+  hint: string;
+  restSec?: number;
+  accent: 'crimson' | 'gold' | 'orange' | 'purple';
+  type: 'backoff' | 'dropset' | 'cluster' | 'restpause' | 'myoreps';
+}
+
+export const getMethodologySequenceSteps = (
+  st: Student,
+  x: ExerciseSetItem,
+  targetLoadInput?: number,
+  _setsCount?: number,
+  repsCountInput?: number,
+  stepInput?: LoadRoundingStep
+): MethodologySequenceStep[] => {
+  const step = stepInput || getStudentLoadRoundingStep(st);
+  const targetLoad = targetLoadInput !== undefined ? targetLoadInput : getExerciseLoad(st, x);
+  const parsed = parseExercisePrescription(x.sr, false, false);
+  const repsCount = repsCountInput && repsCountInput > 0 ? repsCountInput : parsed.repsOrMinutes || 5;
+  const detail = (x.methodDetail || '').trim();
+  const method = x.method || 'Tradicional';
+
+  // 1. Top Set + Back-off (or explicit failure back-off x.bo)
+  const boCfg = resolveTopSetBackOffConfig(st, x, targetLoad, repsCount, step);
+  if (boCfg.enabled && (boCfg.kg > 0 || targetLoad > 0 || method === 'Top Set + Back-off')) {
+    const restSec = getRecommendedRestSeconds(x, undefined, st.defaultRestSec, 'b');
+    return Array.from({ length: boCfg.sets }, (_, idx) => ({
+      key: `b${idx}`,
+      badge: `Back-off ${idx + 1}`,
+      title: `Série Back-off ${idx + 1}`,
+      kg: boCfg.kg,
+      repsLabel: `${boCfg.reps} reps`,
+      hint:
+        targetLoad > 0
+          ? `−${boCfg.dropPct}% do Top Set (${targetLoad} kg)`
+          : 'Carga de volume pós Top Set',
+      restSec,
+      accent: 'crimson',
+      type: 'backoff',
+    }));
+  }
+
+  // 2. Drop Set
+  if (method === 'Drop Set') {
+    const triplo = /triplo|3\s*drops?|3\s*redu/i.test(detail);
+    const singleDrop = /1\s*drop|1\s*redu/i.test(detail);
+    const dropCount = triplo ? 3 : singleDrop ? 1 : 2;
+    const pctMatch = detail.match(/-\s*(\d{1,2})\s*%/);
+    const dropPct = pctMatch ? Math.min(45, Math.max(10, parseInt(pctMatch[1], 10) || 20)) : 20;
+    const steps: MethodologySequenceStep[] = [];
+    let runningKg = targetLoad;
+    for (let i = 0; i < dropCount; i++) {
+      const prevKg = runningKg;
+      runningKg = runningKg > 0 ? Math.max(step, roundToStep(runningKg * (1 - dropPct / 100), step)) : 0;
+      steps.push({
+        key: `d${i}`,
+        badge: `Drop ${i + 1} (−${dropPct}%)`,
+        title: `Redução ${i + 1}`,
+        kg: runningKg,
+        repsLabel: 'até a falha',
+        hint:
+          prevKg > 0
+            ? `Reduzir de ${prevKg} kg → ${runningKg} kg sem descanso`
+            : 'Reduzir carga imediatamente sem descanso',
+        restSec: 0,
+        accent: 'crimson',
+        type: 'dropset',
+      });
+    }
+    return steps;
+  }
+
+  // 3. Cluster Set
+  if (method === 'Cluster Set') {
+    const plusMatch = detail.match(/(\d+(?:\s*\+\s*\d+)+)/);
+    const blocksCountMatch = detail.match(/(\d+)\s*blocos?\s*de\s*(\d+)/i);
+    const pauseMatch = detail.match(/(\d+)\s*s\b/i);
+    const intraRest = pauseMatch ? Math.min(45, Math.max(10, parseInt(pauseMatch[1], 10) || 15)) : 15;
+    let blockReps: number[] = [2, 2, 2];
+    if (plusMatch) {
+      blockReps = plusMatch[1]
+        .split('+')
+        .map((n) => Math.max(1, parseInt(n.trim(), 10) || 2))
+        .slice(0, 6);
+    } else if (blocksCountMatch) {
+      const count = Math.min(6, Math.max(2, parseInt(blocksCountMatch[1], 10) || 4));
+      const r = Math.max(1, parseInt(blocksCountMatch[2], 10) || 3);
+      blockReps = Array.from({ length: count }, () => r);
+    }
+    return blockReps.map((r, idx) => ({
+      key: `c${idx}`,
+      badge: `Bloco ${idx + 1}`,
+      title: `Mini-bloco ${idx + 1}`,
+      kg: targetLoad,
+      repsLabel: `${r} reps`,
+      hint: idx < blockReps.length - 1 ? `Pausa intra-série de ${intraRest}s após concluir` : 'Último bloco da série',
+      restSec: idx < blockReps.length - 1 ? intraRest : undefined,
+      accent: 'gold',
+      type: 'cluster',
+    }));
+  }
+
+  // 4. Rest-Pause
+  if (method === 'Rest-Pause') {
+    const miniMatch = detail.match(/\+\s*(\d+)\s*mini/i);
+    const miniCount = miniMatch ? Math.min(4, Math.max(1, parseInt(miniMatch[1], 10) || 2)) : 2;
+    const pauseMatch = detail.match(/(\d+)\s*s\b/i);
+    const intraRest = pauseMatch ? Math.min(30, Math.max(10, parseInt(pauseMatch[1], 10) || 15)) : 15;
+    return Array.from({ length: miniCount }, (_, idx) => ({
+      key: `rp${idx}`,
+      badge: `Rest-Pause ${idx + 1}`,
+      title: `Mini-série ${idx + 1}`,
+      kg: targetLoad,
+      repsLabel: 'Máx. reps',
+      hint: `Descansar ${intraRest}s antes desta mini-série mantendo a carga`,
+      restSec: intraRest,
+      accent: 'orange',
+      type: 'restpause',
+    }));
+  }
+
+  // 5. Myo-Reps
+  if (method === 'Myo-Reps') {
+    const miniMatch = detail.match(/(\d+)\s*(?:-\s*\d+\s*)?mini/i);
+    const miniCount = miniMatch ? Math.min(5, Math.max(2, parseInt(miniMatch[1], 10) || 3)) : 3;
+    const repsMatch = detail.match(/de\s*(\d+)\s*reps/i);
+    const miniReps = repsMatch ? Math.max(2, parseInt(repsMatch[1], 10) || 4) : 4;
+    return Array.from({ length: miniCount }, (_, idx) => ({
+      key: `rp${idx}`,
+      badge: `Myo-Rep ${idx + 1}`,
+      title: `Mini-bloco ${idx + 1}`,
+      kg: targetLoad,
+      repsLabel: `${miniReps} reps`,
+      hint: 'Pausa de 15s entre blocos mantendo a mesma carga',
+      restSec: 15,
+      accent: 'purple',
+      type: 'myoreps',
+    }));
+  }
+
+  return [];
+};
+
 // Auto generator for periodization weeks tailored by Powerlifting Division
 export const genWeeks = (
   n: number,
@@ -2963,6 +3221,15 @@ export const sanitizeTemplateWeeks = (weeks: WeekPeriod[]): WeekPeriod[] => {
       if (x.wlCustom && Array.isArray(x.wl) && x.wl.length > 0) {
         cleanEx.wl = x.wl.map(([kg, reps]) => [Number(kg) || 0, Math.max(1, Number(reps) || 1)]);
         cleanEx.wlCustom = true;
+      }
+      if (x.bo && (x.bo.k > 0 || (x.bo.dropPct ?? 0) > 0 || (x.bo.sets ?? 0) > 0)) {
+        cleanEx.bo = {
+          k: Number(x.bo.k) || 0,
+          n: Math.max(1, Number(x.bo.n) || 3),
+          ...(x.bo.sets ? { sets: Math.max(1, Number(x.bo.sets)) } : {}),
+          ...(x.bo.dropPct ? { dropPct: Number(x.bo.dropPct) } : {}),
+          ...(x.bo.manualKg ? { manualKg: true } : {}),
+        };
       }
       return cleanEx;
     });

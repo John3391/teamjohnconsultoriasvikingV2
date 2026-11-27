@@ -76,6 +76,9 @@ import {
   sanitizeTemplateWeeks,
   findExerciseLibraryItem,
   findExerciseVideoItem,
+  resolveTopSetBackOffConfig,
+  getMethodologySequenceSteps,
+  getWaveLoadingSetLoad,
 } from '../utils/calc';
 import {
   getLatestStore,
@@ -2349,10 +2352,13 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
         }
         x.ku = now.toISOString();
         const typeChar = (setKey[0] as 'w' | 'b' | 's') || 's';
-        const timerSeconds =
-          customRestSec ||
-          getRecommendedRestSeconds(x, getLibItem(x.n), st.defaultRestSec, typeChar);
-        onTriggerRestTimer(timerSeconds);
+        if (customRestSec !== 0) {
+          const timerSeconds =
+            customRestSec && customRestSec > 0
+              ? customRestSec
+              : getRecommendedRestSeconds(x, getLibItem(x.n), st.defaultRestSec, typeChar);
+          onTriggerRestTimer(timerSeconds);
+        }
 
         const isAllDoneAfter = isSessionAllExercisesDone(week.ex, tabLabel);
         if (!wasAllDoneBefore && isAllDoneAfter) {
@@ -2508,12 +2514,32 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
       const x = st.weeks[weekIdx].ex[exIdx];
       const step = getStudentLoadRoundingStep(st);
       if (x.fl) {
+        const dropKg =
+          customKg && customKg > 0 ? customKg : Math.max(step, roundToStep(x.fl.k * 0.9, step));
         x.bo = {
-          k: customKg && customKg > 0 ? customKg : Math.max(step, roundToStep(x.fl.k * 0.9, step)),
+          k: dropKg,
           n: x.fl.t,
+          sets: 2,
+          dropPct:
+            x.fl.k > 0 ? Math.max(1, Math.round((1 - dropKg / x.fl.k) * 100)) : 10,
         };
       }
     });
+  };
+
+  const syncExBackOffIfAuto = (st: Student, ex: ExerciseSetItem) => {
+    if (ex.method !== 'Top Set + Back-off' && !ex.bo) return;
+    const cfg = resolveTopSetBackOffConfig(st, ex);
+    if (!cfg.enabled) return;
+    if (ex.method === 'Top Set + Back-off' || (ex.bo && !ex.bo.manualKg)) {
+      ex.bo = {
+        k: cfg.kg,
+        n: cfg.reps,
+        sets: cfg.sets,
+        dropPct: cfg.dropPct,
+        ...(cfg.isManualKg ? { manualKg: true } : {}),
+      };
+    }
   };
 
   const handleAdjustAccessoryLoad = (weekIdx: number, exIdx: number, newKg: number) => {
@@ -8604,6 +8630,26 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                             })
                           : warmupRoutine.sets;
 
+                      // Back-off & methodology sequence steps (pre-calculated for student & coach)
+                      const boCfg = resolveTopSetBackOffConfig(
+                        student,
+                        x,
+                        targetLoad,
+                        repsCount,
+                        studentRoundingStep
+                      );
+                      const methodSeqSteps =
+                        !isCardio && !isMobility
+                          ? getMethodologySequenceSteps(
+                              student,
+                              x,
+                              targetLoad,
+                              effectiveSetsCount,
+                              repsCount,
+                              studentRoundingStep
+                            )
+                          : [];
+
                       // Done count
                       const doneWorkingCount = Array.from({ length: effectiveSetsCount }).filter(
                         (_, sIdx) => doneMap[`s${sIdx}`]
@@ -9589,7 +9635,9 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                               value={x.sr}
                                               onChange={(e) =>
                                                 updateStudent((st) => {
-                                                  st.weeks[activeWeekIndex].ex[j].sr = e.target.value;
+                                                  const ex = st.weeks[activeWeekIndex].ex[j];
+                                                  ex.sr = e.target.value;
+                                                  syncExBackOffIfAuto(st, ex);
                                                 })
                                               }
                                               onBlur={() => {
@@ -9614,7 +9662,9 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                                   type="button"
                                                   onClick={() =>
                                                     updateStudent((st) => {
-                                                      st.weeks[activeWeekIndex].ex[j].sr = srPreset;
+                                                      const ex = st.weeks[activeWeekIndex].ex[j];
+                                                      ex.sr = srPreset;
+                                                      syncExBackOffIfAuto(st, ex);
                                                     })
                                                   }
                                                   className={`min-h-[30px] sm:min-h-0 px-2 py-1 sm:px-1.5 sm:py-0.5 rounded-md text-[11px] sm:text-[10px] font-semibold border cursor-pointer tabular-nums whitespace-nowrap ${
@@ -9649,140 +9699,146 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                                     roundToStep(x.k, studentRoundingStep) !== x.k && (
                                                       <button
                                                         type="button"
-                                                        onClick={() =>
-                                                          updateStudent((st) => {
-                                                            const ex = st.weeks[activeWeekIndex].ex[j];
-                                                            ex.k = Math.max(
-                                                              studentRoundingStep,
-                                                              roundToStep(ex.k, studentRoundingStep)
-                                                            );
-                                                            if (!ex.wlCustom) delete ex.wl;
-                                                          })
-                                                        }
-                                                        className="px-1.5 py-0.5 rounded bg-[#150c0c] border border-[#d9ac3c]/50 text-[10px] font-bold text-[#d9ac3c] hover:bg-[#d9ac3c] hover:text-black cursor-pointer transition-colors tabular-nums"
-                                                      >
-                                                        Arred. → {roundToStep(x.k, studentRoundingStep)} kg
-                                                      </button>
-                                                    )}
-                                                  <button
-                                                    type="button"
-                                                    onClick={() =>
-                                                      updateStudent((st) => {
-                                                        const ex = st.weeks[activeWeekIndex].ex[j];
-                                                        if (ex.p > 0) {
-                                                          ex.k = targetLoad || ex.k || 40;
-                                                          ex.p = 0;
-                                                        } else {
-                                                          ex.p = activeWeek.p || 75;
-                                                        }
-                                                        if (!ex.wlCustom) delete ex.wl;
-                                                      })
-                                                    }
-                                                    className="text-[10px] font-bold text-[#d9ac3c] underline cursor-pointer"
-                                                  >
-                                                    {usePercentMode ? 'Usar Kg fixo' : 'Usar %1RM'}
-                                                  </button>
+                                                          onClick={() =>
+                                                            updateStudent((st) => {
+                                                              const ex = st.weeks[activeWeekIndex].ex[j];
+                                                              ex.k = Math.max(
+                                                                studentRoundingStep,
+                                                                roundToStep(ex.k, studentRoundingStep)
+                                                              );
+                                                              if (!ex.wlCustom) delete ex.wl;
+                                                              syncExBackOffIfAuto(st, ex);
+                                                            })
+                                                          }
+                                                          className="px-1.5 py-0.5 rounded bg-[#150c0c] border border-[#d9ac3c]/50 text-[10px] font-bold text-[#d9ac3c] hover:bg-[#d9ac3c] hover:text-black cursor-pointer transition-colors tabular-nums"
+                                                        >
+                                                          Arred. → {roundToStep(x.k, studentRoundingStep)} kg
+                                                        </button>
+                                                      )}
+                                                    <button
+                                                      type="button"
+                                                      onClick={() =>
+                                                        updateStudent((st) => {
+                                                          const ex = st.weeks[activeWeekIndex].ex[j];
+                                                          if (ex.p > 0) {
+                                                            ex.k = targetLoad || ex.k || 40;
+                                                            ex.p = 0;
+                                                          } else {
+                                                            ex.p = activeWeek.p || 75;
+                                                          }
+                                                          if (!ex.wlCustom) delete ex.wl;
+                                                          syncExBackOffIfAuto(st, ex);
+                                                        })
+                                                      }
+                                                      className="text-[10px] font-bold text-[#d9ac3c] underline cursor-pointer"
+                                                    >
+                                                      {usePercentMode ? 'Usar Kg fixo' : 'Usar %1RM'}
+                                                    </button>
+                                                  </div>
                                                 </div>
-                                              </div>
 
-                                              {usePercentMode ? (
-                                                <div className="space-y-2">
-                                                  <PctInput
-                                                    value={x.p || 0}
+                                                {usePercentMode ? (
+                                                  <div className="space-y-2">
+                                                    <PctInput
+                                                      value={x.p || 0}
+                                                      onChange={(val) =>
+                                                        updateStudent((st) => {
+                                                          const ex = st.weeks[activeWeekIndex].ex[j];
+                                                          ex.p = val;
+                                                          if (!ex.wlCustom) delete ex.wl;
+                                                          syncExBackOffIfAuto(st, ex);
+                                                        })
+                                                      }
+                                                    />
+                                                    {/* Quick %1RM Reference Selector (3 Lifts + OHP) */}
+                                                    <div className="p-2 rounded-lg bg-[#150c0c] border border-[#3b1b18] space-y-1.5">
+                                                      <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10px]">
+                                                        <span className="text-[#ab9a86] font-semibold">
+                                                          Base do %1RM:
+                                                        </span>
+                                                        <span className="text-[#d9ac3c] font-bold tabular-nums">
+                                                          {resolvedRm.rm > 0
+                                                            ? `${resolvedRm.sourceLift} (${resolvedRm.rm} kg × ${Math.round(resolvedRm.factor * 100)}%)`
+                                                            : 'Selecione um lift base'}
+                                                        </span>
+                                                      </div>
+                                                      <div className="flex flex-wrap gap-1">
+                                                        <button
+                                                          type="button"
+                                                          onClick={() =>
+                                                            updateStudent((st) => {
+                                                              const ex = st.weeks[activeWeekIndex].ex[j];
+                                                              delete ex.rmRef;
+                                                              if (!ex.wlCustom) delete ex.wl;
+                                                              syncExBackOffIfAuto(st, ex);
+                                                            })
+                                                          }
+                                                          className={`px-2 py-0.5 rounded text-[10px] font-semibold border cursor-pointer ${
+                                                            !x.rmRef
+                                                              ? 'bg-[#d9ac3c]/20 border-[#d9ac3c] text-[#d9ac3c]'
+                                                              : 'bg-[#211312] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2]'
+                                                          }`}
+                                                        >
+                                                          Auto
+                                                        </button>
+                                                        {PERCENT_BASE_LIFT_OPTIONS.map((opt) => {
+                                                          const optRm =
+                                                            opt.id === 'OHP'
+                                                              ? ohpBaseInfo.rm
+                                                              : student.rm[opt.id] || 0;
+                                                          const active = x.rmRef === opt.id;
+                                                          return (
+                                                            <button
+                                                              key={opt.id}
+                                                              type="button"
+                                                              onClick={() =>
+                                                                updateStudent((st) => {
+                                                                  const ex =
+                                                                    st.weeks[activeWeekIndex].ex[j];
+                                                                  ex.rmRef = opt.id;
+                                                                  if (ex.p <= 0) {
+                                                                    ex.p = activeWeek.p || 75;
+                                                                  }
+                                                                  if (!ex.wlCustom) delete ex.wl;
+                                                                  syncExBackOffIfAuto(st, ex);
+                                                                })
+                                                              }
+                                                              className={`px-2 py-0.5 rounded text-[10px] font-semibold border cursor-pointer tabular-nums ${
+                                                                active
+                                                                  ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
+                                                                  : 'bg-[#211312] border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c]/60'
+                                                              }`}
+                                                              title={`Calcular como % de ${opt.label} (${optRm} kg)`}
+                                                            >
+                                                              {opt.id === 'Agachamento'
+                                                                ? 'Agach. Livre'
+                                                                : opt.id === 'Terra'
+                                                                ? 'Lev. Terra'
+                                                                : opt.id === 'OHP'
+                                                                ? 'OHP'
+                                                                : opt.id}{' '}
+                                                              ({optRm}kg)
+                                                            </button>
+                                                          );
+                                                        })}
+                                                      </div>
+                                                    </div>
+                                                  </div>
+                                                ) : (
+                                                  <KgInput
+                                                    value={x.k || 0}
+                                                    step={studentRoundingStep}
                                                     onChange={(val) =>
                                                       updateStudent((st) => {
                                                         const ex = st.weeks[activeWeekIndex].ex[j];
-                                                        ex.p = val;
+                                                        ex.k = val;
+                                                        ex.p = 0;
                                                         if (!ex.wlCustom) delete ex.wl;
+                                                        syncExBackOffIfAuto(st, ex);
                                                       })
                                                     }
                                                   />
-                                                  {/* Quick %1RM Reference Selector (3 Lifts + OHP) */}
-                                                  <div className="p-2 rounded-lg bg-[#150c0c] border border-[#3b1b18] space-y-1.5">
-                                                    <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10px]">
-                                                      <span className="text-[#ab9a86] font-semibold">
-                                                        Base do %1RM:
-                                                      </span>
-                                                      <span className="text-[#d9ac3c] font-bold tabular-nums">
-                                                        {resolvedRm.rm > 0
-                                                          ? `${resolvedRm.sourceLift} (${resolvedRm.rm} kg × ${Math.round(resolvedRm.factor * 100)}%)`
-                                                          : 'Selecione um lift base'}
-                                                      </span>
-                                                    </div>
-                                                    <div className="flex flex-wrap gap-1">
-                                                      <button
-                                                        type="button"
-                                                        onClick={() =>
-                                                          updateStudent((st) => {
-                                                            const ex = st.weeks[activeWeekIndex].ex[j];
-                                                            delete ex.rmRef;
-                                                            if (!ex.wlCustom) delete ex.wl;
-                                                          })
-                                                        }
-                                                        className={`px-2 py-0.5 rounded text-[10px] font-semibold border cursor-pointer ${
-                                                          !x.rmRef
-                                                            ? 'bg-[#d9ac3c]/20 border-[#d9ac3c] text-[#d9ac3c]'
-                                                            : 'bg-[#211312] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2]'
-                                                        }`}
-                                                      >
-                                                        Auto
-                                                      </button>
-                                                      {PERCENT_BASE_LIFT_OPTIONS.map((opt) => {
-                                                        const optRm =
-                                                          opt.id === 'OHP'
-                                                            ? ohpBaseInfo.rm
-                                                            : student.rm[opt.id] || 0;
-                                                        const active = x.rmRef === opt.id;
-                                                        return (
-                                                          <button
-                                                            key={opt.id}
-                                                            type="button"
-                                                            onClick={() =>
-                                                              updateStudent((st) => {
-                                                                const ex =
-                                                                  st.weeks[activeWeekIndex].ex[j];
-                                                                ex.rmRef = opt.id;
-                                                                if (ex.p <= 0) {
-                                                                  ex.p = activeWeek.p || 75;
-                                                                }
-                                                                if (!ex.wlCustom) delete ex.wl;
-                                                              })
-                                                            }
-                                                            className={`px-2 py-0.5 rounded text-[10px] font-semibold border cursor-pointer tabular-nums ${
-                                                              active
-                                                                ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
-                                                                : 'bg-[#211312] border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c]/60'
-                                                            }`}
-                                                            title={`Calcular como % de ${opt.label} (${optRm} kg)`}
-                                                          >
-                                                            {opt.id === 'Agachamento'
-                                                              ? 'Agach. Livre'
-                                                              : opt.id === 'Terra'
-                                                              ? 'Lev. Terra'
-                                                              : opt.id === 'OHP'
-                                                              ? 'OHP'
-                                                              : opt.id}{' '}
-                                                            ({optRm}kg)
-                                                          </button>
-                                                        );
-                                                      })}
-                                                    </div>
-                                                  </div>
-                                                </div>
-                                              ) : (
-                                                <KgInput
-                                                  value={x.k || 0}
-                                                  step={studentRoundingStep}
-                                                  onChange={(val) =>
-                                                    updateStudent((st) => {
-                                                      const ex = st.weeks[activeWeekIndex].ex[j];
-                                                      ex.k = val;
-                                                      ex.p = 0;
-                                                      if (!ex.wlCustom) delete ex.wl;
-                                                    })
-                                                  }
-                                                />
-                                              )}
+                                                )}
                                             </div>
                                           )}
                                         </>
@@ -10069,6 +10125,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                                     }
                                                     delete ex.rmFactor;
                                                     if (!ex.wlCustom) delete ex.wl;
+                                                    syncExBackOffIfAuto(st, ex);
                                                   });
                                                 }}
                                                 className="flex-1 sm:flex-none min-h-[38px] bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-2.5 py-1 text-[11px] text-[#f2e8d2] focus:outline-none"
@@ -10129,6 +10186,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                                     }
                                                   }
                                                   if (!ex.wlCustom) delete ex.wl;
+                                                  syncExBackOffIfAuto(st, ex);
                                                 });
                                               }}
                                               className="flex-1 min-w-[180px] min-h-[38px] bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-2.5 py-1.5 text-[#f2e8d2] focus:outline-none"
@@ -10170,6 +10228,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                                         ex.rmFactor =
                                                           curFactor === 1 ? resolvedRm.suggestedFactor : 1;
                                                         if (!ex.wlCustom) delete ex.wl;
+                                                        syncExBackOffIfAuto(st, ex);
                                                       })
                                                     }
                                                     className={`min-h-[38px] px-2.5 py-1.5 rounded-lg border text-[10px] font-bold whitespace-nowrap cursor-pointer transition-colors ${
@@ -10199,6 +10258,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                                         const ex = st.weeks[activeWeekIndex].ex[j];
                                                         ex.rmFactor = Math.round(pct) / 100;
                                                         if (!ex.wlCustom) delete ex.wl;
+                                                        syncExBackOffIfAuto(st, ex);
                                                       });
                                                     }}
                                                     className="w-11 bg-transparent text-xs font-bold text-[#d9ac3c] text-center tabular-nums focus:outline-none"
@@ -11040,6 +11100,19 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                                     ) {
                                                       ex.methodDetail = m.defaultDetail || '';
                                                     }
+                                                    if (m.id === 'Top Set + Back-off') {
+                                                      const nextCfg = resolveTopSetBackOffConfig(st, ex);
+                                                      if (nextCfg.enabled) {
+                                                        ex.bo = {
+                                                          k: nextCfg.kg,
+                                                          n: nextCfg.reps,
+                                                          sets: nextCfg.sets,
+                                                          dropPct: nextCfg.dropPct,
+                                                        };
+                                                      }
+                                                    } else if (!ex.fl && ex.bo && !ex.bo.manualKg) {
+                                                      delete ex.bo;
+                                                    }
                                                   });
                                                 }}
                                                 style={
@@ -11328,8 +11401,12 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                             }
                                             onChange={(e) =>
                                               updateStudent((st) => {
-                                                st.weeks[activeWeekIndex].ex[j].methodDetail =
-                                                  e.target.value;
+                                                const ex = st.weeks[activeWeekIndex].ex[j];
+                                                ex.methodDetail = e.target.value;
+                                                if (ex.method === 'Top Set + Back-off' && ex.bo && !ex.bo.manualKg) {
+                                                  delete ex.bo.dropPct;
+                                                  syncExBackOffIfAuto(st, ex);
+                                                }
                                               })
                                             }
                                             className="w-full bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-2.5 py-1.5 text-[#f2e8d2] focus:outline-none"
@@ -11342,8 +11419,16 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                                   type="button"
                                                   onClick={() =>
                                                     updateStudent((st) => {
-                                                      st.weeks[activeWeekIndex].ex[j].methodDetail =
-                                                        preset;
+                                                      const ex = st.weeks[activeWeekIndex].ex[j];
+                                                      ex.methodDetail = preset;
+                                                      if (ex.method === 'Top Set + Back-off') {
+                                                        if (ex.bo) {
+                                                          delete ex.bo.dropPct;
+                                                          delete ex.bo.sets;
+                                                          delete ex.bo.manualKg;
+                                                        }
+                                                        syncExBackOffIfAuto(st, ex);
+                                                      }
                                                     })
                                                   }
                                                   className={`px-2 py-0.5 rounded text-[10px] border cursor-pointer transition-colors text-left ${
@@ -11355,6 +11440,158 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                                   {preset}
                                                 </button>
                                               ))}
+                                            </div>
+                                          )}
+
+                                          {(currentMethod === 'Top Set + Back-off' || Boolean(x.bo)) && (
+                                            <div className="mt-2 p-2.5 rounded-xl bg-[#150c0c] border border-[#c0261c]/45 space-y-2">
+                                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                                <strong className="text-[11px] text-[#d9ac3c]">
+                                                  Configuração dos Back-off Sets
+                                                </strong>
+                                                <span className="text-[10px] text-[#ab9a86] tabular-nums">
+                                                  Top Set: {targetLoad > 0 ? `${targetLoad} kg` : 'Livre'} → Back-off: {boCfg.kg > 0 ? `${boCfg.kg} kg` : '—'} ({boCfg.sets}×{boCfg.reps})
+                                                </span>
+                                              </div>
+                                              <div className="grid grid-cols-3 gap-2">
+                                                <div>
+                                                  <label className="block text-[10px] text-[#ab9a86] mb-0.5">
+                                                    Carga (kg)
+                                                  </label>
+                                                  <input
+                                                    type="number"
+                                                    min={0}
+                                                    step={studentRoundingStep}
+                                                    value={boCfg.kg || ''}
+                                                    onChange={(e) => {
+                                                      const nextKg = Math.max(0, parseFloat(e.target.value) || 0);
+                                                      updateStudent((st) => {
+                                                        const ex = st.weeks[activeWeekIndex].ex[j];
+                                                        ex.bo = {
+                                                          k: nextKg,
+                                                          n: boCfg.reps,
+                                                          sets: boCfg.sets,
+                                                          dropPct:
+                                                            targetLoad > 0 && nextKg > 0
+                                                              ? Math.max(1, Math.round((1 - nextKg / targetLoad) * 100))
+                                                              : boCfg.dropPct,
+                                                          manualKg: true,
+                                                        };
+                                                      });
+                                                    }}
+                                                    className="w-full bg-[#211312] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-2 py-1 text-xs font-bold text-[#f2e8d2] text-center tabular-nums focus:outline-none"
+                                                  />
+                                                </div>
+                                                <div>
+                                                  <label className="block text-[10px] text-[#ab9a86] mb-0.5">
+                                                    Séries Back-off
+                                                  </label>
+                                                  <input
+                                                    type="number"
+                                                    min={1}
+                                                    max={6}
+                                                    value={boCfg.sets || 3}
+                                                    onChange={(e) => {
+                                                      const nextSets = Math.min(
+                                                        6,
+                                                        Math.max(1, parseInt(e.target.value, 10) || 1)
+                                                      );
+                                                      updateStudent((st) => {
+                                                        const ex = st.weeks[activeWeekIndex].ex[j];
+                                                        ex.bo = {
+                                                          k: boCfg.kg,
+                                                          n: boCfg.reps,
+                                                          sets: nextSets,
+                                                          dropPct: boCfg.dropPct,
+                                                          ...(boCfg.isManualKg ? { manualKg: true } : {}),
+                                                        };
+                                                      });
+                                                    }}
+                                                    className="w-full bg-[#211312] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-2 py-1 text-xs font-bold text-[#f2e8d2] text-center tabular-nums focus:outline-none"
+                                                  />
+                                                </div>
+                                                <div>
+                                                  <label className="block text-[10px] text-[#ab9a86] mb-0.5">
+                                                    Reps
+                                                  </label>
+                                                  <input
+                                                    type="number"
+                                                    min={1}
+                                                    max={30}
+                                                    value={boCfg.reps || 3}
+                                                    onChange={(e) => {
+                                                      const nextReps = Math.max(
+                                                        1,
+                                                        parseInt(e.target.value, 10) || 1
+                                                      );
+                                                      updateStudent((st) => {
+                                                        const ex = st.weeks[activeWeekIndex].ex[j];
+                                                        ex.bo = {
+                                                          k: boCfg.kg,
+                                                          n: nextReps,
+                                                          sets: boCfg.sets,
+                                                          dropPct: boCfg.dropPct,
+                                                          ...(boCfg.isManualKg ? { manualKg: true } : {}),
+                                                        };
+                                                      });
+                                                    }}
+                                                    className="w-full bg-[#211312] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-lg px-2 py-1 text-xs font-bold text-[#f2e8d2] text-center tabular-nums focus:outline-none"
+                                                  />
+                                                </div>
+                                              </div>
+                                              <div className="flex flex-wrap items-center gap-1">
+                                                {[10, 12, 15, 20].map((pct) => (
+                                                  <button
+                                                    key={pct}
+                                                    type="button"
+                                                    onClick={() =>
+                                                      updateStudent((st) => {
+                                                        const ex = st.weeks[activeWeekIndex].ex[j];
+                                                        const nextKg =
+                                                          targetLoad > 0
+                                                            ? Math.max(
+                                                                studentRoundingStep,
+                                                                roundToStep(
+                                                                  targetLoad * (1 - pct / 100),
+                                                                  studentRoundingStep
+                                                                )
+                                                              )
+                                                            : boCfg.kg;
+                                                        ex.bo = {
+                                                          k: nextKg,
+                                                          n: boCfg.reps,
+                                                          sets: boCfg.sets,
+                                                          dropPct: pct,
+                                                        };
+                                                      })
+                                                    }
+                                                    className={`px-2 py-0.5 rounded text-[10px] font-bold border cursor-pointer tabular-nums ${
+                                                      !boCfg.isManualKg && boCfg.dropPct === pct
+                                                        ? 'bg-[#c0261c]/25 border-[#c0261c] text-[#ff8a80]'
+                                                        : 'bg-[#211312] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2]'
+                                                    }`}
+                                                  >
+                                                    −{pct}%
+                                                  </button>
+                                                ))}
+                                                {boCfg.isManualKg && (
+                                                  <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                      updateStudent((st) => {
+                                                        const ex = st.weeks[activeWeekIndex].ex[j];
+                                                        if (ex.bo) {
+                                                          delete ex.bo.manualKg;
+                                                          syncExBackOffIfAuto(st, ex);
+                                                        }
+                                                      })
+                                                    }
+                                                    className="ml-auto px-2 py-0.5 rounded text-[10px] font-bold border border-[#d9ac3c]/50 text-[#d9ac3c] hover:bg-[#d9ac3c]/15 cursor-pointer"
+                                                  >
+                                                    Recalcular Auto
+                                                  </button>
+                                                )}
+                                              </div>
                                             </div>
                                           )}
                                         </div>
@@ -11712,174 +11949,714 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                     typeof rowRpeValue === 'number' && rowRpeValue > 0
                                       ? getRpeColorStyle(rowRpeValue)
                                       : null;
+                                  const waveInfo =
+                                    x.method === 'Wave Loading'
+                                      ? getWaveLoadingSetLoad(
+                                          targetLoad,
+                                          sIdx,
+                                          effectiveSetsCount,
+                                          x.methodDetail,
+                                          studentRoundingStep
+                                        )
+                                      : null;
+                                  const displaySetLoad = waveInfo
+                                    ? waveInfo.kg || targetLoad
+                                    : targetLoad;
+                                  const isTopSetMethodRow =
+                                    !isCardio &&
+                                    !isMobility &&
+                                    (x.method === 'Top Set + Back-off' || boCfg.enabled);
+
+                                  let methodSetBadge: { label: string; className: string } | null =
+                                    null;
+                                  if (!isCardio && !isMobility) {
+                                    if (isTopSetMethodRow) {
+                                      methodSetBadge = {
+                                        label: 'TOP SET',
+                                        className:
+                                          'bg-[#d9ac3c]/20 border-[#d9ac3c]/70 text-[#d9ac3c]',
+                                      };
+                                    } else if (waveInfo) {
+                                      methodSetBadge = {
+                                        label: `ONDA ${waveInfo.waveIndex}.${waveInfo.stepIndex} · ${waveInfo.pctOfTop}%`,
+                                        className:
+                                          'bg-[#e67e22]/15 border-[#e67e22]/55 text-[#f39c12]',
+                                      };
+                                    } else if (
+                                      x.method === 'Drop Set' &&
+                                      sIdx === effectiveSetsCount - 1
+                                    ) {
+                                      methodSetBadge = {
+                                        label: '+ DROP SET',
+                                        className:
+                                          'bg-[#c0261c]/20 border-[#c0261c]/70 text-[#ff8a80]',
+                                      };
+                                    } else if (x.method === 'Cluster Set') {
+                                      methodSetBadge = {
+                                        label: 'CLUSTER',
+                                        className:
+                                          'bg-[#d9ac3c]/15 border-[#d9ac3c]/55 text-[#d9ac3c]',
+                                      };
+                                    } else if (
+                                      x.method === 'Rest-Pause' &&
+                                      sIdx === effectiveSetsCount - 1
+                                    ) {
+                                      methodSetBadge = {
+                                        label: '+ REST-PAUSE',
+                                        className:
+                                          'bg-[#e67e22]/15 border-[#e67e22]/55 text-[#f39c12]',
+                                      };
+                                    } else if (x.method === 'Myo-Reps' && sIdx === 0) {
+                                      methodSetBadge = {
+                                        label: 'ATIVAÇÃO MYO',
+                                        className:
+                                          'bg-[#9b59b6]/20 border-[#9b59b6]/60 text-[#d29be8]',
+                                      };
+                                    } else if (
+                                      x.method === 'AMRAP' &&
+                                      sIdx === effectiveSetsCount - 1
+                                    ) {
+                                      methodSetBadge = {
+                                        label: 'AMRAP (MÁX)',
+                                        className:
+                                          'bg-[#c0261c]/20 border-[#c0261c]/70 text-[#ff8a80]',
+                                      };
+                                    } else if (x.method === 'Tempo Controlado') {
+                                      methodSetBadge = {
+                                        label: 'TEMPO',
+                                        className:
+                                          'bg-[#6fa8bf]/15 border-[#6fa8bf]/55 text-[#6fa8bf]',
+                                      };
+                                    } else if (x.method === 'Pausa Isométrica') {
+                                      methodSetBadge = {
+                                        label: 'PAUSA',
+                                        className:
+                                          'bg-[#d9ac3c]/15 border-[#d9ac3c]/55 text-[#d9ac3c]',
+                                      };
+                                    }
+                                  }
+
                                   return (
-                                      <div
-                                        key={setKey}
-                                        style={
-                                          setRpeStyle
-                                            ? {
-                                                backgroundImage: setRpeStyle.rowGradient,
-                                                borderColor: setRpeStyle.borderColor,
-                                              }
-                                            : undefined
-                                        }
-                                        className={`flex items-center justify-between gap-1.5 sm:gap-2 px-2 py-2 sm:px-3 sm:py-2.5 rounded-xl text-xs transition-all duration-300 ${
-                                          isFailedSet
-                                            ? 'bg-[#2a0b09] border border-[#c0261c]/80 text-[#f2e8d2]'
-                                            : isDone
-                                            ? 'bg-[#2a2008] border border-[#d9ac3c]/60 text-[#f2e8d2]/80 shadow-[0_0_12px_rgba(217,172,60,0.12)]'
-                                            : 'bg-[#211312] border border-[#3b1b18] text-[#f2e8d2]'
-                                        }`}
-                                      >
-                                        <div className="min-w-0 flex-1 flex flex-col sm:flex-row sm:items-center sm:gap-3">
-                                          <div className="flex items-center gap-1.5">
-                                            <span className="text-[11px] sm:text-xs font-semibold text-[#ab9a86] sm:text-[#f2e8d2]">
-                                              {parsedRx.unitLabel === 'min'
-                                                ? setsCount === 1
-                                                  ? 'Cardio'
-                                                  : `Bloco ${sIdx + 1}`
-                                                : parsedRx.isIsometry
-                                                ? `Isom. ${sIdx + 1}`
-                                                : `Série ${sIdx + 1}`}
-                                            </span>
-                                            {isFailedSet && failure && (
-                                              <span className="text-[10px] font-bold text-[#ff8a80]">
-                                                · Falhou ({failure.n}/{failure.t})
-                                              </span>
-                                            )}
-                                          </div>
-                                          <b className="text-[#d9ac3c] text-[13px] sm:text-lg font-bold tabular-nums truncate">
+                                    <div
+                                      key={setKey}
+                                      style={
+                                        setRpeStyle
+                                          ? {
+                                              backgroundImage: setRpeStyle.rowGradient,
+                                              borderColor: setRpeStyle.borderColor,
+                                            }
+                                          : undefined
+                                      }
+                                      className={`flex items-center justify-between gap-1.5 sm:gap-2 px-2 py-2 sm:px-3 sm:py-2.5 rounded-xl text-xs transition-all duration-300 ${
+                                        isFailedSet
+                                          ? 'bg-[#2a0b09] border border-[#c0261c]/80 text-[#f2e8d2]'
+                                          : isDone
+                                          ? 'bg-[#2a2008] border border-[#d9ac3c]/60 text-[#f2e8d2]/80 shadow-[0_0_12px_rgba(217,172,60,0.12)]'
+                                          : isTopSetMethodRow
+                                          ? 'bg-gradient-to-r from-[#281b0c] to-[#211312] border border-[#d9ac3c]/60 text-[#f2e8d2] shadow-[0_0_10px_rgba(217,172,60,0.08)]'
+                                          : 'bg-[#211312] border border-[#3b1b18] text-[#f2e8d2]'
+                                      }`}
+                                    >
+                                      <div className="min-w-0 flex-1 flex flex-col sm:flex-row sm:items-center sm:gap-3">
+                                        <div className="flex flex-wrap items-center gap-1.5">
+                                          <span className="text-[11px] sm:text-xs font-semibold text-[#ab9a86] sm:text-[#f2e8d2]">
                                             {parsedRx.unitLabel === 'min'
-                                              ? `${repsCount} min${targetLoad ? ` · ${targetLoad} kg` : ''}`
+                                              ? setsCount === 1
+                                                ? 'Cardio'
+                                                : `Bloco ${sIdx + 1}`
                                               : parsedRx.isIsometry
-                                              ? `${repsCount}s sustentação`
-                                              : isMobility
-                                              ? `${repsCount} reps`
-                                              : `${targetLoad ? `${targetLoad} kg` : 'Livre'} × ${x.actualReps || repsCount} reps`}
-                                          </b>
+                                              ? `Isom. ${sIdx + 1}`
+                                              : `Série ${sIdx + 1}`}
+                                          </span>
+                                          {methodSetBadge && (
+                                            <span
+                                              className={`px-1.5 py-0.5 rounded border text-[9px] sm:text-[10px] font-extrabold uppercase tracking-wide whitespace-nowrap ${methodSetBadge.className}`}
+                                            >
+                                              {methodSetBadge.label}
+                                            </span>
+                                          )}
+                                          {isFailedSet && failure && (
+                                            <span className="text-[10px] font-bold text-[#ff8a80]">
+                                              · Falhou ({failure.n}/{failure.t})
+                                            </span>
+                                          )}
                                         </div>
-                                        {readOnly ? (
-                                          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
-                                            {(!isCardSetsOnly || setsOnlyShowRpeFailure) && (
-                                              <div
-                                                style={
-                                                  setRpeStyle
-                                                    ? { borderColor: setRpeStyle.badgeBorder }
-                                                    : undefined
-                                                }
-                                                className="flex items-center gap-0.5 sm:gap-1 bg-[#150c0c] border border-[#3b1b18] px-1.5 sm:px-2 h-9 rounded-xl focus-within:border-[#d9ac3c]"
-                                                title="Registrar RPE percebido nesta série"
-                                              >
-                                                <span className="text-[9px] sm:text-[10px] text-[#ab9a86] font-semibold uppercase">
-                                                  RPE
-                                                </span>
-                                                <input
-                                                  type="number"
-                                                  step="0.5"
-                                                  min="1"
-                                                  max="10"
-                                                  value={setRpe !== undefined ? setRpe : ''}
-                                                  placeholder={String(x.r || (parsedRx.isDuration ? 7 : 8))}
-                                                  onChange={(e) =>
-                                                    handleSetRPE(
-                                                      activeWeekIndex,
-                                                      j,
-                                                      setKey,
-                                                      parseFloat(e.target.value)
-                                                    )
-                                                  }
-                                                  style={
-                                                    setRpeStyle ? { color: setRpeStyle.color } : undefined
-                                                  }
-                                                  className="w-7 sm:w-10 bg-transparent text-center text-sm font-bold text-[#d9ac3c] focus:outline-none tabular-nums"
-                                                />
-                                              </div>
-                                            )}
-                                            <SetCheckButton
-                                              isDone={Boolean(isDone)}
-                                              size="sm"
-                                              ariaLabel={`Marcar série ${sIdx + 1} como concluída`}
-                                              onToggle={() =>
-                                                handleToggleSet(activeWeekIndex, j, setKey)
+                                        <b className="text-[#d9ac3c] text-[13px] sm:text-lg font-bold tabular-nums truncate">
+                                          {parsedRx.unitLabel === 'min'
+                                            ? `${repsCount} min${displaySetLoad ? ` · ${displaySetLoad} kg` : ''}`
+                                            : parsedRx.isIsometry
+                                            ? `${repsCount}s sustentação`
+                                            : isMobility
+                                            ? `${repsCount} reps`
+                                            : `${displaySetLoad ? `${displaySetLoad} kg` : 'Livre'} × ${x.actualReps || repsCount} reps`}
+                                        </b>
+                                      </div>
+                                      {readOnly ? (
+                                        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+                                          {(!isCardSetsOnly || setsOnlyShowRpeFailure) && (
+                                            <div
+                                              style={
+                                                setRpeStyle
+                                                  ? { borderColor: setRpeStyle.badgeBorder }
+                                                  : undefined
                                               }
-                                            />
-                                            {!parsedRx.isDuration && (!isCardSetsOnly || setsOnlyShowRpeFailure) && (
+                                              className="flex items-center gap-0.5 sm:gap-1 bg-[#150c0c] border border-[#3b1b18] px-1.5 sm:px-2 h-9 rounded-xl focus-within:border-[#d9ac3c]"
+                                              title="Registrar RPE percebido nesta série"
+                                            >
+                                              <span className="text-[9px] sm:text-[10px] text-[#ab9a86] font-semibold uppercase">
+                                                RPE
+                                              </span>
+                                              <input
+                                                type="number"
+                                                step="0.5"
+                                                min="1"
+                                                max="10"
+                                                value={setRpe !== undefined ? setRpe : ''}
+                                                placeholder={String(x.r || (parsedRx.isDuration ? 7 : 8))}
+                                                onChange={(e) =>
+                                                  handleSetRPE(
+                                                    activeWeekIndex,
+                                                    j,
+                                                    setKey,
+                                                    parseFloat(e.target.value)
+                                                  )
+                                                }
+                                                style={
+                                                  setRpeStyle ? { color: setRpeStyle.color } : undefined
+                                                }
+                                                className="w-7 sm:w-10 bg-transparent text-center text-sm font-bold text-[#d9ac3c] focus:outline-none tabular-nums"
+                                              />
+                                            </div>
+                                          )}
+                                          <SetCheckButton
+                                            isDone={Boolean(isDone)}
+                                            size="sm"
+                                            ariaLabel={`Marcar série ${sIdx + 1} como concluída`}
+                                            onToggle={() =>
+                                              handleToggleSet(activeWeekIndex, j, setKey)
+                                            }
+                                          />
+                                          {!parsedRx.isDuration && (!isCardSetsOnly || setsOnlyShowRpeFailure) && (
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                updateStudent((st) => {
+                                                  st.weeks[activeWeekIndex].ex[j].fp = sIdx;
+                                                })
+                                              }
+                                              className="w-8 h-8 sm:w-9 sm:h-9 flex-none rounded-full flex items-center justify-center border border-[#c0261c]/80 text-[#c0261c] hover:bg-[#c0261c] hover:text-white text-xs font-bold cursor-pointer"
+                                              title="Registrar falha nesta série"
+                                              aria-label="Registrar falha nesta série"
+                                            >
+                                              ✕
+                                            </button>
+                                          )}
+                                        </div>
+                                      ) : (
+                                        <div className="flex items-center gap-1.5 shrink-0">
+                                          {setRpe !== undefined && (
+                                            <span
+                                              style={
+                                                setRpeStyle
+                                                  ? {
+                                                      backgroundColor: setRpeStyle.badgeBg,
+                                                      borderColor: setRpeStyle.badgeBorder,
+                                                      color: setRpeStyle.color,
+                                                    }
+                                                  : undefined
+                                              }
+                                              className="px-2 py-0.5 rounded-md bg-[#150c0c] border border-[#3b1b18] text-[10px] font-bold text-[#d9ac3c] tabular-nums"
+                                            >
+                                              RPE {setRpe}
+                                            </span>
+                                          )}
+                                          <span
+                                            className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border ${
+                                              isFailedSet
+                                                ? 'bg-[#c0261c]/20 border-[#c0261c] text-[#ff8a80]'
+                                                : isDone
+                                                ? 'bg-[#d9ac3c]/20 border-[#d9ac3c]/60 text-[#d9ac3c]'
+                                                : 'bg-[#150c0c] border-[#3b1b18] text-[#ab9a86]'
+                                            }`}
+                                          >
+                                            {isFailedSet
+                                              ? '✕ Falhou'
+                                              : isDone
+                                              ? '✔ Feita'
+                                              : 'Aguardando'}
+                                          </span>
+                                        </div>
+                                      )}
+                                    </div>
+                                  );
+                                })}
+
+                                {/* Pre-Calculated Methodology Sequence (Back-off / Drop Set / Cluster / Rest-Pause / Myo-Reps / Wave) */}
+                                {(methodSeqSteps.length > 0 ||
+                                  (!readOnly &&
+                                    !isCardio &&
+                                    !isMobility &&
+                                    Boolean(x.method && x.method !== 'Tradicional'))) && (
+                                  <div className="mt-2 pt-2 border-t border-[#3b1b18]/80 space-y-1.5">
+                                    <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-[10px] font-bold uppercase tracking-wider text-[#ab9a86]">
+                                      <span className="text-[#d9ac3c]">
+                                        {boCfg.enabled
+                                          ? `Sequência Back-off (${boCfg.sets}×${boCfg.reps} · −${boCfg.dropPct}%)`
+                                          : x.method === 'Drop Set'
+                                          ? 'Sequência Drop Set (Cargas Calculadas)'
+                                          : x.method === 'Cluster Set'
+                                          ? 'Blocos Cluster Intra-Série'
+                                          : x.method === 'Rest-Pause'
+                                          ? 'Mini-Séries Rest-Pause'
+                                          : x.method === 'Myo-Reps'
+                                          ? 'Mini-Blocos Myo-Reps'
+                                          : x.method === 'Wave Loading'
+                                          ? 'Ondulação de Cargas Calculada'
+                                          : `Sequência · ${x.method}`}
+                                      </span>
+                                      {methodSeqSteps.length > 0 && (
+                                        <span className="tabular-nums text-[#d9ac3c]">
+                                          {methodSeqSteps.filter((st) => doneMap[st.key]).length}/
+                                          {methodSeqSteps.length} feitos
+                                        </span>
+                                      )}
+                                    </div>
+
+                                    {/* Coach quick-action buttons below working sets to add/configure calculated load sequences */}
+                                    {!readOnly && !isCardio && !isMobility && (
+                                      <div className="p-2 rounded-xl bg-[#18100d] border border-[#3b1b18] space-y-2 text-[11px]">
+                                        {(x.method === 'Top Set + Back-off' || boCfg.enabled) && (
+                                          <div className="flex flex-wrap items-center gap-1.5">
+                                            <span className="text-[10px] font-bold text-[#ab9a86] mr-0.5">
+                                              Queda:
+                                            </span>
+                                            {[10, 12, 15, 20].map((pct) => (
+                                              <button
+                                                key={pct}
+                                                type="button"
+                                                onClick={() =>
+                                                  updateStudent((st) => {
+                                                    const ex = st.weeks[activeWeekIndex].ex[j];
+                                                    const nextKg =
+                                                      targetLoad > 0
+                                                        ? Math.max(
+                                                            studentRoundingStep,
+                                                            roundToStep(
+                                                              targetLoad * (1 - pct / 100),
+                                                              studentRoundingStep
+                                                            )
+                                                          )
+                                                        : boCfg.kg;
+                                                    ex.bo = {
+                                                      k: nextKg,
+                                                      n: boCfg.reps,
+                                                      sets: boCfg.sets,
+                                                      dropPct: pct,
+                                                    };
+                                                  })
+                                                }
+                                                className={`px-2 py-1 rounded-md border font-bold text-[10px] cursor-pointer tabular-nums transition-colors ${
+                                                  !boCfg.isManualKg && boCfg.dropPct === pct
+                                                    ? 'bg-[#c0261c]/25 border-[#c0261c] text-[#ff8a80]'
+                                                    : 'bg-[#150c0c] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2]'
+                                                }`}
+                                              >
+                                                −{pct}%
+                                                {targetLoad > 0
+                                                  ? ` (${Math.max(
+                                                      studentRoundingStep,
+                                                      roundToStep(
+                                                        targetLoad * (1 - pct / 100),
+                                                        studentRoundingStep
+                                                      )
+                                                    )}kg)`
+                                                  : ''}
+                                              </button>
+                                            ))}
+
+                                            <div className="flex items-center gap-1 bg-[#150c0c] border border-[#3b1b18] rounded-md px-1.5 py-0.5">
+                                              <span className="text-[10px] text-[#ab9a86]">Séries:</span>
                                               <button
                                                 type="button"
                                                 onClick={() =>
                                                   updateStudent((st) => {
-                                                    st.weeks[activeWeekIndex].ex[j].fp = sIdx;
+                                                    const ex = st.weeks[activeWeekIndex].ex[j];
+                                                    ex.bo = {
+                                                      k: boCfg.kg,
+                                                      n: boCfg.reps,
+                                                      sets: Math.max(1, boCfg.sets - 1),
+                                                      dropPct: boCfg.dropPct,
+                                                      ...(boCfg.isManualKg ? { manualKg: true } : {}),
+                                                    };
                                                   })
                                                 }
-                                                className="w-8 h-8 sm:w-9 sm:h-9 flex-none rounded-full flex items-center justify-center border border-[#c0261c]/80 text-[#c0261c] hover:bg-[#c0261c] hover:text-white text-xs font-bold cursor-pointer"
-                                                title="Registrar falha nesta série"
-                                                aria-label="Registrar falha nesta série"
+                                                className="w-5 h-5 rounded bg-[#211312] text-[#f2e8d2] font-bold hover:text-[#d9ac3c] cursor-pointer"
                                               >
-                                                ✕
+                                                −
+                                              </button>
+                                              <span className="px-1 font-bold text-[#f2e8d2] tabular-nums">
+                                                {boCfg.sets}
+                                              </span>
+                                              <button
+                                                type="button"
+                                                onClick={() =>
+                                                  updateStudent((st) => {
+                                                    const ex = st.weeks[activeWeekIndex].ex[j];
+                                                    ex.bo = {
+                                                      k: boCfg.kg,
+                                                      n: boCfg.reps,
+                                                      sets: Math.min(6, boCfg.sets + 1),
+                                                      dropPct: boCfg.dropPct,
+                                                      ...(boCfg.isManualKg ? { manualKg: true } : {}),
+                                                    };
+                                                  })
+                                                }
+                                                className="w-5 h-5 rounded bg-[#211312] text-[#f2e8d2] font-bold hover:text-[#d9ac3c] cursor-pointer"
+                                              >
+                                                +
+                                              </button>
+                                            </div>
+
+                                            <div className="flex items-center gap-1 bg-[#150c0c] border border-[#3b1b18] rounded-md px-1.5 py-0.5">
+                                              <span className="text-[10px] text-[#ab9a86]">Reps:</span>
+                                              <button
+                                                type="button"
+                                                onClick={() =>
+                                                  updateStudent((st) => {
+                                                    const ex = st.weeks[activeWeekIndex].ex[j];
+                                                    ex.bo = {
+                                                      k: boCfg.kg,
+                                                      n: Math.max(1, boCfg.reps - 1),
+                                                      sets: boCfg.sets,
+                                                      dropPct: boCfg.dropPct,
+                                                      ...(boCfg.isManualKg ? { manualKg: true } : {}),
+                                                    };
+                                                  })
+                                                }
+                                                className="w-5 h-5 rounded bg-[#211312] text-[#f2e8d2] font-bold hover:text-[#d9ac3c] cursor-pointer"
+                                              >
+                                                −
+                                              </button>
+                                              <span className="px-1 font-bold text-[#f2e8d2] tabular-nums">
+                                                {boCfg.reps}
+                                              </span>
+                                              <button
+                                                type="button"
+                                                onClick={() =>
+                                                  updateStudent((st) => {
+                                                    const ex = st.weeks[activeWeekIndex].ex[j];
+                                                    ex.bo = {
+                                                      k: boCfg.kg,
+                                                      n: Math.min(30, boCfg.reps + 1),
+                                                      sets: boCfg.sets,
+                                                      dropPct: boCfg.dropPct,
+                                                      ...(boCfg.isManualKg ? { manualKg: true } : {}),
+                                                    };
+                                                  })
+                                                }
+                                                className="w-5 h-5 rounded bg-[#211312] text-[#f2e8d2] font-bold hover:text-[#d9ac3c] cursor-pointer"
+                                              >
+                                                +
+                                              </button>
+                                            </div>
+
+                                            <div className="flex items-center gap-1 bg-[#150c0c] border border-[#3b1b18] focus-within:border-[#d9ac3c] rounded-md px-1.5 py-0.5">
+                                              <input
+                                                type="number"
+                                                min={0}
+                                                step={studentRoundingStep}
+                                                aria-label="Carga back-off em kg"
+                                                value={boCfg.kg || ''}
+                                                onChange={(e) => {
+                                                  const nextKg = Math.max(
+                                                    0,
+                                                    parseFloat(e.target.value) || 0
+                                                  );
+                                                  updateStudent((st) => {
+                                                    const ex = st.weeks[activeWeekIndex].ex[j];
+                                                    ex.bo = {
+                                                      k: nextKg,
+                                                      n: boCfg.reps,
+                                                      sets: boCfg.sets,
+                                                      dropPct:
+                                                        targetLoad > 0 && nextKg > 0
+                                                          ? Math.max(
+                                                              1,
+                                                              Math.round((1 - nextKg / targetLoad) * 100)
+                                                            )
+                                                          : boCfg.dropPct,
+                                                      manualKg: true,
+                                                    };
+                                                  });
+                                                }}
+                                                className="w-12 bg-transparent text-center font-bold text-[#d9ac3c] tabular-nums focus:outline-none"
+                                              />
+                                              <span className="text-[10px] text-[#ab9a86]">kg</span>
+                                            </div>
+
+                                            {x.method !== 'Top Set + Back-off' && x.bo && (
+                                              <button
+                                                type="button"
+                                                onClick={() =>
+                                                  updateStudent((st) => {
+                                                    delete st.weeks[activeWeekIndex].ex[j].bo;
+                                                  })
+                                                }
+                                                className="ml-auto px-2 py-1 rounded-md bg-[#210b0a] border border-[#c0261c]/40 text-[#f87171] text-[10px] font-semibold cursor-pointer"
+                                              >
+                                                Remover
                                               </button>
                                             )}
                                           </div>
-                                        ) : (
-                                          <div className="flex items-center gap-1.5 shrink-0">
-                                            {setRpe !== undefined && (
-                                              <span
-                                                style={
-                                                  setRpeStyle
-                                                    ? {
-                                                        backgroundColor: setRpeStyle.badgeBg,
-                                                        borderColor: setRpeStyle.badgeBorder,
-                                                        color: setRpeStyle.color,
-                                                      }
-                                                    : undefined
-                                                }
-                                                className="px-2 py-0.5 rounded-md bg-[#150c0c] border border-[#3b1b18] text-[10px] font-bold text-[#d9ac3c] tabular-nums"
-                                              >
-                                                RPE {setRpe}
-                                              </span>
-                                            )}
-                                            <span
-                                              className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border ${
-                                                isFailedSet
-                                                  ? 'bg-[#c0261c]/20 border-[#c0261c] text-[#ff8a80]'
-                                                  : isDone
-                                                  ? 'bg-[#d9ac3c]/20 border-[#d9ac3c]/60 text-[#d9ac3c]'
-                                                  : 'bg-[#150c0c] border-[#3b1b18] text-[#ab9a86]'
-                                              }`}
-                                            >
-                                              {isFailedSet
-                                                ? '✕ Falhou'
-                                                : isDone
-                                                ? '✔ Feita'
-                                                : 'Aguardando'}
+                                        )}
+
+                                        {x.method === 'Drop Set' && (
+                                          <div className="flex flex-wrap items-center gap-1.5">
+                                            <span className="text-[10px] font-bold text-[#ab9a86]">
+                                              Drops:
                                             </span>
+                                            {[
+                                              {
+                                                label: '1 Drop (−25%)',
+                                                detail: '1 drop na última série reduzindo -25% da carga sem descanso.',
+                                              },
+                                              {
+                                                label: '2 Drops (−20%)',
+                                                detail:
+                                                  'Na última série, reduzir -20% da carga 2x seguidas sem descanso até a falha.',
+                                              },
+                                              {
+                                                label: '3 Drops (−20%)',
+                                                detail:
+                                                  'Drop Set triplo: 3 reduções de -20% da carga na série final.',
+                                              },
+                                            ].map((opt) => (
+                                              <button
+                                                key={opt.label}
+                                                type="button"
+                                                onClick={() =>
+                                                  updateStudent((st) => {
+                                                    st.weeks[activeWeekIndex].ex[j].methodDetail =
+                                                      opt.detail;
+                                                  })
+                                                }
+                                                className={`px-2 py-1 rounded-md border text-[10px] font-bold cursor-pointer transition-colors ${
+                                                  x.methodDetail === opt.detail
+                                                    ? 'bg-[#c0261c]/25 border-[#c0261c] text-[#ff8a80]'
+                                                    : 'bg-[#150c0c] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2]'
+                                                }`}
+                                              >
+                                                {opt.label}
+                                              </button>
+                                            ))}
+                                          </div>
+                                        )}
+
+                                        {x.method === 'Cluster Set' && (
+                                          <div className="flex flex-wrap items-center gap-1.5">
+                                            <span className="text-[10px] font-bold text-[#ab9a86]">
+                                              Blocos:
+                                            </span>
+                                            {[
+                                              {
+                                                label: '2+2+2 (15s)',
+                                                detail:
+                                                  'Blocos de 2+2+2 reps com 15s de pausa intra-série',
+                                              },
+                                              {
+                                                label: '4+4+4 (15s)',
+                                                detail:
+                                                  'Blocos de 4+4+4 reps com 15s de pausa intra-série',
+                                              },
+                                              {
+                                                label: '5×3 (20s)',
+                                                detail:
+                                                  '5 blocos de 3 reps com 20s de descanso entre blocos',
+                                              },
+                                            ].map((opt) => (
+                                              <button
+                                                key={opt.label}
+                                                type="button"
+                                                onClick={() =>
+                                                  updateStudent((st) => {
+                                                    st.weeks[activeWeekIndex].ex[j].methodDetail =
+                                                      opt.detail;
+                                                  })
+                                                }
+                                                className={`px-2 py-1 rounded-md border text-[10px] font-bold cursor-pointer transition-colors ${
+                                                  x.methodDetail === opt.detail
+                                                    ? 'bg-[#d9ac3c]/20 border-[#d9ac3c] text-[#d9ac3c]'
+                                                    : 'bg-[#150c0c] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2]'
+                                                }`}
+                                              >
+                                                {opt.label}
+                                              </button>
+                                            ))}
+                                          </div>
+                                        )}
+
+                                        {x.method === 'Rest-Pause' && (
+                                          <div className="flex flex-wrap items-center gap-1.5">
+                                            <span className="text-[10px] font-bold text-[#ab9a86]">
+                                              Mini-séries:
+                                            </span>
+                                            {[
+                                              {
+                                                label: '+2 Mini (15s)',
+                                                detail:
+                                                  'Executar até RPE 9, descansar 15s e completar +2 mini-séries até a falha',
+                                              },
+                                              {
+                                                label: '+3 Mini (15s)',
+                                                detail:
+                                                  'Executar até RPE 9, descansar 15s e completar +3 mini-séries até a falha',
+                                              },
+                                            ].map((opt) => (
+                                              <button
+                                                key={opt.label}
+                                                type="button"
+                                                onClick={() =>
+                                                  updateStudent((st) => {
+                                                    st.weeks[activeWeekIndex].ex[j].methodDetail =
+                                                      opt.detail;
+                                                  })
+                                                }
+                                                className={`px-2 py-1 rounded-md border text-[10px] font-bold cursor-pointer transition-colors ${
+                                                  x.methodDetail === opt.detail
+                                                    ? 'bg-[#e67e22]/20 border-[#e67e22] text-[#f39c12]'
+                                                    : 'bg-[#150c0c] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2]'
+                                                }`}
+                                              >
+                                                {opt.label}
+                                              </button>
+                                            ))}
+                                          </div>
+                                        )}
+
+                                        {x.method === 'Myo-Reps' && (
+                                          <div className="flex flex-wrap items-center gap-1.5">
+                                            <span className="text-[10px] font-bold text-[#ab9a86]">
+                                              Myo-Reps:
+                                            </span>
+                                            {[
+                                              {
+                                                label: '3 Blocos (4 reps)',
+                                                detail:
+                                                  'Ativação 12-15 reps (RPE 9) + 3 mini-blocos de 4 reps (15s pausa)',
+                                              },
+                                              {
+                                                label: '4 Blocos (4 reps)',
+                                                detail:
+                                                  'Ativação 12-15 reps (RPE 9) + 4 mini-blocos de 4 reps (15s pausa)',
+                                              },
+                                            ].map((opt) => (
+                                              <button
+                                                key={opt.label}
+                                                type="button"
+                                                onClick={() =>
+                                                  updateStudent((st) => {
+                                                    st.weeks[activeWeekIndex].ex[j].methodDetail =
+                                                      opt.detail;
+                                                  })
+                                                }
+                                                className={`px-2 py-1 rounded-md border text-[10px] font-bold cursor-pointer transition-colors ${
+                                                  x.methodDetail === opt.detail
+                                                    ? 'bg-[#9b59b6]/25 border-[#9b59b6] text-[#d29be8]'
+                                                    : 'bg-[#150c0c] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2]'
+                                                }`}
+                                              >
+                                                {opt.label}
+                                              </button>
+                                            ))}
+                                          </div>
+                                        )}
+
+                                        {x.method === 'Wave Loading' && (
+                                          <div className="flex flex-wrap items-center gap-1.5">
+                                            <span className="text-[10px] font-bold text-[#ab9a86]">
+                                              Padrão de Onda:
+                                            </span>
+                                            {[
+                                              {
+                                                label: '3-2-1 (−10%/−5%/0%)',
+                                                detail:
+                                                  'Ondular cargas entre séries (3-2-1 reps subindo carga, repetir onda)',
+                                              },
+                                              {
+                                                label: '6-4-2 (−6%/−3%/0%)',
+                                                detail:
+                                                  'Onda 6-4-2 reps aumentando carga a cada degrau',
+                                              },
+                                            ].map((opt) => (
+                                              <button
+                                                key={opt.label}
+                                                type="button"
+                                                onClick={() =>
+                                                  updateStudent((st) => {
+                                                    st.weeks[activeWeekIndex].ex[j].methodDetail =
+                                                      opt.detail;
+                                                  })
+                                                }
+                                                className={`px-2 py-1 rounded-md border text-[10px] font-bold cursor-pointer transition-colors ${
+                                                  x.methodDetail === opt.detail
+                                                    ? 'bg-[#e67e22]/20 border-[#e67e22] text-[#f39c12]'
+                                                    : 'bg-[#150c0c] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2]'
+                                                }`}
+                                              >
+                                                {opt.label}
+                                              </button>
+                                            ))}
                                           </div>
                                         )}
                                       </div>
-                                  );
-                                })}
+                                    )}
 
-                                  {/* Back-Off Sets */}
-                                  {x.bo &&
-                                    [0, 1].map((bIdx) => {
-                                      const setKey = `b${bIdx}`;
-                                      const isDone = doneMap[setKey];
-                                      const setRpe = x.rpe?.[setKey];
+                                    {/* Pre-calculated sequence rows with interactive check buttons for the student */}
+                                    {methodSeqSteps.map((step) => {
+                                      const isDone = doneMap[step.key];
+                                      const setRpe = x.rpe?.[step.key];
+                                      const accentBorder =
+                                        step.accent === 'gold'
+                                          ? 'border-[#d9ac3c]/75'
+                                          : step.accent === 'orange'
+                                          ? 'border-[#e67e22]/75'
+                                          : step.accent === 'purple'
+                                          ? 'border-[#9b59b6]/75'
+                                          : 'border-[#c0261c]/80';
+                                      const accentBadgeClass =
+                                        step.accent === 'gold'
+                                          ? 'bg-[#d9ac3c]/15 border-[#d9ac3c]/50 text-[#d9ac3c]'
+                                          : step.accent === 'orange'
+                                          ? 'bg-[#e67e22]/15 border-[#e67e22]/50 text-[#f39c12]'
+                                          : step.accent === 'purple'
+                                          ? 'bg-[#9b59b6]/20 border-[#9b59b6]/55 text-[#d29be8]'
+                                          : 'bg-[#c0261c]/15 border-[#c0261c]/55 text-[#ff8a80]';
                                       return (
                                         <div
-                                          key={setKey}
-                                          className={`flex items-center justify-between gap-2 px-2.5 py-2 sm:px-3 sm:py-2.5 rounded-xl text-xs border border-dashed border-[#c0261c] transition-all duration-300 ${
+                                          key={step.key}
+                                          className={`flex items-center justify-between gap-2 px-2.5 py-2 sm:px-3 sm:py-2.5 rounded-xl text-xs border border-dashed ${accentBorder} transition-all duration-300 ${
                                             isDone
                                               ? 'bg-[#2a2008] text-[#f2e8d2]/80 shadow-[0_0_12px_rgba(217,172,60,0.12)]'
-                                              : 'bg-[#211312] text-[#f2e8d2]'
+                                              : 'bg-[#1b100f] text-[#f2e8d2]'
                                           }`}
                                         >
-                                          <div className="min-w-0 flex-1 flex flex-col sm:flex-row sm:items-center sm:gap-3">
-                                            <span className="text-[11px] sm:text-xs text-[#c0261c] font-semibold">
-                                              Back-off {bIdx + 1}
-                                            </span>
-                                            <b className="text-sm sm:text-base text-[#f2e8d2] tabular-nums truncate">
-                                              {x.bo?.k} kg × {x.bo?.n} reps
-                                            </b>
+                                          <div className="min-w-0 flex-1 space-y-0.5">
+                                            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2.5">
+                                              <span
+                                                className={`px-1.5 py-0.5 rounded border text-[10px] font-extrabold uppercase tracking-wide whitespace-nowrap ${accentBadgeClass}`}
+                                              >
+                                                {step.badge}
+                                              </span>
+                                              <b className="text-sm sm:text-base text-[#f2e8d2] tabular-nums truncate">
+                                                {step.kg > 0 ? `${step.kg} kg` : 'Mesma carga'} ×{' '}
+                                                {step.repsLabel}
+                                              </b>
+                                            </div>
+                                            {step.hint && (
+                                              <span className="block text-[10px] text-[#ab9a86] truncate">
+                                                {step.hint}
+                                              </span>
+                                            )}
                                           </div>
                                           {readOnly ? (
                                             <div className="flex items-center gap-1.5 shrink-0">
@@ -11902,7 +12679,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                                       handleSetRPE(
                                                         activeWeekIndex,
                                                         j,
-                                                        setKey,
+                                                        step.key,
                                                         parseFloat(e.target.value)
                                                       )
                                                     }
@@ -11913,9 +12690,14 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                               <SetCheckButton
                                                 isDone={Boolean(isDone)}
                                                 size="sm"
-                                                ariaLabel={`Marcar back-off ${bIdx + 1} como concluído`}
+                                                ariaLabel={`Marcar ${step.badge} como concluído`}
                                                 onToggle={() =>
-                                                  handleToggleSet(activeWeekIndex, j, setKey)
+                                                  handleToggleSet(
+                                                    activeWeekIndex,
+                                                    j,
+                                                    step.key,
+                                                    step.restSec
+                                                  )
                                                 }
                                               />
                                             </div>
@@ -11940,6 +12722,8 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                         </div>
                                       );
                                     })}
+                                  </div>
+                                )}
                               </div>
 
                               {/* Failure Selector prompt (Student only) */}
