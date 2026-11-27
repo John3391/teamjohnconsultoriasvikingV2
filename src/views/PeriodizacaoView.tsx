@@ -975,7 +975,6 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
   const [openMethodPanels, setOpenMethodPanels] = useState<Record<number, boolean>>({});
   const [openAdvancedPanels, setOpenAdvancedPanels] = useState<Record<number, boolean>>({});
   const [openInlineVideoCards, setOpenInlineVideoCards] = useState<Record<number, boolean>>({});
-  const [showCoachSessionNote, setShowCoachSessionNote] = useState<boolean>(false);
   const [showObsDetails, setShowObsDetails] = useState<boolean>(() => {
     try {
       if (readOnly) {
@@ -1106,7 +1105,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
 
   useEffect(() => {
     setOpenInlineVideoCards({});
-    setShowCoachSessionNote(false);
+    setIsViewOptionsOpen(false);
     setCardObsOverrides({});
   }, [activeWeekIndex, activeTab]);
 
@@ -8458,78 +8457,6 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                               : ''
                           }`}
                         >
-                  {/* Attached Per-Session Quick Note (collapsible on demand for student) */}
-                  {activeWeek.notes?.[activeTab] && (!readOnly || showCoachSessionNote) ? (
-                    <div className="p-3.5 rounded-xl bg-gradient-to-r from-[#211312] to-[#2a1a08] border border-[#d9ac3c] text-xs space-y-1 shadow-md animate-fade-in">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-bold text-[#d9ac3c] flex items-center gap-1.5">
-                          📝 Nota do Treinador · Treino {activeTab}
-                        </span>
-                        {readOnly ? (
-                          <button
-                            type="button"
-                            onClick={() => setShowCoachSessionNote(false)}
-                            className="text-[11px] text-[#ab9a86] hover:text-[#f2e8d2] font-semibold cursor-pointer"
-                          >
-                            Ocultar
-                          </button>
-                        ) : (
-                          <div className="flex items-center gap-2">
-                            <button
-                              onClick={() => {
-                                setNoteInput(activeWeek.notes?.[activeTab] || '');
-                                setShowNoteModal(true);
-                              }}
-                              className="text-[11px] text-[#d9ac3c] hover:underline font-semibold"
-                            >
-                              Editar Nota
-                            </button>
-                            <button
-                              onClick={() => {
-                                updateStudent((st) => {
-                                  if (st.weeks[activeWeekIndex]?.notes) {
-                                    delete st.weeks[activeWeekIndex].notes[activeTab];
-                                  }
-                                });
-                              }}
-                              className="text-[11px] text-[#c0261c] hover:underline"
-                            >
-                              Excluir
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                      <p className="text-[#efe6d2] italic text-xs leading-relaxed">
-                        "{activeWeek.notes[activeTab]}"
-                      </p>
-                    </div>
-                  ) : activeWeek.notes?.[activeTab] && readOnly ? (
-                    <div className="flex justify-start">
-                      <button
-                        type="button"
-                        onClick={() => setShowCoachSessionNote(true)}
-                        className="px-3 py-1.5 rounded-xl bg-[#211312] border border-[#d9ac3c]/50 hover:border-[#d9ac3c] text-[#d9ac3c] text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
-                        title="Abrir comentário do treinador para este treino"
-                      >
-                        <MessageSquare className="w-3.5 h-3.5 flex-none" />
-                        <span>Ver comentário do Treinador (Treino {activeTab})</span>
-                        <ChevronDown className="w-3.5 h-3.5 flex-none" />
-                      </button>
-                    </div>
-                  ) : !activeWeek.notes?.[activeTab] && !readOnly ? (
-                      <div className="flex justify-end md:hidden">
-                        <button
-                          onClick={() => {
-                            setNoteInput('');
-                            setShowNoteModal(true);
-                          }}
-                          className="px-3 py-1.5 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#d9ac3c] text-xs font-semibold flex items-center gap-1.5 transition-all"
-                        >
-                          📝 + Adicionar Nota Rápida (Treino {activeTab})
-                        </button>
-                      </div>
-                  ) : null}
-
                   {/* Mode Switcher Bar (Todos vs 1 por vez) */}
                   {(() => {
                     const workoutExercises = activeWeek.ex
@@ -13019,27 +12946,30 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
 
                     return (
                       <div className="space-y-3.5">
-                        {/* Compact Options Selector Bar */}
+                        {/* Unified Collapsible Box: Options, Trainer Note, Mode, Counter, RPE Scale & Coach Tools */}
                         <div
-                          className={`relative flex flex-wrap items-center gap-2 p-1.5 sm:p-2 rounded-xl bg-[#211312] border border-[#3b1b18] shadow-sm ${
-                            readOnly ? 'w-fit max-w-full' : 'justify-between'
+                          ref={viewOptionsMenuRef}
+                          className={`rounded-xl border transition-all shadow-sm ${
+                            isViewOptionsOpen
+                              ? 'w-full bg-[#1a0f0e] border-[#d9ac3c]/55 p-2.5 sm:p-3 space-y-2.5'
+                              : 'w-fit max-w-full bg-[#211312] border-[#3b1b18] p-1'
                           }`}
                         >
-                          <div ref={viewOptionsMenuRef} className="relative">
-                            <button
-                              type="button"
-                              onClick={() => setIsViewOptionsOpen((prev) => !prev)}
-                              aria-expanded={isViewOptionsOpen}
-                              className={`px-2.5 py-1.5 rounded-lg border text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
-                                isViewOptionsOpen
-                                  ? 'bg-[#d9ac3c]/15 border-[#d9ac3c] text-[#f2e8d2] shadow-sm'
-                                  : 'bg-[#150c0c] border-[#3b1b18] hover:border-[#d9ac3c]/60 text-[#f2e8d2]'
-                              }`}
-                              title="Selecionar modo e opções de visualização do treino"
-                            >
+                          <button
+                            type="button"
+                            onClick={() => setIsViewOptionsOpen((prev) => !prev)}
+                            aria-expanded={isViewOptionsOpen}
+                            className={`px-2.5 py-1.5 rounded-lg text-xs font-bold flex flex-wrap items-center gap-1.5 transition-all cursor-pointer ${
+                              isViewOptionsOpen
+                                ? 'w-full justify-between bg-[#211312] border border-[#d9ac3c]/40 text-[#f2e8d2]'
+                                : 'bg-[#150c0c] border border-[#3b1b18] hover:border-[#d9ac3c]/60 text-[#f2e8d2]'
+                            }`}
+                            title="Abrir caixinha com opções, comentário do treinador e ferramentas do treino"
+                          >
+                            <span className="flex flex-wrap items-center gap-1.5 min-w-0">
                               <SlidersHorizontal className="w-3.5 h-3.5 text-[#d9ac3c] flex-none" />
                               <span>Opções</span>
-                              <span className="text-[10px] font-semibold text-[#d9ac3c] bg-[#211312] border border-[#3b1b18] px-1.5 py-0.5 rounded whitespace-nowrap">
+                              <span className="text-[10px] font-semibold text-[#d9ac3c] bg-[#211312] border border-[#3b1b18] px-1.5 py-0.5 rounded whitespace-nowrap tabular-nums">
                                 {workoutViewMode === 'focus'
                                   ? 'Foco'
                                   : workoutViewMode === 'accordion'
@@ -13048,27 +12978,96 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                 {readOnly
                                   ? ` · ${studentExecutionView === 'sets_only' ? 'Só Séries' : 'Com Info'}`
                                   : ''}
+                                {workoutViewMode === 'focus' && workoutExercises.length > 0
+                                  ? ` · Ex. ${safeExIndex + 1}/${workoutExercises.length}`
+                                  : ''}
                               </span>
-                              <ChevronDown
-                                className={`w-3.5 h-3.5 text-[#ab9a86] transition-transform flex-none ${
-                                  isViewOptionsOpen ? 'rotate-180 text-[#d9ac3c]' : ''
-                                }`}
-                              />
-                            </button>
+                              {activeWeek.notes?.[activeTab] && (
+                                <span className="text-[10px] font-bold text-[#d9ac3c] bg-[#d9ac3c]/15 border border-[#d9ac3c]/40 px-1.5 py-0.5 rounded whitespace-nowrap">
+                                  📝 Nota
+                                </span>
+                              )}
+                            </span>
+                            <ChevronDown
+                              className={`w-3.5 h-3.5 text-[#ab9a86] transition-transform flex-none ${
+                                isViewOptionsOpen ? 'rotate-180 text-[#d9ac3c]' : ''
+                              }`}
+                            />
+                          </button>
 
-                            {isViewOptionsOpen && (
-                              <div className="absolute left-0 top-full mt-1.5 w-64 sm:w-72 rounded-xl bg-[#1a0f0e] border border-[#d9ac3c]/45 shadow-2xl p-2.5 space-y-2.5 z-40">
-                                <div className="space-y-1">
-                                  <span className="text-[10px] uppercase tracking-wider font-bold text-[#ab9a86] px-0.5 block">
-                                    Formato do Treino
-                                  </span>
-                                  <div className="grid grid-cols-3 gap-1 bg-[#120909] p-1 rounded-lg border border-[#3b1b18]">
+                          {isViewOptionsOpen && (
+                            <div className="space-y-2.5 pt-1 animate-fade-in">
+                              {/* Trainer Comment / Session Note inside the box */}
+                              {(activeWeek.notes?.[activeTab] || !readOnly) && (
+                                <div className="p-2.5 rounded-lg bg-[#150c0c] border border-[#d9ac3c]/40 text-xs space-y-1.5">
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <span className="font-bold text-[#d9ac3c] flex items-center gap-1.5 text-[11px]">
+                                      <MessageSquare className="w-3.5 h-3.5 flex-none" />
+                                      <span>Comentário do Treinador · Treino {activeTab}</span>
+                                    </span>
+                                    {!readOnly && activeWeek.notes?.[activeTab] && (
+                                      <div className="flex items-center gap-2">
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setNoteInput(activeWeek.notes?.[activeTab] || '');
+                                            setShowNoteModal(true);
+                                          }}
+                                          className="text-[11px] text-[#d9ac3c] hover:underline font-semibold cursor-pointer"
+                                        >
+                                          Editar
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            updateStudent((st) => {
+                                              if (st.weeks[activeWeekIndex]?.notes) {
+                                                delete st.weeks[activeWeekIndex].notes[activeTab];
+                                              }
+                                            });
+                                          }}
+                                          className="text-[11px] text-[#c0261c] hover:underline cursor-pointer"
+                                        >
+                                          Excluir
+                                        </button>
+                                      </div>
+                                    )}
+                                  </div>
+                                  {activeWeek.notes?.[activeTab] ? (
+                                    <p className="text-[#efe6d2] italic text-xs leading-relaxed">
+                                      "{activeWeek.notes[activeTab]}"
+                                    </p>
+                                  ) : (
                                     <button
                                       type="button"
                                       onClick={() => {
-                                        changeWorkoutViewMode('focus', workoutExercises);
-                                        setIsViewOptionsOpen(false);
+                                        setNoteInput('');
+                                        setShowNoteModal(true);
                                       }}
+                                      className="px-2.5 py-1.5 rounded-lg bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#d9ac3c] text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer"
+                                    >
+                                      <span>📝 + Adicionar Nota do Treino {activeTab}</span>
+                                    </button>
+                                  )}
+                                </div>
+                              )}
+
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                <div className="space-y-1">
+                                  <div className="flex items-center justify-between gap-2 px-0.5">
+                                    <span className="text-[10px] uppercase tracking-wider font-bold text-[#ab9a86]">
+                                      Formato do Treino
+                                    </span>
+                                    {workoutViewMode === 'focus' && workoutExercises.length > 0 && (
+                                      <span className="text-[10px] text-[#d9ac3c] font-bold tabular-nums">
+                                        Ex. {safeExIndex + 1}/{workoutExercises.length}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="grid grid-cols-3 gap-1 bg-[#120909] p-1 rounded-lg border border-[#3b1b18]">
+                                    <button
+                                      type="button"
+                                      onClick={() => changeWorkoutViewMode('focus', workoutExercises)}
                                       className={`px-2 py-1.5 rounded-md text-[11px] font-bold flex items-center justify-center gap-1 transition-all cursor-pointer ${
                                         workoutViewMode === 'focus'
                                           ? 'bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] shadow-sm'
@@ -13080,10 +13079,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                     </button>
                                     <button
                                       type="button"
-                                      onClick={() => {
-                                        changeWorkoutViewMode('accordion', workoutExercises);
-                                        setIsViewOptionsOpen(false);
-                                      }}
+                                      onClick={() => changeWorkoutViewMode('accordion', workoutExercises)}
                                       className={`px-2 py-1.5 rounded-md text-[11px] font-bold flex items-center justify-center gap-1 transition-all cursor-pointer ${
                                         workoutViewMode === 'accordion'
                                           ? 'bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] shadow-sm'
@@ -13095,10 +13091,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                     </button>
                                     <button
                                       type="button"
-                                      onClick={() => {
-                                        changeWorkoutViewMode('list', workoutExercises);
-                                        setIsViewOptionsOpen(false);
-                                      }}
+                                      onClick={() => changeWorkoutViewMode('list', workoutExercises)}
                                       className={`px-2 py-1.5 rounded-md text-[11px] font-bold flex items-center justify-center gap-1 transition-all cursor-pointer ${
                                         workoutViewMode === 'list'
                                           ? 'bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] shadow-sm'
@@ -13144,12 +13137,29 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                     </div>
                                   </div>
                                 )}
+                              </div>
 
-                                <div className="space-y-1 pt-0.5 border-t border-[#3b1b18]/80">
+                              <div className="space-y-1.5 pt-1.5 border-t border-[#3b1b18]/80">
+                                {workoutViewMode === 'focus' &&
+                                  nextPendingIndex !== -1 &&
+                                  nextPendingIndex !== safeExIndex && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        goToExercise(nextPendingIndex);
+                                        setIsViewOptionsOpen(false);
+                                      }}
+                                      className="w-full px-2.5 py-1.5 rounded-lg bg-[#d9ac3c]/15 border border-[#d9ac3c]/50 text-[#d9ac3c] text-xs font-bold hover:bg-[#d9ac3c] hover:text-black transition-colors cursor-pointer text-center"
+                                    >
+                                      Ir para Ex. {nextPendingIndex + 1} pendente →
+                                    </button>
+                                  )}
+
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                                   <button
                                     type="button"
                                     onClick={toggleGlobalObsDetails}
-                                    className="w-full px-2 py-1.5 rounded-lg hover:bg-[#2a1715] text-xs text-[#f2e8d2] flex items-center justify-between gap-2 cursor-pointer transition-colors"
+                                    className="w-full px-2.5 py-1.5 rounded-lg bg-[#150c0c] border border-[#3b1b18] hover:border-[#d9ac3c]/50 text-xs text-[#f2e8d2] flex items-center justify-between gap-2 cursor-pointer transition-colors"
                                   >
                                     <span className="flex items-center gap-1.5">
                                       {showObsDetails ? (
@@ -13174,7 +13184,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                     <button
                                       type="button"
                                       onClick={toggleSetsOnlyRpeFailure}
-                                      className="w-full px-2 py-1.5 rounded-lg hover:bg-[#2a1715] text-xs text-[#f2e8d2] flex items-center justify-between gap-2 cursor-pointer transition-colors"
+                                      className="w-full px-2.5 py-1.5 rounded-lg bg-[#150c0c] border border-[#3b1b18] hover:border-[#d9ac3c]/50 text-xs text-[#f2e8d2] flex items-center justify-between gap-2 cursor-pointer transition-colors"
                                     >
                                       <span className="flex items-center gap-1.5">
                                         <Target className="w-3.5 h-3.5 text-[#d9ac3c]" />
@@ -13191,171 +13201,142 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                       </span>
                                     </button>
                                   )}
-
-                                  {workoutViewMode === 'list' && workoutExercises.length > 1 && (
-                                    <div className="grid grid-cols-2 gap-1.5 pt-1">
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          setCollapsedExercises({});
-                                          setIsViewOptionsOpen(false);
-                                        }}
-                                        className="px-2 py-1 rounded-lg bg-[#120909] border border-[#3b1b18] hover:border-[#d9ac3c] text-[11px] font-semibold text-[#ab9a86] hover:text-[#f2e8d2] cursor-pointer"
-                                      >
-                                        Expandir tudo
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          const allCollapsed: Record<number, boolean> = {};
-                                          workoutExercises.forEach((we) => {
-                                            allCollapsed[we.j] = true;
-                                          });
-                                          setCollapsedExercises(allCollapsed);
-                                          setIsViewOptionsOpen(false);
-                                        }}
-                                        className="px-2 py-1 rounded-lg bg-[#120909] border border-[#3b1b18] hover:border-[#d9ac3c] text-[11px] font-semibold text-[#ab9a86] hover:text-[#f2e8d2] cursor-pointer"
-                                      >
-                                        Recolher tudo
-                                      </button>
-                                    </div>
-                                  )}
                                 </div>
-                              </div>
-                            )}
-                          </div>
 
-                          {(workoutViewMode === 'focus' || !readOnly) && (
-                            <div className="flex flex-wrap items-center gap-1.5 ml-auto">
-                              {!readOnly && (
-                                <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#150c0c] border border-[#3b1b18] text-[11px]">
-                                  <Clock className="w-3.5 h-3.5 text-[#d9ac3c] flex-none" />
-                                  <span className="text-[#ab9a86] whitespace-nowrap">Descanso Aluno:</span>
-                                  <select
-                                    value={student.defaultRestSec || 0}
-                                    onChange={(e) => {
-                                      const val = Number(e.target.value) || 0;
-                                      updateStudent(
-                                        (st) => {
-                                          if (val > 0) st.defaultRestSec = val;
-                                          else delete st.defaultRestSec;
-                                        },
-                                        { immediate: true }
-                                      );
-                                    }}
-                                    className="bg-transparent text-[#d9ac3c] font-bold focus:outline-none cursor-pointer tabular-nums"
-                                  >
-                                    <option value={0} className="bg-[#150c0c] text-[#f2e8d2]">
-                                      Auto
-                                    </option>
-                                    {REST_TIME_PRESETS.map((sec) => (
-                                      <option
-                                        key={sec}
-                                        value={sec}
-                                        className="bg-[#150c0c] text-[#f2e8d2]"
-                                      >
-                                        {formatRestDuration(sec)}
-                                      </option>
-                                    ))}
-                                  </select>
-                                </div>
-                              )}
-
-                              {!readOnly && (
-                                <button
-                                  type="button"
-                                  onClick={openExercisePicker}
-                                  className="px-2.5 py-1.5 rounded-lg bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] hover:brightness-110 text-xs font-bold flex items-center gap-1 cursor-pointer shadow-sm whitespace-nowrap"
-                                  title={`Adicionar exercício ao Treino ${activeTab}`}
-                                >
-                                  <Plus className="w-3.5 h-3.5" />
-                                  <span>+ Ex. ({activeTab})</span>
-                                </button>
-                              )}
-
-                              {!readOnly && workoutExercises.length > 0 && (
-                                <div className="flex flex-wrap items-center gap-1.5">
-                                  {!activeWeek.notes?.[activeTab] && (
+                                {workoutViewMode === 'list' && workoutExercises.length > 1 && (
+                                  <div className="grid grid-cols-2 gap-1.5">
                                     <button
                                       type="button"
                                       onClick={() => {
-                                        setNoteInput('');
-                                        setShowNoteModal(true);
+                                        setCollapsedExercises({});
+                                        setIsViewOptionsOpen(false);
                                       }}
-                                      className="hidden md:inline-flex px-2.5 py-1.5 rounded-lg bg-[#150c0c] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#d9ac3c] text-xs font-semibold items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
-                                      title={`Adicionar nota rápida ao Treino ${activeTab}`}
+                                      className="px-2 py-1.5 rounded-lg bg-[#120909] border border-[#3b1b18] hover:border-[#d9ac3c] text-[11px] font-semibold text-[#ab9a86] hover:text-[#f2e8d2] cursor-pointer"
                                     >
-                                      <span>📝 Nota</span>
+                                      Expandir tudo
                                     </button>
-                                  )}
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      handleGenerateDayWarmups(activeWeekIndex, activeTab)
-                                    }
-                                    className="px-2.5 py-1.5 rounded-lg bg-[#150c0c] border border-[#d9ac3c]/50 hover:border-[#d9ac3c] text-[#d9ac3c] text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
-                                    title="Calcular e sugerir rotina de aquecimento automática para todos os exercícios deste treino com base nas cargas do dia"
-                                  >
-                                    <Flame className="w-3.5 h-3.5" />
-                                    <span>Aquecimento do Dia</span>
-                                  </button>
-
-                                  <button
-                                    type="button"
-                                    onClick={() => setIsSmartPlanningOpen(true)}
-                                    className="px-2.5 py-1.5 rounded-lg bg-[#211312] border border-[#d9ac3c] hover:bg-[#d9ac3c] hover:text-black text-[#d9ac3c] text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shadow-sm"
-                                    title="Planejamento Inteligente · Sugestões automáticas de carga com base na progressão histórica de 1RM e RPE"
-                                  >
-                                    <Sparkles className="w-3.5 h-3.5" />
-                                    <span>Planejamento Inteligente</span>
-                                  </button>
-                                </div>
-                              )}
-
-                              {workoutViewMode === 'focus' &&
-                                nextPendingIndex !== -1 &&
-                                nextPendingIndex !== safeExIndex && (
-                                  <button
-                                    type="button"
-                                    onClick={() => goToExercise(nextPendingIndex)}
-                                    className="px-2 py-1 rounded-lg bg-[#d9ac3c]/15 border border-[#d9ac3c]/50 text-[#d9ac3c] text-[11px] font-bold hover:bg-[#d9ac3c] hover:text-black transition-colors cursor-pointer whitespace-nowrap"
-                                  >
-                                    Ex. {nextPendingIndex + 1} pendente →
-                                  </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const allCollapsed: Record<number, boolean> = {};
+                                        workoutExercises.forEach((we) => {
+                                          allCollapsed[we.j] = true;
+                                        });
+                                        setCollapsedExercises(allCollapsed);
+                                        setIsViewOptionsOpen(false);
+                                      }}
+                                      className="px-2 py-1.5 rounded-lg bg-[#120909] border border-[#3b1b18] hover:border-[#d9ac3c] text-[11px] font-semibold text-[#ab9a86] hover:text-[#f2e8d2] cursor-pointer"
+                                    >
+                                      Recolher tudo
+                                    </button>
+                                  </div>
                                 )}
 
-                              {workoutViewMode === 'focus' && (
-                                <span className="text-[11px] text-[#d9ac3c] font-semibold tabular-nums px-1">
-                                  Ex. {safeExIndex + 1}/{workoutExercises.length}
-                                </span>
+                                {workoutExercises.length > 0 && (
+                                  <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[#150c0c] border border-[#3b1b18]/80 text-[10px] sm:text-[11px] text-[#ab9a86]">
+                                    <span className="font-medium text-[#f2e8d2]/80 truncate">
+                                      Escala RPE:
+                                    </span>
+                                    <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                                      <span className="text-[hsl(132,82%,62%)] font-semibold">
+                                        6 Leve
+                                      </span>
+                                      <span
+                                        className="w-16 sm:w-28 h-1.5 rounded-full border border-[#3b1b18]"
+                                        style={{
+                                          background:
+                                            'linear-gradient(90deg, hsla(138,76%,45%,0.75) 0%, hsla(90,76%,45%,0.75) 35%, hsla(44,78%,48%,0.8) 65%, hsla(2,78%,48%,0.85) 100%)',
+                                        }}
+                                      />
+                                      <span className="text-[hsl(2,82%,62%)] font-semibold">
+                                        10 Máx
+                                      </span>
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
+
+                              {!readOnly && (
+                                <div className="flex flex-wrap items-center gap-1.5 pt-1.5 border-t border-[#3b1b18]/80">
+                                  <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#150c0c] border border-[#3b1b18] text-[11px]">
+                                    <Clock className="w-3.5 h-3.5 text-[#d9ac3c] flex-none" />
+                                    <span className="text-[#ab9a86] whitespace-nowrap">Descanso Aluno:</span>
+                                    <select
+                                      value={student.defaultRestSec || 0}
+                                      onChange={(e) => {
+                                        const val = Number(e.target.value) || 0;
+                                        updateStudent(
+                                          (st) => {
+                                            if (val > 0) st.defaultRestSec = val;
+                                            else delete st.defaultRestSec;
+                                          },
+                                          { immediate: true }
+                                        );
+                                      }}
+                                      className="bg-transparent text-[#d9ac3c] font-bold focus:outline-none cursor-pointer tabular-nums"
+                                    >
+                                      <option value={0} className="bg-[#150c0c] text-[#f2e8d2]">
+                                        Auto
+                                      </option>
+                                      {REST_TIME_PRESETS.map((sec) => (
+                                        <option
+                                          key={sec}
+                                          value={sec}
+                                          className="bg-[#150c0c] text-[#f2e8d2]"
+                                        >
+                                          {formatRestDuration(sec)}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </div>
+
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setIsViewOptionsOpen(false);
+                                      openExercisePicker();
+                                    }}
+                                    className="px-2.5 py-1.5 rounded-lg bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] hover:brightness-110 text-xs font-bold flex items-center gap-1 cursor-pointer shadow-sm whitespace-nowrap"
+                                    title={`Adicionar exercício ao Treino ${activeTab}`}
+                                  >
+                                    <Plus className="w-3.5 h-3.5" />
+                                    <span>+ Ex. ({activeTab})</span>
+                                  </button>
+
+                                  {workoutExercises.length > 0 && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          handleGenerateDayWarmups(activeWeekIndex, activeTab);
+                                          setIsViewOptionsOpen(false);
+                                        }}
+                                        className="px-2.5 py-1.5 rounded-lg bg-[#150c0c] border border-[#d9ac3c]/50 hover:border-[#d9ac3c] text-[#d9ac3c] text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                                        title="Calcular e sugerir rotina de aquecimento automática para todos os exercícios deste treino com base nas cargas do dia"
+                                      >
+                                        <Flame className="w-3.5 h-3.5" />
+                                        <span>Aquecimento do Dia</span>
+                                      </button>
+
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setIsViewOptionsOpen(false);
+                                          setIsSmartPlanningOpen(true);
+                                        }}
+                                        className="px-2.5 py-1.5 rounded-lg bg-[#211312] border border-[#d9ac3c] hover:bg-[#d9ac3c] hover:text-black text-[#d9ac3c] text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shadow-sm"
+                                        title="Planejamento Inteligente · Sugestões automáticas de carga com base na progressão histórica de 1RM e RPE"
+                                      >
+                                        <Sparkles className="w-3.5 h-3.5" />
+                                        <span>Planejamento Inteligente</span>
+                                      </button>
+                                    </>
+                                  )}
+                                </div>
                               )}
                             </div>
                           )}
                         </div>
-
-                        {/* Subtle RPE Color-Coding Scale Legend (compact to reduce mobile clutter) */}
-                        {workoutExercises.length > 0 && (!readOnly || studentExecutionView === 'full' || setsOnlyShowRpeFailure) && (
-                          <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-[#160e0d] border border-[#3b1b18]/80 text-[10px] sm:text-[11px] text-[#ab9a86]">
-                            <span className="font-medium text-[#f2e8d2]/80 truncate">
-                              Escala RPE:
-                            </span>
-                            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-                              <span className="text-[hsl(132,82%,62%)] font-semibold">
-                                6 Leve
-                              </span>
-                              <span
-                                className="w-16 sm:w-28 h-1.5 rounded-full border border-[#3b1b18]"
-                                style={{
-                                  background:
-                                    'linear-gradient(90deg, hsla(138,76%,45%,0.75) 0%, hsla(90,76%,45%,0.75) 35%, hsla(44,78%,48%,0.8) 65%, hsla(2,78%,48%,0.85) 100%)',
-                                }}
-                              />
-                              <span className="text-[hsl(2,82%,62%)] font-semibold">
-                                10 Máx
-                              </span>
-                            </div>
-                          </div>
-                        )}
 
                         {/* Exercises List / Single Focus Mode (Interactive Swipe Carousel) */}
                         {singleExerciseMode ? (
