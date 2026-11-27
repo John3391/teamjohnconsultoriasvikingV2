@@ -256,29 +256,19 @@ export default function App() {
     });
 
     const filterStudentId = storeFilterStudentId;
-    let initialSnapshotDelivered = false;
 
     const unsubscribe = subscribeToFirebaseStore((remoteStore) => {
-      initialSnapshotDelivered = true;
       setStore(remoteStore);
-      setHasSyncedServer(true);
     }, filterStudentId);
 
-    // Only hit server/Vercel /api/sync fallback if onSnapshot hasn't hydrated within 2.5s
-    const initialFallbackTimer = window.setTimeout(() => {
-      if (!initialSnapshotDelivered) {
-        void refreshStoreFromServer(
-          (remoteStore) => {
-            setStore(remoteStore);
-          },
-          { force: true, filterStudentId }
-        ).finally(() => {
-          setHasSyncedServer(true);
-        });
-      } else {
-        setHasSyncedServer(true);
-      }
-    }, 2500);
+    void refreshStoreFromServer(
+      (remoteStore) => {
+        setStore(remoteStore);
+      },
+      { force: true, filterStudentId }
+    ).finally(() => {
+      setHasSyncedServer(true);
+    });
 
     let lastResumeSyncAt = Date.now();
     const triggerResumeSync = () => {
@@ -355,7 +345,6 @@ export default function App() {
     window.addEventListener('online', triggerOnlineReconnect);
 
     return () => {
-      window.clearTimeout(initialFallbackTimer);
       window.clearInterval(heartbeatTimer);
       unsubscribeStatus();
       unsubscribeAppUpdate();
@@ -468,7 +457,7 @@ export default function App() {
 
       if (session.r === 'a') {
         setReadOnlyMode(true);
-        const athleteAllowed = new Set<ViewType>(['inicio', 'per', 'evol', 'chat', 'perfil']);
+        const athleteAllowed = new Set<ViewType>(['inicio', 'dieta', 'per', 'evol', 'chat', 'perfil']);
         const initView: ViewType =
           requestedView && athleteAllowed.has(requestedView) ? requestedView : 'inicio';
         setCurrentView(initView);
@@ -894,24 +883,44 @@ export default function App() {
     }
 
     if (dietPlan?.published) {
-      const todayIso = new Date().toISOString().slice(0, 10);
-      const dailyDietKey = `diet_daily_reminder:${currentStudent.id}:${todayIso}`;
-      if (!notifiedKeysRef.current.has(dailyDietKey)) {
+      const todayIso = getLocalDateISO();
+      const dailyDietKey = `jc_diet_daily_reminder:${currentStudent.id}:${todayIso}`;
+      let alreadyNotifiedToday = notifiedKeysRef.current.has(dailyDietKey);
+      if (!alreadyNotifiedToday) {
+        try {
+          alreadyNotifiedToday = Boolean(window.localStorage.getItem(dailyDietKey));
+        } catch {}
+      }
+      if (!alreadyNotifiedToday) {
         notifiedKeysRef.current.add(dailyDietKey);
+        try {
+          window.localStorage.setItem(dailyDietKey, new Date().toISOString());
+        } catch {}
         appToast(`Lembrete de Dieta: Seu plano alimentar "${dietPlan.title || 'Dieta'}" está disponível para acesso hoje!`, 'info');
+      } else {
+        notifiedKeysRef.current.add(dailyDietKey);
       }
     }
 
     if (dietPushEnabled && dietPlan?.published && dietPlan.endDate) {
-      const todayIso = new Date().toISOString().slice(0, 10);
+      const todayIso = getLocalDateISO();
       const endMs = Date.parse(`${dietPlan.endDate}T12:00:00`);
       const todayMs = Date.parse(`${todayIso}T12:00:00`);
       if (Number.isFinite(endMs) && Number.isFinite(todayMs)) {
         const daysRemaining = Math.round((endMs - todayMs) / 86400000);
         if (daysRemaining >= 0 && daysRemaining <= 3) {
-          const deadlineKey = `diet_deadline:${currentStudent.id}:${dietPlan.endDate}:${todayIso}`;
-          if (!notifiedKeysRef.current.has(deadlineKey)) {
+          const deadlineKey = `jc_diet_deadline:${currentStudent.id}:${dietPlan.endDate}:${todayIso}`;
+          let alreadyNotifiedDeadline = notifiedKeysRef.current.has(deadlineKey);
+          if (!alreadyNotifiedDeadline) {
+            try {
+              alreadyNotifiedDeadline = Boolean(window.localStorage.getItem(deadlineKey));
+            } catch {}
+          }
+          if (!alreadyNotifiedDeadline) {
             notifiedKeysRef.current.add(deadlineKey);
+            try {
+              window.localStorage.setItem(deadlineKey, new Date().toISOString());
+            } catch {}
             const deadlineMsg =
               daysRemaining === 0
                 ? `O prazo do seu plano alimentar "${dietPlan.title || 'Dieta'}" encerra hoje.`
@@ -924,6 +933,8 @@ export default function App() {
                 deadlineKey
               );
             }
+          } else {
+            notifiedKeysRef.current.add(deadlineKey);
           }
         }
       }

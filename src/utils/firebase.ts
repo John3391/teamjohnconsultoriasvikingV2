@@ -488,9 +488,5 @@ export async function testConnection() {
   }
 }
 
-// Defer startup connectivity check so it never races with initial onSnapshot Listen target (1002)
-if (typeof window !== 'undefined') {
-  window.setTimeout(() => {
-    void testConnection();
-  }, 8000);
-}
+// Startup Firebase testConnection disabled to keep app fast and independent of Firestore quota.
+

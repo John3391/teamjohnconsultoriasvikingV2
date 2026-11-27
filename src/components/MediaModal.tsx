@@ -73,7 +73,7 @@ export const MediaModal: React.FC<MediaModalProps> = ({
     try {
       const uploaded = await uploadChatMedia(file, file.name, {
         mediaHint: 'video',
-        preferFirestore: file.size <= 95 * 1024 * 1024,
+        preferFirestore: false,
         onProgress: (pct) => setUploadProgress(pct),
       });
       const updated = { ...exercise, v: uploaded.url, vf: null };
@@ -198,7 +198,7 @@ export const MediaModal: React.FC<MediaModalProps> = ({
 
               <div className="pt-2 border-t border-[#3b1b18] space-y-2.5">
                 <label className="block text-sm text-[#ab9a86] uppercase tracking-wider font-semibold">
-                  ou Enviar arquivo MP4 de execução (até 95 MB na nuvem)
+                  ou Enviar arquivo de vídeo (MP4, MOV, WebM)
                 </label>
                 <label
                   className={`flex items-center justify-center gap-2 w-full min-h-[52px] p-4 border-2 border-dashed border-[#3b1b18] hover:border-[#d9ac3c] rounded-xl cursor-pointer bg-[#211312] text-[#f2e8d2] text-base font-semibold transition-colors ${

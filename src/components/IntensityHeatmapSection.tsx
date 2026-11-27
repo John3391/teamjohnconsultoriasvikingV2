@@ -99,7 +99,7 @@ export const IntensityHeatmapSection: React.FC<IntensityHeatmapSectionProps> = (
     // Padding days from previous month to align grid (Sunday start)
     for (let i = 0; i < startingDayOfWeek; i++) {
       const prevDate = new Date(year, month, 1 - (startingDayOfWeek - i));
-      const dateStr = prevDate.toISOString().slice(0, 10);
+      const dateStr = iso(prevDate);
       days.push({
         dateStr,
         dayNum: prevDate.getDate(),
@@ -114,7 +114,7 @@ export const IntensityHeatmapSection: React.FC<IntensityHeatmapSectionProps> = (
     // Current month days
     for (let d = 1; d <= daysInMonth; d++) {
       const dt = new Date(year, month, d);
-      const dateStr = dt.toISOString().slice(0, 10);
+      const dateStr = iso(dt);
       const record = dailyMap.get(dateStr);
       let avgRpe: number | null = null;
       if (record && record.rpeValues.length > 0) {

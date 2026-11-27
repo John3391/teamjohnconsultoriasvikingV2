@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Student, Modality, TeamStore, PowerliftingDivision } from '../types';
-import { LIFTS, hashPassword, uid, genWeeks, instantiateTemplateWeeks, POWERLIFTING_DIVISIONS, getDivisionMeta } from '../utils/calc';
+import { LIFTS, hashPassword, uid, genWeeks, instantiateTemplateWeeks, POWERLIFTING_DIVISIONS, getDivisionMeta, iso } from '../utils/calc';
 import {
   deleteStudentFromStore,
   getLatestStore,
@@ -156,15 +156,15 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
       rm: cleanRm,
       weeks: starterWeeks,
       logs: [],
-      ps: new Date().toISOString().slice(0, 10),
+      ps: iso(),
       accessToken: generateStudentAccessToken(),
       comps: [],
       updatedAt: new Date().toISOString(),
       pay: {
         plan: 'Mensal',
         val: 200,
-        due: new Date().toISOString().slice(0, 10),
-        start: new Date().toISOString().slice(0, 10),
+        due: iso(),
+        start: iso(),
         hist: [],
       },
     };
@@ -232,7 +232,7 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
           updatedGoals[L] = {
             ...(updatedGoals[L] || {}),
             target: editRmTargets[L] || 0,
-            updatedAt: new Date().toISOString().slice(0, 10),
+            updatedAt: iso(),
           };
         });
         s.name = editName.trim();
@@ -349,7 +349,7 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
         .sort((a, b) => (a.d > b.d ? -1 : 1));
       lastDate = new Date(sorted[0].d + 'T12:00:00');
     } else {
-      lastDate = new Date((s.ps || new Date().toISOString().slice(0, 10)) + 'T12:00:00');
+      lastDate = new Date((s.ps || iso()) + 'T12:00:00');
     }
     return Math.max(0, Math.floor((Date.now() - lastDate.getTime()) / 864e5));
   };

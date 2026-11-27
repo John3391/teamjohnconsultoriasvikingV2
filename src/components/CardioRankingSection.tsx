@@ -135,9 +135,16 @@ export const CardioRankingSection: React.FC<CardioRankingSectionProps> = ({
         appToast('Relatório de cardio copiado!', 'success');
       }
 
-      // Also try opening WhatsApp web share if mobile/desktop
+      // Open WhatsApp share safely without window.open popup blocking
       const whatsappUrl = `https://api.whatsapp.com/send?text=${encodeURIComponent(reportText)}`;
-      window.open(whatsappUrl, '_blank');
+      const link = document.createElement('a');
+      link.href = whatsappUrl;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.style.display = 'none';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
     } catch (err) {
       console.error('Failed copying WhatsApp report:', err);
       appToast('Erro ao exportar relatório.', 'error');

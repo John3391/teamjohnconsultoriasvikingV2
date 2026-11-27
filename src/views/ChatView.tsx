@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { ChatMessage, ChatMediaType, Student, TeamStore } from '../types';
-import { getDivisionMeta, uid } from '../utils/calc';
+import { getDivisionMeta, iso, uid } from '../utils/calc';
 import { IMAGE_ACCEPT_ATTR, prepareChatImageForUpload } from '../utils/imageUpload';
 import {
   sendChatMessage,
@@ -125,9 +125,9 @@ const formatDateGroup = (isoStr: string) => {
   const yesterday = new Date();
   yesterday.setDate(today.getDate() - 1);
 
-  const key = d.toISOString().slice(0, 10);
-  if (key === today.toISOString().slice(0, 10)) return 'Hoje';
-  if (key === yesterday.toISOString().slice(0, 10)) return 'Ontem';
+  const key = iso(d);
+  if (key === iso(today)) return 'Hoje';
+  if (key === iso(yesterday)) return 'Ontem';
   return d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' });
 };
 

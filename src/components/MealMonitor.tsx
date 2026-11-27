@@ -74,6 +74,7 @@ import {
   Utensils,
   X,
 } from 'lucide-react';
+import { WeeklyNutritionBarChart } from './WeeklyNutritionBarChart';
 
 interface MealMonitorProps {
   store: TeamStore;
@@ -1388,6 +1389,15 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
           <span className="truncate">Histórico ({rangeSummary.loggedDaysCount}d)</span>
         </button>
       </div>
+
+      {/* Weekly Calories & Macronutrients Bar Chart */}
+      <WeeklyNutritionBarChart
+        student={student}
+        mealLogs={effectiveMealLogs}
+        referenceDate={selectedDate}
+        onSelectDate={(dateISO) => setSelectedDate(dateISO)}
+        onOpenCalculator={onOpenCalculator}
+      />
 
       {monitorTab === 'dia' ? (
         <>

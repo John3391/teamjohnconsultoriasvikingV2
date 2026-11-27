@@ -1099,7 +1099,13 @@ export const esc = (s?: string | null): string =>
 
 export const e1 = (k: number, r: number): number => k * (1 + r / 30);
 
-export const iso = (d: Date = new Date()): string => d.toISOString().slice(0, 10);
+export const iso = (d: Date = new Date()): string => {
+  if (!(d instanceof Date) || Number.isNaN(d.getTime())) {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  }
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
 
 export const uid = (): string => Math.random().toString(36).slice(2, 9);
 
@@ -3570,6 +3576,14 @@ export const findExerciseLibraryItem = (
   return resolved;
 };
 
+export const isNonDirectSearchVideoUrl = (url?: string | null): boolean => {
+  const clean = (url || '').trim();
+  if (!clean) return false;
+  return /(?:youtube\.com\/results|youtube\.com\/@|youtube\.com\/channel\/|youtube\.com\/c\/)/i.test(
+    clean
+  );
+};
+
 export const findExerciseVideoItem = (
   exerciseName: string | null | undefined,
   lib: ExerciseLibraryItem[] = []
@@ -3577,19 +3591,27 @@ export const findExerciseVideoItem = (
   const clean = (exerciseName || '').trim();
   if (!clean) return undefined;
 
-  const found =
-    lib.find((e) => e.n.trim().toLowerCase() === clean.toLowerCase()) ||
-    matchLibraryExercise(clean, lib);
+  const lower = clean.toLowerCase();
+  const hasPlayableMedia = (item?: ExerciseLibraryItem) =>
+    Boolean(item && ((item.v && !isNonDirectSearchVideoUrl(item.v)) || item.vf));
 
-  const videoUrl =
-    found?.v ||
-    found?.vf ||
-    `https://www.youtube.com/results?search_query=${encodeURIComponent(clean + ' execução correta')}`;
+  const exactMatches = lib.filter((e) => e.n.trim().toLowerCase() === lower);
+  const aliasedMatch = findExerciseLibraryItem(clean, lib);
+  const fallbackMatch = matchLibraryExercise(clean, lib);
+
+  const candidates = [...exactMatches, aliasedMatch, fallbackMatch].filter(
+    (item): item is ExerciseLibraryItem => Boolean(item)
+  );
+  const foundWithMedia = candidates.find(hasPlayableMedia);
+  const found = foundWithMedia || candidates[0];
+
+  const rawV = found?.v?.trim() || null;
+  const usableV = rawV && !isNonDirectSearchVideoUrl(rawV) ? rawV : null;
 
   return {
     n: found?.n || clean,
     g: found?.g || 'Pernas',
-    v: videoUrl,
+    v: usableV,
     vf: found?.vf || null,
     desc: found?.desc,
     im: found?.im,

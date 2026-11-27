@@ -8,6 +8,9 @@ import {
   AlertCircle,
   HardDriveDownload,
   RefreshCw,
+  ExternalLink,
+  Search,
+  Video,
 } from 'lucide-react';
 import { ExerciseLibraryItem } from '../types';
 import {
@@ -24,6 +27,7 @@ interface ExerciseVideoPlayerProps {
   compact?: boolean;
   onVideoRefChange?: (el: HTMLVideoElement | null) => void;
   onRequestVideoFromCoach?: () => void;
+  onAddOrEditVideo?: () => void;
 }
 
 export const ExerciseVideoPlayer: React.FC<ExerciseVideoPlayerProps> = ({
@@ -33,9 +37,11 @@ export const ExerciseVideoPlayer: React.FC<ExerciseVideoPlayerProps> = ({
   compact = false,
   onVideoRefChange,
   onRequestVideoFromCoach,
+  onAddOrEditVideo,
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const compatTriedForRef = useRef<string | null>(null);
+  const cachedSuccessRef = useRef<string | null>(null);
   const [resolved, setResolved] = useState<{
     kind: 'direct' | 'youtube' | 'vimeo' | 'embed';
     url: string;
@@ -51,9 +57,12 @@ export const ExerciseVideoPlayer: React.FC<ExerciseVideoPlayerProps> = ({
   useEffect(() => {
     let active = true;
     compatTriedForRef.current = null;
+    cachedSuccessRef.current = null;
+    setResolved(null);
     setLoading(true);
     setErrorMsg(null);
     setIsPlaying(false);
+    setCachedOffline(false);
 
     resolveExerciseVideoForPlayback(exercise.v, exercise.vf)
       .then((res) => {
@@ -61,12 +70,6 @@ export const ExerciseVideoPlayer: React.FC<ExerciseVideoPlayerProps> = ({
         setResolved(res);
         setCachedOffline(Boolean(res?.fromCache));
         setLoading(false);
-
-        if (res && res.kind === 'direct' && !res.fromCache && res.url && !res.url.startsWith('blob:')) {
-          void cacheDirectVideoUrl(res.url).then((ok) => {
-            if (active && ok) setCachedOffline(true);
-          });
-        }
       })
       .catch((err: any) => {
         if (!active) return;
@@ -121,9 +124,27 @@ export const ExerciseVideoPlayer: React.FC<ExerciseVideoPlayerProps> = ({
     } catch {}
   };
 
+  const handleDirectVideoReady = () => {
+    setErrorMsg(null);
+    if (
+      resolved?.kind === 'direct' &&
+      !resolved.fromCache &&
+      resolved.url &&
+      !resolved.url.startsWith('blob:') &&
+      !resolved.url.startsWith('data:') &&
+      cachedSuccessRef.current !== resolved.url
+    ) {
+      cachedSuccessRef.current = resolved.url;
+      void cacheDirectVideoUrl(resolved.url).then((ok) => {
+        if (ok) setCachedOffline(true);
+      });
+    }
+  };
+
   const handleVideoElementError = () => {
-    if (resolved?.kind === 'direct' && resolved.url) {
-      const compatUrl = getAppMediaCompatUrl(resolved.url);
+    if (resolved?.kind === 'direct') {
+      const compatUrl =
+        getAppMediaCompatUrl(resolved.url) || getAppMediaCompatUrl(exercise.v);
       if (compatUrl && compatUrl !== resolved.url && compatTriedForRef.current !== compatUrl) {
         compatTriedForRef.current = compatUrl;
         setResolved({
@@ -147,11 +168,17 @@ export const ExerciseVideoPlayer: React.FC<ExerciseVideoPlayerProps> = ({
     'Mantenha a postura estável, controle a fase excêntrica e respeite a amplitude orientada pelo treinador.';
 
   const safeNormalizedExternalUrl = normalizePlayableMediaUrl(exercise.v);
+  const isSearchUrl = Boolean(
+    safeNormalizedExternalUrl && /youtube\.com\/results/i.test(safeNormalizedExternalUrl)
+  );
+  const youtubeSearchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(
+    `${exercise.n} execução correta`
+  )}`;
 
   return (
     <div className="space-y-3">
       {loading ? (
-        <div className="w-full aspect-video rounded-xl bg-[#0e0707] border border-[#3b1b18] flex flex-col items-center justify-center gap-2 text-[#d9ac3c]">
+        <div className="w-full aspect-video min-h-[190px] rounded-xl bg-[#0e0707] border border-[#3b1b18] flex flex-col items-center justify-center gap-2 text-[#d9ac3c]">
           <Loader2 className="w-6 h-6 animate-spin" />
           <span className="text-sm font-semibold text-[#f2e8d2]">
             Carregando vídeo de execução...
@@ -165,7 +192,7 @@ export const ExerciseVideoPlayer: React.FC<ExerciseVideoPlayerProps> = ({
             <button
               type="button"
               onClick={() => setReloadToken((t) => t + 1)}
-              className="min-h-[48px] px-4 py-2 rounded-xl bg-[#d9ac3c] text-black font-bold text-sm inline-flex items-center gap-2 cursor-pointer"
+              className="min-h-[44px] px-4 py-2 rounded-xl bg-[#d9ac3c] text-black font-bold text-sm inline-flex items-center gap-2 cursor-pointer"
             >
               <RefreshCw className="w-4 h-4" />
               <span>Tentar carregar novamente</span>
@@ -175,8 +202,9 @@ export const ExerciseVideoPlayer: React.FC<ExerciseVideoPlayerProps> = ({
                 href={safeNormalizedExternalUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="min-h-[48px] px-4 py-2 rounded-xl bg-[#211312] border border-[#d9ac3c]/60 text-[#d9ac3c] font-bold text-sm inline-flex items-center gap-2"
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-[#211312] border border-[#d9ac3c]/60 text-[#d9ac3c] font-bold text-sm inline-flex items-center gap-2"
               >
+                <ExternalLink className="w-4 h-4" />
                 <span>Abrir vídeo direto</span>
               </a>
             )}
@@ -194,13 +222,13 @@ export const ExerciseVideoPlayer: React.FC<ExerciseVideoPlayerProps> = ({
                 autoPlay={autoPlay}
                 playsInline
                 preload="metadata"
-                onLoadedData={() => setErrorMsg(null)}
-                onCanPlay={() => setErrorMsg(null)}
+                onLoadedData={handleDirectVideoReady}
+                onCanPlay={handleDirectVideoReady}
                 onPlay={() => setIsPlaying(true)}
                 onPause={() => setIsPlaying(false)}
                 onEnded={() => setIsPlaying(false)}
                 onError={handleVideoElementError}
-                className={`w-full bg-black aspect-video ${compact ? 'max-h-[260px]' : ''}`}
+                className={`w-full bg-black aspect-video min-h-[190px] ${compact ? 'max-h-[260px]' : ''}`}
               />
             </div>
 
@@ -210,7 +238,7 @@ export const ExerciseVideoPlayer: React.FC<ExerciseVideoPlayerProps> = ({
                 <button
                   type="button"
                   onClick={handleTogglePlay}
-                  className="min-h-[48px] px-4 py-2 rounded-xl bg-[#d9ac3c] text-[#17130a] font-bold text-sm inline-flex items-center gap-2 hover:brightness-110 cursor-pointer"
+                  className="min-h-[44px] px-4 py-2 rounded-xl bg-[#d9ac3c] text-[#17130a] font-bold text-sm inline-flex items-center gap-2 hover:brightness-110 cursor-pointer"
                 >
                   {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
                   <span>{isPlaying ? 'Pausar' : 'Reproduzir'}</span>
@@ -218,7 +246,7 @@ export const ExerciseVideoPlayer: React.FC<ExerciseVideoPlayerProps> = ({
                 <button
                   type="button"
                   onClick={handleReplay}
-                  className="min-h-[48px] px-3.5 py-2 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#f2e8d2] font-semibold text-sm inline-flex items-center gap-1.5 cursor-pointer"
+                  className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#f2e8d2] font-semibold text-sm inline-flex items-center gap-1.5 cursor-pointer"
                 >
                   <RotateCcw className="w-4 h-4 text-[#d9ac3c]" />
                   <span>Replay</span>
@@ -226,7 +254,7 @@ export const ExerciseVideoPlayer: React.FC<ExerciseVideoPlayerProps> = ({
                 <button
                   type="button"
                   onClick={handleFullscreen}
-                  className="min-h-[48px] px-3.5 py-2 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#f2e8d2] font-semibold text-sm inline-flex items-center gap-1.5 cursor-pointer"
+                  className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#f2e8d2] font-semibold text-sm inline-flex items-center gap-1.5 cursor-pointer"
                 >
                   <Maximize2 className="w-4 h-4 text-[#d9ac3c]" />
                   <span>Tela cheia</span>
@@ -242,29 +270,89 @@ export const ExerciseVideoPlayer: React.FC<ExerciseVideoPlayerProps> = ({
             </div>
           </div>
         ) : (
-          <iframe
-            src={resolved.url}
-            title={`Execução · ${exercise.n}`}
-            allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
-            referrerPolicy="strict-origin-when-cross-origin"
-            allowFullScreen
-            className="w-full aspect-video rounded-xl border border-[#3b1b18] bg-black"
-          />
+          <div className="space-y-2">
+            <iframe
+              key={resolved.url}
+              src={resolved.url}
+              title={`Execução · ${exercise.n}`}
+              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
+              referrerPolicy="strict-origin-when-cross-origin"
+              allowFullScreen
+              className="w-full aspect-video min-h-[200px] rounded-xl border border-[#3b1b18] bg-black"
+            />
+            {safeNormalizedExternalUrl && (
+              <div className="flex justify-end">
+                <a
+                  href={safeNormalizedExternalUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#d9ac3c] hover:underline"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span>Abrir no app / navegador</span>
+                </a>
+              </div>
+            )}
+          </div>
         )
       ) : (
-        <div className="p-5 text-center space-y-3 bg-[#211312] rounded-xl border border-[#3b1b18]">
-          <p className="text-base text-[#c2b29d]">
-            Vídeo ainda não configurado para este exercício.
-          </p>
-          {onRequestVideoFromCoach && (
-            <button
-              type="button"
-              onClick={onRequestVideoFromCoach}
-              className="min-h-[48px] px-4 py-2 rounded-xl bg-[#d9ac3c] text-[#17130a] font-bold text-sm hover:brightness-110 cursor-pointer"
-            >
-              Pedir vídeo ao treinador no chat
-            </button>
+        <div className="p-4 sm:p-5 text-center space-y-3 bg-[#1a100e] rounded-xl border border-[#3b1b18]">
+          {exercise.im && (
+            <img
+              src={exercise.im}
+              alt={exercise.n}
+              className="w-full max-h-48 object-contain rounded-lg border border-[#3b1b18] bg-black/50 mx-auto"
+            />
           )}
+          <div className="flex items-center justify-center gap-2 text-[#d9ac3c]">
+            <Video className="w-5 h-5" />
+            <p className="text-sm sm:text-base text-[#f2e8d2] font-semibold">
+              {safeNormalizedExternalUrl && !isSearchUrl
+                ? 'Este link de execução abre externamente no aplicativo.'
+                : 'Nenhum vídeo vinculado diretamente a este exercício.'}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            {safeNormalizedExternalUrl && !isSearchUrl && (
+              <a
+                href={safeNormalizedExternalUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-[#d9ac3c] text-[#17130a] font-bold text-sm inline-flex items-center gap-2 hover:brightness-110"
+              >
+                <ExternalLink className="w-4 h-4" />
+                <span>Abrir vídeo no navegador</span>
+              </a>
+            )}
+            <a
+              href={youtubeSearchUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="min-h-[44px] px-4 py-2 rounded-xl bg-[#211312] border border-[#d9ac3c]/60 text-[#d9ac3c] font-bold text-sm inline-flex items-center gap-2 hover:bg-[#d9ac3c]/10"
+            >
+              <Search className="w-4 h-4" />
+              <span>Pesquisar execução no YouTube</span>
+            </a>
+            {onAddOrEditVideo && (
+              <button
+                type="button"
+                onClick={onAddOrEditVideo}
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-[#d9ac3c] text-[#17130a] font-bold text-sm inline-flex items-center gap-2 hover:brightness-110 cursor-pointer"
+              >
+                <Video className="w-4 h-4" />
+                <span>Adicionar / Enviar vídeo</span>
+              </button>
+            )}
+            {onRequestVideoFromCoach && (
+              <button
+                type="button"
+                onClick={onRequestVideoFromCoach}
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-[#d9ac3c] text-[#17130a] font-bold text-sm hover:brightness-110 cursor-pointer"
+              >
+                Pedir vídeo ao treinador no chat
+              </button>
+            )}
+          </div>
         </div>
       )}
 

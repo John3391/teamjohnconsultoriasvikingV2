@@ -5,6 +5,7 @@ import {
   LIFT_COLORS,
   formatDateBR,
   getPercentVariationInfo,
+  iso,
 } from '../utils/calc';
 import {
   extractUnifiedExerciseSessions,
@@ -275,7 +276,7 @@ export const Last12WeeksLoadChart: React.FC<Last12WeeksLoadChartProps> = ({
       (item) => effectivelyIncludeVariations || !item.isVariation
     );
 
-    const todayIso = new Date().toISOString().slice(0, 10);
+    const todayIso = iso();
     const todayMondayMs = getUtcMondayMs(todayIso) || Date.now();
     const latestSessionMondayMs =
       scopedSessions.length > 0

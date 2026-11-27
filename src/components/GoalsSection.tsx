@@ -98,7 +98,7 @@ export const GoalsSection: React.FC<GoalsSectionProps> = ({
 
   const getEndOfCurrentMonthISO = () => {
     const now = new Date();
-    return new Date(now.getFullYear(), now.getMonth() + 1, 0).toISOString().slice(0, 10);
+    return iso(new Date(now.getFullYear(), now.getMonth() + 1, 0));
   };
 
   const getGoalDeadlineInfo = (deadline: string, status: GoalStatus) => {

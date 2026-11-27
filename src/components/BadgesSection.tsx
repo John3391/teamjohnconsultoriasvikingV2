@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Student, ExerciseLibraryItem } from '../types';
 import { calculateStudentVolumeSummary } from '../utils/performance';
-import { LIFTS, formatDateBR } from '../utils/calc';
+import { LIFTS, formatDateBR, iso } from '../utils/calc';
 import {
   Trophy,
   Flame,
@@ -84,8 +84,8 @@ export const BadgesSection: React.FC<BadgesSectionProps> = ({ student, lib }) =>
 
     // Current streak check against today / yesterday
     if (sortedDates.length > 0) {
-      const todayStr = new Date().toISOString().slice(0, 10);
-      const yesterdayStr = new Date(Date.now() - 864e5).toISOString().slice(0, 10);
+      const todayStr = iso();
+      const yesterdayStr = iso(new Date(Date.now() - 864e5));
       const lastActive = sortedDates[sortedDates.length - 1];
       if (lastActive === todayStr || lastActive === yesterdayStr) {
         currentStreak = tempStreak;
@@ -115,7 +115,7 @@ export const BadgesSection: React.FC<BadgesSectionProps> = ({ student, lib }) =>
         tier: 'bronze',
         iconKey: 'medal',
         unlocked: totalTons >= 5 || existingBadgesMap.has('vol_bronze'),
-        unlockedAt: existingBadgesMap.get('vol_bronze') || (totalTons >= 5 ? new Date().toISOString().slice(0, 10) : undefined),
+        unlockedAt: existingBadgesMap.get('vol_bronze') || (totalTons >= 5 ? iso() : undefined),
         progressCurrent: totalTons,
         progressTarget: 5,
         progressLabel: `${totalTons.toFixed(1)} / 5.0 t`,
@@ -128,7 +128,7 @@ export const BadgesSection: React.FC<BadgesSectionProps> = ({ student, lib }) =>
         tier: 'prata',
         iconKey: 'trophy',
         unlocked: totalTons >= 25 || existingBadgesMap.has('vol_prata'),
-        unlockedAt: existingBadgesMap.get('vol_prata') || (totalTons >= 25 ? new Date().toISOString().slice(0, 10) : undefined),
+        unlockedAt: existingBadgesMap.get('vol_prata') || (totalTons >= 25 ? iso() : undefined),
         progressCurrent: totalTons,
         progressTarget: 25,
         progressLabel: `${totalTons.toFixed(1)} / 25.0 t`,
@@ -141,7 +141,7 @@ export const BadgesSection: React.FC<BadgesSectionProps> = ({ student, lib }) =>
         tier: 'ouro',
         iconKey: 'crown',
         unlocked: totalTons >= 100 || existingBadgesMap.has('vol_ouro'),
-        unlockedAt: existingBadgesMap.get('vol_ouro') || (totalTons >= 100 ? new Date().toISOString().slice(0, 10) : undefined),
+        unlockedAt: existingBadgesMap.get('vol_ouro') || (totalTons >= 100 ? iso() : undefined),
         progressCurrent: totalTons,
         progressTarget: 100,
         progressLabel: `${totalTons.toFixed(1)} / 100.0 t`,
@@ -156,7 +156,7 @@ export const BadgesSection: React.FC<BadgesSectionProps> = ({ student, lib }) =>
         tier: 'bronze',
         iconKey: 'target',
         unlocked: prCount >= 3 || maxRm >= 120 || existingBadgesMap.has('pr_bronze'),
-        unlockedAt: existingBadgesMap.get('pr_bronze') || (prCount >= 3 || maxRm >= 120 ? new Date().toISOString().slice(0, 10) : undefined),
+        unlockedAt: existingBadgesMap.get('pr_bronze') || (prCount >= 3 || maxRm >= 120 ? iso() : undefined),
         progressCurrent: prCount,
         progressTarget: 3,
         progressLabel: `${prCount} / 3 PRs`,
@@ -169,7 +169,7 @@ export const BadgesSection: React.FC<BadgesSectionProps> = ({ student, lib }) =>
         tier: 'prata',
         iconKey: 'zap',
         unlocked: maxRm >= 150 || existingBadgesMap.has('pr_prata'),
-        unlockedAt: existingBadgesMap.get('pr_prata') || (maxRm >= 150 ? new Date().toISOString().slice(0, 10) : undefined),
+        unlockedAt: existingBadgesMap.get('pr_prata') || (maxRm >= 150 ? iso() : undefined),
         progressCurrent: maxRm,
         progressTarget: 150,
         progressLabel: `${maxRm} / 150 kg`,
@@ -182,7 +182,7 @@ export const BadgesSection: React.FC<BadgesSectionProps> = ({ student, lib }) =>
         tier: 'ouro',
         iconKey: 'trophy',
         unlocked: maxRm >= 200 || existingBadgesMap.has('pr_ouro'),
-        unlockedAt: existingBadgesMap.get('pr_ouro') || (maxRm >= 200 ? new Date().toISOString().slice(0, 10) : undefined),
+        unlockedAt: existingBadgesMap.get('pr_ouro') || (maxRm >= 200 ? iso() : undefined),
         progressCurrent: maxRm,
         progressTarget: 200,
         progressLabel: `${maxRm} / 200 kg`,
@@ -197,7 +197,7 @@ export const BadgesSection: React.FC<BadgesSectionProps> = ({ student, lib }) =>
         tier: 'bronze',
         iconKey: 'flame',
         unlocked: longestStreak >= 7 || existingBadgesMap.has('streak_7'),
-        unlockedAt: existingBadgesMap.get('streak_7') || (longestStreak >= 7 ? new Date().toISOString().slice(0, 10) : undefined),
+        unlockedAt: existingBadgesMap.get('streak_7') || (longestStreak >= 7 ? iso() : undefined),
         progressCurrent: longestStreak,
         progressTarget: 7,
         progressLabel: `${longestStreak} / 7 dias`,
@@ -210,7 +210,7 @@ export const BadgesSection: React.FC<BadgesSectionProps> = ({ student, lib }) =>
         tier: 'lendario',
         iconKey: 'crown',
         unlocked: longestStreak >= 30 || existingBadgesMap.has('streak_30'),
-        unlockedAt: existingBadgesMap.get('streak_30') || (longestStreak >= 30 ? new Date().toISOString().slice(0, 10) : undefined),
+        unlockedAt: existingBadgesMap.get('streak_30') || (longestStreak >= 30 ? iso() : undefined),
         progressCurrent: longestStreak,
         progressTarget: 30,
         progressLabel: `${longestStreak} / 30 dias`,

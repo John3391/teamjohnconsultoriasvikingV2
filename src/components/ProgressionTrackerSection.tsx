@@ -88,7 +88,7 @@ export const ProgressionTrackerSection: React.FC<ProgressionTrackerSectionProps>
     const cutoffDate =
       periodFilter === 'all'
         ? ''
-        : new Date(Date.now() - Number(periodFilter) * 86400_000).toISOString().slice(0, 10);
+        : iso(new Date(Date.now() - Number(periodFilter) * 86400_000));
 
     const exNamesSet = new Set<string>();
     const rows: ExerciseProgressionSummary[] = [];

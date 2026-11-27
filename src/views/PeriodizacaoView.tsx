@@ -76,6 +76,7 @@ import {
   sanitizeTemplateWeeks,
   findExerciseLibraryItem,
   findExerciseVideoItem,
+  isNonDirectSearchVideoUrl,
   resolveTopSetBackOffConfig,
   getMethodologySequenceSteps,
   getWaveLoadingSetLoad,
@@ -8479,7 +8480,9 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                       const libItem = getLibItem(x.n);
                       const videoLibItem = getVideoLibItem(x.n);
                       const hasExerciseVideo = Boolean(
-                        videoLibItem && (videoLibItem.v || videoLibItem.vf)
+                        videoLibItem &&
+                          ((videoLibItem.v && !isNonDirectSearchVideoUrl(videoLibItem.v)) ||
+                            videoLibItem.vf)
                       );
                       const isCardio = isCardioExercise(x.n, store.lib);
                       const isMobility =
@@ -10326,6 +10329,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                   className="p-3 rounded-xl bg-[#150c0c] border border-[#d9ac3c]/50 space-y-2.5"
                                 >
                                   <ExerciseVideoPlayer
+                                    key={`inline-video-${activeWeekIndex}-${activeTab}-${j}-${x.n}-${videoLibItem?.v || videoLibItem?.vf || ''}`}
                                     exercise={
                                       videoLibItem ||
                                       libItem || {
@@ -10335,6 +10339,9 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                     }
                                     instructionText={fixedTechNote || progressionText}
                                     compact={true}
+                                    onAddOrEditVideo={
+                                      !readOnly ? () => onOpenVideoEdit(x.n) : undefined
+                                    }
                                     onRequestVideoFromCoach={
                                       readOnly && onOpenChatWithExercise
                                         ? () =>

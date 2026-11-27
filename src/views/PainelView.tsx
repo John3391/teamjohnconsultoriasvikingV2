@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Student, TeamStore } from '../types';
-import { LIFTS, getPaymentStatus, formatDateBR, formatBRL, getExerciseSetsCount } from '../utils/calc';
+import { LIFTS, getPaymentStatus, formatDateBR, formatBRL, getExerciseSetsCount, iso } from '../utils/calc';
 import {
   exportBackupJSON,
   importBackupJSON,
@@ -210,7 +210,7 @@ export const PainelView: React.FC<PainelViewProps> = ({
   );
 
   // Active students (trained in last 7 days)
-  const sevenDaysAgoIso = new Date(Date.now() - 7 * 864e5).toISOString().slice(0, 10);
+  const sevenDaysAgoIso = iso(new Date(Date.now() - 7 * 864e5));
   const activeStudentsList = students.filter((s) => {
     if (s.lastWorkoutTime && Date.now() - new Date(s.lastWorkoutTime).getTime() <= 7 * 864e5) {
       return true;
@@ -451,7 +451,7 @@ export const PainelView: React.FC<PainelViewProps> = ({
   );
 
   // Inactive students (>= 3 days)
-  const todayIso = new Date().toISOString().slice(0, 10);
+  const todayIso = iso(new Date());
   const inactiveStudents = students.filter((s) => {
     let lastDate: Date;
     if (s.lastWorkoutDate) {
