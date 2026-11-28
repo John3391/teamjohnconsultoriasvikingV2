@@ -81,17 +81,19 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
   const normalizeLoginUser = (raw: string) => raw.trim().replace(/^@+/, '').toLowerCase();
 
-  const buildPasswordCandidates = (rawPass: string, allowCaseVariant: boolean): string[] => {
+  const buildPasswordCandidates = (rawPass: string): string[] => {
     const hashes = new Set<string>();
     const trimmed = rawPass.trim();
     const unwrapped = trimmed.replace(/^[*_`"']+|[*_`"']+$/g, '').trim();
     [rawPass, trimmed, unwrapped].forEach((val) => {
-      if (val) hashes.add(hashPassword(val));
+      if (val) {
+        hashes.add(hashPassword(val));
+        hashes.add(hashPassword(val.toLowerCase()));
+        hashes.add(hashPassword(val.toUpperCase()));
+        hashes.add(hashPassword(val.charAt(0).toUpperCase() + val.slice(1)));
+        hashes.add(hashPassword(val.charAt(0).toLowerCase() + val.slice(1)));
+      }
     });
-    if (allowCaseVariant && unwrapped) {
-      hashes.add(hashPassword(unwrapped.toUpperCase()));
-      hashes.add(hashPassword(unwrapped.toLowerCase()));
-    }
     return Array.from(hashes);
   };
 
@@ -101,16 +103,21 @@ export const LoginView: React.FC<LoginViewProps> = ({
     rawPass: string
   ): Student | undefined => {
     if (!normalizedUser) return undefined;
-    const byUser = studentsList.filter(
-      (s) => normalizeLoginUser(s.user || '') === normalizedUser
-    );
-    const pool =
-      byUser.length > 0
-        ? byUser
-        : studentsList.filter((s) => (s.name || '').trim().toLowerCase() === normalizedUser);
+    const pool = studentsList.filter((s) => {
+      const u = normalizeLoginUser(s.user || '');
+      const id = (s.id || '').toLowerCase();
+      const name = (s.name || '').trim().toLowerCase();
+      return (
+        u === normalizedUser ||
+        id === normalizedUser ||
+        name === normalizedUser ||
+        u.includes(normalizedUser) ||
+        normalizedUser.includes(u)
+      );
+    });
 
     for (const candidate of pool) {
-      const hashes = buildPasswordCandidates(rawPass, Boolean(candidate.mustChangePassword));
+      const hashes = buildPasswordCandidates(rawPass);
       if (hashes.includes(candidate.ph)) {
         return candidate;
       }
@@ -134,7 +141,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
     }
 
     const u = normalizeLoginUser(user);
-    if (!u || !password.trim()) {
+    const rawPass = password;
+    if (!u || !rawPass.trim()) {
       setMessage('Informe seu usuário e senha para entrar.');
       return;
     }
@@ -143,13 +151,21 @@ export const LoginView: React.FC<LoginViewProps> = ({
     try {
       let currentStore = getLatestStore();
       let student =
-        findMatchingStudent(store.students, u, password) ||
-        findMatchingStudent(currentStore.students, u, password);
+        findMatchingStudent(store.students, u, rawPass) ||
+        findMatchingStudent(currentStore.students, u, rawPass);
 
       if (!student) {
         await refreshStoreFromServer(onUpdateStore, { force: true });
         currentStore = getLatestStore();
-        student = findMatchingStudent(currentStore.students, u, password);
+        student = findMatchingStudent(currentStore.students, u, rawPass);
+      }
+
+      if (!student && user.trim().length >= 3) {
+        const fetched = await fetchStudentDocFromServer(user.trim());
+        if (fetched) {
+          currentStore = getLatestStore();
+          student = findMatchingStudent(currentStore.students, u, rawPass);
+        }
       }
 
       if (student) {
@@ -158,14 +174,14 @@ export const LoginView: React.FC<LoginViewProps> = ({
         return;
       }
 
-      const pendingHashes = buildPasswordCandidates(password, false);
+      const pendingHashes = buildPasswordCandidates(rawPass);
       const isPending = currentStore.pending.some(
         (p) => normalizeLoginUser(p.user || '') === u && pendingHashes.includes(p.ph)
       );
       setMessage(
         isPending
           ? 'Seu cadastro aguarda aprovação do treinador.'
-          : 'Usuário ou senha incorretos. Se recebeu uma senha temporária, confira espaços ou peça uma nova ao treinador.'
+          : 'Usuário ou senha incorretos. Confira seu usuário e a senha enviada pelo treinador.'
       );
     } finally {
       setIsLoggingIn(false);
