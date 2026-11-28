@@ -59,6 +59,7 @@ import { CoachGrowthEngagementDashboard } from '../components/CoachGrowthEngagem
 import { CoachMacroGoalsSection } from '../components/CoachMacroGoalsSection';
 import { BackupHistorySection } from '../components/BackupHistorySection';
 import { StudentPasswordsDirectoryModal } from '../components/StudentPasswordsDirectoryModal';
+import { StudentInviteTableSection } from '../components/StudentInviteTableSection';
 
 export type PainelTab = 'geral' | 'dieta';
 
@@ -1171,6 +1172,11 @@ export const PainelView: React.FC<PainelViewProps> = ({
               )}
             </div>
           </div>
+
+          <StudentInviteTableSection
+            store={store}
+            onUpdateStore={onUpdateStore}
+          />
 
           {/* Unread Student Feedbacks Inbox */}
           {unreadFeedbacks.length > 0 && (
