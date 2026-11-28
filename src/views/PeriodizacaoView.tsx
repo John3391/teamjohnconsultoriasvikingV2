@@ -5544,13 +5544,17 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                             setIsRefreshingStatus(true);
                             void reconnectAndSyncNow((remoteStore) => {
                               onUpdateStore(remoteStore);
-                            })
+                            }, { manual: true })
                               .then((res) => {
                                 if (res.ok) {
+                                  const activeStore = res.store || store;
+                                  const studentCount = (activeStore.students || []).length;
+                                  const weekCount = (activeStore.students || []).reduce(
+                                    (acc, s) => acc + (s.weeks || []).length,
+                                    0
+                                  );
                                   appToast(
-                                    res.flushedLocal || res.updated
-                                      ? 'Status atualizado e sincronizado com o servidor!'
-                                      : 'Conexão OK · Tudo sincronizado com a nuvem.',
+                                    `Todos os ${studentCount} alunos e ${weekCount} semanas de treinos salvos e sincronizados com o servidor!`,
                                     'success'
                                   );
                                 } else {

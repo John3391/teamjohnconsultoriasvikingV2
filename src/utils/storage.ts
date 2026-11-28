@@ -3480,7 +3480,7 @@ export const flushPendingStoreSync = async (): Promise<boolean> => {
 
 export const reconnectAndSyncNow = async (
   onUpdate?: (store: TeamStore) => void,
-  _options?: { manual?: boolean }
+  options?: { manual?: boolean }
 ): Promise<RefreshStoreResult> => {
   retrySyncAttempt = 0;
   if (retrySyncTimer !== null) {
@@ -3491,10 +3491,20 @@ export const reconnectAndSyncNow = async (
     updateSyncStatus({ phase: 'offline', connectionSource: 'local' });
     return { ok: false, reason: 'offline' };
   }
-  return refreshStoreFromServer(onUpdate, {
+  const result = await refreshStoreFromServer(onUpdate, {
     force: true,
     filterStudentId: activeFilterStudentId,
   });
+  if (options?.manual && result.ok && result.store) {
+    try {
+      void safeFetchApiJson('/api/backups/auto', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ store: result.store, force: true }),
+      });
+    } catch {}
+  }
+  return result;
 };
 
 export interface RefreshStoreResult {
@@ -3618,7 +3628,7 @@ export const refreshStoreFromServer = async (
 
     const merged = buildMergedRemoteStore(lastRemoteMainStoreRaw, remoteStudentDocsMap, serverDeletedIds);
 
-    // If the client had registered local students missing from the server, push them back up cleanly
+    // If the client had registered local students missing or newer than the server, push them back up cleanly
     if (!scopedId && merged.students.length > 0) {
       const serverIds = new Set<string>();
       (serverMain?.students || []).forEach((s) => {
@@ -3627,17 +3637,17 @@ export const refreshStoreFromServer = async (
       serverStudents.forEach((s) => {
         if (s?.id) serverIds.add(s.id);
       });
-      const missingOnServer = merged.students.filter(
-        (s) =>
-          s?.id &&
-          !serverIds.has(s.id) &&
-          !serverDeletedIds.has(s.id) &&
-          !pendingDeletedStudentIds.has(s.id) &&
-          !recentlyDeletedStudentIds.has(s.id)
-      );
-      if (missingOnServer.length > 0) {
+      const dirtyOrMissingOnServer = merged.students.filter((s) => {
+        if (!s?.id || serverDeletedIds.has(s.id) || pendingDeletedStudentIds.has(s.id)) return false;
+        if (!serverIds.has(s.id)) return true;
+        const serverSt = remoteStudentDocsMap.get(s.id);
+        const serverTs = serverSt?.updatedAt || '';
+        const localTs = s.updatedAt || '';
+        return localTs > serverTs;
+      });
+      if (dirtyOrMissingOnServer.length > 0) {
         const compacted = compactStoreForRemote(merged);
-        const compactedMissing = missingOnServer.map((st) => compactStudentForRemote(st));
+        const compactedMissing = dirtyOrMissingOnServer.map((st) => compactStudentForRemote(st));
         const pushRes = await safeFetchApiJson<{ ok?: boolean }>('/api/sync', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },

@@ -1238,13 +1238,14 @@ ${
 
   app.post('/api/backups/auto', (req, res) => {
     try {
-      const storeData = req.body;
+      const storeData = req.body?.store || req.body;
+      const force = Boolean(req.body?.force || req.query.force === '1');
       if (!storeData || typeof storeData !== 'object' || !Array.isArray(storeData.students)) {
         return res.status(400).json({ error: 'Dados de loja inválidos.' });
       }
       const todayStr = getLocalDateISO();
       const filePath = path.resolve(UPLOADS_BACKUPS_DIR, `backup_auto_${todayStr}.json`);
-      if (fs.existsSync(filePath)) {
+      if (!force && fs.existsSync(filePath)) {
         try {
           const st = fs.statSync(filePath);
           if (Date.now() - st.mtimeMs < 6 * 3600 * 1000) {

@@ -683,14 +683,32 @@ export default function App() {
         );
       }
       if (result.ok) {
+        const finalStore = result.store || store;
+        const totalStudents = (finalStore.students || []).length;
+        const totalWeeks = (finalStore.students || []).reduce(
+          (acc, s) => acc + (s.weeks || []).length,
+          0
+        );
         if (result.flushedLocal && result.updated) {
-          appToast('Alterações salvas na nuvem e novos treinos recebidos!', 'success');
+          appToast(
+            `Todos os ${totalStudents} alunos e ${totalWeeks} semanas de treinos salvos e sincronizados com o servidor!`,
+            'success'
+          );
         } else if (result.flushedLocal) {
-          appToast('Alterações locais salvas e entregues na nuvem com sucesso!', 'success');
+          appToast(
+            `Todos os ${totalStudents} alunos e alterações de treinos salvos com sucesso!`,
+            'success'
+          );
         } else if (result.updated) {
-          appToast('Dados e treinos atualizados com sucesso!', 'success');
+          appToast(
+            `Dados sincronizados: ${totalStudents} alunos e ${totalWeeks} semanas de treinos atualizados!`,
+            'success'
+          );
         } else {
-          appToast('Tudo já está atualizado com o servidor.', 'success');
+          appToast(
+            `Tudo sincronizado: todos os ${totalStudents} alunos e ${totalWeeks} semanas de treinos estão 100% salvos!`,
+            'success'
+          );
         }
       } else if (result.reason === 'offline') {
         appToast('Sem conexão com o servidor no momento. Seus dados continuam salvos no computador/dispositivo.', 'error');

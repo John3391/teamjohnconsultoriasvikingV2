@@ -645,21 +645,21 @@ export const Header: React.FC<HeaderProps> = ({
             }`}
             title={
               syncPhase === 'offline'
-                ? `Conexão instável — clique para reconectar e salvar/atualizar${lastSyncedAt ? ` (Última sinc.: ${formatShortDateTime(lastSyncedAt)})` : ''}`
+                ? `Conexão instável — clique para reconectar e salvar/sincronizar${lastSyncedAt ? ` (Última sinc.: ${formatShortDateTime(lastSyncedAt)})` : ''}`
                 : hasPendingSync
                 ? `${pendingSyncCount || 1} alteração(ões) aguardando envio — clique para sincronizar`
-                : `Sincronizar dados com o servidor${lastSyncedAt ? ` · Última: ${formatShortDateTime(lastSyncedAt)}` : ''}`
+                : `Sincronizar todos os alunos e treinos com o servidor${lastSyncedAt ? ` · Última sinc.: ${formatShortDateTime(lastSyncedAt)}` : ''}`
             }
           >
             <RefreshCw className={`w-4 h-4 text-[#d9ac3c] ${isSyncing ? 'animate-spin' : ''}`} />
             <span>
               {isSyncing
-                ? 'Atualizando...'
+                ? 'Sincronizando...'
                 : syncPhase === 'offline'
                 ? 'Reconectar'
                 : hasPendingSync
-                ? `Enviar (${pendingSyncCount || 1})`
-                : 'Atualizar'}
+                ? `Sincronizar (${pendingSyncCount || 1})`
+                : 'Sincronizar'}
             </span>
             {(hasPendingSync || syncPhase === 'offline') && !isSyncing ? (
               <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
