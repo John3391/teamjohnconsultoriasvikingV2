@@ -482,13 +482,25 @@ export default function App() {
   // Resolve coach-shared direct access link (?acesso=studentId.token)
   useEffect(() => {
     if (!pendingDirectAccess) return;
-    const matched = store.students.find(
-      (s) =>
-        s.id === pendingDirectAccess.studentId &&
-        Boolean(s.accessToken) &&
-        s.accessToken === pendingDirectAccess.token
-    );
+    const targetId = pendingDirectAccess.studentId;
+    const targetToken = pendingDirectAccess.token.trim();
+    console.debug('[Auth Debug] Resolving direct access link:', {
+      targetId,
+      targetToken,
+      totalStudents: store.students.length,
+    });
+
+    const matched = store.students.find((s) => {
+      const matchId = s.id === targetId;
+      const matchToken = Boolean(s.accessToken) && s.accessToken?.trim() === targetToken;
+      console.debug(
+        `[Auth Debug] Student ${s.name} (${s.id}): matchId=${matchId}, matchToken=${matchToken}, storedToken=${s.accessToken}`
+      );
+      return matchId && matchToken;
+    });
+
     if (matched) {
+      console.debug('[Auth Debug] Direct access matched student:', matched.name);
       const newSess: UserSession = { r: 'a', id: matched.id };
       setSession(newSess);
       saveSession(newSess, true);
@@ -507,14 +519,44 @@ export default function App() {
       return;
     }
 
+    let active = true;
+    void fetchStudentDocFromServer(targetId).then((fetched) => {
+      if (!active || !fetched) return;
+      if (Boolean(fetched.accessToken) && fetched.accessToken?.trim() === targetToken) {
+        console.debug('[Auth Debug] Direct access matched via fetched student doc:', fetched.name);
+        const newSess: UserSession = { r: 'a', id: fetched.id };
+        setSession(newSess);
+        saveSession(newSess, true);
+        saveLastLoginTab('a');
+        if (!fetched.mustChangePassword) {
+          saveStudentAccountLogin(fetched);
+        }
+        setPendingDirectAccess(null);
+        setLoginMessage(null);
+        try {
+          const url = new URL(window.location.href);
+          url.searchParams.delete('acesso');
+          window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+        } catch {}
+        appToast(`Login salvo! Bem-vindo(a), ${fetched.name}.`, 'success');
+      }
+    });
+
     if (hasSyncedServer) {
-      setPendingDirectAccess(null);
-      setLoginMessage('Link de acesso direto inválido ou expirado. Entre com seu usuário e senha.');
-      try {
-        const url = new URL(window.location.href);
-        url.searchParams.delete('acesso');
-        window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
-      } catch {}
+      const t = window.setTimeout(() => {
+        if (!active) return;
+        setPendingDirectAccess(null);
+        setLoginMessage('Link de acesso direto inválido ou expirado. Entre com seu usuário e senha.');
+        try {
+          const url = new URL(window.location.href);
+          url.searchParams.delete('acesso');
+          window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+        } catch {}
+      }, 1200);
+      return () => {
+        active = false;
+        window.clearTimeout(t);
+      };
     }
   }, [pendingDirectAccess, store.students, hasSyncedServer]);
 
