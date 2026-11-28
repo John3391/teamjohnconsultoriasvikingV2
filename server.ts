@@ -610,7 +610,7 @@ async function startServer() {
     }
   );
 
-  app.use(express.json({ limit: '10mb' }));
+  app.use(express.json({ limit: '50mb' }));
 
   // Chunked upload endpoints (supports videos > 60 MB up to 500 MB across mobile/Cloud Run proxies)
   app.post('/api/chat/upload/init', (req, res) => {

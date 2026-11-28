@@ -116,15 +116,17 @@ import {
 interface CoachNutritionSectionProps {
   store: TeamStore;
   onUpdateStore?: (newStore: TeamStore) => void;
+  initialStudentId?: string | null;
 }
 
 export const CoachNutritionSection: React.FC<CoachNutritionSectionProps> = ({
   store,
   onUpdateStore,
+  initialStudentId,
 }) => {
   const students = store.students || [];
   const [selectedStudentId, setSelectedStudentId] = useState<string>(
-    () => students[0]?.id || ''
+    () => initialStudentId || students[0]?.id || ''
   );
   const [selectedDate, setSelectedDate] = useState<string>(() => getLocalDateISO());
   const [expandedMealIds, setExpandedMealIds] = useState<Record<string, boolean>>({});
@@ -138,6 +140,12 @@ export const CoachNutritionSection: React.FC<CoachNutritionSectionProps> = ({
     () => students.find((s) => s.id === selectedStudentId) || students[0] || null,
     [students, selectedStudentId]
   );
+
+  useEffect(() => {
+    if (initialStudentId && students.some((s) => s.id === initialStudentId)) {
+      setSelectedStudentId(initialStudentId);
+    }
+  }, [initialStudentId, students]);
 
   useEffect(() => {
     if (!selectedStudent && students[0]) {

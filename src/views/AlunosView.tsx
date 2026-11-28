@@ -10,10 +10,11 @@ import {
   buildStudentDirectAccessUrl,
 } from '../utils/storage';
 import { IMAGE_ACCEPT_ATTR, compressImageToDataUrl } from '../utils/imageUpload';
-import { Plus, Camera, Edit, Trash2, Calendar, TrendingUp, X, Target, Layers, AlertTriangle, Clock, Tag, Search, Link2, RefreshCw, ClipboardCheck, KeyRound, Phone, Check } from 'lucide-react';
+import { Plus, Camera, Edit, Trash2, Calendar, TrendingUp, X, Target, Layers, AlertTriangle, Clock, Tag, Search, Link2, RefreshCw, ClipboardCheck, KeyRound, Phone, Check, Smartphone } from 'lucide-react';
 import { ApplyTemplateModal } from '../components/ApplyTemplateModal';
 import { StudentPasswordResetModal } from '../components/StudentPasswordResetModal';
 import { StudentPasswordsDirectoryModal } from '../components/StudentPasswordsDirectoryModal';
+import { MobileTransferModal } from '../components/MobileTransferModal';
 import { appConfirm, appToast } from '../components/AppDialogHost';
 
 const PRESET_STUDENT_TAGS = [
@@ -63,6 +64,7 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
   const [templateStudentId, setTemplateStudentId] = useState<string | null>(null);
   const [passwordModalStudent, setPasswordModalStudent] = useState<Student | null>(null);
   const [showPasswordsDirectory, setShowPasswordsDirectory] = useState(false);
+  const [showMobileTransfer, setShowMobileTransfer] = useState(false);
 
   // Edit Student state
   const [editName, setEditName] = useState('');
@@ -468,6 +470,15 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
 
           {!readOnly && (
             <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setShowMobileTransfer(true)}
+                className="px-3.5 py-2.5 rounded-xl bg-[#211312] border border-emerald-500/50 text-emerald-300 hover:bg-emerald-500/20 font-bold text-xs sm:text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                title="Salvar alunos na nuvem ou arquivo para abrir no navegador do celular"
+              >
+                <Smartphone className="w-4 h-4" />
+                <span>Passar p/ Celular</span>
+              </button>
               <button
                 type="button"
                 onClick={() => setShowPasswordsDirectory(true)}
@@ -1342,6 +1353,14 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
         store={store}
         readOnly={readOnly}
         onClose={() => setShowPasswordsDirectory(false)}
+        onUpdateStore={onUpdateStore}
+      />
+
+      {/* Save & Transfer Students to Mobile Browser */}
+      <MobileTransferModal
+        isOpen={showMobileTransfer}
+        store={store}
+        onClose={() => setShowMobileTransfer(false)}
         onUpdateStore={onUpdateStore}
       />
     </div>

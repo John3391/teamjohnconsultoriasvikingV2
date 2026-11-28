@@ -6742,7 +6742,7 @@ export const importBackupJSON = (file: File): Promise<TeamStore> => {
         }
 
         const normalized = normalizeStore(parsed);
-        saveStore(normalized);
+        saveStore(normalized, { immediate: true });
         resolve(normalized);
       } catch (err: any) {
         reject(err.message || 'Erro ao processar o arquivo de backup.');
@@ -6751,6 +6751,133 @@ export const importBackupJSON = (file: File): Promise<TeamStore> => {
     reader.onerror = () => reject('Erro ao ler o arquivo.');
     reader.readAsText(file);
   });
+};
+
+export const syncAllStudentsForTransfer = async (
+  store: TeamStore
+): Promise<{
+  ok: boolean;
+  studentCount: number;
+  firestoreSynced: boolean;
+  kvSynced: boolean;
+  quotaExceeded: boolean;
+  error?: string;
+}> => {
+  const normalized = normalizeStore(store);
+  const compacted = compactStoreForRemote(normalized);
+  const compactedStudents = compacted.students.map((st) => compactStudentForRemote(st));
+
+  persistLocalStoreSnapshot(normalized, false);
+
+  let anyOk = false;
+  let firestoreSynced = false;
+  let kvSynced = false;
+  let quotaExceeded = false;
+  let lastError: string | undefined;
+
+  // Push individual student docs in compact batches so every browser/device & Firestore receives all students
+  const BATCH_SIZE = 5;
+  for (let i = 0; i < compactedStudents.length; i += BATCH_SIZE) {
+    const batch = compactedStudents.slice(i, i + BATCH_SIZE);
+    const batchRes = await safeFetchApiJson<{
+      ok?: boolean;
+      firestoreSynced?: boolean;
+      kvSynced?: boolean;
+      quotaExceeded?: boolean;
+      error?: string;
+    }>(
+      '/api/sync',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          students: batch,
+          skipFirestore: false,
+        }),
+      },
+      20000
+    );
+    if (batchRes.ok && batchRes.data?.ok) {
+      anyOk = true;
+      if (batchRes.data.firestoreSynced) firestoreSynced = true;
+      if (batchRes.data.kvSynced) kvSynced = true;
+      if (batchRes.data.quotaExceeded) quotaExceeded = true;
+    } else if (batchRes.data?.error) {
+      lastError = batchRes.data.error;
+    }
+  }
+
+  // Push main store config + consolidated student roster
+  const mainRes = await safeFetchApiJson<{
+    ok?: boolean;
+    firestoreSynced?: boolean;
+    kvSynced?: boolean;
+    quotaExceeded?: boolean;
+    error?: string;
+  }>(
+    '/api/sync',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        mainStore: compacted,
+        skipFirestore: false,
+      }),
+    },
+    20000
+  );
+
+  if (mainRes.ok && mainRes.data?.ok) {
+    anyOk = true;
+    if (mainRes.data.firestoreSynced) firestoreSynced = true;
+    if (mainRes.data.kvSynced) kvSynced = true;
+    if (mainRes.data.quotaExceeded) quotaExceeded = true;
+  } else if (mainRes.data?.error) {
+    lastError = mainRes.data.error;
+  }
+
+  // Also record a server snapshot .json for audit/restore
+  void safeFetchApiJson('/api/backups/auto', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ store: normalized, force: true, snapshot: true }),
+  });
+
+  if (!anyOk) {
+    return {
+      ok: false,
+      studentCount: normalized.students.length,
+      firestoreSynced: false,
+      kvSynced: false,
+      quotaExceeded,
+      error: lastError || 'Não foi possível conectar ao servidor para salvar na nuvem.',
+    };
+  }
+
+  lastRemoteMainStoreRaw = compacted;
+  lastSyncedRemoteJson = JSON.stringify(compacted);
+  pendingMainConfigSync = false;
+  pendingRemoteStore = null;
+  pendingStudentMap.clear();
+  try {
+    localStorage.removeItem(UNSYNCED_FLAG_KEY);
+    writeUnsyncedStudentIds(new Set());
+  } catch {}
+
+  updateSyncStatus({
+    phase: 'synced',
+    lastSyncedAt: new Date().toISOString(),
+    hasPending: false,
+    connectionSource: firestoreSynced ? 'firestore' : 'server-fallback',
+  });
+
+  return {
+    ok: true,
+    studentCount: normalized.students.length,
+    firestoreSynced,
+    kvSynced,
+    quotaExceeded,
+  };
 };
 
 export interface OfflineWeekSnapshot {

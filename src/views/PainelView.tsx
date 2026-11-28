@@ -10,6 +10,7 @@ import {
   getLatestSignificantAutoBackupMetadata,
   getLatestSignificantAutoBackup,
   restoreFromSignificantAutoBackup,
+  syncAllStudentsForTransfer,
 } from '../utils/storage';
 import { IMAGE_ACCEPT_ATTR } from '../utils/imageUpload';
 import { exportFinancialReportPDF } from '../utils/pdf';
@@ -46,6 +47,7 @@ import {
   Upload,
   ShieldCheck,
   KeyRound,
+  Smartphone,
 } from 'lucide-react';
 import { MonthlyPerformanceReportModal } from '../components/MonthlyPerformanceReportModal';
 import { TrainingCalendar } from '../components/TrainingCalendar';
@@ -60,6 +62,8 @@ import { CoachMacroGoalsSection } from '../components/CoachMacroGoalsSection';
 import { BackupHistorySection } from '../components/BackupHistorySection';
 import { StudentPasswordsDirectoryModal } from '../components/StudentPasswordsDirectoryModal';
 import { StudentInviteTableSection } from '../components/StudentInviteTableSection';
+import { MobileTransferModal } from '../components/MobileTransferModal';
+import { FiveDayInactivityAlertSection } from '../components/FiveDayInactivityAlertSection';
 
 export type PainelTab = 'geral' | 'dieta';
 
@@ -107,7 +111,9 @@ export const PainelView: React.FC<PainelViewProps> = ({
   const [isReleasingBatch, setIsReleasingBatch] = useState(false);
   const [isMonthlyReportModalOpen, setIsMonthlyReportModalOpen] = useState(false);
   const [showPasswordsDirectory, setShowPasswordsDirectory] = useState(false);
+  const [showMobileTransfer, setShowMobileTransfer] = useState(false);
   const [backupRefreshKey, setBackupRefreshKey] = useState(0);
+  const [dietFocusStudentId, setDietFocusStudentId] = useState<string | null>(null);
   const [goalStudentFilter, setGoalStudentFilter] = useState<string>('all');
   const [paymentFilter, setPaymentFilter] = useState<'all' | 'ok' | 'atr' | 'ven' | 'sem'>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
@@ -164,7 +170,9 @@ export const PainelView: React.FC<PainelViewProps> = ({
         if (onUpdateStore) {
           onUpdateStore(imported);
         }
-        appToast('Backup geral da consultoria restaurado com sucesso!', 'success');
+        await syncAllStudentsForTransfer(imported);
+        setBackupRefreshKey((k) => k + 1);
+        appToast('Backup geral da consultoria restaurado e sincronizado com sucesso!', 'success');
       } catch (err: any) {
         appToast(err?.message || 'Falha ao importar arquivo JSON de backup.', 'error');
       }
@@ -551,6 +559,7 @@ export const PainelView: React.FC<PainelViewProps> = ({
           <CoachNutritionSection
             store={store}
             onUpdateStore={(nextStore) => onUpdateStore?.(nextStore)}
+            initialStudentId={dietFocusStudentId}
           />
         </div>
       ) : (
@@ -1023,6 +1032,16 @@ export const PainelView: React.FC<PainelViewProps> = ({
               </div>
             </div>
           </div>
+
+          <FiveDayInactivityAlertSection
+            students={students}
+            teamName={store.name}
+            onOpenWorkout={(studentId) => onSelectStudent(studentId, 'per')}
+            onOpenDiet={(studentId) => {
+              setDietFocusStudentId(studentId);
+              setPainelTab('dieta');
+            }}
+          />
 
           {/* Clan Warriors Directory */}
           <div>
@@ -1509,7 +1528,7 @@ export const PainelView: React.FC<PainelViewProps> = ({
                 <span>Restaurar Backup</span>
                 <input
                   type="file"
-                  accept=".json,application/json"
+                  accept=".json,application/json,text/plain,*/*"
                   className="hidden"
                   onChange={(e) => {
                     const f = e.target.files?.[0];
@@ -1530,16 +1549,26 @@ export const PainelView: React.FC<PainelViewProps> = ({
 
             <div className="pt-2 border-t border-[#3b1b18]/70 flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs text-[#ab9a86]">
-                Gerencie usuários, senhas temporárias, observações e links dos alunos para não perder nenhum acesso.
+                Salve todos os alunos para transferir ao navegador do celular ou organize usuários e senhas.
               </span>
-              <button
-                type="button"
-                onClick={() => setShowPasswordsDirectory(true)}
-                className="min-h-[40px] px-4 py-2 rounded-xl bg-[#211312] border border-[#d9ac3c]/60 text-[#d9ac3c] hover:bg-[#d9ac3c] hover:text-black font-bold text-xs flex items-center gap-1.5 cursor-pointer transition-colors shrink-0"
-              >
-                <KeyRound className="w-4 h-4" />
-                <span>Organizar Senhas dos Alunos</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setShowMobileTransfer(true)}
+                  className="min-h-[40px] px-4 py-2 rounded-xl bg-[#121c15] border border-emerald-500/60 text-emerald-200 hover:bg-emerald-500/25 font-bold text-xs flex items-center gap-1.5 cursor-pointer transition-colors"
+                >
+                  <Smartphone className="w-4 h-4" />
+                  <span>Salvar p/ Navegador Celular</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowPasswordsDirectory(true)}
+                  className="min-h-[40px] px-4 py-2 rounded-xl bg-[#211312] border border-[#d9ac3c]/60 text-[#d9ac3c] hover:bg-[#d9ac3c] hover:text-black font-bold text-xs flex items-center gap-1.5 cursor-pointer transition-colors shrink-0"
+                >
+                  <KeyRound className="w-4 h-4" />
+                  <span>Organizar Senhas dos Alunos</span>
+                </button>
+              </div>
             </div>
           </div>
 
@@ -1683,6 +1712,17 @@ export const PainelView: React.FC<PainelViewProps> = ({
         onUpdateStore={(updated) => {
           if (onUpdateStore) onUpdateStore(updated);
         }}
+      />
+
+      {/* Save & Transfer Students to Mobile Browser */}
+      <MobileTransferModal
+        isOpen={showMobileTransfer}
+        store={store}
+        onClose={() => setShowMobileTransfer(false)}
+        onUpdateStore={(updated) => {
+          if (onUpdateStore) onUpdateStore(updated);
+        }}
+        onBackupCreated={() => setBackupRefreshKey((k) => k + 1)}
       />
     </div>
   );
