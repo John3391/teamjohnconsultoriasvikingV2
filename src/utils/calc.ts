@@ -1174,6 +1174,80 @@ export const hashPassword = (s: string): string => {
   return x.toString(36);
 };
 
+export const generateTemporaryPassword = (length = 6): string => {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let result = '';
+  try {
+    if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+      const bytes = new Uint8Array(length);
+      crypto.getRandomValues(bytes);
+      for (let i = 0; i < bytes.length; i++) {
+        result += chars[bytes[i] % chars.length];
+      }
+      return result;
+    }
+  } catch {}
+  for (let i = 0; i < length; i++) {
+    result += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return result;
+};
+
+export const formatWhatsAppPhoneDigits = (raw?: string): string => {
+  const digits = String(raw || '').replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.length === 10 || digits.length === 11) {
+    return `55${digits}`;
+  }
+  if (digits.length >= 12) {
+    return digits;
+  }
+  return '';
+};
+
+export const buildStudentTempPasswordWhatsAppText = (params: {
+  studentName: string;
+  username: string;
+  tempPassword: string;
+  appUrl: string;
+  teamName?: string;
+  requirePasswordChange?: boolean;
+}): string => {
+  const firstName = (params.studentName || 'Aluno').trim().split(/\s+/)[0];
+  const appLabel = params.teamName?.trim() || 'Team John Consultorias';
+  const lines = [
+    `Olá ${firstName}! Seguem seus dados para entrar no app *${appLabel}*:`,
+    '',
+    `👤 Usuário: *${params.username}*`,
+    `🔑 Senha temporária: *${params.tempPassword}*`,
+  ];
+  if (params.appUrl) {
+    lines.push(`📱 Acesse o app: ${params.appUrl}`);
+  }
+  if (params.requirePasswordChange !== false) {
+    lines.push('');
+    lines.push('Assim que entrar com esta senha, o próprio app vai pedir para você criar a sua nova senha pessoal.');
+  }
+  return lines.join('\n');
+};
+
+export const buildStudentTempPasswordWhatsAppUrl = (params: {
+  studentName: string;
+  username: string;
+  tempPassword: string;
+  appUrl: string;
+  phone?: string;
+  teamName?: string;
+  requirePasswordChange?: boolean;
+}): string => {
+  const text = buildStudentTempPasswordWhatsAppText(params);
+  const phoneDigits = formatWhatsAppPhoneDigits(params.phone);
+  const query = phoneDigits
+    ? `phone=${encodeURIComponent(phoneDigits)}&text=${encodeURIComponent(text)}`
+    : `text=${encodeURIComponent(text)}`;
+  return `https://api.whatsapp.com/send?${query}`;
+};
+
 export const formatBRL = (v: number): string =>
   'R$ ' + (+v || 0).toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 

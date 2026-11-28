@@ -54,6 +54,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
   const [regPhoto, setRegPhoto] = useState<string | null>(null);
   const [isRegistering, setIsRegistering] = useState(false);
   const [message, setMessage] = useState(initialMessage || '');
+  const [showForgotPasswordHelp, setShowForgotPasswordHelp] = useState(false);
   const allowSelfRegistration = store.allowSelfRegistration !== false;
 
   useEffect(() => {
@@ -114,7 +115,11 @@ export const LoginView: React.FC<LoginViewProps> = ({
     if (liveStudent.ph !== saved.ph) {
       setUser(liveStudent.user);
       setPassword('');
-      setMessage('Sua senha foi atualizada pelo treinador. Digite a nova senha para salvar novamente.');
+      setMessage(
+        liveStudent.mustChangePassword
+          ? 'O treinador definiu uma senha temporária para você. Digite-a abaixo para criar sua nova senha.'
+          : 'Sua senha foi atualizada pelo treinador. Digite a nova senha para salvar novamente.'
+      );
       return;
     }
 
@@ -248,6 +253,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
               setTab('a');
               setMessage('');
               setPassword('');
+              setShowForgotPasswordHelp(false);
             }}
             className={`flex-1 min-h-[44px] py-2 text-xs font-semibold rounded-lg transition-all cursor-pointer ${
               tab === 'a'
@@ -263,6 +269,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
               setTab('c');
               setMessage('');
               setPassword('');
+              setShowForgotPasswordHelp(false);
             }}
             className={`flex-1 min-h-[44px] py-2 text-xs font-semibold rounded-lg transition-all cursor-pointer ${
               tab === 'c'
@@ -278,6 +285,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
               setTab('n');
               setMessage('');
               setPassword('');
+              setShowForgotPasswordHelp(false);
             }}
             className={`flex-1 min-h-[44px] py-2 text-xs font-semibold rounded-lg transition-all cursor-pointer ${
               tab === 'n'
@@ -494,6 +502,34 @@ export const LoginView: React.FC<LoginViewProps> = ({
               >
                 Entrar como Aluno
               </button>
+
+              <div className="pt-1 text-center">
+                <button
+                  type="button"
+                  onClick={() => setShowForgotPasswordHelp((prev) => !prev)}
+                  className="text-xs text-[#d9ac3c] hover:underline font-medium cursor-pointer py-1"
+                >
+                  {showForgotPasswordHelp ? 'Ocultar ajuda de senha' : 'Esqueceu sua senha?'}
+                </button>
+              </div>
+
+              {showForgotPasswordHelp && (
+                <div className="p-3.5 rounded-xl bg-[#180e0d] border border-[#d9ac3c]/50 text-xs text-[#ab9a86] leading-relaxed space-y-1.5 animate-fade-in">
+                  <p className="font-bold text-[#d9ac3c] flex items-center gap-1.5">
+                    <KeyRound className="w-3.5 h-3.5 shrink-0" />
+                    <span>Como recuperar seu acesso</span>
+                  </p>
+                  <p>
+                    1. Peça ao seu treinador uma <strong className="text-[#f2e8d2]">senha temporária</strong> pelo WhatsApp.
+                  </p>
+                  <p>
+                    2. Entre aqui com seu usuário e a senha enviada por ele.
+                  </p>
+                  <p>
+                    3. Assim que entrar, o aplicativo vai direcionar você automaticamente para criar sua <strong className="text-[#f2e8d2]">nova senha pessoal</strong>.
+                  </p>
+                </div>
+              )}
             </form>
           </div>
         )}

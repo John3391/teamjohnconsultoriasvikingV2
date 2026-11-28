@@ -672,6 +672,9 @@ export interface Student {
   name: string;
   user: string;
   ph: string; // Password hash
+  mustChangePassword?: boolean; // Forces student to set a new personal password after entering with coach-issued temporary password
+  tempPasswordUpdatedAt?: string; // ISO timestamp when coach created/reset temporary password
+  phone?: string; // Optional WhatsApp/phone number for sending access/password links
   photo: string | null;
   mod: Modality;
   division?: PowerliftingDivision; // Powerlifting equipment division ('raw_joelheira' | 'raw_faixa' | 'equipado')

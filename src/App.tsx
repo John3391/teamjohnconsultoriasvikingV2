@@ -70,6 +70,7 @@ import { RestTimer, primeRestTimerAudio } from './components/RestTimer';
 import { MediaModal } from './components/MediaModal';
 import { AppDialogHost, appConfirm, appToast } from './components/AppDialogHost';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import { ForceChangePasswordModal } from './components/ForceChangePasswordModal';
 import { Utensils, Calculator, Disc } from 'lucide-react';
 import { LoginView } from './views/LoginView';
 
@@ -637,7 +638,7 @@ export default function App() {
       const student =
         latest.students.find((s) => s.id === newSession.id) ||
         store.students.find((s) => s.id === newSession.id);
-      if (student) {
+      if (student && !student.mustChangePassword) {
         saveStudentAccountLogin(student);
       }
     }
@@ -1826,6 +1827,17 @@ export default function App() {
         }}
         onUpdateExercise={handleUpdateExerciseLibraryItem}
       />
+
+      {session?.r === 'a' &&
+        currentStudent.id === session.id &&
+        currentStudent.mustChangePassword && (
+          <ForceChangePasswordModal
+            student={currentStudent}
+            teamName={store.name}
+            onCompleted={(updatedStore) => setStore(updatedStore)}
+            onLogout={handleLogout}
+          />
+        )}
 
       <OfflineIndicator restTargetTime={restTargetTime} />
       <AppDialogHost />

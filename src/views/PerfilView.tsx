@@ -8,12 +8,16 @@ import {
   EvaluatedBadge,
   REST_TIME_PRESETS,
   formatRestDuration,
+  hashPassword,
 } from '../utils/calc';
 import {
   updateStudentInStore,
   exportBackupJSON,
   exportStudentBackupJSON,
   importStudentBackupJSON,
+  saveStudentAccountLogin,
+  loadSession,
+  flushPendingStoreSync,
 } from '../utils/storage';
 import { IMAGE_ACCEPT_ATTR, compressImageToDataUrl } from '../utils/imageUpload';
 import { appConfirm, appToast } from '../components/AppDialogHost';
@@ -26,6 +30,7 @@ import { MealNotificationsPanel } from '../components/MealNotificationsPanel';
 import { ReminderPreferencesPanel } from '../components/ReminderPreferencesPanel';
 import { HealthDashboardSection } from '../components/HealthDashboardSection';
 import { AnamnesisScheduleSection } from '../components/AnamnesisScheduleSection';
+import { StudentPasswordResetModal } from '../components/StudentPasswordResetModal';
 import {
   Camera,
   LogOut,
@@ -50,6 +55,8 @@ import {
   Download,
   FileJson,
   Upload,
+  KeyRound,
+  ShieldCheck,
 } from 'lucide-react';
 
 interface PerfilViewProps {
@@ -78,6 +85,10 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
   const [draftDeadlines, setDraftDeadlines] = useState<Record<string, string>>({});
   const [draftNotes, setDraftNotes] = useState<Record<string, string>>({});
   const [badgeFilter, setBadgeFilter] = useState<'all' | 'pr' | 'sequencia' | 'unlocked'>('all');
+  const [showCoachPasswordModal, setShowCoachPasswordModal] = useState(false);
+  const [currentPassInput, setCurrentPassInput] = useState('');
+  const [newPassInput, setNewPassInput] = useState('');
+  const [confirmPassInput, setConfirmPassInput] = useState('');
 
   // Bodyweight settings states
   const [profileBwInput, setProfileBwInput] = useState<string>(() => String(student.bw || ''));
@@ -1269,6 +1280,142 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
         </div>
       )}
 
+      {/* Segurança de Acesso (Redefinição de Senha pelo Treinador ou Alteração pelo Aluno) */}
+      <div className="card-viking p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#3b1b18]">
+          <div className="flex items-center gap-2.5">
+            <span className="p-2 rounded-xl bg-[#d9ac3c]/15 text-[#d9ac3c] border border-[#d9ac3c]/40">
+              <KeyRound className="w-5 h-5" />
+            </span>
+            <div>
+              <h3 className="font-cinzel text-base md:text-lg font-bold text-[#d9ac3c]">
+                Segurança &amp; Senha de Acesso
+              </h3>
+              <p className="text-xs text-[#ab9a86]">
+                {effectiveViewerRole === 'c'
+                  ? `Usuário: @${student.user} · Crie uma senha temporária para enviar via WhatsApp caso o aluno esqueça.`
+                  : `Usuário: @${student.user} · Altere sua senha pessoal sempre que desejar.`}
+              </p>
+            </div>
+          </div>
+          {effectiveViewerRole === 'c' && !readOnly && (
+            <button
+              type="button"
+              onClick={() => setShowCoachPasswordModal(true)}
+              className="min-h-[40px] px-4 py-2 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-xs hover:brightness-110 flex items-center gap-1.5 shadow cursor-pointer"
+            >
+              <KeyRound className="w-4 h-4" />
+              <span>Redefinir &amp; Enviar no WhatsApp</span>
+            </button>
+          )}
+        </div>
+
+        {effectiveViewerRole === 'c' ? (
+          <div className="text-xs text-[#ab9a86] flex flex-wrap items-center justify-between gap-2">
+            <span>
+              {student.mustChangePassword
+                ? 'Senha temporária ativa: o aluno será direcionado para criar uma nova senha ao entrar.'
+                : 'O aluno entra com sua senha pessoal normalmente.'}
+            </span>
+            {student.phone && (
+              <span className="text-[#f2e8d2] font-semibold">WhatsApp: {student.phone}</span>
+            )}
+          </div>
+        ) : (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (hashPassword(currentPassInput) !== student.ph) {
+                appToast('A senha atual digitada está incorreta.', 'error');
+                return;
+              }
+              const nextClean = newPassInput.trim();
+              if (nextClean.length < 4) {
+                appToast('A nova senha deve ter pelo menos 4 caracteres.', 'error');
+                return;
+              }
+              if (nextClean !== confirmPassInput.trim()) {
+                appToast('A confirmação da nova senha não confere.', 'error');
+                return;
+              }
+              const nextHash = hashPassword(nextClean);
+              const updatedStore = updateStudentInStore(
+                student.id,
+                (s) => {
+                  s.ph = nextHash;
+                  s.mustChangePassword = false;
+                  delete s.tempPasswordUpdatedAt;
+                },
+                { immediate: true }
+              );
+              const updatedStudent = updatedStore.students.find((s) => s.id === student.id);
+              if (updatedStudent && loadSession()?.id === student.id) {
+                saveStudentAccountLogin(updatedStudent);
+              }
+              onUpdateStore(updatedStore);
+              void flushPendingStoreSync();
+              setCurrentPassInput('');
+              setNewPassInput('');
+              setConfirmPassInput('');
+              appToast('Sua senha foi alterada com sucesso!', 'success');
+            }}
+            className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 items-end"
+          >
+            <div>
+              <label className="block text-[11px] text-[#ab9a86] mb-1 font-medium">
+                Senha atual
+              </label>
+              <input
+                type="password"
+                value={currentPassInput}
+                onChange={(e) => setCurrentPassInput(e.target.value)}
+                placeholder="Sua senha atual"
+                autoComplete="current-password"
+                className="w-full bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-xl px-3 py-2 text-xs text-[#f2e8d2] focus:outline-none"
+                required
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] text-[#ab9a86] mb-1 font-medium">
+                Nova senha (mín. 4)
+              </label>
+              <input
+                type="password"
+                value={newPassInput}
+                onChange={(e) => setNewPassInput(e.target.value)}
+                placeholder="Nova senha"
+                autoComplete="new-password"
+                className="w-full bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-xl px-3 py-2 text-xs text-[#f2e8d2] focus:outline-none"
+                required
+              />
+            </div>
+            <div className="flex gap-2 items-end">
+              <div className="flex-1">
+                <label className="block text-[11px] text-[#ab9a86] mb-1 font-medium">
+                  Confirmar nova
+                </label>
+                <input
+                  type="password"
+                  value={confirmPassInput}
+                  onChange={(e) => setConfirmPassInput(e.target.value)}
+                  placeholder="Repita a nova senha"
+                  autoComplete="new-password"
+                  className="w-full bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-xl px-3 py-2 text-xs text-[#f2e8d2] focus:outline-none"
+                  required
+                />
+              </div>
+              <button
+                type="submit"
+                className="min-h-[36px] px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-xs hover:brightness-110 flex items-center gap-1 cursor-pointer shrink-0"
+              >
+                <ShieldCheck className="w-3.5 h-3.5" />
+                <span>Salvar</span>
+              </button>
+            </div>
+          </form>
+        )}
+      </div>
+
       {/* Logout Button */}
       {effectiveViewerRole === 'a' && (
         <button
@@ -1282,6 +1429,15 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
           <LogOut className="w-4 h-4" />
           <span>Sair do Aplicativo</span>
         </button>
+      )}
+
+      {showCoachPasswordModal && (
+        <StudentPasswordResetModal
+          student={student}
+          teamName={store.name}
+          onClose={() => setShowCoachPasswordModal(false)}
+          onUpdateStore={onUpdateStore}
+        />
       )}
     </div>
   );

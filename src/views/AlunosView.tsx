@@ -10,8 +10,9 @@ import {
   buildStudentDirectAccessUrl,
 } from '../utils/storage';
 import { IMAGE_ACCEPT_ATTR, compressImageToDataUrl } from '../utils/imageUpload';
-import { Plus, Camera, Edit, Trash2, Calendar, TrendingUp, X, Target, Layers, AlertTriangle, Clock, Tag, Search, Link2, RefreshCw, ClipboardCheck } from 'lucide-react';
+import { Plus, Camera, Edit, Trash2, Calendar, TrendingUp, X, Target, Layers, AlertTriangle, Clock, Tag, Search, Link2, RefreshCw, ClipboardCheck, KeyRound, Phone, Check } from 'lucide-react';
 import { ApplyTemplateModal } from '../components/ApplyTemplateModal';
+import { StudentPasswordResetModal } from '../components/StudentPasswordResetModal';
 import { appConfirm, appToast } from '../components/AppDialogHost';
 
 const PRESET_STUDENT_TAGS = [
@@ -59,6 +60,7 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
   const [newTags, setNewTags] = useState<string[]>([]);
   const [newTagInput, setNewTagInput] = useState('');
   const [templateStudentId, setTemplateStudentId] = useState<string | null>(null);
+  const [passwordModalStudent, setPasswordModalStudent] = useState<Student | null>(null);
 
   // Edit Student state
   const [editName, setEditName] = useState('');
@@ -76,7 +78,9 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
     Terra: 0,
   });
   const [editUser, setEditUser] = useState('');
+  const [editPhone, setEditPhone] = useState('');
   const [editPassword, setEditPassword] = useState('');
+  const [editRequirePasswordChange, setEditRequirePasswordChange] = useState(true);
   const [editTags, setEditTags] = useState<string[]>([]);
   const [editTagInput, setEditTagInput] = useState('');
 
@@ -204,7 +208,9 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
       Terra: student.rmTargets?.Terra ?? student.rmGoals?.Terra?.target ?? Math.round(((student.rm.Terra || 0) * 1.1) / 2.5) * 2.5,
     });
     setEditUser(student.user);
+    setEditPhone(student.phone || '');
     setEditPassword('');
+    setEditRequirePasswordChange(true);
     setEditTags(Array.isArray(student.tags) ? student.tags : []);
     setEditTagInput('');
   };
@@ -246,8 +252,16 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
         s.rmTargets = { ...editRmTargets };
         s.rmGoals = updatedGoals;
         s.user = u;
+        const cleanPhone = editPhone.trim();
+        if (cleanPhone) {
+          s.phone = cleanPhone;
+        } else {
+          delete s.phone;
+        }
         if (editPassword.length >= 4) {
           s.ph = hashPassword(editPassword);
+          s.mustChangePassword = editRequirePasswordChange;
+          s.tempPasswordUpdatedAt = editRequirePasswordChange ? new Date().toISOString() : undefined;
         }
       },
       { immediate: true }
@@ -555,6 +569,12 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
                     <div className="text-xs text-[#d9ac3c] font-semibold mt-1 tabular-nums">
                       Total 1RM: {totalRm} kg
                     </div>
+                    {s.mustChangePassword && (
+                      <span className="inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded-md bg-amber-950/70 border border-amber-500/50 text-[10px] font-bold text-amber-300">
+                        <KeyRound className="w-3 h-3" />
+                        <span>Aguardando aluno criar nova senha</span>
+                      </span>
+                    )}
                   </div>
                 </div>
 
@@ -647,6 +667,16 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
                     >
                       <Link2 className="w-3.5 h-3.5 text-[#d9ac3c]" />
                       <span>Link Direto</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setPasswordModalStudent(s)}
+                      className="px-2.5 py-1.5 rounded-lg border border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c] hover:text-[#d9ac3c] text-xs font-semibold flex items-center gap-1 cursor-pointer"
+                      title="Criar ou redefinir senha temporária e enviar via WhatsApp"
+                    >
+                      <KeyRound className="w-3.5 h-3.5 text-[#d9ac3c]" />
+                      <span>Senha</span>
                     </button>
 
                     <button
@@ -1149,15 +1179,64 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs text-[#ab9a86] mb-1 font-medium">
-                  Nova senha (deixe em branco para manter a atual)
+                <label className="block text-xs text-[#ab9a86] mb-1 font-medium flex items-center gap-1.5">
+                  <Phone className="w-3.5 h-3.5 text-[#d9ac3c]" />
+                  <span>WhatsApp do Aluno (opcional)</span>
                 </label>
+                <input
+                  type="tel"
+                  value={editPhone}
+                  onChange={(e) => setEditPhone(e.target.value)}
+                  placeholder="Ex: (11) 99999-9999"
+                  className="w-full bg-[#211312] border border-[#3b1b18] rounded-xl px-4 py-2.5 text-sm text-[#f2e8d2]"
+                />
+              </div>
+
+              <div className="p-3 rounded-xl bg-[#211312]/70 border border-[#3b1b18] space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="block text-xs text-[#ab9a86] font-medium">
+                    Nova senha (deixe em branco para manter)
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = editingStudent;
+                      setEditingStudent(null);
+                      setPasswordModalStudent(target);
+                    }}
+                    className="text-[11px] font-bold text-[#d9ac3c] hover:underline flex items-center gap-1 cursor-pointer"
+                  >
+                    <KeyRound className="w-3 h-3" />
+                    <span>Gerar &amp; Enviar no WhatsApp</span>
+                  </button>
+                </div>
                 <input
                   type="password"
                   value={editPassword}
                   onChange={(e) => setEditPassword(e.target.value)}
-                  className="w-full bg-[#211312] border border-[#3b1b18] rounded-xl px-4 py-2.5 text-sm text-[#f2e8d2]"
+                  placeholder="Mínimo 4 caracteres"
+                  className="w-full bg-[#150c0c] border border-[#3b1b18] rounded-xl px-4 py-2.5 text-sm text-[#f2e8d2]"
                 />
+                {editPassword.length > 0 && (
+                  <label className="flex items-center gap-2 text-xs text-[#f2e8d2] cursor-pointer select-none pt-1">
+                    <span
+                      className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 ${
+                        editRequirePasswordChange
+                          ? 'bg-[#d9ac3c] border-[#d9ac3c] text-black'
+                          : 'bg-[#150c0c] border-[#5c3631] text-transparent'
+                      }`}
+                    >
+                      <Check className="w-3 h-3 stroke-[3]" />
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={editRequirePasswordChange}
+                      onChange={(e) => setEditRequirePasswordChange(e.target.checked)}
+                      className="sr-only"
+                    />
+                    <span>Exigir que o aluno crie uma nova senha ao entrar</span>
+                  </label>
+                )}
               </div>
 
               <div className="p-3 rounded-xl bg-[#211312] border border-[#d9ac3c]/40 space-y-2">
@@ -1219,6 +1298,14 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
         template={null}
         preselectedStudentId={templateStudentId || undefined}
         onClose={() => setTemplateStudentId(null)}
+        onUpdateStore={onUpdateStore}
+      />
+
+      {/* Coach Temporary Password Reset & WhatsApp Share Modal */}
+      <StudentPasswordResetModal
+        student={passwordModalStudent}
+        teamName={store.name}
+        onClose={() => setPasswordModalStudent(null)}
         onUpdateStore={onUpdateStore}
       />
     </div>
