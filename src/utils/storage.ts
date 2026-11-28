@@ -2766,7 +2766,8 @@ const pruneExpiredDeletions = () => {
 
 const buildMergedRemoteStore = (
   mainRaw: Partial<TeamStore> | null,
-  studentDocs: Map<string, Student>
+  studentDocs: Map<string, Student>,
+  serverDeletedStudentIds?: Set<string>
 ): TeamStore => {
   pruneExpiredDeletions();
   const localCurrent = getLatestStore();
@@ -2778,6 +2779,10 @@ const buildMergedRemoteStore = (
     }
   })();
   const unsyncedStudentIds = readUnsyncedStudentIds();
+  const isStudentDeleted = (id: string) =>
+    pendingDeletedStudentIds.has(id) ||
+    recentlyDeletedStudentIds.has(id) ||
+    Boolean(serverDeletedStudentIds?.has(id));
 
   // Base non-student config comes from server main_store unless local main config has unsynced edits
   const baseSource: Partial<TeamStore> =
@@ -2793,13 +2798,13 @@ const buildMergedRemoteStore = (
 
   // 1. Preserve all students from main_store (legacy or migrated)
   baseNormalized.students.forEach((s) => {
-    if (pendingDeletedStudentIds.has(s.id) || recentlyDeletedStudentIds.has(s.id)) return;
+    if (isStudentDeleted(s.id)) return;
     mergedStudentsMap.set(s.id, s);
   });
 
   // 2. Overlay per-student isolated docs whenever newer or missing updatedAt in main_store
   studentDocs.forEach((docStudent, id) => {
-    if (pendingDeletedStudentIds.has(id) || recentlyDeletedStudentIds.has(id)) return;
+    if (isStudentDeleted(id)) return;
     const normalizedDoc = normalizeStudentRecord({ ...docStudent }, false);
     if (!normalizedDoc) return;
     const existing = mergedStudentsMap.get(id);
@@ -2814,19 +2819,23 @@ const buildMergedRemoteStore = (
     }
   });
 
-  // 3. Protect any unsynced local edits on specific students so typing/checking off sets is never overwritten
+  // 3. Preserve local registered students (never silently drop registered students) and protect unsynced local edits
   localById.forEach((localSt, id) => {
-    if (pendingDeletedStudentIds.has(id) || recentlyDeletedStudentIds.has(id)) return;
+    if (isStudentDeleted(id)) return;
     const pendingStudent = pendingStudentMap.get(id);
     if (pendingStudent) {
       mergedStudentsMap.set(id, pendingStudent);
       return;
     }
+    const remoteSt = mergedStudentsMap.get(id);
+    if (!remoteSt) {
+      mergedStudentsMap.set(id, localSt);
+      return;
+    }
     if (unsyncedStudentIds.has(id)) {
-      const remoteSt = mergedStudentsMap.get(id);
       const localTs = localSt.updatedAt || '';
-      const remoteTs = remoteSt?.updatedAt || '';
-      if (!remoteSt || localTs > remoteTs) {
+      const remoteTs = remoteSt.updatedAt || '';
+      if (localTs > remoteTs) {
         mergedStudentsMap.set(id, localSt);
       }
     }
@@ -3393,7 +3402,11 @@ export const flushPendingStoreSync = async (): Promise<boolean> => {
             {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ mainStore: cleanPayload, skipFirestore: true }),
+              body: JSON.stringify({
+                mainStore: cleanPayload,
+                deletedStudentIds: Array.from(recentlyDeletedStudentIds.keys()),
+                skipFirestore: true,
+              }),
             }
           );
           if (relayMain.ok) {
@@ -3529,6 +3542,7 @@ export const refreshStoreFromServer = async (
       mainStore?: Partial<TeamStore> | null;
       students?: Student[];
       pendingStudents?: PendingStudent[];
+      deletedStudentIds?: string[];
       syncedAt?: string;
     }>(url, undefined, 10000);
 
@@ -3544,6 +3558,11 @@ export const refreshStoreFromServer = async (
     const serverMain = res.data.mainStore || null;
     const serverStudents = Array.isArray(res.data.students) ? res.data.students : [];
     const serverPending = Array.isArray(res.data.pendingStudents) ? res.data.pendingStudents : [];
+    const serverDeletedIds = new Set<string>(
+      Array.isArray(res.data.deletedStudentIds)
+        ? res.data.deletedStudentIds.map((id) => String(id || '').trim()).filter(Boolean)
+        : []
+    );
 
     // Seed Express disk cache automatically on first boot if server has no data yet and local store exists
     if (!scopedId && !serverMain && serverStudents.length === 0) {
@@ -3577,10 +3596,17 @@ export const refreshStoreFromServer = async (
     if (!scopedId) {
       remoteStudentDocsMap.clear();
       remotePendingDocsMap.clear();
+    } else {
+      serverDeletedIds.forEach((delId) => remoteStudentDocsMap.delete(delId));
     }
 
     serverStudents.forEach((st) => {
-      if (st?.id && !pendingDeletedStudentIds.has(st.id) && !recentlyDeletedStudentIds.has(st.id)) {
+      if (
+        st?.id &&
+        !pendingDeletedStudentIds.has(st.id) &&
+        !recentlyDeletedStudentIds.has(st.id) &&
+        !serverDeletedIds.has(st.id)
+      ) {
         remoteStudentDocsMap.set(st.id, st);
       }
     });
@@ -3590,7 +3616,45 @@ export const refreshStoreFromServer = async (
       }
     });
 
-    const merged = buildMergedRemoteStore(lastRemoteMainStoreRaw, remoteStudentDocsMap);
+    const merged = buildMergedRemoteStore(lastRemoteMainStoreRaw, remoteStudentDocsMap, serverDeletedIds);
+
+    // If the client had registered local students missing from the server, push them back up cleanly
+    if (!scopedId && merged.students.length > 0) {
+      const serverIds = new Set<string>();
+      (serverMain?.students || []).forEach((s) => {
+        if (s?.id) serverIds.add(s.id);
+      });
+      serverStudents.forEach((s) => {
+        if (s?.id) serverIds.add(s.id);
+      });
+      const missingOnServer = merged.students.filter(
+        (s) =>
+          s?.id &&
+          !serverIds.has(s.id) &&
+          !serverDeletedIds.has(s.id) &&
+          !pendingDeletedStudentIds.has(s.id) &&
+          !recentlyDeletedStudentIds.has(s.id)
+      );
+      if (missingOnServer.length > 0) {
+        const compacted = compactStoreForRemote(merged);
+        const compactedMissing = missingOnServer.map((st) => compactStudentForRemote(st));
+        const pushRes = await safeFetchApiJson<{ ok?: boolean }>('/api/sync', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            mainStore: compacted,
+            students: compactedMissing,
+            skipFirestore: true,
+          }),
+        });
+        if (pushRes.ok) {
+          lastRemoteMainStoreRaw = compacted;
+          lastSyncedRemoteJson = JSON.stringify(compacted);
+          compactedMissing.forEach((st) => remoteStudentDocsMap.set(st.id, st));
+        }
+      }
+    }
+
     const prevJson = lastPersistedStoreJson ?? JSON.stringify(getLatestStore());
     const nextJson = JSON.stringify(merged);
     const updated = prevJson !== nextJson;
@@ -4734,17 +4798,11 @@ export const acceptPendingStudentInStore = async (
     students: [...latest.students.filter((s) => s.id !== newStudent.id), newStudent],
   };
 
-  const existedInRemoteMainPending = Boolean(
-    Array.isArray(lastRemoteMainStoreRaw?.pending) &&
-      lastRemoteMainStoreRaw!.pending.some((x) => x.id === pendingId)
-  );
   pendingStudentMap.set(newStudent.id, newStudent);
-  if (existedInRemoteMainPending) {
-    pendingMainConfigSync = true;
-    pendingRemoteStore = nextStore;
-  }
+  pendingMainConfigSync = true;
+  pendingRemoteStore = nextStore;
 
-  persistLocalStoreSnapshot(nextStore, existedInRemoteMainPending, [newStudent.id]);
+  persistLocalStoreSnapshot(nextStore, true, [newStudent.id]);
   scheduleRemoteFlush(true);
   void flushPendingStoreSync();
 

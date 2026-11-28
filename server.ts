@@ -35,6 +35,7 @@ const NUTRITION_STORE_FILE = path.resolve(process.cwd(), 'uploads', 'nutrition_m
 const CUSTOM_FOODS_FILE = path.resolve(process.cwd(), 'uploads', 'custom_foods.json');
 const DIET_PLANS_FILE = path.resolve(process.cwd(), 'uploads', 'diet_plans.json');
 const STUDENTS_STORE_FILE = path.resolve(process.cwd(), 'uploads', 'students_cache.json');
+const DELETED_STUDENTS_FILE = path.resolve(process.cwd(), 'uploads', 'deleted_students_cache.json');
 const PENDING_STUDENTS_STORE_FILE = path.resolve(process.cwd(), 'uploads', 'pending_students_cache.json');
 const MAIN_STORE_FILE = path.resolve(process.cwd(), 'uploads', 'main_store_cache.json');
 const CHAT_MESSAGES_FILE = path.resolve(process.cwd(), 'uploads', 'chat_messages.json');
@@ -1247,7 +1248,12 @@ ${
         try {
           const st = fs.statSync(filePath);
           if (Date.now() - st.mtimeMs < 6 * 3600 * 1000) {
-            return res.json({ ok: true, date: todayStr, skipped: true });
+            const existingRaw = fs.readFileSync(filePath, 'utf-8');
+            const existingParsed = JSON.parse(existingRaw);
+            const existingCount = Array.isArray(existingParsed?.students) ? existingParsed.students.length : -1;
+            if (existingCount === storeData.students.length) {
+              return res.json({ ok: true, date: todayStr, skipped: true });
+            }
           }
         } catch {}
       }
@@ -1344,6 +1350,113 @@ ${
     }
   };
 
+  const readDeletedStudentIds = (): Set<string> => {
+    try {
+      if (fs.existsSync(DELETED_STUDENTS_FILE)) {
+        const raw = fs.readFileSync(DELETED_STUDENTS_FILE, 'utf-8');
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          return new Set(parsed.map((id) => String(id || '').trim()).filter(Boolean));
+        }
+      }
+    } catch {}
+    return new Set();
+  };
+
+  const writeDeletedStudentIds = (ids: Set<string>) => {
+    try {
+      fs.writeFileSync(DELETED_STUDENTS_FILE, JSON.stringify(Array.from(ids).sort(), null, 2));
+    } catch (e) {
+      console.error('Failed persisting deleted_students_cache.json:', e);
+    }
+  };
+
+  const readLatestAutoBackup = (): Record<string, any> | null => {
+    try {
+      if (!fs.existsSync(UPLOADS_BACKUPS_DIR)) return null;
+      const files = fs
+        .readdirSync(UPLOADS_BACKUPS_DIR)
+        .filter((f) => f.endsWith('.json'))
+        .sort()
+        .reverse();
+      for (const file of files) {
+        try {
+          const raw = fs.readFileSync(path.resolve(UPLOADS_BACKUPS_DIR, file), 'utf-8');
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object' && Array.isArray(parsed.students)) {
+            return parsed;
+          }
+        } catch {}
+      }
+    } catch {}
+    return null;
+  };
+
+  const bootstrapLocalCachesFromBackup = () => {
+    const deletedSet = readDeletedStudentIds();
+    const diskMain = readMainStoreCache();
+    const localStore = readStudentsStore();
+    const latestBackup = readLatestAutoBackup();
+
+    const backupStudents: any[] = Array.isArray(latestBackup?.students)
+      ? latestBackup!.students.filter((s: any) => s?.id && !deletedSet.has(String(s.id)))
+      : [];
+    const diskMainStudents: any[] = Array.isArray(diskMain?.students)
+      ? diskMain!.students.filter((s: any) => s?.id && !deletedSet.has(String(s.id)))
+      : [];
+
+    const mergedMap = new Map<string, any>();
+    const upsertIfNewer = (st: any) => {
+      if (!st?.id || deletedSet.has(String(st.id))) return;
+      const existing = mergedMap.get(st.id);
+      if (!existing || String(st.updatedAt || '') >= String(existing.updatedAt || '')) {
+        mergedMap.set(st.id, st);
+      }
+    };
+
+    backupStudents.forEach(upsertIfNewer);
+    diskMainStudents.forEach(upsertIfNewer);
+    Object.values(localStore).forEach((rec) => upsertIfNewer(rec?.student));
+
+    if (mergedMap.size === 0 && !latestBackup) {
+      return;
+    }
+
+    let studentsCacheChanged = false;
+    mergedMap.forEach((st, id) => {
+      const existingRec = localStore[id]?.student;
+      if (!existingRec || String(st.updatedAt || '') > String(existingRec.updatedAt || '')) {
+        localStore[id] = {
+          student: st,
+          updatedAt: st.updatedAt || new Date().toISOString(),
+        };
+        studentsCacheChanged = true;
+      }
+    });
+    deletedSet.forEach((delId) => {
+      if (localStore[delId]) {
+        delete localStore[delId];
+        studentsCacheChanged = true;
+      }
+    });
+    if (studentsCacheChanged) {
+      writeStudentsStore(localStore);
+    }
+
+    const diskIds = new Set(diskMainStudents.map((s) => s.id));
+    const missingInMain = Array.from(mergedMap.keys()).some((id) => !diskIds.has(id));
+    if ((!diskMain && (latestBackup || mergedMap.size > 0)) || missingInMain) {
+      const baseMain = diskMain || latestBackup || {};
+      const hydratedMain = {
+        ...baseMain,
+        students: Array.from(mergedMap.values()),
+      };
+      writeMainStoreCache(hydratedMain);
+    }
+  };
+
+  bootstrapLocalCachesFromBackup();
+
   const isSafeEntityId = (val: string) =>
     Boolean(val) && val.length <= 128 && !val.includes('..') && !val.includes('/') && !val.includes('\\');
 
@@ -1385,6 +1498,11 @@ ${
       }
       const fresh = String(req.query.fresh || '') === '1';
 
+      if (!readMainStoreCache()) {
+        bootstrapLocalCachesFromBackup();
+      }
+
+      const deletedSet = readDeletedStudentIds();
       const localStore = readStudentsStore();
       const diskMainStore = readMainStoreCache();
       const mainRes = diskMainStore
@@ -1392,25 +1510,48 @@ ${
         : await readDocWithCache<Record<string, any>>('team_config', 'main_store', {
             bypassMemory: fresh,
           });
-      const resolvedMainStore = mainRes.data || diskMainStore || null;
+      const resolvedMainRaw = mainRes.data || diskMainStore || null;
 
       if (studentId) {
+        if (deletedSet.has(studentId)) {
+          return res.json({
+            ok: true,
+            mainStore: resolvedMainRaw,
+            students: [],
+            deletedStudentIds: Array.from(deletedSet),
+            scopedStudentId: studentId,
+            source: 'express-cache',
+            quotaExceeded: false,
+            syncedAt: new Date().toISOString(),
+          });
+        }
         const localRecord = localStore[studentId]?.student || null;
-        const stRes = localRecord
+        const mainStudentRecord =
+          Array.isArray(resolvedMainRaw?.students)
+            ? resolvedMainRaw!.students.find((s: any) => s?.id === studentId) || null
+            : null;
+        const basePicked =
+          localRecord && mainStudentRecord
+            ? String(localRecord.updatedAt || '') >= String(mainStudentRecord.updatedAt || '')
+              ? localRecord
+              : mainStudentRecord
+            : localRecord || mainStudentRecord;
+        const stRes = basePicked
           ? { ok: true, data: null, source: 'express-cache' as const, quotaExceeded: false }
           : await readDocWithCache<Record<string, any>>('students', studentId, {
               bypassMemory: fresh,
             });
         const picked =
-          stRes.data && localRecord
-            ? (stRes.data.updatedAt || '') >= (localRecord.updatedAt || '')
+          stRes.data && basePicked
+            ? String(stRes.data.updatedAt || '') >= String(basePicked.updatedAt || '')
               ? stRes.data
-              : localRecord
-            : localRecord || stRes.data;
+              : basePicked
+            : basePicked || stRes.data;
         return res.json({
-          ok: Boolean(mainRes.ok || stRes.ok || picked || resolvedMainStore),
-          mainStore: resolvedMainStore,
+          ok: Boolean(mainRes.ok || stRes.ok || picked || resolvedMainRaw),
+          mainStore: resolvedMainRaw,
           students: picked ? [picked] : [],
+          deletedStudentIds: Array.from(deletedSet),
           scopedStudentId: studentId,
           source: picked ? 'express-cache' : mainRes.source,
           quotaExceeded: Boolean(mainRes.quotaExceeded || stRes.quotaExceeded),
@@ -1418,26 +1559,41 @@ ${
         });
       }
 
-      const [studentsRes, pendingRes] = await Promise.all([
-        listCollectionWithCache<Record<string, any>>('students', {
-          bypassMemory: fresh,
-        }),
-        listCollectionWithCache<Record<string, any>>('pending_students', {
-          bypassMemory: fresh,
-        }),
-      ]);
+      const [studentsRes, pendingRes] = diskMainStore
+        ? [
+            { ok: true, data: [] as Record<string, any>[], source: 'express-cache' as const, quotaExceeded: false },
+            { ok: true, data: [] as Record<string, any>[], source: 'express-cache' as const, quotaExceeded: false },
+          ]
+        : await Promise.all([
+            listCollectionWithCache<Record<string, any>>('students', {
+              bypassMemory: fresh,
+            }),
+            listCollectionWithCache<Record<string, any>>('pending_students', {
+              bypassMemory: fresh,
+            }),
+          ]);
+
       const mergedMap = new Map<string, any>();
-      (studentsRes.data || []).forEach((st) => {
-        if (st?.id) mergedMap.set(st.id, st);
-      });
-      Object.values(localStore).forEach((rec) => {
-        const st = rec?.student;
-        if (!st?.id) return;
+      const upsertStudent = (st: any) => {
+        if (!st?.id || deletedSet.has(String(st.id))) return;
         const existing = mergedMap.get(st.id);
-        if (!existing || (st.updatedAt || '') >= (existing.updatedAt || '')) {
+        if (!existing || String(st.updatedAt || '') >= String(existing.updatedAt || '')) {
           mergedMap.set(st.id, st);
         }
-      });
+      };
+
+      if (Array.isArray(resolvedMainRaw?.students)) {
+        resolvedMainRaw!.students.forEach(upsertStudent);
+      }
+      (studentsRes.data || []).forEach(upsertStudent);
+      Object.values(localStore).forEach((rec) => upsertStudent(rec?.student));
+
+      const mergedMainStore = resolvedMainRaw
+        ? {
+            ...resolvedMainRaw,
+            students: Array.from(mergedMap.values()),
+          }
+        : null;
 
       const localPendingMap = readPendingStudentsStore();
       const mergedPendingMap = new Map<string, any>();
@@ -1451,12 +1607,13 @@ ${
       });
 
       return res.json({
-        ok: Boolean(resolvedMainStore || studentsRes.ok || pendingRes.ok || mergedMap.size > 0 || mergedPendingMap.size > 0),
-        mainStore: resolvedMainStore,
+        ok: Boolean(mergedMainStore || studentsRes.ok || pendingRes.ok || mergedMap.size > 0 || mergedPendingMap.size > 0),
+        mainStore: mergedMainStore,
         students: Array.from(mergedMap.values()),
         pendingStudents: Array.from(mergedPendingMap.values()),
+        deletedStudentIds: Array.from(deletedSet),
         source:
-          mergedMap.size > 0 || resolvedMainStore
+          mergedMap.size > 0 || mergedMainStore
             ? 'express-cache'
             : studentsRes.source !== 'none'
             ? studentsRes.source
@@ -1629,43 +1786,113 @@ ${
       const students: Record<string, any>[] = Array.isArray(req.body?.students) ? req.body.students : [];
       const mainStore: Record<string, any> | null =
         req.body?.mainStore && typeof req.body.mainStore === 'object' ? req.body.mainStore : null;
+      const incomingDeletedIds: string[] = Array.isArray(req.body?.deletedStudentIds)
+        ? req.body.deletedStudentIds.map((id: any) => String(id || '').trim()).filter((id: string) => isSafeEntityId(id))
+        : [];
 
+      const deletedSet = readDeletedStudentIds();
+      let deletedChanged = false;
       const localStore = readStudentsStore();
+      let localStoreChanged = false;
       const syncedStudentIds: string[] = [];
       let firestoreSynced = false;
       let kvSynced = false;
       let quotaExceeded = false;
+
+      for (const delId of incomingDeletedIds) {
+        if (!deletedSet.has(delId)) {
+          deletedSet.add(delId);
+          deletedChanged = true;
+        }
+        if (localStore[delId]) {
+          delete localStore[delId];
+          localStoreChanged = true;
+        }
+      }
 
       const skipFirestore = Boolean(req.body?.skipFirestore);
       for (const st of students) {
         if (!st || typeof st !== 'object') continue;
         const sid = String(st.id || '').trim();
         if (!isSafeEntityId(sid)) continue;
+        if (deletedSet.delete(sid)) {
+          deletedChanged = true;
+        }
         localStore[sid] = {
           student: st,
           updatedAt: st.updatedAt || new Date().toISOString(),
         };
+        localStoreChanged = true;
         syncedStudentIds.push(sid);
         const w = await writeDocWithCache('students', sid, st, { skipFirestore });
         if (w.firestoreSynced) firestoreSynced = true;
         if (w.kvSynced) kvSynced = true;
         if (w.quotaExceeded) quotaExceeded = true;
       }
-      if (syncedStudentIds.length > 0) {
-        writeStudentsStore(localStore);
-      }
 
       let mainSynced = false;
+      let resolvedMainToSave = mainStore;
       if (mainStore) {
-        writeMainStoreCache(mainStore);
+        const mainStudentsMap = new Map<string, any>();
+        const existingMain = readMainStoreCache();
+
+        // Start from non-deleted localStore records & existing mainStore so partial payloads never wipe students
+        if (Array.isArray(existingMain?.students)) {
+          existingMain!.students.forEach((st: any) => {
+            if (st?.id && !deletedSet.has(String(st.id))) {
+              mainStudentsMap.set(st.id, st);
+            }
+          });
+        }
+        Object.values(localStore).forEach((rec) => {
+          const st = rec?.student;
+          if (!st?.id || deletedSet.has(String(st.id))) return;
+          const prev = mainStudentsMap.get(st.id);
+          if (!prev || String(st.updatedAt || '') >= String(prev.updatedAt || '')) {
+            mainStudentsMap.set(st.id, st);
+          }
+        });
+        if (Array.isArray(mainStore.students)) {
+          mainStore.students.forEach((st: any) => {
+            if (!st?.id) return;
+            const sid = String(st.id);
+            if (deletedSet.has(sid)) return;
+            const prev = mainStudentsMap.get(sid);
+            if (!prev || String(st.updatedAt || '') >= String(prev.updatedAt || '')) {
+              mainStudentsMap.set(sid, st);
+            }
+            const cachedRec = localStore[sid]?.student;
+            if (!cachedRec || String(st.updatedAt || '') >= String(cachedRec.updatedAt || '')) {
+              localStore[sid] = {
+                student: st,
+                updatedAt: st.updatedAt || new Date().toISOString(),
+              };
+              localStoreChanged = true;
+            }
+          });
+        }
+
+        resolvedMainToSave = {
+          ...mainStore,
+          students: Array.from(mainStudentsMap.values()),
+        };
+
+        writeMainStoreCache(resolvedMainToSave);
         kvSynced = true;
-        const wMain = await writeDocWithCache('team_config', 'main_store', mainStore, {
+        const wMain = await writeDocWithCache('team_config', 'main_store', resolvedMainToSave, {
           skipFirestore,
         });
         mainSynced = true;
         if (wMain.firestoreSynced) firestoreSynced = true;
         if (wMain.kvSynced) kvSynced = true;
         if (wMain.quotaExceeded) quotaExceeded = true;
+      }
+
+      if (deletedChanged) {
+        writeDeletedStudentIds(deletedSet);
+      }
+      if (localStoreChanged) {
+        writeStudentsStore(localStore);
       }
 
       res.json({
@@ -1831,12 +2058,28 @@ ${
         id: studentId,
         updatedAt: incomingStudent.updatedAt || nowIso,
       };
+      const deletedSet = readDeletedStudentIds();
+      if (deletedSet.delete(studentId)) {
+        writeDeletedStudentIds(deletedSet);
+      }
       const store = readStudentsStore();
       store[studentId] = {
         student: payload,
         updatedAt: payload.updatedAt,
       };
       writeStudentsStore(store);
+
+      const diskMain = readMainStoreCache();
+      if (diskMain) {
+        const prevStudents = Array.isArray(diskMain.students) ? diskMain.students : [];
+        const idx = prevStudents.findIndex((s: any) => s?.id === studentId);
+        const nextStudents =
+          idx >= 0
+            ? prevStudents.map((s: any, i: number) => (i === idx ? payload : s))
+            : [...prevStudents, payload];
+        writeMainStoreCache({ ...diskMain, students: nextStudents });
+      }
+
       const skipFirestore = Boolean(req.body?.skipFirestore);
       const writeRes = await writeDocWithCache('students', studentId, payload, { skipFirestore });
       res.json({
@@ -1856,11 +2099,27 @@ ${
     try {
       const studentId = String(req.params.studentId || '').trim();
       if (!isSafeEntityId(studentId)) return res.status(400).json({ error: 'studentId inválido.' });
+
+      const deletedSet = readDeletedStudentIds();
+      if (!deletedSet.has(studentId)) {
+        deletedSet.add(studentId);
+        writeDeletedStudentIds(deletedSet);
+      }
+
       const store = readStudentsStore();
       if (store[studentId]) {
         delete store[studentId];
         writeStudentsStore(store);
       }
+
+      const diskMain = readMainStoreCache();
+      if (diskMain && Array.isArray(diskMain.students)) {
+        const nextStudents = diskMain.students.filter((s: any) => s?.id !== studentId);
+        if (nextStudents.length !== diskMain.students.length) {
+          writeMainStoreCache({ ...diskMain, students: nextStudents });
+        }
+      }
+
       const skipFirestore = String(req.query.skipFirestore || '') === '1';
       const delRes = await deleteDocWithCache('students', studentId, { skipFirestore });
       res.json({
