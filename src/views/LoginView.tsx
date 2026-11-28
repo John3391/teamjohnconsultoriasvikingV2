@@ -113,14 +113,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
     }
 
     if (liveStudent.ph !== saved.ph) {
-      setUser(liveStudent.user);
-      setPassword('');
-      setMessage(
-        liveStudent.mustChangePassword
-          ? 'O treinador definiu uma senha temporária para você. Digite-a abaixo para criar sua nova senha.'
-          : 'Sua senha foi atualizada pelo treinador. Digite a nova senha para salvar novamente.'
-      );
-      return;
+      saveStudentAccountLogin(liveStudent);
+      setSavedAccounts(loadSavedStudentAccounts());
     }
 
     saveLastLoginTab('a');

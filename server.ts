@@ -1277,6 +1277,64 @@ ${
     }
   });
 
+  app.get('/api/backups/history', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    try {
+      if (!fs.existsSync(UPLOADS_BACKUPS_DIR)) {
+        return res.json({ ok: true, backups: [] });
+      }
+      const files = fs.readdirSync(UPLOADS_BACKUPS_DIR).filter((f) => f.endsWith('.json'));
+      const list = files.map((filename) => {
+        const filePath = path.resolve(UPLOADS_BACKUPS_DIR, filename);
+        try {
+          const stat = fs.statSync(filePath);
+          let studentCount = 0;
+          let totalWeeks = 0;
+          try {
+            const raw = fs.readFileSync(filePath, 'utf-8');
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed?.students)) {
+              studentCount = parsed.students.length;
+              parsed.students.forEach((s: any) => {
+                if (Array.isArray(s?.weeks)) totalWeeks += s.weeks.length;
+              });
+            }
+          } catch {}
+          return {
+            filename,
+            sizeBytes: stat.size,
+            mtime: stat.mtime.toISOString(),
+            studentCount,
+            totalWeeks,
+          };
+        } catch {
+          return null;
+        }
+      }).filter(Boolean);
+
+      list.sort((a, b) => String(b!.mtime).localeCompare(String(a!.mtime)));
+      res.json({ ok: true, backups: list.slice(0, 5) });
+    } catch (err: any) {
+      res.status(500).json({ ok: false, error: err?.message || 'Erro ao listar histórico de backups.' });
+    }
+  });
+
+  app.get('/api/backups/download/:filename', (req, res) => {
+    try {
+      const filename = path.basename(req.params.filename || '');
+      if (!filename || !filename.endsWith('.json') || filename.includes('..')) {
+        return res.status(400).json({ error: 'Nome de arquivo inválido.' });
+      }
+      const filePath = path.resolve(UPLOADS_BACKUPS_DIR, filename);
+      if (!fs.existsSync(filePath)) {
+        return res.status(404).json({ error: 'Arquivo de backup não encontrado.' });
+      }
+      res.download(filePath, filename);
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || 'Erro ao baixar arquivo de backup.' });
+    }
+  });
+
   const readStudentsStore = (): Record<string, { student: any; updatedAt: string }> => {
     try {
       if (fs.existsSync(STUDENTS_STORE_FILE)) {
