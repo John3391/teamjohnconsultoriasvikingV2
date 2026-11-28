@@ -77,48 +77,146 @@ import { LoginView } from './views/LoginView';
 import type { CalculatorTab } from './components/Powerlifting1RMCalculatorModal';
 import type { PainelTab } from './views/PainelView';
 
+const CHUNK_RELOAD_GUARD_KEY = 'tj_chunk_reload_at';
+
+const retryDynamicImport = async <T,>(
+  loader: () => Promise<T>,
+  retries = 2
+): Promise<T> => {
+  try {
+    return await loader();
+  } catch (err) {
+    if (retries > 0) {
+      await new Promise((resolve) => window.setTimeout(resolve, retries === 2 ? 250 : 600));
+      return retryDynamicImport(loader, retries - 1);
+    }
+    try {
+      const lastReloadRaw = sessionStorage.getItem(CHUNK_RELOAD_GUARD_KEY);
+      const lastReload = lastReloadRaw ? Number(lastReloadRaw) : 0;
+      if (!Number.isFinite(lastReload) || Date.now() - lastReload > 30_000) {
+        sessionStorage.setItem(CHUNK_RELOAD_GUARD_KEY, String(Date.now()));
+        window.location.reload();
+        return new Promise<T>(() => {});
+      }
+    } catch {}
+    throw err;
+  }
+};
+
+class ViewErrorBoundary extends React.Component<
+  { viewKey: string; children: React.ReactNode },
+  { hasError: boolean }
+> {
+  constructor(props: { viewKey: string; children: React.ReactNode }) {
+    super(props);
+    this.state = { hasError: false };
+  }
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+  componentDidUpdate(prevProps: { viewKey: string }) {
+    if (prevProps.viewKey !== this.props.viewKey && this.state.hasError) {
+      this.setState({ hasError: false });
+    }
+  }
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="card-viking p-8 text-center space-y-3 border-[#d9ac3c]/60 my-6">
+          <p className="font-cinzel text-base font-bold text-[#d9ac3c]">
+            Não foi possível carregar esta tela agora
+          </p>
+          <p className="text-xs text-[#ab9a86]">
+            Uma atualização recente pode ter alterado os módulos do aplicativo.
+          </p>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="min-h-[42px] px-5 py-2 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-xs cursor-pointer"
+          >
+            Atualizar Aplicativo
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 const AIConsultantModal = lazy(() =>
-  import('./components/AIConsultantModal').then((m) => ({ default: m.AIConsultantModal }))
+  retryDynamicImport(() =>
+    import('./components/AIConsultantModal').then((m) => ({ default: m.AIConsultantModal }))
+  )
 );
 const Powerlifting1RMCalculatorModal = lazy(() =>
-  import('./components/Powerlifting1RMCalculatorModal').then((m) => ({
-    default: m.Powerlifting1RMCalculatorModal,
-  }))
+  retryDynamicImport(() =>
+    import('./components/Powerlifting1RMCalculatorModal').then((m) => ({
+      default: m.Powerlifting1RMCalculatorModal,
+    }))
+  )
 );
 const MacroDietModal = lazy(() =>
-  import('./components/MacroDietModal').then((m) => ({ default: m.MacroDietModal }))
+  retryDynamicImport(() =>
+    import('./components/MacroDietModal').then((m) => ({ default: m.MacroDietModal }))
+  )
 );
 const loadCoachNutritionSection = () =>
-  import('./components/CoachNutritionSection').then((m) => ({ default: m.CoachNutritionSection }));
+  retryDynamicImport(() =>
+    import('./components/CoachNutritionSection').then((m) => ({ default: m.CoachNutritionSection }))
+  );
 const loadMealMonitor = () =>
-  import('./components/MealMonitor').then((m) => ({ default: m.MealMonitor }));
+  retryDynamicImport(() =>
+    import('./components/MealMonitor').then((m) => ({ default: m.MealMonitor }))
+  );
 
 const CoachNutritionSection = lazy(loadCoachNutritionSection);
 const MealMonitor = lazy(loadMealMonitor);
 const AnamnesisForm = lazy(() =>
-  import('./components/AnamnesisForm').then((m) => ({ default: m.AnamnesisForm }))
+  retryDynamicImport(() =>
+    import('./components/AnamnesisForm').then((m) => ({ default: m.AnamnesisForm }))
+  )
 );
 
 const loadPainelView = () =>
-  import('./views/PainelView').then((m) => ({ default: m.PainelView }));
+  retryDynamicImport(() =>
+    import('./views/PainelView').then((m) => ({ default: m.PainelView }))
+  );
 const loadAlunosView = () =>
-  import('./views/AlunosView').then((m) => ({ default: m.AlunosView }));
+  retryDynamicImport(() =>
+    import('./views/AlunosView').then((m) => ({ default: m.AlunosView }))
+  );
 const loadPeriodizacaoView = () =>
-  import('./views/PeriodizacaoView').then((m) => ({ default: m.PeriodizacaoView }));
+  retryDynamicImport(() =>
+    import('./views/PeriodizacaoView').then((m) => ({ default: m.PeriodizacaoView }))
+  );
 const loadEvolucaoView = () =>
-  import('./views/EvolucaoView').then((m) => ({ default: m.EvolucaoView }));
+  retryDynamicImport(() =>
+    import('./views/EvolucaoView').then((m) => ({ default: m.EvolucaoView }))
+  );
 const loadBibliotecaView = () =>
-  import('./views/BibliotecaView').then((m) => ({ default: m.BibliotecaView }));
+  retryDynamicImport(() =>
+    import('./views/BibliotecaView').then((m) => ({ default: m.BibliotecaView }))
+  );
 const loadFinanceiroView = () =>
-  import('./views/FinanceiroView').then((m) => ({ default: m.FinanceiroView }));
+  retryDynamicImport(() =>
+    import('./views/FinanceiroView').then((m) => ({ default: m.FinanceiroView }))
+  );
 const loadMarcaView = () =>
-  import('./views/MarcaView').then((m) => ({ default: m.MarcaView }));
+  retryDynamicImport(() =>
+    import('./views/MarcaView').then((m) => ({ default: m.MarcaView }))
+  );
 const loadInicioView = () =>
-  import('./views/InicioView').then((m) => ({ default: m.InicioView }));
+  retryDynamicImport(() =>
+    import('./views/InicioView').then((m) => ({ default: m.InicioView }))
+  );
 const loadPerfilView = () =>
-  import('./views/PerfilView').then((m) => ({ default: m.PerfilView }));
+  retryDynamicImport(() =>
+    import('./views/PerfilView').then((m) => ({ default: m.PerfilView }))
+  );
 const loadChatView = () =>
-  import('./views/ChatView').then((m) => ({ default: m.ChatView }));
+  retryDynamicImport(() =>
+    import('./views/ChatView').then((m) => ({ default: m.ChatView }))
+  );
 
 const VIEW_LOADERS: Record<ViewType, () => Promise<unknown>> = {
   inicio: loadInicioView,
@@ -1501,8 +1599,9 @@ export default function App() {
             </section>
           )}
 
-          <Suspense fallback={<ViewLoadingFallback />}>
-            <div key={currentView} className="animate-view-enter">
+          <ViewErrorBoundary viewKey={currentView}>
+            <Suspense fallback={<ViewLoadingFallback />}>
+              <div key={currentView} className="animate-view-enter">
             {currentView === 'painel' && (
               <PainelView
                 store={store}
@@ -1748,8 +1847,9 @@ export default function App() {
                 hasTopQuickBar={false}
               />
             )}
-            </div>
-          </Suspense>
+              </div>
+            </Suspense>
+          </ViewErrorBoundary>
         </main>
       </div>
 
