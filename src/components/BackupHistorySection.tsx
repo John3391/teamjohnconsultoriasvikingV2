@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Database, Download, FileText, RefreshCw } from 'lucide-react';
+import { Database, Download, FileText, Loader2, PlusCircle, RefreshCw } from 'lucide-react';
+import { TeamStore } from '../types';
 import { formatDateBR } from '../utils/calc';
 import { appToast } from './AppDialogHost';
 
@@ -11,14 +12,23 @@ interface BackupItem {
   totalWeeks: number;
 }
 
-export const BackupHistorySection: React.FC = () => {
+interface BackupHistorySectionProps {
+  store?: TeamStore;
+  refreshKey?: number;
+}
+
+export const BackupHistorySection: React.FC<BackupHistorySectionProps> = ({
+  store,
+  refreshKey = 0,
+}) => {
   const [backups, setBackups] = useState<BackupItem[]>([]);
   const [loading, setLoading] = useState(false);
+  const [creating, setCreating] = useState(false);
 
   const loadBackups = async () => {
     setLoading(true);
     try {
-      const res = await fetch('/api/backups/history');
+      const res = await fetch('/api/backups/history', { cache: 'no-store' });
       const data = await res.json();
       if (data?.ok && Array.isArray(data.backups)) {
         setBackups(data.backups);
@@ -32,7 +42,30 @@ export const BackupHistorySection: React.FC = () => {
 
   useEffect(() => {
     void loadBackups();
-  }, []);
+  }, [refreshKey]);
+
+  const handleCreateSnapshot = async () => {
+    if (!store || creating) return;
+    setCreating(true);
+    try {
+      const res = await fetch('/api/backups/auto', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ store, force: true, snapshot: true }),
+      });
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.ok) {
+        appToast(`Ponto de backup salvo (${data.filename || 'arquivo .json'}).`, 'success');
+        await loadBackups();
+      } else {
+        appToast(data?.error || 'Não foi possível gerar o arquivo de backup no servidor.', 'error');
+      }
+    } catch {
+      appToast('Erro de conexão ao salvar backup no servidor.', 'error');
+    } finally {
+      setCreating(false);
+    }
+  };
 
   const formatSize = (bytes: number): string => {
     if (bytes < 1024) return `${bytes} B`;
@@ -42,30 +75,47 @@ export const BackupHistorySection: React.FC = () => {
 
   return (
     <div className="card-viking p-5 space-y-4">
-      <div className="flex items-center justify-between gap-3 pb-3 border-b border-[#3b1b18]">
+      <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#3b1b18]">
         <div className="flex items-center gap-2.5">
           <span className="p-2 rounded-xl bg-[#d9ac3c]/15 text-[#d9ac3c] border border-[#d9ac3c]/40">
             <Database className="w-5 h-5" />
           </span>
           <div>
             <h3 className="font-cinzel text-base font-bold text-[#f2e8d2]">
-              Histórico de Backups Automáticos (.json)
+              Histórico dos Últimos 5 Backups (.json)
             </h3>
             <p className="text-xs text-[#ab9a86]">
-              Últimos 5 arquivos de salvamento e auditoria da base de dados no servidor
+              Auditoria de quando os dados dos alunos e treinos foram salvos pela última vez
             </p>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={() => void loadBackups()}
-          disabled={loading}
-          className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-xs font-semibold text-[#d9ac3c] flex items-center gap-1.5 cursor-pointer transition-colors"
-          title="Atualizar histórico"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-          <span>Atualizar</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {store && (
+            <button
+              type="button"
+              onClick={() => void handleCreateSnapshot()}
+              disabled={creating}
+              className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] text-xs font-bold flex items-center gap-1.5 hover:brightness-110 disabled:opacity-60 cursor-pointer shadow-sm"
+            >
+              {creating ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <PlusCircle className="w-3.5 h-3.5" />
+              )}
+              <span>Gerar Backup Agora (.json)</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => void loadBackups()}
+            disabled={loading}
+            className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-xs font-semibold text-[#d9ac3c] flex items-center gap-1.5 cursor-pointer transition-colors"
+            title="Atualizar histórico"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+            <span>Atualizar</span>
+          </button>
+        </div>
       </div>
 
       {backups.length === 0 ? (
@@ -74,12 +124,13 @@ export const BackupHistorySection: React.FC = () => {
         </div>
       ) : (
         <div className="space-y-2.5">
-          {backups.map((b) => {
+          {backups.map((b, idx) => {
             const dateObj = new Date(b.mtime);
             const dateStr = !isNaN(dateObj.getTime())
               ? `${formatDateBR(b.mtime.slice(0, 10))} às ${dateObj.toLocaleTimeString('pt-BR', {
                   hour: '2-digit',
                   minute: '2-digit',
+                  second: '2-digit',
                 })}`
               : b.mtime;
 
@@ -94,6 +145,11 @@ export const BackupHistorySection: React.FC = () => {
                   </div>
                   <div className="min-w-0 space-y-0.5">
                     <div className="flex items-center gap-2 flex-wrap">
+                      {idx === 0 && (
+                        <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/40">
+                          Mais recente
+                        </span>
+                      )}
                       <strong className="text-xs font-mono font-bold text-[#f2e8d2] truncate">
                         {b.filename}
                       </strong>

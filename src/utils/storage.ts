@@ -2820,6 +2820,7 @@ const buildMergedRemoteStore = (
   });
 
   // 3. Preserve local registered students (never silently drop registered students) and protect unsynced local edits
+  const hasRemoteStudents = mergedStudentsMap.size > 0;
   localById.forEach((localSt, id) => {
     if (isStudentDeleted(id)) return;
     const pendingStudent = pendingStudentMap.get(id);
@@ -2829,7 +2830,15 @@ const buildMergedRemoteStore = (
     }
     const remoteSt = mergedStudentsMap.get(id);
     if (!remoteSt) {
-      mergedStudentsMap.set(id, localSt);
+      const isUneditedStarterSeed =
+        hasRemoteStudents &&
+        !localSt.updatedAt &&
+        !unsyncedStudentIds.has(id) &&
+        (localSt.user === 'ragnar' || localSt.user === 'freya') &&
+        (localSt.name === 'Ragnar Lima' || localSt.name === 'Freya Santos');
+      if (!isUneditedStarterSeed) {
+        mergedStudentsMap.set(id, localSt);
+      }
       return;
     }
     if (unsyncedStudentIds.has(id)) {

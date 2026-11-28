@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   TeamStore,
   UserSession,
@@ -6,6 +6,7 @@ import {
   PowerliftingDivision,
   PendingStudent,
   SavedStudentAccount,
+  Student,
 } from '../types';
 import { hashPassword, COACH_HASH, uid, POWERLIFTING_DIVISIONS } from '../utils/calc';
 import {
@@ -14,6 +15,10 @@ import {
   saveLastLoginTab,
   loadSavedStudentAccounts,
   removeSavedStudentAccount,
+  saveStudentAccountLogin,
+  refreshStoreFromServer,
+  fetchStudentDocFromServer,
+  getLatestStore,
 } from '../utils/storage';
 import { IMAGE_ACCEPT_ATTR, compressImageToDataUrl } from '../utils/imageUpload';
 import { PWAInstallButton } from '../components/PWAInstallButton';
@@ -53,8 +58,10 @@ export const LoginView: React.FC<LoginViewProps> = ({
   });
   const [regPhoto, setRegPhoto] = useState<string | null>(null);
   const [isRegistering, setIsRegistering] = useState(false);
+  const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [message, setMessage] = useState(initialMessage || '');
   const [showForgotPasswordHelp, setShowForgotPasswordHelp] = useState(false);
+  const studentPassInputRef = useRef<HTMLInputElement>(null);
   const allowSelfRegistration = store.allowSelfRegistration !== false;
 
   useEffect(() => {
@@ -63,62 +70,156 @@ export const LoginView: React.FC<LoginViewProps> = ({
     }
   }, [initialMessage]);
 
+  useEffect(() => {
+    void refreshStoreFromServer(onUpdateStore, { force: true });
+  }, [onUpdateStore]);
+
   // Keep only saved accounts whose student record still exists in store (once loaded)
   const validSavedAccounts = savedAccounts.filter((saved) =>
     store.students.some((s) => s.id === saved.id)
   );
 
-  const handleLogin = (e?: React.FormEvent) => {
+  const normalizeLoginUser = (raw: string) => raw.trim().replace(/^@+/, '').toLowerCase();
+
+  const buildPasswordCandidates = (rawPass: string, allowCaseVariant: boolean): string[] => {
+    const hashes = new Set<string>();
+    const trimmed = rawPass.trim();
+    const unwrapped = trimmed.replace(/^[*_`"']+|[*_`"']+$/g, '').trim();
+    [rawPass, trimmed, unwrapped].forEach((val) => {
+      if (val) hashes.add(hashPassword(val));
+    });
+    if (allowCaseVariant && unwrapped) {
+      hashes.add(hashPassword(unwrapped.toUpperCase()));
+      hashes.add(hashPassword(unwrapped.toLowerCase()));
+    }
+    return Array.from(hashes);
+  };
+
+  const findMatchingStudent = (
+    studentsList: Student[],
+    normalizedUser: string,
+    rawPass: string
+  ): Student | undefined => {
+    if (!normalizedUser) return undefined;
+    const byUser = studentsList.filter(
+      (s) => normalizeLoginUser(s.user || '') === normalizedUser
+    );
+    const pool =
+      byUser.length > 0
+        ? byUser
+        : studentsList.filter((s) => (s.name || '').trim().toLowerCase() === normalizedUser);
+
+    for (const candidate of pool) {
+      const hashes = buildPasswordCandidates(rawPass, Boolean(candidate.mustChangePassword));
+      if (hashes.includes(candidate.ph)) {
+        return candidate;
+      }
+    }
+    return undefined;
+  };
+
+  const handleLogin = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
+    if (isLoggingIn) return;
     setMessage('');
 
     if (tab === 'c') {
-      if (hashPassword(password) === COACH_HASH) {
+      if (hashPassword(password) === COACH_HASH || hashPassword(password.trim()) === COACH_HASH) {
         saveLastLoginTab('c');
         onLoginSuccess({ r: 'c' }, rememberMe);
       } else {
         setMessage('Senha incorreta.');
       }
-    } else {
-      const u = user.trim().toLowerCase();
-      const ph = hashPassword(password);
-      const student = store.students.find(
-        (s) => s.user.trim().toLowerCase() === u && s.ph === ph
-      );
+      return;
+    }
+
+    const u = normalizeLoginUser(user);
+    if (!u || !password.trim()) {
+      setMessage('Informe seu usuário e senha para entrar.');
+      return;
+    }
+
+    setIsLoggingIn(true);
+    try {
+      let currentStore = getLatestStore();
+      let student =
+        findMatchingStudent(store.students, u, password) ||
+        findMatchingStudent(currentStore.students, u, password);
+
+      if (!student) {
+        await refreshStoreFromServer(onUpdateStore, { force: true });
+        currentStore = getLatestStore();
+        student = findMatchingStudent(currentStore.students, u, password);
+      }
 
       if (student) {
         saveLastLoginTab('a');
         onLoginSuccess({ r: 'a', id: student.id }, rememberMe);
-      } else {
-        const isPending = store.pending.some(
-          (p) => p.user.trim().toLowerCase() === u && p.ph === ph
-        );
-        setMessage(
-          isPending
-            ? 'Seu cadastro aguarda aprovação do treinador.'
-            : 'Usuário ou senha incorretos.'
-        );
+        return;
       }
+
+      const pendingHashes = buildPasswordCandidates(password, false);
+      const isPending = currentStore.pending.some(
+        (p) => normalizeLoginUser(p.user || '') === u && pendingHashes.includes(p.ph)
+      );
+      setMessage(
+        isPending
+          ? 'Seu cadastro aguarda aprovação do treinador.'
+          : 'Usuário ou senha incorretos. Se recebeu uma senha temporária, confira espaços ou peça uma nova ao treinador.'
+      );
+    } finally {
+      setIsLoggingIn(false);
     }
   };
 
-  const handleQuickSavedLogin = (saved: SavedStudentAccount) => {
+  const handleQuickSavedLogin = async (saved: SavedStudentAccount) => {
+    if (isLoggingIn) return;
     setMessage('');
-    const liveStudent = store.students.find((s) => s.id === saved.id);
-    if (!liveStudent) {
-      const next = removeSavedStudentAccount(saved.id);
-      setSavedAccounts(next);
-      setMessage('Conta não encontrada na base atual.');
-      return;
-    }
+    setIsLoggingIn(true);
+    try {
+      const fetched = await fetchStudentDocFromServer(saved.id);
+      let latest = getLatestStore();
+      let liveStudent =
+        fetched ||
+        latest.students.find((s) => s.id === saved.id) ||
+        store.students.find((s) => s.id === saved.id);
 
-    if (liveStudent.ph !== saved.ph) {
+      if (!liveStudent) {
+        await refreshStoreFromServer(onUpdateStore, { force: true });
+        latest = getLatestStore();
+        liveStudent = latest.students.find((s) => s.id === saved.id);
+      } else {
+        onUpdateStore(latest);
+      }
+
+      if (!liveStudent) {
+        const next = removeSavedStudentAccount(saved.id);
+        setSavedAccounts(next);
+        setMessage('Conta não encontrada na base atual.');
+        return;
+      }
+
+      if (liveStudent.ph !== saved.ph) {
+        setUser(liveStudent.user);
+        setPassword('');
+        setMessage(
+          liveStudent.mustChangePassword
+            ? `O treinador enviou uma senha temporária para @${liveStudent.user}. Digite-a abaixo para entrar e criar sua nova senha.`
+            : `A senha de @${liveStudent.user} foi alterada. Digite a nova senha abaixo para entrar.`
+        );
+        window.setTimeout(() => {
+          studentPassInputRef.current?.focus();
+        }, 50);
+        return;
+      }
+
       saveStudentAccountLogin(liveStudent);
       setSavedAccounts(loadSavedStudentAccounts());
+      saveLastLoginTab('a');
+      onLoginSuccess({ r: 'a', id: liveStudent.id }, true);
+    } finally {
+      setIsLoggingIn(false);
     }
-
-    saveLastLoginTab('a');
-    onLoginSuccess({ r: 'a', id: liveStudent.id }, true);
   };
 
   const handleForgetSavedAccount = (e: React.MouseEvent, studentId: string) => {
@@ -402,7 +503,9 @@ export const LoginView: React.FC<LoginViewProps> = ({
                             </strong>
                             <span className="text-[11px] text-[#ab9a86] block truncate">
                               @{displayUser} ·{' '}
-                              {passwordChanged ? (
+                              {live?.mustChangePassword ? (
+                                <span className="text-amber-300 font-semibold">Senha temporária</span>
+                              ) : passwordChanged ? (
                                 <span className="text-[#d9ac3c]">Digite a nova senha</span>
                               ) : (
                                 <span className="text-emerald-400 font-semibold">Login salvo</span>
@@ -412,6 +515,23 @@ export const LoginView: React.FC<LoginViewProps> = ({
                         </div>
 
                         <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setUser(displayUser);
+                              setPassword('');
+                              setShowForgotPasswordHelp(true);
+                              setMessage(`Informe a senha temporária de @${displayUser} enviada pelo treinador.`);
+                              window.setTimeout(() => {
+                                studentPassInputRef.current?.focus();
+                              }, 50);
+                            }}
+                            className="px-2 py-1 rounded-lg bg-[#150c0c] border border-[#3b1b18] hover:border-[#d9ac3c] text-[10px] font-semibold text-[#d9ac3c] cursor-pointer"
+                            title="Recuperar ou usar senha temporária"
+                          >
+                            Esqueceu?
+                          </button>
                           <span className="px-2.5 py-1.5 rounded-lg bg-[#d9ac3c] text-black font-bold text-xs flex items-center gap-1">
                             <span>{passwordChanged ? 'Usar' : 'Entrar'}</span>
                             <ArrowRight className="w-3.5 h-3.5" />
@@ -458,6 +578,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   Senha
                 </label>
                 <input
+                  ref={studentPassInputRef}
                   id="student-pass-input"
                   name="password"
                   type="password"
@@ -492,9 +613,17 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
               <button
                 type="submit"
-                className="w-full min-h-[48px] py-3 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-sm hover:brightness-110 transition-all shadow-md mt-2 cursor-pointer"
+                disabled={isLoggingIn}
+                className="w-full min-h-[48px] py-3 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-sm hover:brightness-110 disabled:opacity-60 transition-all shadow-md mt-2 cursor-pointer flex items-center justify-center gap-2"
               >
-                Entrar como Aluno
+                {isLoggingIn ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Verificando acesso...</span>
+                  </>
+                ) : (
+                  <span>Entrar como Aluno</span>
+                )}
               </button>
 
               <div className="pt-1 text-center">

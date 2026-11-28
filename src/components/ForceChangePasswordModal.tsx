@@ -56,12 +56,15 @@ export const ForceChangePasswordModal: React.FC<ForceChangePasswordModalProps> =
 
     setSaving(true);
     try {
+      const nowIso = new Date().toISOString();
       const updatedStore = updateStudentInStore(
         student.id,
         (s) => {
           s.ph = nextHash;
           s.mustChangePassword = false;
+          s.passwordUpdatedAt = nowIso;
           delete s.tempPasswordUpdatedAt;
+          delete s.tempPasswordPreview;
         },
         { immediate: true }
       );
@@ -70,7 +73,7 @@ export const ForceChangePasswordModal: React.FC<ForceChangePasswordModalProps> =
         saveStudentAccountLogin(updatedStudent);
       }
       onCompleted(updatedStore);
-      void flushPendingStoreSync();
+      await flushPendingStoreSync();
       appToast('Nova senha salva com sucesso! Bom treino!', 'success');
     } catch {
       setErrorMsg('Não foi possível salvar a nova senha agora. Tente novamente.');

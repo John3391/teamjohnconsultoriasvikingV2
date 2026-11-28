@@ -45,6 +45,7 @@ import {
   Unlock,
   Upload,
   ShieldCheck,
+  KeyRound,
 } from 'lucide-react';
 import { MonthlyPerformanceReportModal } from '../components/MonthlyPerformanceReportModal';
 import { TrainingCalendar } from '../components/TrainingCalendar';
@@ -56,6 +57,8 @@ import { CoachNutritionSection } from '../components/CoachNutritionSection';
 import { WeeklyPerformanceSummaryCard } from '../components/WeeklyPerformanceSummaryCard';
 import { CoachGrowthEngagementDashboard } from '../components/CoachGrowthEngagementDashboard';
 import { CoachMacroGoalsSection } from '../components/CoachMacroGoalsSection';
+import { BackupHistorySection } from '../components/BackupHistorySection';
+import { StudentPasswordsDirectoryModal } from '../components/StudentPasswordsDirectoryModal';
 
 export type PainelTab = 'geral' | 'dieta';
 
@@ -102,6 +105,8 @@ export const PainelView: React.FC<PainelViewProps> = ({
   const [isGeneratingPDF, setIsGeneratingPDF] = useState(false);
   const [isReleasingBatch, setIsReleasingBatch] = useState(false);
   const [isMonthlyReportModalOpen, setIsMonthlyReportModalOpen] = useState(false);
+  const [showPasswordsDirectory, setShowPasswordsDirectory] = useState(false);
+  const [backupRefreshKey, setBackupRefreshKey] = useState(0);
   const [goalStudentFilter, setGoalStudentFilter] = useState<string>('all');
   const [paymentFilter, setPaymentFilter] = useState<'all' | 'ok' | 'atr' | 'ven' | 'sem'>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
@@ -1478,6 +1483,13 @@ export const PainelView: React.FC<PainelViewProps> = ({
               <button
                 onClick={() => {
                   exportBackupJSON(store);
+                  void fetch('/api/backups/auto', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ store, force: true, snapshot: true }),
+                  })
+                    .then(() => setBackupRefreshKey((k) => k + 1))
+                    .catch(() => {});
                   appToast('Backup estruturado .json exportado com sucesso!', 'success');
                 }}
                 className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#f2e8d2] font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer"
@@ -1509,7 +1521,23 @@ export const PainelView: React.FC<PainelViewProps> = ({
                 <span>Auto-Backup Seguro</span>
               </button>
             </div>
+
+            <div className="pt-2 border-t border-[#3b1b18]/70 flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs text-[#ab9a86]">
+                Gerencie usuários, senhas temporárias, observações e links dos alunos para não perder nenhum acesso.
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowPasswordsDirectory(true)}
+                className="min-h-[40px] px-4 py-2 rounded-xl bg-[#211312] border border-[#d9ac3c]/60 text-[#d9ac3c] hover:bg-[#d9ac3c] hover:text-black font-bold text-xs flex items-center gap-1.5 cursor-pointer transition-colors shrink-0"
+              >
+                <KeyRound className="w-4 h-4" />
+                <span>Organizar Senhas dos Alunos</span>
+              </button>
+            </div>
           </div>
+
+          <BackupHistorySection store={store} refreshKey={backupRefreshKey} />
 
           {/* Priority Alerts Grid (Overdue + Inactivity) */}
           {(overdueStudents.length > 0 || inactiveStudents.length > 0) && (
@@ -1639,6 +1667,16 @@ export const PainelView: React.FC<PainelViewProps> = ({
         isOpen={isMonthlyReportModalOpen}
         store={store}
         onClose={() => setIsMonthlyReportModalOpen(false)}
+      />
+
+      {/* Organized Student Passwords & Credentials Directory */}
+      <StudentPasswordsDirectoryModal
+        isOpen={showPasswordsDirectory}
+        store={store}
+        onClose={() => setShowPasswordsDirectory(false)}
+        onUpdateStore={(updated) => {
+          if (onUpdateStore) onUpdateStore(updated);
+        }}
       />
     </div>
   );

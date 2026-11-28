@@ -674,6 +674,9 @@ export interface Student {
   ph: string; // Password hash
   mustChangePassword?: boolean; // Forces student to set a new personal password after entering with coach-issued temporary password
   tempPasswordUpdatedAt?: string; // ISO timestamp when coach created/reset temporary password
+  tempPasswordPreview?: string; // Temporary coach-issued password kept until student sets personal password
+  passwordUpdatedAt?: string; // ISO timestamp of last password change
+  passwordNote?: string; // Optional coach organization/reminder note for student access
   phone?: string; // Optional WhatsApp/phone number for sending access/password links
   photo: string | null;
   mod: Modality;

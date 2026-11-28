@@ -13,6 +13,7 @@ import { IMAGE_ACCEPT_ATTR, compressImageToDataUrl } from '../utils/imageUpload'
 import { Plus, Camera, Edit, Trash2, Calendar, TrendingUp, X, Target, Layers, AlertTriangle, Clock, Tag, Search, Link2, RefreshCw, ClipboardCheck, KeyRound, Phone, Check } from 'lucide-react';
 import { ApplyTemplateModal } from '../components/ApplyTemplateModal';
 import { StudentPasswordResetModal } from '../components/StudentPasswordResetModal';
+import { StudentPasswordsDirectoryModal } from '../components/StudentPasswordsDirectoryModal';
 import { appConfirm, appToast } from '../components/AppDialogHost';
 
 const PRESET_STUDENT_TAGS = [
@@ -61,6 +62,7 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
   const [newTagInput, setNewTagInput] = useState('');
   const [templateStudentId, setTemplateStudentId] = useState<string | null>(null);
   const [passwordModalStudent, setPasswordModalStudent] = useState<Student | null>(null);
+  const [showPasswordsDirectory, setShowPasswordsDirectory] = useState(false);
 
   // Edit Student state
   const [editName, setEditName] = useState('');
@@ -230,6 +232,12 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
       return;
     }
 
+    const cleanEditPass = editPassword.trim();
+    if (cleanEditPass.length > 0 && cleanEditPass.length < 4) {
+      appToast('A nova senha deve ter pelo menos 4 caracteres.', 'error');
+      return;
+    }
+
     const updatedStore = updateStudentInStore(
       editingStudent.id,
       (s) => {
@@ -258,10 +266,18 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
         } else {
           delete s.phone;
         }
-        if (editPassword.length >= 4) {
-          s.ph = hashPassword(editPassword);
+        if (cleanEditPass.length >= 4) {
+          const nowIso = new Date().toISOString();
+          s.ph = hashPassword(cleanEditPass);
           s.mustChangePassword = editRequirePasswordChange;
-          s.tempPasswordUpdatedAt = editRequirePasswordChange ? new Date().toISOString() : undefined;
+          s.passwordUpdatedAt = nowIso;
+          if (editRequirePasswordChange) {
+            s.tempPasswordUpdatedAt = nowIso;
+            s.tempPasswordPreview = cleanEditPass;
+          } else {
+            delete s.tempPasswordUpdatedAt;
+            delete s.tempPasswordPreview;
+          }
         }
       },
       { immediate: true }
@@ -451,13 +467,24 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
           </div>
 
           {!readOnly && (
-            <button
-              onClick={() => setShowCreateModal(true)}
-              className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-sm hover:brightness-110 flex items-center justify-center gap-2 shadow-md cursor-pointer shrink-0"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Novo Aluno</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setShowPasswordsDirectory(true)}
+                className="px-3.5 py-2.5 rounded-xl bg-[#211312] border border-[#d9ac3c]/60 text-[#d9ac3c] hover:bg-[#d9ac3c] hover:text-black font-bold text-xs sm:text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                title="Organizar usuários, status de senhas, observações e links dos alunos"
+              >
+                <KeyRound className="w-4 h-4" />
+                <span>Organizar Senhas</span>
+              </button>
+              <button
+                onClick={() => setShowCreateModal(true)}
+                className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-sm hover:brightness-110 flex items-center justify-center gap-2 shadow-md cursor-pointer shrink-0"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Novo Aluno</span>
+              </button>
+            </div>
           )}
         </div>
 
@@ -1306,6 +1333,15 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
         student={passwordModalStudent}
         teamName={store.name}
         onClose={() => setPasswordModalStudent(null)}
+        onUpdateStore={onUpdateStore}
+      />
+
+      {/* Organized Student Passwords & Credentials Directory */}
+      <StudentPasswordsDirectoryModal
+        isOpen={showPasswordsDirectory}
+        store={store}
+        readOnly={readOnly}
+        onClose={() => setShowPasswordsDirectory(false)}
         onUpdateStore={onUpdateStore}
       />
     </div>

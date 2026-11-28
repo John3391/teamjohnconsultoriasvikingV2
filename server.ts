@@ -1240,12 +1240,13 @@ ${
     try {
       const storeData = req.body?.store || req.body;
       const force = Boolean(req.body?.force || req.query.force === '1');
+      const snapshot = Boolean(req.body?.snapshot || req.query.snapshot === '1');
       if (!storeData || typeof storeData !== 'object' || !Array.isArray(storeData.students)) {
         return res.status(400).json({ error: 'Dados de loja inválidos.' });
       }
       const todayStr = getLocalDateISO();
       const filePath = path.resolve(UPLOADS_BACKUPS_DIR, `backup_auto_${todayStr}.json`);
-      if (!force && fs.existsSync(filePath)) {
+      if (!force && !snapshot && fs.existsSync(filePath)) {
         try {
           const st = fs.statSync(filePath);
           if (Date.now() - st.mtimeMs < 6 * 3600 * 1000) {
@@ -1258,20 +1259,35 @@ ${
           }
         } catch {}
       }
-      fs.writeFileSync(filePath, JSON.stringify(storeData, null, 2));
+      const serialized = JSON.stringify(storeData, null, 2);
+      fs.writeFileSync(filePath, serialized);
+
+      let targetFilename = `backup_auto_${todayStr}.json`;
+      if (snapshot) {
+        const now = new Date();
+        const hhmmss = `${String(now.getHours()).padStart(2, '0')}-${String(now.getMinutes()).padStart(2, '0')}-${String(now.getSeconds()).padStart(2, '0')}`;
+        targetFilename = `backup_snapshot_${todayStr}_${hhmmss}.json`;
+        fs.writeFileSync(path.resolve(UPLOADS_BACKUPS_DIR, targetFilename), serialized);
+      }
 
       try {
         const files = fs.readdirSync(UPLOADS_BACKUPS_DIR).filter((f) => f.endsWith('.json'));
         if (files.length > 30) {
-          files.sort().slice(0, files.length - 30).forEach((oldFile) => {
+          const sortedByMtime = files
+            .map((f) => ({
+              name: f,
+              mtime: fs.statSync(path.resolve(UPLOADS_BACKUPS_DIR, f)).mtimeMs,
+            }))
+            .sort((a, b) => a.mtime - b.mtime);
+          sortedByMtime.slice(0, sortedByMtime.length - 30).forEach((oldFile) => {
             try {
-              fs.unlinkSync(path.resolve(UPLOADS_BACKUPS_DIR, oldFile));
+              fs.unlinkSync(path.resolve(UPLOADS_BACKUPS_DIR, oldFile.name));
             } catch {}
           });
         }
       } catch {}
 
-      res.json({ ok: true, date: todayStr });
+      res.json({ ok: true, date: todayStr, filename: targetFilename });
     } catch (err: any) {
       res.status(500).json({ error: err?.message || 'Erro ao salvar backup automático.' });
     }

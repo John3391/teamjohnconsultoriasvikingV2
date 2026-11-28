@@ -90,12 +90,20 @@ export const StudentPasswordResetModal: React.FC<StudentPasswordResetModalProps>
     setSaving(true);
     try {
       const cleanPhone = phoneInput.trim();
+      const nowIso = new Date().toISOString();
       const updated = updateStudentInStore(
         student.id,
         (s) => {
           s.ph = hashPassword(cleanPass);
           s.mustChangePassword = requireChange;
-          s.tempPasswordUpdatedAt = new Date().toISOString();
+          s.passwordUpdatedAt = nowIso;
+          if (requireChange) {
+            s.tempPasswordUpdatedAt = nowIso;
+            s.tempPasswordPreview = cleanPass;
+          } else {
+            delete s.tempPasswordUpdatedAt;
+            delete s.tempPasswordPreview;
+          }
           if (cleanPhone) {
             s.phone = cleanPhone;
           } else {
@@ -107,13 +115,15 @@ export const StudentPasswordResetModal: React.FC<StudentPasswordResetModalProps>
       if (updated) {
         onUpdateStore(updated);
       }
-      await flushPendingStoreSync();
+      const synced = await flushPendingStoreSync();
       setSavedPlainPassword(cleanPass);
       appToast(
-        requireChange
-          ? `Senha temporária salva para ${student.name}. Ao entrar, o app pedirá para criar uma nova senha.`
-          : `Nova senha salva para ${student.name}!`,
-        'success'
+        synced
+          ? requireChange
+            ? `Senha temporária salva e sincronizada para ${student.name}. Ao entrar, o app pedirá para criar uma nova senha.`
+            : `Nova senha salva e sincronizada para ${student.name}!`
+          : `Senha salva localmente para ${student.name}; sincronização automática pendente.`,
+        synced ? 'success' : 'info'
       );
     } finally {
       setSaving(false);

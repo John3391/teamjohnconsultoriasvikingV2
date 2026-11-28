@@ -395,7 +395,9 @@ export default function App() {
       setSession(newSess);
       saveSession(newSess, true);
       saveLastLoginTab('a');
-      saveStudentAccountLogin(matched);
+      if (!matched.mustChangePassword) {
+        saveStudentAccountLogin(matched);
+      }
       setPendingDirectAccess(null);
       setLoginMessage(null);
       try {

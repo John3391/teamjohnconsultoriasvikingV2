@@ -1325,7 +1325,11 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              if (hashPassword(currentPassInput) !== student.ph) {
+              const cleanCurrent = currentPassInput.trim();
+              if (
+                hashPassword(currentPassInput) !== student.ph &&
+                hashPassword(cleanCurrent) !== student.ph
+              ) {
                 appToast('A senha atual digitada está incorreta.', 'error');
                 return;
               }
@@ -1344,7 +1348,9 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
                 (s) => {
                   s.ph = nextHash;
                   s.mustChangePassword = false;
+                  s.passwordUpdatedAt = new Date().toISOString();
                   delete s.tempPasswordUpdatedAt;
+                  delete s.tempPasswordPreview;
                 },
                 { immediate: true }
               );
