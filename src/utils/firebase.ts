@@ -469,7 +469,7 @@ export async function testConnection() {
     return;
   }
   try {
-    await withConnectivityTimeout(getDocFromServer(doc(getDb(), 'team_config', 'main_store')), 8000);
+    await withConnectivityTimeout(getDocFromServer(doc(getDb(), 'test', 'connection')), 8000);
     console.log('Firebase Firestore connection active.');
   } catch (error) {
     if (isFirestoreInternalAssertionError(error)) {
@@ -488,5 +488,8 @@ export async function testConnection() {
   }
 }
 
-// Startup Firebase testConnection disabled to keep app fast and independent of Firestore quota.
+if (typeof window !== 'undefined') {
+  void testConnection();
+}
+
 

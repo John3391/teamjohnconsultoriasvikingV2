@@ -17,6 +17,31 @@
           "type": "string",
           "maxLength": 50
         },
+        "ph": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "mustChangePassword": {
+          "type": "boolean"
+        },
+        "tempPasswordUpdatedAt": {
+          "type": "string"
+        },
+        "tempPasswordPreview": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "passwordUpdatedAt": {
+          "type": "string"
+        },
+        "passwordNote": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 40
+        },
         "photo": {
           "type": "string"
         },
@@ -164,6 +189,30 @@
         },
         "anamnesis": {
           "type": "object"
+        },
+        "bwTarget": {
+          "type": "number"
+        },
+        "bwGoalType": {
+          "type": "string"
+        },
+        "waterTargetMl": {
+          "type": "number"
+        },
+        "waterLogs": {
+          "type": "object"
+        },
+        "blocked": {
+          "type": "boolean"
+        },
+        "overdueMessage": {
+          "type": "string"
+        },
+        "loadRoundingStep": {
+          "type": "number"
+        },
+        "rosterSummaryOnly": {
+          "type": "boolean"
         }
       },
       "required": ["id", "name", "user", "mod", "rm"]
@@ -339,6 +388,21 @@
           "type": "array"
         },
         "customDietTemplates": {
+          "type": "array"
+        },
+        "studentIds": {
+          "type": "array"
+        },
+        "students": {
+          "type": "array"
+        },
+        "pending": {
+          "type": "array"
+        },
+        "lib": {
+          "type": "array"
+        },
+        "removedTemplateIds": {
           "type": "array"
         }
       },

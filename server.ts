@@ -23,6 +23,7 @@ import {
   hasKvConfigured,
   listCollectionWithCache,
   readDocWithCache,
+  runWithConcurrency,
   writeDocWithCache,
 } from './api/_lib/dbSync';
 
@@ -1564,6 +1565,77 @@ ${
     }
   });
 
+  const buildSlimStudentSummary = (st: Record<string, any>): Record<string, any> => ({
+    id: st.id,
+    name: st.name || 'Aluno',
+    user: st.user || '',
+    ph: st.ph || '',
+    mod: st.mod || 'Powerlifting',
+    ...(st.division ? { division: st.division } : {}),
+    ...(Array.isArray(st.tags) && st.tags.length > 0 ? { tags: st.tags.slice(0, 15) } : {}),
+    bw: typeof st.bw === 'number' ? st.bw : 80,
+    rm: st.rm && typeof st.rm === 'object' ? st.rm : { Agachamento: 0, Supino: 0, Terra: 0 },
+    ...(st.rmTargets ? { rmTargets: st.rmTargets } : {}),
+    ...(st.pay ? { pay: st.pay } : {}),
+    ...(st.seen ? { seen: st.seen } : {}),
+    ...(st.ps ? { ps: st.ps } : {}),
+    ...(st.lastWorkoutDate ? { lastWorkoutDate: st.lastWorkoutDate } : {}),
+    ...(st.lastWorkoutTime ? { lastWorkoutTime: st.lastWorkoutTime } : {}),
+    ...(typeof st.mustChangePassword === 'boolean' ? { mustChangePassword: st.mustChangePassword } : {}),
+    ...(st.tempPasswordPreview ? { tempPasswordPreview: st.tempPasswordPreview } : {}),
+    ...(st.tempPasswordUpdatedAt ? { tempPasswordUpdatedAt: st.tempPasswordUpdatedAt } : {}),
+    ...(st.passwordUpdatedAt ? { passwordUpdatedAt: st.passwordUpdatedAt } : {}),
+    ...(st.passwordNote ? { passwordNote: st.passwordNote } : {}),
+    ...(st.phone ? { phone: st.phone } : {}),
+    ...(st.email ? { email: st.email } : {}),
+    ...(st.accessToken ? { accessToken: st.accessToken } : {}),
+    ...(typeof st.blocked === 'boolean' ? { blocked: st.blocked } : {}),
+    ...(st.overdueMessage ? { overdueMessage: st.overdueMessage } : {}),
+    ...(st.updatedAt ? { updatedAt: st.updatedAt } : {}),
+    photo: null,
+    weeks: [],
+    logs: [],
+    rosterSummaryOnly: true,
+  });
+
+  const buildCompactMainForFirestore = (mainStore: Record<string, any>): Record<string, any> => {
+    const rawStudents = Array.isArray(mainStore?.students) ? mainStore.students : [];
+    const studentIds = Array.from(
+      new Set([
+        ...(Array.isArray(mainStore?.studentIds) ? mainStore.studentIds : []),
+        ...rawStudents.map((s: any) => s?.id).filter(Boolean),
+      ])
+    ).map((id) => String(id));
+
+    const slimStudents = rawStudents
+      .filter((s: any) => s && s.id)
+      .map((s: any) => buildSlimStudentSummary(s));
+
+    const payload: Record<string, any> = {
+      ...mainStore,
+      studentIds,
+      students: slimStudents,
+    };
+
+    // Guard strictly under Firestore 1 MiB document limit (~750 KB safe ceiling)
+    if (JSON.stringify(payload).length > 750_000) {
+      payload.students = slimStudents.map((s: any) => ({
+        id: s.id,
+        name: s.name,
+        user: s.user,
+        ph: s.ph,
+        mod: s.mod,
+        rm: s.rm,
+        updatedAt: s.updatedAt,
+        photo: null,
+        weeks: [],
+        logs: [],
+        rosterSummaryOnly: true,
+      }));
+    }
+    return payload;
+  };
+
   app.get('/api/sync', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     try {
@@ -1580,12 +1652,40 @@ ${
       const deletedSet = readDeletedStudentIds();
       const localStore = readStudentsStore();
       const diskMainStore = readMainStoreCache();
+      const remoteMainRes =
+        fresh || !diskMainStore
+          ? await readDocWithCache<Record<string, any>>('team_config', 'main_store', {
+              bypassMemory: fresh,
+            })
+          : { ok: true, data: null, source: 'express-cache' as const, quotaExceeded: false };
+
+      const remoteMainData = remoteMainRes.data || null;
       const mainRes = diskMainStore
-        ? { ok: true, data: diskMainStore, source: 'express-cache' as const, quotaExceeded: false }
-        : await readDocWithCache<Record<string, any>>('team_config', 'main_store', {
-            bypassMemory: fresh,
-          });
-      const resolvedMainRaw = mainRes.data || diskMainStore || null;
+        ? { ok: true, data: diskMainStore, source: 'express-cache' as const, quotaExceeded: Boolean(remoteMainRes.quotaExceeded) }
+        : remoteMainRes;
+
+      // Merge studentIds from both Express disk cache and Firestore main_store
+      const combinedStudentIds = Array.from(
+        new Set([
+          ...(Array.isArray(diskMainStore?.studentIds) ? diskMainStore!.studentIds : []),
+          ...(Array.isArray(diskMainStore?.students) ? diskMainStore!.students.map((s: any) => s?.id).filter(Boolean) : []),
+          ...(Array.isArray(remoteMainData?.studentIds) ? remoteMainData!.studentIds : []),
+          ...(Array.isArray(remoteMainData?.students) ? remoteMainData!.students.map((s: any) => s?.id).filter(Boolean) : []),
+        ])
+      ).map((id) => String(id));
+
+      const resolvedMainRaw = diskMainStore
+        ? {
+            ...diskMainStore,
+            ...(remoteMainData && !diskMainStore?.pubm ? { pubm: remoteMainData.pubm } : {}),
+            pending: Array.isArray(diskMainStore.pending) && diskMainStore.pending.length > 0
+              ? diskMainStore.pending
+              : Array.isArray(remoteMainData?.pending)
+              ? remoteMainData.pending
+              : [],
+            studentIds: combinedStudentIds,
+          }
+        : remoteMainData;
 
       if (studentId) {
         if (deletedSet.has(studentId)) {
@@ -1603,7 +1703,7 @@ ${
         const localRecord = localStore[studentId]?.student || null;
         const mainStudentRecord =
           Array.isArray(resolvedMainRaw?.students)
-            ? resolvedMainRaw!.students.find((s: any) => s?.id === studentId) || null
+            ? resolvedMainRaw!.students.find((s: any) => s?.id === studentId && !s?.rosterSummaryOnly) || null
             : null;
         const basePicked =
           localRecord && mainStudentRecord
@@ -1611,13 +1711,14 @@ ${
               ? localRecord
               : mainStudentRecord
             : localRecord || mainStudentRecord;
-        const stRes = basePicked
-          ? { ok: true, data: null, source: 'express-cache' as const, quotaExceeded: false }
-          : await readDocWithCache<Record<string, any>>('students', studentId, {
-              bypassMemory: fresh,
-            });
+        const stRes =
+          !fresh && basePicked
+            ? { ok: true, data: null, source: 'express-cache' as const, quotaExceeded: false }
+            : await readDocWithCache<Record<string, any>>('students', studentId, {
+                bypassMemory: fresh,
+              });
         const picked =
-          stRes.data && basePicked
+          stRes.data && !stRes.data.rosterSummaryOnly && basePicked
             ? String(stRes.data.updatedAt || '') >= String(basePicked.updatedAt || '')
               ? stRes.data
               : basePicked
@@ -1634,49 +1735,86 @@ ${
         });
       }
 
-      const [studentsRes, pendingRes] = diskMainStore
-        ? [
-            { ok: true, data: [] as Record<string, any>[], source: 'express-cache' as const, quotaExceeded: false },
-            { ok: true, data: [] as Record<string, any>[], source: 'express-cache' as const, quotaExceeded: false },
-          ]
-        : await Promise.all([
-            listCollectionWithCache<Record<string, any>>('students', {
-              bypassMemory: fresh,
-            }),
-            listCollectionWithCache<Record<string, any>>('pending_students', {
-              bypassMemory: fresh,
-            }),
-          ]);
+      const [studentsRes, pendingRes] = await Promise.all([
+        listCollectionWithCache<Record<string, any>>('students', {
+          bypassMemory: fresh,
+        }),
+        listCollectionWithCache<Record<string, any>>('pending_students', {
+          bypassMemory: fresh,
+        }),
+      ]);
 
       const mergedMap = new Map<string, any>();
+      const latestBackup = readLatestAutoBackup();
+      const backupStudents = Array.isArray(latestBackup?.students) ? latestBackup.students : [];
+
       const upsertStudent = (st: any) => {
         if (!st?.id || deletedSet.has(String(st.id))) return;
-        const existing = mergedMap.get(st.id);
-        if (!existing || String(st.updatedAt || '') >= String(existing.updatedAt || '')) {
-          mergedMap.set(st.id, st);
+        const sid = String(st.id);
+        const existing = mergedMap.get(sid);
+        const incomingIsSummary = Boolean(st.rosterSummaryOnly);
+        const existingIsFull = Boolean(existing && !existing.rosterSummaryOnly);
+        // Never overwrite a full student record with a lightweight rosterSummaryOnly entry
+        if (existingIsFull && incomingIsSummary) return;
+        if (!existing || (!existingIsFull && !incomingIsSummary) || String(st.updatedAt || '') >= String(existing.updatedAt || '')) {
+          mergedMap.set(sid, st);
         }
       };
 
+      backupStudents.forEach(upsertStudent);
+      if (Array.isArray(remoteMainData?.students)) {
+        remoteMainData!.students.forEach(upsertStudent);
+      }
       if (Array.isArray(resolvedMainRaw?.students)) {
         resolvedMainRaw!.students.forEach(upsertStudent);
       }
       (studentsRes.data || []).forEach(upsertStudent);
       Object.values(localStore).forEach((rec) => upsertStudent(rec?.student));
 
+      // Hydrate any missing or rosterSummaryOnly student IDs directly via single-doc Firestore GET /students/{id}
+      const idsToHydrate = Array.from(
+        new Set([...combinedStudentIds, ...Array.from(mergedMap.keys())])
+      ).filter((id) => {
+        if (!id || deletedSet.has(id)) return false;
+        const cur = mergedMap.get(id);
+        return !cur || Boolean(cur.rosterSummaryOnly);
+      });
+
+      if (idsToHydrate.length > 0 && !remoteMainRes.quotaExceeded) {
+        const fetchedDocs = await runWithConcurrency(idsToHydrate, 8, async (id) => ({
+          id,
+          res: await readDocWithCache<Record<string, any>>('students', id, { bypassMemory: fresh }),
+        }));
+        for (const item of fetchedDocs) {
+          if (item.res.ok && item.res.data && !item.res.data.rosterSummaryOnly) {
+            upsertStudent(item.res.data);
+          }
+        }
+      }
+
+      const finalStudentsList = Array.from(mergedMap.values());
+      const finalStudentIds = finalStudentsList.map((s) => String(s.id));
+
       const mergedMainStore = resolvedMainRaw
         ? {
             ...resolvedMainRaw,
-            students: Array.from(mergedMap.values()),
+            studentIds: finalStudentIds,
+            students: finalStudentsList,
           }
         : null;
 
       const localPendingMap = readPendingStudentsStore();
       const mergedPendingMap = new Map<string, any>();
+      if (Array.isArray(remoteMainData?.pending)) {
+        remoteMainData.pending.forEach((p: any) => {
+          if (p?.id && !mergedMap.has(p.id)) mergedPendingMap.set(p.id, p);
+        });
+      }
       (pendingRes.data || []).forEach((p) => {
-        if (p?.id) mergedPendingMap.set(p.id, p);
+        if (p?.id && !mergedMap.has(p.id)) mergedPendingMap.set(p.id, p);
       });
       Object.values(localPendingMap).forEach((p: any) => {
-        if (p?.id) {
+        if (p?.id && !mergedMap.has(p.id)) {
           mergedPendingMap.set(p.id, p);
         }
       });
@@ -1684,7 +1822,7 @@ ${
       return res.json({
         ok: Boolean(mergedMainStore || studentsRes.ok || pendingRes.ok || mergedMap.size > 0 || mergedPendingMap.size > 0),
         mainStore: mergedMainStore,
-        students: Array.from(mergedMap.values()),
+        students: finalStudentsList,
         pendingStudents: Array.from(mergedPendingMap.values()),
         deletedStudentIds: Array.from(deletedSet),
         source:
@@ -1932,8 +2070,9 @@ ${
             if (!st?.id) return;
             const sid = String(st.id);
             if (deletedSet.has(sid)) return;
+            if (st.rosterSummaryOnly) return; // Never overwrite full student records with slim manifest summaries
             const prev = mainStudentsMap.get(sid);
-            if (!prev || String(st.updatedAt || '') >= String(prev.updatedAt || '')) {
+            if (!prev || prev.rosterSummaryOnly || String(st.updatedAt || '') >= String(prev.updatedAt || '')) {
               mainStudentsMap.set(sid, st);
             }
             const cachedRec = localStore[sid]?.student;
@@ -1947,14 +2086,17 @@ ${
           });
         }
 
+        const consolidatedStudents = Array.from(mainStudentsMap.values());
         resolvedMainToSave = {
           ...mainStore,
-          students: Array.from(mainStudentsMap.values()),
+          studentIds: consolidatedStudents.map((st: any) => String(st.id)),
+          students: consolidatedStudents,
         };
 
         writeMainStoreCache(resolvedMainToSave);
         kvSynced = true;
-        const wMain = await writeDocWithCache('team_config', 'main_store', resolvedMainToSave, {
+        const firestoreMainPayload = buildCompactMainForFirestore(resolvedMainToSave);
+        const wMain = await writeDocWithCache('team_config', 'main_store', firestoreMainPayload, {
           skipFirestore,
         });
         mainSynced = true;

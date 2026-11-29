@@ -733,6 +733,7 @@ export interface Student {
   accessToken?: string; // Coach-generated direct access token for 1-tap student login links
   anamnesis?: StudentAnamnesis; // Coach-scheduled initial health anamnesis & responses
   updatedAt?: string; // ISO timestamp of last update to this student document
+  rosterSummaryOnly?: boolean; // True when loaded only from slim team_config/main_store manifest before full /students/{id} hydration
 }
 
 export interface PendingStudent {
@@ -794,6 +795,7 @@ export interface TeamStore {
   name: string;
   logo: string | null;
   students: Student[];
+  studentIds?: string[]; // Authoritative list of registered student IDs for reliable cross-device Firestore lookup
   pending: PendingStudent[];
   lib: ExerciseLibraryItem[];
   removedLibNames?: string[];
@@ -838,4 +840,14 @@ export interface ChatMessage {
   readByStudent?: boolean;
   pendingSync?: boolean;
 }
+
+export interface SyncLogEntry {
+  id: string;
+  timestamp: string;
+  type: 'success' | 'error' | 'info' | 'warn';
+  source: string;
+  message: string;
+  details?: string;
+}
+
 

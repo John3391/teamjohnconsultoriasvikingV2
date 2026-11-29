@@ -1,11 +1,7 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    
-    function isSignedIn() {
-      return request.auth != null;
-    }
-    
+
     function isValidId(id) {
       return id is string && id.size() > 0 && id.size() <= 128;
     }
@@ -15,9 +11,35 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // Startup connection check document
+    match /test/connection {
+      allow get: if true;
+      allow write: if false;
+    }
+
+    function isValidStudent(data) {
+      return data.keys().hasAll(['id', 'name', 'user', 'mod', 'rm']) &&
+        data.id is string && data.id.size() > 0 && data.id.size() <= 128 &&
+        data.name is string && data.name.size() > 0 && data.name.size() <= 100 &&
+        data.user is string && data.user.size() > 0 && data.user.size() <= 50 &&
+        data.mod is string && data.mod.size() > 0 && data.mod.size() <= 50 &&
+        data.rm is map &&
+        (!('ph' in data) || data.ph == null || (data.ph is string && data.ph.size() <= 128)) &&
+        (!('division' in data) || data.division == null || (data.division is string && data.division.size() <= 30)) &&
+        (!('email' in data) || data.email == null || (data.email is string && data.email.size() <= 160)) &&
+        (!('phone' in data) || data.phone == null || (data.phone is string && data.phone.size() <= 40)) &&
+        (!('photo' in data) || data.photo == null || (data.photo is string && data.photo.size() <= 500000)) &&
+        (!('tags' in data) || data.tags == null || (data.tags is list && data.tags.size() <= 50)) &&
+        (!('weeks' in data) || data.weeks == null || (data.weeks is list && data.weeks.size() <= 200)) &&
+        (!('logs' in data) || data.logs == null || (data.logs is list && data.logs.size() <= 5000));
+    }
+
     // Students collection
     match /students/{studentId} {
-      allow read, write: if true;
+      allow get: if isValidId(studentId);
+      allow list: if true;
+      allow create, update: if isValidId(studentId) && isValidStudent(request.resource.data);
+      allow delete: if isValidId(studentId);
     }
 
     function isValidPendingStudent(data) {
@@ -32,31 +54,55 @@ service cloud.firestore {
         data.mod is string && data.mod.size() > 0 && data.mod.size() <= 50 &&
         data.rm is map &&
         (!('division' in data) || data.division == null || (data.division is string && data.division.size() <= 30)) &&
-        (!('tags' in data) || data.tags == null || data.tags is list) &&
+        (!('tags' in data) || data.tags == null || (data.tags is list && data.tags.size() <= 30)) &&
         (!('photo' in data) || data.photo == null || (data.photo is string && data.photo.size() <= 350000)) &&
         (!('createdAt' in data) || data.createdAt == null || (data.createdAt is string && data.createdAt.size() <= 64));
     }
 
     // Pending students collection
     match /pending_students/{pendingId} {
-      allow read: if true;
+      allow get: if isValidId(pendingId);
+      allow list: if true;
       allow create, update: if isValidId(pendingId) && isValidPendingStudent(request.resource.data);
       allow delete: if isValidId(pendingId);
     }
 
     // Exercise library collection
     match /exercise_library/{exerciseId} {
-      allow read, write: if true;
+      allow get: if isValidId(exerciseId);
+      allow list: if true;
+      allow create, update: if isValidId(exerciseId) &&
+        request.resource.data.keys().hasAll(['n', 'g']) &&
+        request.resource.data.n is string && request.resource.data.n.size() > 0 && request.resource.data.n.size() <= 100 &&
+        request.resource.data.g is string && request.resource.data.g.size() > 0 && request.resource.data.g.size() <= 50;
+      allow delete: if isValidId(exerciseId);
     }
 
     // Workout templates collection
     match /workout_templates/{templateId} {
-      allow read, write: if true;
+      allow get: if isValidId(templateId);
+      allow list: if true;
+      allow create, update: if isValidId(templateId) &&
+        request.resource.data.keys().hasAll(['id', 'name']) &&
+        request.resource.data.id is string && request.resource.data.id.size() > 0 && request.resource.data.id.size() <= 128 &&
+        request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 120;
+      allow delete: if isValidId(templateId);
+    }
+
+    function isValidTeamConfig(data) {
+      return data.keys().hasAll(['name']) &&
+        data.name is string && data.name.size() > 0 && data.name.size() <= 100 &&
+        (!('studentIds' in data) || data.studentIds == null || (data.studentIds is list && data.studentIds.size() <= 1000)) &&
+        (!('students' in data) || data.students == null || (data.students is list && data.students.size() <= 1000)) &&
+        (!('pending' in data) || data.pending == null || (data.pending is list && data.pending.size() <= 500));
     }
 
     // Team configuration
     match /team_config/{configId} {
-      allow read, write: if true;
+      allow get: if isValidId(configId);
+      allow list: if true;
+      allow create, update: if isValidId(configId) && isValidTeamConfig(request.resource.data);
+      allow delete: if isValidId(configId);
     }
 
     function isValidChatMessage(data) {
@@ -82,7 +128,8 @@ service cloud.firestore {
 
     // Coach-Student Chat messages collection
     match /chat_messages/{messageId} {
-      allow read: if true;
+      allow get: if isValidId(messageId);
+      allow list: if true;
       allow create: if isValidId(messageId) && isValidChatMessage(request.resource.data);
       allow update: if isValidId(messageId) && isValidChatMessage(request.resource.data);
       allow delete: if isValidId(messageId);
@@ -111,14 +158,16 @@ service cloud.firestore {
     }
 
     match /chat_media/{mediaId} {
-      allow read: if true;
+      allow get: if isValidId(mediaId);
+      allow list: if true;
       allow create: if isValidId(mediaId) && isValidChatMedia(request.resource.data);
       allow update: if false;
       allow delete: if isValidId(mediaId);
     }
 
     match /chat_media_chunks/{chunkId} {
-      allow read: if true;
+      allow get: if isValidId(chunkId);
+      allow list: if true;
       allow create: if isValidId(chunkId) && isValidChatMediaChunk(request.resource.data);
       allow update: if false;
       allow delete: if isValidId(chunkId);

@@ -38,6 +38,7 @@ export const MobileTransferModal: React.FC<MobileTransferModalProps> = ({
   const [isSyncingCloud, setIsSyncingCloud] = useState(false);
   const [cloudResult, setCloudResult] = useState<{
     studentCount: number;
+    firestoreCount: number;
     firestoreSynced: boolean;
     kvSynced: boolean;
     syncedAt: string;
@@ -77,6 +78,7 @@ export const MobileTransferModal: React.FC<MobileTransferModalProps> = ({
       if (res.ok) {
         setCloudResult({
           studentCount: res.studentCount,
+          firestoreCount: res.firestoreCount,
           firestoreSynced: res.firestoreSynced,
           kvSynced: res.kvSynced,
           syncedAt: new Date().toLocaleTimeString('pt-BR', {
@@ -86,7 +88,9 @@ export const MobileTransferModal: React.FC<MobileTransferModalProps> = ({
         });
         onBackupCreated?.();
         appToast(
-          `${res.studentCount} aluno(s) salvo(s) e sincronizado(s)! Já pode abrir o app no navegador do celular.`,
+          res.firestoreSynced
+            ? `${res.firestoreCount || res.studentCount} de ${res.studentCount} aluno(s) salvos no Firebase (Nuvem) e Servidor! Já pode acessar no PC e no celular.`
+            : `${res.studentCount} aluno(s) salvo(s) no servidor! Já pode abrir o app no navegador do celular.`,
           'success'
         );
       } else {
@@ -216,10 +220,10 @@ export const MobileTransferModal: React.FC<MobileTransferModalProps> = ({
           <div className="p-4 rounded-xl bg-[#1a100f] border border-[#d9ac3c]/45 space-y-3">
             <div className="space-y-1">
               <h3 className="font-cinzel text-sm font-bold text-[#d9ac3c]">
-                1. Sincronizar na Nuvem e Abrir no Celular (Mais Rápido)
+                1. Salvar Todos no Firebase (PC e Celular)
               </h3>
               <p className="text-xs text-[#ab9a86] leading-relaxed">
-                Envia todos os alunos, senhas e treinos salvos neste navegador para o servidor e nuvem, depois basta abrir o link no navegador do celular.
+                Envia todos os alunos cadastrados, senhas e treinos deste navegador para o Firebase (nuvem) e para o servidor, permitindo acesso completo no PC e no celular.
               </p>
             </div>
 
@@ -232,12 +236,12 @@ export const MobileTransferModal: React.FC<MobileTransferModalProps> = ({
               {isSyncingCloud ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>Salvando e sincronizando {store.students.length} aluno(s)...</span>
+                  <span>Salvando {store.students.length} aluno(s) no Firebase...</span>
                 </>
               ) : (
                 <>
                   <CloudUpload className="w-4 h-4" />
-                  <span>Salvar Todos os Alunos na Nuvem Agora</span>
+                  <span>Salvar Todos os Alunos no Firebase Agora</span>
                 </>
               )}
             </button>
@@ -246,8 +250,9 @@ export const MobileTransferModal: React.FC<MobileTransferModalProps> = ({
               <div className="p-2.5 rounded-lg bg-[#121c15] border border-emerald-500/50 text-xs text-emerald-200 flex items-center gap-2">
                 <Check className="w-4 h-4 text-emerald-400 shrink-0" />
                 <span>
-                  {cloudResult.studentCount} aluno(s) salvo(s) às {cloudResult.syncedAt} (
-                  {cloudResult.firestoreSynced ? 'Nuvem + Servidor' : 'Servidor'}).
+                  {cloudResult.firestoreSynced
+                    ? `${cloudResult.firestoreCount || cloudResult.studentCount} de ${cloudResult.studentCount} aluno(s) salvos no Firebase + Servidor às ${cloudResult.syncedAt}.`
+                    : `${cloudResult.studentCount} aluno(s) salvos no Servidor às ${cloudResult.syncedAt}.`}
                 </span>
               </div>
             )}

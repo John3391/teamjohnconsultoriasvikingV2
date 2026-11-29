@@ -8,9 +8,10 @@ import {
   updateStudentInStore,
   generateStudentAccessToken,
   buildStudentDirectAccessUrl,
+  syncAllStudentsForTransfer,
 } from '../utils/storage';
 import { IMAGE_ACCEPT_ATTR, compressImageToDataUrl } from '../utils/imageUpload';
-import { Plus, Camera, Edit, Trash2, Calendar, TrendingUp, X, Target, Layers, AlertTriangle, Clock, Tag, Search, Link2, RefreshCw, ClipboardCheck, KeyRound, Phone, Check, Smartphone } from 'lucide-react';
+import { Plus, Camera, Edit, Trash2, Calendar, TrendingUp, X, Target, Layers, AlertTriangle, Clock, Tag, Search, Link2, RefreshCw, ClipboardCheck, KeyRound, Phone, Check, Smartphone, CloudUpload, Loader2 } from 'lucide-react';
 import { ApplyTemplateModal } from '../components/ApplyTemplateModal';
 import { StudentPasswordResetModal } from '../components/StudentPasswordResetModal';
 import { StudentPasswordsDirectoryModal } from '../components/StudentPasswordsDirectoryModal';
@@ -65,6 +66,7 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
   const [passwordModalStudent, setPasswordModalStudent] = useState<Student | null>(null);
   const [showPasswordsDirectory, setShowPasswordsDirectory] = useState(false);
   const [showMobileTransfer, setShowMobileTransfer] = useState(false);
+  const [isSyncingAllFirebase, setIsSyncingAllFirebase] = useState(false);
 
   // Edit Student state
   const [editName, setEditName] = useState('');
@@ -356,6 +358,30 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
     appToast(`Link direto: ${directUrl}`, 'info');
   };
 
+  const handleSyncAllToFirebase = async () => {
+    if (isSyncingAllFirebase) return;
+    setIsSyncingAllFirebase(true);
+    try {
+      const latest = getLatestStore();
+      const res = await syncAllStudentsForTransfer(latest);
+      if (res.ok) {
+        appToast(
+          res.firestoreSynced
+            ? `${res.firestoreCount || res.studentCount} de ${res.studentCount} aluno(s) salvos no Firebase (Nuvem) e Servidor! Disponível no PC e celular.`
+            : `${res.studentCount} aluno(s) salvos no servidor!`,
+          'success'
+        );
+      } else {
+        appToast(
+          res.error || 'Não foi possível salvar todos os alunos no Firebase agora. Tente novamente.',
+          'error'
+        );
+      }
+    } finally {
+      setIsSyncingAllFirebase(false);
+    }
+  };
+
   const handleUpdatePhoto = (id: string, file: File) => {
     processImage(file, (url) => {
       const updatedStore = updateStudentInStore(
@@ -470,6 +496,24 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
 
           {!readOnly && (
             <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => void handleSyncAllToFirebase()}
+                disabled={isSyncingAllFirebase}
+                className="px-3.5 py-2.5 rounded-xl bg-[#132c1d] border border-emerald-500/60 text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-60 font-bold text-xs sm:text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                title="Cadastrar e salvar todos os alunos no Firebase (Nuvem) e Servidor para acesso no PC e celular"
+              >
+                {isSyncingAllFirebase ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <CloudUpload className="w-4 h-4" />
+                )}
+                <span>
+                  {isSyncingAllFirebase
+                    ? 'Salvando no Firebase...'
+                    : `Salvar no Firebase (${store.students.length})`}
+                </span>
+              </button>
               <button
                 type="button"
                 onClick={() => setShowMobileTransfer(true)}

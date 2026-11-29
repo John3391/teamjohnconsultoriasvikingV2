@@ -1,4 +1,4 @@
-import { TeamStore, Student, PendingStudent, ExerciseLibraryItem, UserSession, SavedStudentAccount, WorkoutTemplate, MuscleGroup, ChatMessage, HabitPillar, DailyHabitEntry, WorkoutDeliveryNotice, WorkoutDeliveryStatus, WeekPeriod, WeekActivityLogAction, WeekActivityLogEntry, StudentDietPlan } from '../types';
+import { TeamStore, Student, PendingStudent, ExerciseLibraryItem, UserSession, SavedStudentAccount, WorkoutTemplate, MuscleGroup, ChatMessage, HabitPillar, DailyHabitEntry, WorkoutDeliveryNotice, WorkoutDeliveryStatus, WeekPeriod, WeekActivityLogAction, WeekActivityLogEntry, StudentDietPlan, SyncLogEntry } from '../types';
 import { e1, iso, uid, hashPassword, genWeeks, COACH_HASH, isPowerliftingExercise, getExerciseStandardDescription, getExerciseSetsCount } from './calc';
 import {
   Bytes,
@@ -2121,6 +2121,39 @@ const tripQuotaCircuitBreaker = () => {
   }
 };
 
+const buildSlimStudentSummaryForManifest = (st: Student): Student => ({
+  id: st.id,
+  name: st.name || 'Aluno',
+  user: st.user || '',
+  ph: st.ph || '',
+  photo: null,
+  mod: st.mod || 'Powerlifting',
+  ...(st.division ? { division: st.division } : {}),
+  ...(Array.isArray(st.tags) && st.tags.length > 0 ? { tags: st.tags.slice(0, 15) } : {}),
+  bw: typeof st.bw === 'number' ? st.bw : 80,
+  rm: st.rm && typeof st.rm === 'object' ? st.rm : { Agachamento: 0, Supino: 0, Terra: 0 },
+  ...(st.rmTargets ? { rmTargets: st.rmTargets } : {}),
+  ...(st.pay ? { pay: st.pay } : {}),
+  ...(st.seen ? { seen: st.seen } : {}),
+  ...(st.ps ? { ps: st.ps } : {}),
+  ...(st.lastWorkoutDate ? { lastWorkoutDate: st.lastWorkoutDate } : {}),
+  ...(st.lastWorkoutTime ? { lastWorkoutTime: st.lastWorkoutTime } : {}),
+  ...(typeof st.mustChangePassword === 'boolean' ? { mustChangePassword: st.mustChangePassword } : {}),
+  ...(st.tempPasswordPreview ? { tempPasswordPreview: st.tempPasswordPreview } : {}),
+  ...(st.tempPasswordUpdatedAt ? { tempPasswordUpdatedAt: st.tempPasswordUpdatedAt } : {}),
+  ...(st.passwordUpdatedAt ? { passwordUpdatedAt: st.passwordUpdatedAt } : {}),
+  ...(st.passwordNote ? { passwordNote: st.passwordNote } : {}),
+  ...(st.phone ? { phone: st.phone } : {}),
+  ...(st.email ? { email: st.email } : {}),
+  ...(st.accessToken ? { accessToken: st.accessToken } : {}),
+  ...(typeof st.blocked === 'boolean' ? { blocked: st.blocked } : {}),
+  ...(st.overdueMessage ? { overdueMessage: st.overdueMessage } : {}),
+  ...(st.updatedAt ? { updatedAt: st.updatedAt } : {}),
+  weeks: [],
+  logs: [],
+  rosterSummaryOnly: true,
+});
+
 const compactStoreForRemote = (store: TeamStore): TeamStore => {
   const libNames = new Set((store.lib || []).map((ex) => ex.n));
   const customOrModifiedLib = (store.lib || []).filter((ex) => !isUnmodifiedDefaultLibItem(ex));
@@ -2128,13 +2161,46 @@ const compactStoreForRemote = (store: TeamStore): TeamStore => {
   const mergedRemoved = Array.from(
     new Set([...(store.removedLibNames || []).filter((n) => !libNames.has(n)), ...removedBuiltIns])
   );
+  const students = (store.students || []).map(compactStudentForRemote);
 
   return {
     ...store,
-    students: (store.students || []).map(compactStudentForRemote),
+    studentIds: Array.from(new Set(students.map((s) => s.id).filter(Boolean))),
+    students,
     lib: customOrModifiedLib,
     removedLibNames: mergedRemoved,
   };
+};
+
+// Firestore enforces a strict 1 MiB per-document limit.
+// team_config/main_store stores studentIds + slim roster summaries while full student records live in /students/{id}.
+const compactMainStoreForFirestore = (store: TeamStore): TeamStore => {
+  const compacted = compactStoreForRemote(store);
+  const slimStudents = compacted.students.map(buildSlimStudentSummaryForManifest);
+  const manifest: TeamStore = {
+    ...compacted,
+    studentIds: Array.from(new Set(compacted.students.map((s) => s.id).filter(Boolean))),
+    students: slimStudents,
+  };
+  try {
+    if (JSON.stringify(manifest).length > 750_000) {
+      manifest.students = slimStudents.map((s) => ({
+        id: s.id,
+        name: s.name,
+        user: s.user,
+        ph: s.ph,
+        photo: null,
+        mod: s.mod,
+        bw: s.bw,
+        rm: s.rm,
+        weeks: [],
+        logs: [],
+        updatedAt: s.updatedAt,
+        rosterSummaryOnly: true,
+      }));
+    }
+  } catch {}
+  return manifest;
 };
 
 const STORAGE_BACKUP_KEY = 'tj_team_store_backup_v2';
@@ -2802,14 +2868,24 @@ const buildMergedRemoteStore = (
     mergedStudentsMap.set(s.id, s);
   });
 
-  // 2. Overlay per-student isolated docs whenever newer or missing updatedAt in main_store
+  // 2. Overlay per-student isolated docs whenever full, newer, or replacing a slim manifest summary
   studentDocs.forEach((docStudent, id) => {
     if (isStudentDeleted(id)) return;
     const normalizedDoc = normalizeStudentRecord({ ...docStudent }, false);
     if (!normalizedDoc) return;
+    if (!docStudent.rosterSummaryOnly && normalizedDoc.rosterSummaryOnly) {
+      delete normalizedDoc.rosterSummaryOnly;
+    }
     const existing = mergedStudentsMap.get(id);
     if (!existing) {
       mergedStudentsMap.set(id, normalizedDoc);
+      return;
+    }
+    if (existing.rosterSummaryOnly && !normalizedDoc.rosterSummaryOnly) {
+      mergedStudentsMap.set(id, normalizedDoc);
+      return;
+    }
+    if (!existing.rosterSummaryOnly && normalizedDoc.rosterSummaryOnly) {
       return;
     }
     const docTs = normalizedDoc.updatedAt || '';
@@ -2837,6 +2913,29 @@ const buildMergedRemoteStore = (
         (localSt.user === 'ragnar' || localSt.user === 'freya') &&
         (localSt.name === 'Ragnar Lima' || localSt.name === 'Freya Santos');
       if (!isUneditedStarterSeed) {
+        mergedStudentsMap.set(id, localSt);
+      }
+      return;
+    }
+    // Never let a slim manifest summary (weeks: [], logs: [], photo: null) wipe out a full local student record
+    if (remoteSt.rosterSummaryOnly && !localSt.rosterSummaryOnly) {
+      const remoteTs = remoteSt.updatedAt || '';
+      const localTs = localSt.updatedAt || '';
+      if (remoteTs > localTs) {
+        mergedStudentsMap.set(id, {
+          ...localSt,
+          name: remoteSt.name || localSt.name,
+          user: remoteSt.user || localSt.user,
+          ph: remoteSt.ph || localSt.ph,
+          mustChangePassword: remoteSt.mustChangePassword ?? localSt.mustChangePassword,
+          tempPasswordPreview: remoteSt.tempPasswordPreview ?? localSt.tempPasswordPreview,
+          tempPasswordUpdatedAt: remoteSt.tempPasswordUpdatedAt ?? localSt.tempPasswordUpdatedAt,
+          passwordUpdatedAt: remoteSt.passwordUpdatedAt ?? localSt.passwordUpdatedAt,
+          accessToken: remoteSt.accessToken || localSt.accessToken,
+          blocked: remoteSt.blocked ?? localSt.blocked,
+          overdueMessage: remoteSt.overdueMessage ?? localSt.overdueMessage,
+        });
+      } else {
         mergedStudentsMap.set(id, localSt);
       }
       return;
@@ -2873,6 +2972,7 @@ const buildMergedRemoteStore = (
 
   return {
     ...baseNormalized,
+    studentIds: orderedIds,
     students: orderedIds.map((id) => mergedStudentsMap.get(id)!).filter(Boolean),
     pending: Array.from(mergedPendingMap.values()),
   };
@@ -2880,6 +2980,7 @@ const buildMergedRemoteStore = (
 
 const compactStudentForRemote = (student: Student): Student => {
   const cloned: Student = JSON.parse(JSON.stringify(student));
+  delete cloned.rosterSummaryOnly;
   if (cloned.dietPlan) {
     if (Array.isArray(cloned.dietPlan.versions) && cloned.dietPlan.versions.length > 5) {
       cloned.dietPlan.versions = cloned.dietPlan.versions.slice(0, 5);
@@ -3120,19 +3221,21 @@ export const syncStoreToFirebase = async (store: TeamStore): Promise<boolean> =>
     if (pendingMainConfigSync) {
       const authoritative = getLatestStore();
       const compacted = compactStoreForRemote(authoritative);
-      const compactedJson = JSON.stringify(compacted);
+      const firestoreManifest = compactMainStoreForFirestore(authoritative);
+      const compactedJson = JSON.stringify(firestoreManifest);
       if (compactedJson !== lastSyncedRemoteJson) {
-        const cleanPayload = JSON.parse(compactedJson) as TeamStore;
+        const cleanFirestorePayload = JSON.parse(compactedJson) as TeamStore;
+        const cleanExpressPayload = JSON.parse(JSON.stringify(compacted)) as TeamStore;
         let mainWrittenDirectly = false;
         if (!isFirestoreSdkUnavailable()) {
           try {
-            await withWriteTimeout(setDoc(doc(getDb(), 'team_config', 'main_store'), cleanPayload));
+            await withWriteTimeout(setDoc(doc(getDb(), 'team_config', 'main_store'), cleanFirestorePayload));
             mainWrittenDirectly = true;
-            // Keep Express/KV cache warm without writing a duplicate copy to Firestore
+            // Keep Express/KV cache warm with full roster without duplicating Firestore write
             void safeFetchApiJson('/api/sync', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ mainStore: cleanPayload, skipFirestore: true }),
+              body: JSON.stringify({ mainStore: cleanExpressPayload, skipFirestore: true }),
             });
           } catch (mainErr) {
             if (isFirestoreInternalAssertionError(mainErr)) {
@@ -3141,7 +3244,7 @@ export const syncStoreToFirebase = async (store: TeamStore): Promise<boolean> =>
               void safeFetchApiJson('/api/sync', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ mainStore: cleanPayload, skipFirestore: true }),
+                body: JSON.stringify({ mainStore: cleanExpressPayload, skipFirestore: true }),
               });
               throw mainErr;
             }
@@ -3158,7 +3261,7 @@ export const syncStoreToFirebase = async (store: TeamStore): Promise<boolean> =>
           }>('/api/sync', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ mainStore: cleanPayload }),
+            body: JSON.stringify({ mainStore: cleanExpressPayload }),
           });
           if (relayMain.data?.quotaExceeded) {
             if (relayMain.data?.kvSynced) {
@@ -3212,8 +3315,18 @@ export const syncStoreToFirebase = async (store: TeamStore): Promise<boolean> =>
       hasPending: stillPending,
       connectionSource: isFirestoreSdkUnavailable() ? 'server-fallback' : 'firestore',
     });
+    addSyncLog({
+      type: 'success',
+      source: 'syncStoreToFirebase',
+      message: `Nuvem sincronizada com sucesso (${syncedStudentIds.length} alunos).`,
+    });
     return true;
   } catch (err) {
+    addSyncLog({
+      type: 'error',
+      source: 'syncStoreToFirebase',
+      message: `Erro na sincronização com nuvem: ${String((err as any)?.message || err)}`,
+    });
     if (syncedStudentIds.length > 0) {
       const unsynced = readUnsyncedStudentIds();
       syncedStudentIds.forEach((id) => unsynced.delete(id));
@@ -3322,9 +3435,20 @@ export const flushPendingStoreSync = async (): Promise<boolean> => {
       updateSyncStatus({
         phase: 'synced',
         hasPending: hasPendingSyncWork(),
-        connectionSource: 'server-fallback',
+        connectionSource: isFirestoreSdkUnavailable() ? 'server-fallback' : 'firestore',
       });
       return true;
+    }
+
+    // Primary path: sync directly to Firebase Firestore + Express server cache
+    if (!isRemoteSyncQuotaBlocked()) {
+      const firebaseOk = await syncStoreToFirebase(latest);
+      if (firebaseOk) {
+        return true;
+      }
+      if (!hasPendingStoreWork()) {
+        return true;
+      }
     }
 
     remoteSyncInFlight = true;
@@ -3367,7 +3491,7 @@ export const flushPendingStoreSync = async (): Promise<boolean> => {
         }
       }
 
-      // 2. Push dirty individual student records
+      // 2. Push dirty individual student records to Express server backup
       if (pendingStudentMap.size > 0) {
         const entries = Array.from(pendingStudentMap.entries());
         for (const [id, st] of entries) {
@@ -3566,6 +3690,11 @@ export const refreshStoreFromServer = async (
     }>(url, undefined, 10000);
 
     if (!res.ok || !res.data) {
+      addSyncLog({
+        type: 'error',
+        source: 'refreshStoreFromServer',
+        message: 'Falha ao buscar dados do servidor (/api/sync).',
+      });
       updateSyncStatus({
         phase: 'offline',
         hasPending: hasPendingSyncWork(),
@@ -3610,6 +3739,11 @@ export const refreshStoreFromServer = async (
 
     if (serverMain) {
       lastRemoteMainStoreRaw = serverMain;
+      addSyncLog({
+        type: 'success',
+        source: 'refreshStoreFromServer',
+        message: `Servidor sincronizado com sucesso (${serverStudents.length} alunos carregados).`,
+      });
     }
 
     if (!scopedId) {
@@ -3841,6 +3975,61 @@ const attachStoreListeners = (
   };
 
   const currentDb = getDb();
+  const inFlightStudentHydrations = new Set<string>();
+
+  const hydrateMissingStudentsFromFirestore = async (candidateIds: string[]) => {
+    if (token !== storeSubToken || filterStudentId) return;
+    if (isRemoteSyncQuotaBlocked() || isFirestoreSdkUnavailable()) return;
+    const missingIds = candidateIds.filter((id) => {
+      if (!id || inFlightStudentHydrations.has(id)) return false;
+      if (pendingDeletedStudentIds.has(id) || recentlyDeletedStudentIds.has(id)) return false;
+      const existing = remoteStudentDocsMap.get(id);
+      return !existing || Boolean(existing.rosterSummaryOnly);
+    });
+    if (missingIds.length === 0) return;
+
+    missingIds.forEach((id) => inFlightStudentHydrations.add(id));
+    let anyHydrated = false;
+    try {
+      for (let i = 0; i < missingIds.length; i += 4) {
+        if (token !== storeSubToken || isRemoteSyncQuotaBlocked()) break;
+        const batchIds = missingIds.slice(i, i + 4);
+        await Promise.all(
+          batchIds.map(async (id) => {
+            try {
+              const snap = await getDoc(doc(getDb(), 'students', id));
+              if (snap.exists()) {
+                const stData = snap.data() as Student;
+                if (stData?.id && !stData.rosterSummaryOnly) {
+                  remoteStudentDocsMap.set(stData.id, stData);
+                  anyHydrated = true;
+                  return;
+                }
+              }
+            } catch (err) {
+              if (isQuotaExceededError(err)) {
+                tripQuotaCircuitBreaker();
+                return;
+              }
+            }
+            // Fallback to single-student Express/Firestore REST endpoint
+            const apiRes = await safeFetchApiJson<{ ok?: boolean; student?: Student }>(
+              `/api/students/${encodeURIComponent(id)}`
+            );
+            if (apiRes.ok && apiRes.data?.student && !apiRes.data.student.rosterSummaryOnly) {
+              remoteStudentDocsMap.set(apiRes.data.student.id, apiRes.data.student);
+              anyHydrated = true;
+            }
+          })
+        );
+      }
+      if (anyHydrated && token === storeSubToken) {
+        emitMergedFromRemote();
+      }
+    } finally {
+      missingIds.forEach((id) => inFlightStudentHydrations.delete(id));
+    }
+  };
 
   const unsubMain = onSnapshot(
     doc(currentDb, 'team_config', 'main_store'),
@@ -3853,12 +4042,25 @@ const attachStoreListeners = (
       try {
         const normalizedMain = normalizeStore(lastRemoteMainStoreRaw);
         if (typeof lastRemoteMainStoreRaw?.pubm === 'number' && lastRemoteMainStoreRaw.pubm >= 2) {
-          lastSyncedRemoteJson = JSON.stringify(compactStoreForRemote(normalizedMain));
+          lastSyncedRemoteJson = JSON.stringify(compactMainStoreForFirestore(normalizedMain));
         } else {
           lastSyncedRemoteJson = null;
         }
       } catch {}
+
+      const manifestIds = Array.from(
+        new Set([
+          ...(Array.isArray(lastRemoteMainStoreRaw?.studentIds) ? lastRemoteMainStoreRaw!.studentIds : []),
+          ...(Array.isArray(lastRemoteMainStoreRaw?.students)
+            ? lastRemoteMainStoreRaw!.students.map((s) => s?.id).filter(Boolean)
+            : []),
+        ])
+      ).map((id) => String(id));
+
       emitMergedFromRemote();
+      if (!filterStudentId && manifestIds.length > 0) {
+        void hydrateMissingStudentsFromFirestore(manifestIds);
+      }
     },
     (error) => {
       if (isFirestoreInternalAssertionError(error)) {
@@ -3912,10 +4114,9 @@ const attachStoreListeners = (
           if (snapshot.metadata.hasPendingWrites) return;
           if (snapshot.empty && remoteStudentDocsMap.size === 0) return;
 
-          remoteStudentDocsMap.clear();
           snapshot.forEach((d) => {
             const stData = d.data() as Student;
-            if (stData && stData.id) {
+            if (stData && stData.id && !stData.rosterSummaryOnly) {
               remoteStudentDocsMap.set(stData.id, stData);
             }
           });
@@ -3928,6 +4129,22 @@ const attachStoreListeners = (
           }
           if (isQuotaExceededError(error)) {
             tripQuotaCircuitBreaker();
+            return;
+          }
+          const code = typeof error === 'object' && error !== null ? String((error as any).code || '') : '';
+          if (code === 'permission-denied') {
+            // Single-doc hydration via team_config/main_store studentIds handles full roster if collection list is restricted
+            const fallbackIds = Array.from(
+              new Set([
+                ...(Array.isArray(lastRemoteMainStoreRaw?.studentIds) ? lastRemoteMainStoreRaw!.studentIds : []),
+                ...(Array.isArray(lastRemoteMainStoreRaw?.students)
+                  ? lastRemoteMainStoreRaw!.students.map((s) => s?.id).filter(Boolean)
+                  : []),
+              ])
+            ).map((id) => String(id));
+            if (fallbackIds.length > 0) {
+              void hydrateMissingStudentsFromFirestore(fallbackIds);
+            }
             return;
           }
           if (!isConnectionError(error)) {
@@ -3958,6 +4175,10 @@ const attachStoreListeners = (
           }
           if (isQuotaExceededError(error)) {
             tripQuotaCircuitBreaker();
+            return;
+          }
+          const code = typeof error === 'object' && error !== null ? String((error as any).code || '') : '';
+          if (code === 'permission-denied') {
             return;
           }
           if (!isConnectionError(error)) {
@@ -4049,11 +4270,19 @@ export const subscribeToFirebaseStore = (
 ) => {
   activeStoreListenerCallback = onUpdate;
   activeFilterStudentId = filterStudentId ?? null;
+  storeSubToken += 1;
+  const myToken = storeSubToken;
   const latest = getLatestStore();
   if (latest) onUpdate(latest);
+  if (typeof window !== 'undefined' && !isRemoteSyncQuotaBlocked()) {
+    attachStoreListeners(myToken, onUpdate, activeFilterStudentId);
+  }
   return () => {
     if (activeStoreListenerCallback === onUpdate) {
       activeStoreListenerCallback = null;
+    }
+    if (storeSubToken === myToken) {
+      detachStoreSdkListeners(true);
     }
   };
 };
@@ -4723,13 +4952,20 @@ export const registerPendingStudent = async (
     ok?: boolean;
     blocked?: boolean;
     duplicate?: boolean;
+    firestoreSynced?: boolean;
     kvSynced?: boolean;
     error?: string;
   }>('/api/pending-students', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ pending: cleanPayload, skipFirestore: true }),
+    body: JSON.stringify({ pending: cleanPayload, skipFirestore: false }),
   });
+
+  if (!isFirestoreSdkUnavailable() && !isRemoteSyncQuotaBlocked() && relay.ok) {
+    try {
+      await withWriteTimeout(setDoc(doc(getDb(), 'pending_students', cleanPayload.id), cleanPayload));
+    } catch {}
+  }
 
   if (relay.data?.blocked) {
     return { ok: false, store: currentStore, blocked: true, error: relay.data.error };
@@ -6758,6 +6994,7 @@ export const syncAllStudentsForTransfer = async (
 ): Promise<{
   ok: boolean;
   studentCount: number;
+  firestoreCount: number;
   firestoreSynced: boolean;
   kvSynced: boolean;
   quotaExceeded: boolean;
@@ -6765,49 +7002,114 @@ export const syncAllStudentsForTransfer = async (
 }> => {
   const normalized = normalizeStore(store);
   const compacted = compactStoreForRemote(normalized);
+  const firestoreManifest = compactMainStoreForFirestore(normalized);
   const compactedStudents = compacted.students.map((st) => compactStudentForRemote(st));
 
   persistLocalStoreSnapshot(normalized, false);
 
   let anyOk = false;
+  let firestoreCount = 0;
   let firestoreSynced = false;
   let kvSynced = false;
   let quotaExceeded = false;
   let lastError: string | undefined;
 
-  // Push individual student docs in compact batches so every browser/device & Firestore receives all students
-  const BATCH_SIZE = 5;
-  for (let i = 0; i < compactedStudents.length; i += BATCH_SIZE) {
-    const batch = compactedStudents.slice(i, i + BATCH_SIZE);
-    const batchRes = await safeFetchApiJson<{
-      ok?: boolean;
-      firestoreSynced?: boolean;
-      kvSynced?: boolean;
-      quotaExceeded?: boolean;
-      error?: string;
-    }>(
-      '/api/sync',
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          students: batch,
-          skipFirestore: false,
-        }),
-      },
-      20000
+  // 1. Write each student directly to Firebase Firestore (/students/{id}) and Express server cache
+  const CONCURRENCY = 4;
+  for (let i = 0; i < compactedStudents.length; i += CONCURRENCY) {
+    const chunk = compactedStudents.slice(i, i + CONCURRENCY);
+    const chunkResults = await Promise.all(
+      chunk.map(async (st) => {
+        if (!isRemoteSyncQuotaBlocked()) {
+          try {
+            const saved = await writeStudentDocToFirebase(st);
+            remoteStudentDocsMap.set(st.id, saved);
+            return { ok: true, firestore: true, kv: true, quota: false };
+          } catch (err: any) {
+            if (isQuotaExceededError(err)) {
+              tripQuotaCircuitBreaker();
+              return { ok: false, firestore: false, kv: false, quota: true, error: String(err?.message || err) };
+            }
+          }
+        }
+        return { ok: false, firestore: false, kv: false, quota: false };
+      })
     );
-    if (batchRes.ok && batchRes.data?.ok) {
-      anyOk = true;
-      if (batchRes.data.firestoreSynced) firestoreSynced = true;
-      if (batchRes.data.kvSynced) kvSynced = true;
-      if (batchRes.data.quotaExceeded) quotaExceeded = true;
-    } else if (batchRes.data?.error) {
-      lastError = batchRes.data.error;
+
+    const fallbackBatch: Student[] = [];
+    chunk.forEach((st, idx) => {
+      const r = chunkResults[idx];
+      if (r.ok) {
+        anyOk = true;
+        firestoreSynced = true;
+        kvSynced = true;
+        firestoreCount += 1;
+      } else {
+        if (r.quota) quotaExceeded = true;
+        fallbackBatch.push(st);
+      }
+    });
+
+    if (fallbackBatch.length > 0) {
+      const batchRes = await safeFetchApiJson<{
+        ok?: boolean;
+        syncedStudentIds?: string[];
+        firestoreSynced?: boolean;
+        kvSynced?: boolean;
+        quotaExceeded?: boolean;
+        error?: string;
+      }>(
+        '/api/sync',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            students: fallbackBatch,
+            skipFirestore: isRemoteSyncQuotaBlocked(),
+          }),
+        },
+        20000
+      );
+      if (batchRes.ok && batchRes.data?.ok) {
+        anyOk = true;
+        if (batchRes.data.firestoreSynced) {
+          firestoreSynced = true;
+          firestoreCount += Array.isArray(batchRes.data.syncedStudentIds)
+            ? batchRes.data.syncedStudentIds.length
+            : fallbackBatch.length;
+        }
+        if (batchRes.data.kvSynced) kvSynced = true;
+        if (batchRes.data.quotaExceeded) quotaExceeded = true;
+      } else if (batchRes.data?.error) {
+        lastError = batchRes.data.error;
+      }
     }
   }
 
-  // Push main store config + consolidated student roster
+  // 2. Write slim team_config/main_store manifest (with studentIds + slim roster) directly to Firestore
+  const cleanFirestoreManifest = JSON.parse(JSON.stringify(firestoreManifest)) as TeamStore;
+  const cleanExpressMain = JSON.parse(JSON.stringify(compacted)) as TeamStore;
+  let mainWrittenToFirestore = false;
+
+  if (!isFirestoreSdkUnavailable() && !isRemoteSyncQuotaBlocked()) {
+    try {
+      await withWriteTimeout(setDoc(doc(getDb(), 'team_config', 'main_store'), cleanFirestoreManifest));
+      mainWrittenToFirestore = true;
+      firestoreSynced = true;
+      anyOk = true;
+    } catch (err: any) {
+      if (isQuotaExceededError(err)) {
+        quotaExceeded = true;
+        tripQuotaCircuitBreaker();
+      } else if (isFirestoreInternalAssertionError(err)) {
+        void reportFirestoreInternalFailure(err);
+      } else {
+        lastError = err?.message || String(err);
+      }
+    }
+  }
+
+  // 3. Push consolidated store to Express / Vercel server cache (and Firestore REST fallback if SDK skipped)
   const mainRes = await safeFetchApiJson<{
     ok?: boolean;
     firestoreSynced?: boolean;
@@ -6820,8 +7122,8 @@ export const syncAllStudentsForTransfer = async (
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        mainStore: compacted,
-        skipFirestore: false,
+        mainStore: cleanExpressMain,
+        skipFirestore: mainWrittenToFirestore || isRemoteSyncQuotaBlocked(),
       }),
     },
     20000
@@ -6844,9 +7146,15 @@ export const syncAllStudentsForTransfer = async (
   });
 
   if (!anyOk) {
+    addSyncLog({
+      type: 'error',
+      source: 'syncAllStudentsForTransfer',
+      message: `Falha ao salvar ${normalized.students.length} alunos no Firebase/servidor: ${lastError || 'erro de rede'}`,
+    });
     return {
       ok: false,
       studentCount: normalized.students.length,
+      firestoreCount: 0,
       firestoreSynced: false,
       kvSynced: false,
       quotaExceeded,
@@ -6855,7 +7163,7 @@ export const syncAllStudentsForTransfer = async (
   }
 
   lastRemoteMainStoreRaw = compacted;
-  lastSyncedRemoteJson = JSON.stringify(compacted);
+  lastSyncedRemoteJson = JSON.stringify(cleanFirestoreManifest);
   pendingMainConfigSync = false;
   pendingRemoteStore = null;
   pendingStudentMap.clear();
@@ -6871,9 +7179,16 @@ export const syncAllStudentsForTransfer = async (
     connectionSource: firestoreSynced ? 'firestore' : 'server-fallback',
   });
 
+  addSyncLog({
+    type: 'success',
+    source: 'syncAllStudentsForTransfer',
+    message: `${firestoreCount}/${normalized.students.length} aluno(s) salvo(s) no Firebase e servidor.`,
+  });
+
   return {
     ok: true,
     studentCount: normalized.students.length,
+    firestoreCount,
     firestoreSynced,
     kvSynced,
     quotaExceeded,
@@ -7022,6 +7337,42 @@ export const checkAndRunDailyAutoBackup = async (store: TeamStore) => {
     }
   } catch {}
 };
+
+const SYNC_LOGS_STORAGE_KEY = 'teamjohn_v1_sync_logs';
+
+export const getSyncLogs = (): SyncLogEntry[] => {
+  try {
+    if (typeof localStorage === 'undefined') return [];
+    const raw = localStorage.getItem(SYNC_LOGS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) return parsed;
+  } catch {}
+  return [];
+};
+
+export const addSyncLog = (entry: Omit<SyncLogEntry, 'id' | 'timestamp'>) => {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    const current = getSyncLogs();
+    const newEntry: SyncLogEntry = {
+      id: Math.random().toString(36).slice(2, 9),
+      timestamp: new Date().toISOString(),
+      ...entry,
+    };
+    const next = [newEntry, ...current].slice(0, 80);
+    localStorage.setItem(SYNC_LOGS_STORAGE_KEY, JSON.stringify(next));
+  } catch {}
+};
+
+export const clearSyncLogs = () => {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.removeItem(SYNC_LOGS_STORAGE_KEY);
+    }
+  } catch {}
+};
+
 
 
 

@@ -2882,6 +2882,13 @@
           "ph": "Acumulação",
           "activityLog": [
             {
+              "id": "wlog_1lws08m",
+              "action": "received",
+              "timestamp": "2026-11-29T00:06:42.984Z",
+              "actorRole": "a",
+              "label": "Recebido no app do aluno"
+            },
+            {
               "id": "wlog_xzyrqh5",
               "action": "delivered",
               "timestamp": "2026-11-23T23:38:13.545Z",
@@ -50130,7 +50137,7 @@
         }
       ],
       "nutritionGoalSeenAt": "2026-11-23T22:37:07.566Z",
-      "updatedAt": "2026-11-28T00:10:30.123Z",
+      "updatedAt": "2026-11-29T00:08:31.172Z",
       "techniqueNotes": {},
       "defaultRestSec": 90,
       "comps": [],
@@ -50703,7 +50710,7 @@
           "target": "8.000+ passos ou 10 min"
         }
       ],
-      "seen": "2026-11-23T21:39:39.949Z",
+      "seen": "2026-11-29T00:08:31.172Z",
       "lastWorkoutEditedAt": "2026-11-23T23:38:13.545Z",
       "loadRoundingStep": 5,
       "lastWorkoutDelivery": {
@@ -50713,8 +50720,10 @@
           1
         ],
         "summary": "Semana 2 (Treinos A, B, C, D) · 20 exercício(s)",
-        "status": "delivered_cloud",
-        "cloudConfirmedAt": "2026-11-28T00:10:34.030Z"
+        "status": "seen_student",
+        "cloudConfirmedAt": "2026-11-28T00:10:34.030Z",
+        "studentReceivedAt": "2026-11-29T00:06:42.984Z",
+        "studentSeenAt": "2026-11-29T00:08:27.718Z"
       },
       "workoutDeliveryNotifications": [
         {
@@ -50726,9 +50735,11 @@
           ],
           "summary": "Semana 2 (Treinos A, B, C, D) · 20 exercício(s)",
           "deliveredAt": "2026-11-23T23:38:13.545Z",
-          "readByStudent": false,
+          "readByStudent": true,
           "readByCoach": true,
-          "cloudConfirmedAt": "2026-11-28T00:10:34.030Z"
+          "cloudConfirmedAt": "2026-11-28T00:10:34.030Z",
+          "studentReceivedAt": "2026-11-29T00:06:42.984Z",
+          "studentSeenAt": "2026-11-29T00:08:27.718Z"
         },
         {
           "id": "del_y9ew5x7",
@@ -50741,8 +50752,10 @@
           ],
           "summary": "3 semana(s) (S1, S2, S3) · 60 exercício(s)",
           "deliveredAt": "2026-11-23T23:23:23.647Z",
-          "readByStudent": false,
-          "readByCoach": true
+          "readByStudent": true,
+          "readByCoach": true,
+          "studentReceivedAt": "2026-11-29T00:08:31.172Z",
+          "studentSeenAt": "2026-11-29T00:08:31.172Z"
         }
       ]
     },
@@ -132996,5 +133009,24 @@
   "favoriteDietTemplateIds": [],
   "customDietTemplates": [],
   "allowSelfRegistration": true,
-  "pubm": 2
+  "pubm": 2,
+  "studentIds": [
+    "3qf289m",
+    "8sxt3ll",
+    "qej1jwz",
+    "l96pg47",
+    "3qspm7a",
+    "va4m1ma",
+    "9du0c0o",
+    "9ukzuz2",
+    "gcrwmjv",
+    "zxvlgn7",
+    "76cimhm",
+    "9t34vh7",
+    "i4t425w",
+    "cyi4xsy",
+    "fg6atm0",
+    "uc5lziz",
+    "fhjhth0"
+  ]
 }

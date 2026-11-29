@@ -11,6 +11,7 @@ import {
   getLatestSignificantAutoBackup,
   restoreFromSignificantAutoBackup,
   syncAllStudentsForTransfer,
+  refreshStoreFromServer,
 } from '../utils/storage';
 import { IMAGE_ACCEPT_ATTR } from '../utils/imageUpload';
 import { exportFinancialReportPDF } from '../utils/pdf';
@@ -64,6 +65,7 @@ import { StudentPasswordsDirectoryModal } from '../components/StudentPasswordsDi
 import { StudentInviteTableSection } from '../components/StudentInviteTableSection';
 import { MobileTransferModal } from '../components/MobileTransferModal';
 import { FiveDayInactivityAlertSection } from '../components/FiveDayInactivityAlertSection';
+import { SyncDiagnosticsModal } from '../components/SyncDiagnosticsModal';
 
 export type PainelTab = 'geral' | 'dieta';
 
@@ -112,6 +114,7 @@ export const PainelView: React.FC<PainelViewProps> = ({
   const [isMonthlyReportModalOpen, setIsMonthlyReportModalOpen] = useState(false);
   const [showPasswordsDirectory, setShowPasswordsDirectory] = useState(false);
   const [showMobileTransfer, setShowMobileTransfer] = useState(false);
+  const [showSyncDiagnostics, setShowSyncDiagnostics] = useState(false);
   const [backupRefreshKey, setBackupRefreshKey] = useState(0);
   const [dietFocusStudentId, setDietFocusStudentId] = useState<string | null>(null);
   const [goalStudentFilter, setGoalStudentFilter] = useState<string>('all');
@@ -1568,6 +1571,15 @@ export const PainelView: React.FC<PainelViewProps> = ({
                   <KeyRound className="w-4 h-4" />
                   <span>Organizar Senhas dos Alunos</span>
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setShowSyncDiagnostics(true)}
+                  className="min-h-[40px] px-4 py-2 rounded-xl bg-[#211312] border border-[#d9ac3c]/60 text-[#d9ac3c] hover:bg-[#d9ac3c] hover:text-black font-bold text-xs flex items-center gap-1.5 cursor-pointer transition-colors shrink-0"
+                  title="Logs detalhados de sincronização e diagnóstico de rede"
+                >
+                  <Clock className="w-4 h-4" />
+                  <span>Logs &amp; Diagnóstico de Sync</span>
+                </button>
               </div>
             </div>
           </div>
@@ -1723,6 +1735,15 @@ export const PainelView: React.FC<PainelViewProps> = ({
           if (onUpdateStore) onUpdateStore(updated);
         }}
         onBackupCreated={() => setBackupRefreshKey((k) => k + 1)}
+      />
+
+      {/* Sync Diagnostics & Network Logs Modal */}
+      <SyncDiagnosticsModal
+        isOpen={showSyncDiagnostics}
+        onClose={() => setShowSyncDiagnostics(false)}
+        onRefreshStore={() => {
+          if (onUpdateStore) void refreshStoreFromServer(onUpdateStore, { force: true });
+        }}
       />
     </div>
   );
