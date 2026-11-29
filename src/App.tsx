@@ -484,6 +484,7 @@ export default function App() {
     if (!pendingDirectAccess) return;
     const targetId = pendingDirectAccess.studentId;
     const targetToken = pendingDirectAccess.token.trim();
+    console.log('[Login Trace] pendingDirectAccess evaluated:', pendingDirectAccess);
     console.debug('[Auth Debug] Resolving direct access link:', {
       targetId,
       targetToken,
@@ -499,6 +500,8 @@ export default function App() {
       return matchId && matchToken;
     });
 
+    console.log('[Login Trace] matched student result:', matched);
+
     if (matched) {
       console.debug('[Auth Debug] Direct access matched student:', matched.name);
       const newSess: UserSession = { r: 'a', id: matched.id };
@@ -506,7 +509,10 @@ export default function App() {
       saveSession(newSess, true);
       saveLastLoginTab('a');
       if (!matched.mustChangePassword) {
+        console.log('[Login Trace] saving student login account for matched student:', matched.id);
         saveStudentAccountLogin(matched);
+      } else {
+        console.log('[Login Trace] matched student must change password; skipping saveStudentAccountLogin until password is changed:', matched.id);
       }
       setPendingDirectAccess(null);
       setLoginMessage(null);
@@ -522,6 +528,7 @@ export default function App() {
     let active = true;
     void fetchStudentDocFromServer(targetId).then((fetched) => {
       if (!active || !fetched) return;
+      console.log('[Login Trace] fetched student result:', fetched);
       if (Boolean(fetched.accessToken) && fetched.accessToken?.trim() === targetToken) {
         console.debug('[Auth Debug] Direct access matched via fetched student doc:', fetched.name);
         const newSess: UserSession = { r: 'a', id: fetched.id };
@@ -529,7 +536,10 @@ export default function App() {
         saveSession(newSess, true);
         saveLastLoginTab('a');
         if (!fetched.mustChangePassword) {
+          console.log('[Login Trace] saving student login account for fetched student:', fetched.id);
           saveStudentAccountLogin(fetched);
+        } else {
+          console.log('[Login Trace] fetched student must change password; skipping saveStudentAccountLogin:', fetched.id);
         }
         setPendingDirectAccess(null);
         setLoginMessage(null);
@@ -771,6 +781,7 @@ export default function App() {
   };
 
   const handleLoginSuccess = (newSession: UserSession, persist = true) => {
+    console.log('[Login Trace] handleLoginSuccess:', newSession, { persist });
     setSession(newSession);
     saveSession(newSession, persist);
     saveLastLoginTab(newSession.r);
@@ -780,8 +791,14 @@ export default function App() {
       const student =
         latest.students.find((s) => s.id === newSession.id) ||
         store.students.find((s) => s.id === newSession.id);
+      console.log('[Login Trace] saveStudentAccountLogin check for student:', student, {
+        mustChangePassword: student?.mustChangePassword,
+      });
       if (student && !student.mustChangePassword) {
+        console.log('[Login Trace] saving student account login:', student.id);
         saveStudentAccountLogin(student);
+      } else {
+        console.log('[Login Trace] student must change password or not found; skipping saveStudentAccountLogin');
       }
     }
   };
@@ -1417,6 +1434,9 @@ export default function App() {
           teamLogoUrl={store.logo}
           teamName={store.name}
           initialMessage={loginMessage}
+          hasSyncedServer={hasSyncedServer}
+          syncStatus={syncStatus}
+          onRefreshSync={handleRefreshSync}
         />
         <OfflineIndicator />
         <AppDialogHost />

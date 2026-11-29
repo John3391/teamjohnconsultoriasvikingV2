@@ -22,7 +22,7 @@ import {
 } from '../utils/storage';
 import { IMAGE_ACCEPT_ATTR, compressImageToDataUrl } from '../utils/imageUpload';
 import { PWAInstallButton } from '../components/PWAInstallButton';
-import { ArrowRight, Check, KeyRound, Loader2, Lock, X } from 'lucide-react';
+import { ArrowRight, Check, KeyRound, Loader2, Lock, RefreshCw, X } from 'lucide-react';
 
 interface LoginViewProps {
   store: TeamStore;
@@ -31,6 +31,9 @@ interface LoginViewProps {
   teamLogoUrl: string | null;
   teamName: string;
   initialMessage?: string | null;
+  hasSyncedServer?: boolean;
+  syncStatus?: { phase: string; hasPending?: boolean };
+  onRefreshSync?: () => Promise<void>;
 }
 
 export const LoginView: React.FC<LoginViewProps> = ({
@@ -40,6 +43,9 @@ export const LoginView: React.FC<LoginViewProps> = ({
   teamLogoUrl,
   teamName,
   initialMessage,
+  hasSyncedServer,
+  syncStatus,
+  onRefreshSync,
 }) => {
   const [tab, setTab] = useState<'c' | 'a' | 'n'>(loadLastLoginTab); // 'c'=Coach, 'a'=Student, 'n'=Register
   const [user, setUser] = useState('');
@@ -854,6 +860,39 @@ export const LoginView: React.FC<LoginViewProps> = ({
         )}
 
         <PWAInstallButton variant="banner" />
+
+        {/* Server Sync Status Indicator for Coach & Students */}
+        <div className="mt-4 pt-3 border-t border-[#3b1b18] flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <span
+              className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                syncStatus?.phase === 'synced' && hasSyncedServer !== false
+                  ? 'bg-emerald-400 animate-pulse'
+                  : syncStatus?.phase === 'syncing'
+                  ? 'bg-amber-400 animate-spin'
+                  : 'bg-red-400'
+              }`}
+            />
+            <span className="text-[11px] text-[#ab9a86] truncate">
+              {syncStatus?.phase === 'synced' && hasSyncedServer !== false
+                ? 'Servidor Sincronizado (Dados atualizados)'
+                : syncStatus?.phase === 'syncing'
+                ? 'Sincronizando com o servidor...'
+                : 'Modo Offline / Aguardando Conexão'}
+            </span>
+          </div>
+          {onRefreshSync && (
+            <button
+              type="button"
+              onClick={() => void onRefreshSync()}
+              className="px-2.5 py-1 rounded-lg bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[10px] font-semibold text-[#d9ac3c] shrink-0 cursor-pointer flex items-center gap-1"
+              title="Atualizar dados do servidor agora"
+            >
+              <RefreshCw className="w-3 h-3" />
+              <span>Atualizar</span>
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );
