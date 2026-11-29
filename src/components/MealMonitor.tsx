@@ -50,6 +50,7 @@ import {
   sumMicronutrients,
 } from '../utils/dietEngine';
 import { appConfirm, appToast } from './AppDialogHost';
+import { motion } from 'motion/react';
 import {
   ArrowLeftRight,
   Bell,
@@ -61,9 +62,11 @@ import {
   ChevronRight,
   ClipboardList,
   Clock,
+  Droplet,
   Edit3,
   FileText,
   History,
+  Minus,
   PlayCircle,
   Plus,
   RotateCcw,
@@ -241,6 +244,59 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
   const fiberGoal = macroGoal
     ? macroGoal.fiberG ?? suggestDefaultFiberGoal(macroGoal.calories)
     : null;
+
+  // Water intake tracking metrics for selectedDate
+  const waterTargetMl =
+    student.waterTargetMl && student.waterTargetMl > 0 ? student.waterTargetMl : 3000;
+  const consumedWaterMl = student.waterLogs?.[selectedDate] || 0;
+  const waterProgressPct = Math.min(100, Math.round((consumedWaterMl / waterTargetMl) * 100));
+  const isWaterGoalReached = waterTargetMl > 0 && consumedWaterMl >= waterTargetMl;
+  const [isEditingWaterGoal, setIsEditingWaterGoal] = useState(false);
+  const [waterTargetDraft, setWaterTargetDraft] = useState(String(waterTargetMl));
+
+  useEffect(() => {
+    setWaterTargetDraft(String(waterTargetMl));
+  }, [waterTargetMl]);
+
+  const handleAddWater = (deltaMl: number) => {
+    if (readOnly) return;
+    const nextConsumed = Math.max(0, consumedWaterMl + deltaMl);
+    const committed = updateStudentInStore(
+      student.id,
+      (s) => {
+        s.waterLogs = s.waterLogs || {};
+        if (nextConsumed > 0) {
+          s.waterLogs[selectedDate] = nextConsumed;
+        } else {
+          delete s.waterLogs[selectedDate];
+        }
+      },
+      { immediate: true }
+    );
+    onUpdateStore(committed);
+    if (deltaMl > 0) {
+      appToast(`+${deltaMl} ml de água registrados! 💧`, 'success');
+    }
+  };
+
+  const handleSaveWaterTarget = (e: React.FormEvent) => {
+    e.preventDefault();
+    const val = parseInt(waterTargetDraft, 10);
+    if (!Number.isFinite(val) || val < 500 || val > 10000) {
+      appToast('Informe uma meta diária válida entre 500 ml e 10.000 ml.', 'error');
+      return;
+    }
+    const committed = updateStudentInStore(
+      student.id,
+      (s) => {
+        s.waterTargetMl = val;
+      },
+      { immediate: true }
+    );
+    onUpdateStore(committed);
+    setIsEditingWaterGoal(false);
+    appToast('Meta diária de água atualizada!', 'success');
+  };
 
   const hasUnseenCoachUpdate = Boolean(
     macroGoal?.updatedBy === 'coach' &&
@@ -1641,10 +1697,11 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
                   aria-valuemax={goalKcal}
                   aria-label="Progresso do objetivo calórico diário"
                 >
-                  <div
-                    className="h-full rounded-full transition-all duration-300"
-                    style={{
-                      width: `${kcalPct}%`,
+                  <motion.div
+                    className="h-full rounded-full"
+                    initial={{ width: 0 }}
+                    animate={{
+                      width: `${Math.min(100, Math.max(0, kcalPct))}%`,
                       backgroundColor:
                         daySummary.totals.kcal > goalKcal * 1.15
                           ? '#f87171'
@@ -1652,6 +1709,7 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
                           ? '#34d399'
                           : '#d9ac3c',
                     }}
+                    transition={{ type: 'spring', damping: 24, stiffness: 120, mass: 0.8 }}
                   />
                 </div>
               </div>
@@ -1712,17 +1770,152 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
                       ) : null}
                     </div>
                     <div className="w-full h-2 rounded-full bg-[#241312] overflow-hidden border border-[#3b1b18]">
-                      <div
-                        className="h-full rounded-full transition-all duration-300"
-                        style={{
+                      <motion.div
+                        className="h-full rounded-full"
+                        initial={{ width: 0 }}
+                        animate={{
                           width: `${m.target ? pct : m.consumed > 0 ? 100 : 0}%`,
                           backgroundColor: m.color,
+                          boxShadow: pct >= 100 ? `0 0 10px ${m.color}80` : 'none',
                         }}
+                        transition={{ type: 'spring', damping: 22, stiffness: 130, mass: 0.8 }}
                       />
                     </div>
                   </div>
                 );
               })}
+            </div>
+
+            {/* Water Intake Progress Bar inside Daily Nutrition Card */}
+            <div className="p-3.5 rounded-xl bg-[#101922] border border-[#0284c7]/40 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <div className="w-7 h-7 rounded-lg bg-[#0284c7]/20 border border-[#0284c7]/50 flex items-center justify-center shrink-0">
+                    <Droplet className="w-4 h-4 text-[#38bdf8] fill-[#38bdf8]/20" />
+                  </div>
+                  <div>
+                    <span className="text-xs font-bold text-[#38bdf8] block">
+                      Hidratação Diária & Ingestão de Água
+                    </span>
+                    <span className="text-[11px] text-[#ab9a86] block">
+                      {consumedWaterMl} ml de {waterTargetMl} ml
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <span
+                    className={`px-2 py-0.5 rounded-md text-[10px] font-bold border ${
+                      isWaterGoalReached
+                        ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/50'
+                        : 'bg-[#0284c7]/20 text-[#38bdf8] border-[#0284c7]/50'
+                    }`}
+                  >
+                    {isWaterGoalReached ? 'Meta Batida! 💧' : `${waterProgressPct}%`}
+                  </span>
+                  {!readOnly && (
+                    <button
+                      type="button"
+                      onClick={() => setIsEditingWaterGoal((prev) => !prev)}
+                      className="p-1 rounded-md text-[#ab9a86] hover:text-[#38bdf8] cursor-pointer transition-colors"
+                      title="Ajustar meta de água"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {isEditingWaterGoal && !readOnly ? (
+                <form onSubmit={handleSaveWaterTarget} className="flex items-center gap-2 pt-1">
+                  <input
+                    type="number"
+                    step="100"
+                    min="500"
+                    max="10000"
+                    value={waterTargetDraft}
+                    onChange={(e) => setWaterTargetDraft(e.target.value)}
+                    className="w-28 px-2.5 py-1 text-xs rounded-lg bg-[#160d0d] border border-[#0284c7]/60 text-[#f2e8d2] focus:outline-none"
+                    placeholder="ml"
+                  />
+                  <button
+                    type="submit"
+                    className="px-2.5 py-1 rounded-lg bg-[#0284c7] hover:bg-[#0369a1] text-white text-[11px] font-bold cursor-pointer"
+                  >
+                    Salvar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsEditingWaterGoal(false)}
+                    className="px-2 py-1 rounded-lg bg-[#211312] border border-[#3b1b18] text-[#ab9a86] text-[11px] cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                </form>
+              ) : null}
+
+              {/* Water Animated Progress Bar */}
+              <div
+                className="w-full h-3 rounded-full bg-[#150c0c] border border-[#3b1b18] overflow-hidden p-0.5"
+                role="progressbar"
+                aria-valuenow={consumedWaterMl}
+                aria-valuemin={0}
+                aria-valuemax={waterTargetMl}
+                aria-label="Progresso de hidratação e consumo de água"
+              >
+                <motion.div
+                  className={`h-full rounded-full ${
+                    isWaterGoalReached
+                      ? 'bg-gradient-to-r from-emerald-500 via-teal-400 to-emerald-300'
+                      : 'bg-gradient-to-r from-[#0284c7] via-[#38bdf8] to-[#7dd3fc]'
+                  }`}
+                  initial={{ width: 0 }}
+                  animate={{
+                    width: `${Math.min(100, Math.max(consumedWaterMl > 0 ? 3 : 0, waterProgressPct))}%`,
+                    boxShadow: isWaterGoalReached
+                      ? '0 0 14px rgba(52, 211, 153, 0.6)'
+                      : '0 0 8px rgba(56, 189, 248, 0.4)',
+                  }}
+                  transition={{ type: 'spring', damping: 22, stiffness: 120, mass: 0.8 }}
+                />
+              </div>
+
+              {/* Quick Add / Subtract Water Buttons */}
+              {!readOnly && (
+                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                  <span className="text-[10px] text-[#ab9a86] mr-0.5">Registrar:</span>
+                  <button
+                    type="button"
+                    onClick={() => handleAddWater(250)}
+                    className="px-2.5 py-1 rounded-lg bg-[#160d0d] border border-[#0284c7]/40 text-[#38bdf8] hover:bg-[#0284c7] hover:text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-colors"
+                  >
+                    <Plus className="w-3 h-3" /> +250ml
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleAddWater(500)}
+                    className="px-2.5 py-1 rounded-lg bg-[#160d0d] border border-[#0284c7]/40 text-[#38bdf8] hover:bg-[#0284c7] hover:text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-colors"
+                  >
+                    <Plus className="w-3 h-3" /> +500ml
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleAddWater(1000)}
+                    className="px-2.5 py-1 rounded-lg bg-[#160d0d] border border-[#0284c7]/40 text-[#38bdf8] hover:bg-[#0284c7] hover:text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-colors"
+                  >
+                    <Plus className="w-3 h-3" /> +1L
+                  </button>
+                  {consumedWaterMl > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => handleAddWater(-250)}
+                      className="px-2 py-1 rounded-lg bg-[#160d0d] border border-[#3b1b18] text-[#ab9a86] hover:text-[#f87171] text-[11px] font-medium flex items-center gap-1 cursor-pointer transition-colors ml-auto"
+                    >
+                      <Minus className="w-3 h-3" /> -250ml
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           </div>
 
@@ -2365,15 +2558,17 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
                             <strong className="text-[#34d399]">{postedKcalPct}%</strong>
                           </div>
                           <div className="h-2.5 w-full rounded-full bg-[#160d0d] border border-[#3b1b18] overflow-hidden">
-                            <div
-                              className={`h-full rounded-full transition-all duration-300 ${
+                            <motion.div
+                              className={`h-full rounded-full ${
                                 isOverGoal
                                   ? 'bg-[#f87171]'
                                   : isGoalHit
                                   ? 'bg-emerald-400'
                                   : 'bg-gradient-to-r from-[#d9ac3c] to-[#34d399]'
                               }`}
-                              style={{ width: `${postedKcalPct}%` }}
+                              initial={{ width: 0 }}
+                              animate={{ width: `${Math.min(100, Math.max(0, postedKcalPct))}%` }}
+                              transition={{ type: 'spring', damping: 24, stiffness: 120, mass: 0.8 }}
                             />
                           </div>
                         </div>
@@ -2386,6 +2581,7 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
                               target: postedTargetProtein,
                               barCls: 'bg-[#d9ac3c]',
                               textCls: 'text-[#d9ac3c]',
+                              color: '#d9ac3c',
                             },
                             {
                               label: 'Carboidrato',
@@ -2393,6 +2589,7 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
                               target: postedTargetCarbs,
                               barCls: 'bg-[#6fa8bf]',
                               textCls: 'text-[#6fa8bf]',
+                              color: '#6fa8bf',
                             },
                             {
                               label: 'Gordura',
@@ -2400,6 +2597,7 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
                               target: postedTargetFat,
                               barCls: 'bg-[#e67e22]',
                               textCls: 'text-[#e67e22]',
+                              color: '#e67e22',
                             },
                             {
                               label: 'Fibras',
@@ -2407,6 +2605,7 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
                               target: postedTargetFiber,
                               barCls: 'bg-emerald-400',
                               textCls: 'text-emerald-400',
+                              color: '#34d399',
                             },
                           ].map((m) => {
                             const pct =
@@ -2426,14 +2625,60 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
                                   </strong>
                                 </div>
                                 <div className="h-1.5 w-full rounded-full bg-[#211312] overflow-hidden">
-                                  <div
+                                  <motion.div
                                     className={`h-full rounded-full ${m.barCls}`}
-                                    style={{ width: `${pct}%` }}
+                                    initial={{ width: 0 }}
+                                    animate={{
+                                      width: `${Math.min(100, Math.max(0, pct))}%`,
+                                      boxShadow: pct >= 100 ? `0 0 8px ${m.color}80` : 'none',
+                                    }}
+                                    transition={{ type: 'spring', damping: 22, stiffness: 130, mass: 0.8 }}
                                   />
                                 </div>
                               </div>
                             );
                           })}
+                        </div>
+
+                        {/* Live Water Goal Tracking */}
+                        <div className="p-2.5 rounded-lg bg-[#160d0d] border border-[#0284c7]/30 space-y-1.5">
+                          <div className="flex items-center justify-between text-[11px]">
+                            <span className="text-[#38bdf8] font-bold flex items-center gap-1.5">
+                              <Droplet className="w-3.5 h-3.5 text-[#38bdf8] fill-[#38bdf8]/20" />
+                              <span>Meta de Água</span>
+                            </span>
+                            <div className="flex items-center gap-2">
+                              <span
+                                className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${
+                                  isWaterGoalReached
+                                    ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/50'
+                                    : 'bg-[#0284c7]/20 text-[#38bdf8] border-[#0284c7]/50'
+                                }`}
+                              >
+                                {isWaterGoalReached ? 'Batida! 💧' : `${waterProgressPct}%`}
+                              </span>
+                              <strong className="text-[#f2e8d2]">
+                                {consumedWaterMl} / {waterTargetMl} ml
+                              </strong>
+                            </div>
+                          </div>
+                          <div className="h-2 w-full rounded-full bg-[#211312] overflow-hidden p-0.5 border border-[#3b1b18]">
+                            <motion.div
+                              className={`h-full rounded-full ${
+                                isWaterGoalReached
+                                  ? 'bg-gradient-to-r from-emerald-500 via-teal-400 to-emerald-300'
+                                  : 'bg-gradient-to-r from-[#0284c7] via-[#38bdf8] to-[#7dd3fc]'
+                              }`}
+                              initial={{ width: 0 }}
+                              animate={{
+                                width: `${Math.min(100, Math.max(consumedWaterMl > 0 ? 3 : 0, waterProgressPct))}%`,
+                                boxShadow: isWaterGoalReached
+                                  ? '0 0 10px rgba(52, 211, 153, 0.5)'
+                                  : '0 0 6px rgba(56, 189, 248, 0.4)',
+                              }}
+                              transition={{ type: 'spring', damping: 20, stiffness: 120, mass: 0.8 }}
+                            />
+                          </div>
                         </div>
                       </div>
                     )}
@@ -3041,13 +3286,15 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
 
                     {day.goalCalories && day.totals.itemsCount > 0 && (
                       <div className="w-full h-1.5 rounded-full bg-[#241312] overflow-hidden">
-                        <div
-                          className="h-full rounded-full transition-all"
-                          style={{
+                        <motion.div
+                          className="h-full rounded-full"
+                          initial={{ width: 0 }}
+                          animate={{
                             width: `${pct}%`,
                             backgroundColor:
                               day.adherenceStatus === 'over' ? '#f87171' : '#d9ac3c',
                           }}
+                          transition={{ type: 'spring', damping: 20, stiffness: 120, mass: 0.8 }}
                         />
                       </div>
                     )}

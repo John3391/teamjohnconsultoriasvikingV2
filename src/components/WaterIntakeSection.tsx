@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { motion } from 'motion/react';
 import { Student, TeamStore } from '../types';
 import { updateStudentInStore } from '../utils/storage';
 import { iso } from '../utils/calc';
@@ -193,13 +194,15 @@ export const WaterIntakeSection: React.FC<WaterIntakeSectionProps> = ({
             </div>
 
             <div className="h-3.5 w-full bg-[#150c0c] rounded-full overflow-hidden border border-[#3b1b18] p-0.5">
-              <div
-                className={`h-full rounded-full transition-all duration-500 ${
+              <motion.div
+                className={`h-full rounded-full ${
                   isReached
                     ? 'bg-gradient-to-r from-emerald-500 to-emerald-400 shadow-[0_0_12px_rgba(52,211,153,0.5)]'
                     : 'bg-gradient-to-r from-[#0284c7] via-[#38bdf8] to-[#7dd3fc]'
                 }`}
-                style={{ width: `${Math.min(100, Math.max(3, progressPct))}%` }}
+                initial={{ width: 0 }}
+                animate={{ width: `${Math.min(100, Math.max(3, progressPct))}%` }}
+                transition={{ type: 'spring', damping: 22, stiffness: 120, mass: 0.8 }}
               />
             </div>
           </div>

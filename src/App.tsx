@@ -217,15 +217,6 @@ const loadChatView = () =>
   retryDynamicImport(() =>
     import('./views/ChatView').then((m) => ({ default: m.ChatView }))
   );
-const loadGoogleSheetsView = () =>
-  retryDynamicImport(() =>
-    import('./views/GoogleSheetsView').then((m) => ({ default: m.GoogleSheetsView }))
-  );
-const loadGoogleFormsView = () =>
-  retryDynamicImport(() =>
-    import('./views/GoogleFormsView').then((m) => ({ default: m.GoogleFormsView }))
-  );
-
 const VIEW_LOADERS: Record<ViewType, () => Promise<unknown>> = {
   inicio: loadInicioView,
   painel: loadPainelView,
@@ -236,8 +227,6 @@ const VIEW_LOADERS: Record<ViewType, () => Promise<unknown>> = {
   lib: loadBibliotecaView,
   chat: loadChatView,
   fin: loadFinanceiroView,
-  sheets: loadGoogleSheetsView,
-  forms: loadGoogleFormsView,
   marca: loadMarcaView,
   perfil: loadPerfilView,
 };
@@ -257,8 +246,6 @@ const PeriodizacaoView = lazy(loadPeriodizacaoView);
 const EvolucaoView = lazy(loadEvolucaoView);
 const BibliotecaView = lazy(loadBibliotecaView);
 const FinanceiroView = lazy(loadFinanceiroView);
-const GoogleSheetsView = lazy(loadGoogleSheetsView);
-const GoogleFormsView = lazy(loadGoogleFormsView);
 const MarcaView = lazy(loadMarcaView);
 const InicioView = lazy(loadInicioView);
 const PerfilView = lazy(loadPerfilView);
@@ -641,8 +628,6 @@ export default function App() {
           'lib',
           'chat',
           'fin',
-          'sheets',
-          'forms',
           'marca',
         ]);
         const initView: ViewType =
@@ -1334,8 +1319,6 @@ export default function App() {
     evol: 'Evolução de Força',
     lib: 'Biblioteca de Exercícios',
     fin: 'Financeiro',
-    sheets: 'Google Sheets',
-    forms: 'Google Forms',
     marca: 'Marca e Logo',
     perfil: session?.r === 'c' ? 'Perfil do Aluno & Anamnese' : 'Meu Perfil',
     chat: isStudentViewer ? 'Chat com Treinador' : 'Chat com Alunos',
@@ -1862,14 +1845,6 @@ export default function App() {
 
             {currentView === 'fin' && (
               <FinanceiroView store={store} onUpdateStore={applyStoreCommit} />
-            )}
-
-            {currentView === 'sheets' && session?.r === 'c' && (
-              <GoogleSheetsView store={store} onUpdateStore={applyStoreCommit} />
-            )}
-
-            {currentView === 'forms' && session?.r === 'c' && (
-              <GoogleFormsView store={store} onUpdateStore={applyStoreCommit} />
             )}
 
             {currentView === 'marca' && (
