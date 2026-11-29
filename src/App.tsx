@@ -531,6 +531,7 @@ export default function App() {
       console.log('[Login Trace] fetched student result:', fetched);
       if (Boolean(fetched.accessToken) && fetched.accessToken?.trim() === targetToken) {
         console.debug('[Auth Debug] Direct access matched via fetched student doc:', fetched.name);
+        applyStoreCommit(getLatestStore());
         const newSess: UserSession = { r: 'a', id: fetched.id };
         setSession(newSess);
         saveSession(newSess, true);
@@ -1998,7 +1999,7 @@ export default function App() {
           <ForceChangePasswordModal
             student={currentStudent}
             teamName={store.name}
-            onCompleted={(updatedStore) => setStore(updatedStore)}
+            onCompleted={(updatedStore) => applyStoreCommit(updatedStore)}
             onLogout={handleLogout}
           />
         )}

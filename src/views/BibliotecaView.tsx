@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   ExerciseLibraryItem,
   MobilityPrescriptionMode,
@@ -8,7 +8,17 @@ import {
   TeamStore,
   TrainingMethodology,
 } from '../types';
-import { getLatestStore, saveStore } from '../utils/storage';
+import {
+  SyncStatus,
+  exportExerciseLibraryJSON,
+  getCustomExerciseLibraryItems,
+  getLatestStore,
+  getSyncStatus,
+  importExerciseLibraryJSON,
+  saveStore,
+  subscribeToSyncStatus,
+  syncExerciseLibraryToCloud,
+} from '../utils/storage';
 import { IMAGE_ACCEPT_ATTR, compressImageToDataUrl } from '../utils/imageUpload';
 import {
   METHODOLOGIES,
@@ -38,6 +48,13 @@ import {
   Video,
   Sparkles,
   Clock,
+  CloudUpload,
+  Download,
+  Upload,
+  ShieldCheck,
+  Loader2,
+  WifiOff,
+  RefreshCw,
 } from 'lucide-react';
 import { TemplateManager } from '../components/TemplateManager';
 
@@ -90,6 +107,66 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
   const [feedbackBanner, setFeedbackBanner] = useState<{ msg: string; editName?: string } | null>(
     null
   );
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>(() => getSyncStatus());
+  const [isCloudSaving, setIsCloudSaving] = useState(false);
+  const [isImportingLib, setIsImportingLib] = useState(false);
+  const libImportInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => subscribeToSyncStatus(setSyncStatus), []);
+
+  const customExercisesCount = useMemo(
+    () => getCustomExerciseLibraryItems(store).length,
+    [store]
+  );
+
+  const handleCloudSaveLibrary = async () => {
+    if (isCloudSaving) return;
+    setIsCloudSaving(true);
+    try {
+      const res = await syncExerciseLibraryToCloud(getLatestStore());
+      if (res.ok) {
+        appToast(
+          `Biblioteca salva na nuvem! ${res.customCount} exercício(s) personalizados protegidos no servidor e Firebase.`,
+          'success'
+        );
+      } else {
+        appToast(
+          res.error ||
+            'Salvo localmente no aparelho; a sincronização com a nuvem será concluída ao reconectar.',
+          res.offline ? 'info' : 'error'
+        );
+      }
+    } finally {
+      setIsCloudSaving(false);
+    }
+  };
+
+  const handleExportLibrary = () => {
+    const res = exportExerciseLibraryJSON(store);
+    appToast(
+      `Backup baixado (${res.customCount} exercício(s) personalizados de ${res.totalCount} no catálogo).`,
+      'success'
+    );
+  };
+
+  const handleImportLibraryFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setIsImportingLib(true);
+    try {
+      const res = await importExerciseLibraryJSON(file);
+      onUpdateStore(res.store);
+      appToast(
+        `${res.importedCount} exercício(s) restaurado(s) e enviados para a nuvem!`,
+        'success'
+      );
+    } catch (err: any) {
+      appToast(err?.message || 'Erro ao importar biblioteca.', 'error');
+    } finally {
+      setIsImportingLib(false);
+    }
+  };
 
   // Create Exercise Form state (Single & Batch)
   const [createMode, setCreateMode] = useState<'single' | 'batch'>('single');
@@ -235,7 +312,7 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
       removedLibNames: updatedRemoved,
     };
 
-    saveStore(updatedStore);
+    saveStore(updatedStore, { immediate: true });
     onUpdateStore(updatedStore);
     setRecentAddedNames((prev) => [newItem.n, ...prev.filter((n) => n !== newItem.n)].slice(0, 12));
     setNewExName('');
@@ -291,7 +368,7 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
       removedLibNames: updatedRemoved,
     };
 
-    saveStore(updatedStore);
+    saveStore(updatedStore, { immediate: true });
     onUpdateStore(updatedStore);
     setRecentAddedNames((prev) =>
       [...uniqueNewItems.map((i) => i.n), ...prev].slice(0, 15)
@@ -403,7 +480,7 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
       removedLibNames: Array.from(nextRemoved),
     };
 
-    saveStore(updatedStore);
+    saveStore(updatedStore, { immediate: true });
     onUpdateStore(updatedStore);
     setEditingEx(null);
     setFeedbackBanner({
@@ -417,7 +494,7 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
       const latest = getLatestStore();
       const updatedLib = latest.lib.map((ex) => (ex.n === name ? { ...ex, im: url } : ex));
       const updatedStore = { ...latest, lib: updatedLib };
-      saveStore(updatedStore);
+      saveStore(updatedStore, { immediate: true });
       onUpdateStore(updatedStore);
     });
   };
@@ -434,7 +511,7 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
       const updatedLib = latest.lib.filter((ex) => ex.n !== name);
       const nextRemoved = Array.from(new Set([...(latest.removedLibNames || []), name]));
       const updatedStore = { ...latest, lib: updatedLib, removedLibNames: nextRemoved };
-      saveStore(updatedStore);
+      saveStore(updatedStore, { immediate: true });
       onUpdateStore(updatedStore);
       appToast(`"${name}" removido da biblioteca.`, 'info');
     }
@@ -498,6 +575,95 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
         />
       ) : (
         <>
+          {/* Proteção & Backup da Biblioteca */}
+          {!readOnly && (
+            <div className="card-viking p-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 border-[#d9ac3c]/35 bg-gradient-to-r from-[#1a0f0e] via-[#1f1210] to-[#170d0c]">
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-xl bg-[#d9ac3c]/15 border border-[#d9ac3c]/40 flex items-center justify-center shrink-0 text-[#d9ac3c]">
+                  <ShieldCheck className="w-5 h-5" />
+                </div>
+                <div className="space-y-0.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="font-cinzel text-sm md:text-base font-bold text-[#f2e8d2]">
+                      Proteção &amp; Backup da Biblioteca
+                    </h3>
+                    {syncStatus.phase === 'syncing' || isCloudSaving ? (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/40 text-amber-300 text-[11px] font-semibold">
+                        <RefreshCw className="w-3 h-3 animate-spin" />
+                        Salvando na nuvem...
+                      </span>
+                    ) : syncStatus.phase === 'offline' ? (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-orange-500/15 border border-orange-500/40 text-orange-300 text-[11px] font-semibold">
+                        <WifiOff className="w-3 h-3" />
+                        Salvo no dispositivo (aguardando rede)
+                      </span>
+                    ) : syncStatus.hasPending ? (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/40 text-amber-300 text-[11px] font-semibold">
+                        <Clock className="w-3 h-3" />
+                        Envio pendente
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-[11px] font-semibold">
+                        <Check className="w-3 h-3" />
+                        Salvo na nuvem
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-[#ab9a86]">
+                    <strong className="text-[#d9ac3c]">{customExercisesCount}</strong> exercício(s) personalizados/editados e{' '}
+                    <strong className="text-[#f2e8d2]">{store.lib.length}</strong> no catálogo total gravados automaticamente no Firebase, servidor e dispositivo.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleCloudSaveLibrary}
+                  disabled={isCloudSaving}
+                  className="min-h-[40px] px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-xs flex items-center gap-1.5 hover:brightness-110 disabled:opacity-60 cursor-pointer shadow-md"
+                >
+                  {isCloudSaving ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <CloudUpload className="w-4 h-4" />
+                  )}
+                  <span>{isCloudSaving ? 'Salvando...' : 'Salvar Biblioteca na Nuvem'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleExportLibrary}
+                  className="min-h-[40px] px-3 py-2 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#f2e8d2] font-semibold text-xs flex items-center gap-1.5 cursor-pointer transition-colors"
+                >
+                  <Download className="w-3.5 h-3.5 text-[#d9ac3c]" />
+                  <span>Exportar (.json)</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => libImportInputRef.current?.click()}
+                  disabled={isImportingLib}
+                  className="min-h-[40px] px-3 py-2 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#f2e8d2] font-semibold text-xs flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-60"
+                >
+                  {isImportingLib ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-[#d9ac3c]" />
+                  ) : (
+                    <Upload className="w-3.5 h-3.5 text-[#d9ac3c]" />
+                  )}
+                  <span>Importar (.json)</span>
+                </button>
+                <input
+                  ref={libImportInputRef}
+                  type="file"
+                  accept=".json,application/json"
+                  onChange={handleImportLibraryFile}
+                  className="hidden"
+                />
+              </div>
+            </div>
+          )}
+
           {/* Create Exercise Card (Fast Single + All-at-Once Batch Mode) */}
           {!readOnly && (
             <div className="card-viking p-5 space-y-4">

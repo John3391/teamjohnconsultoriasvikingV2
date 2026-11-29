@@ -104,7 +104,7 @@ export const StudentInviteTableSection: React.FC<StudentInviteTableSectionProps>
           delete s.tempPasswordPreview;
         }
       },
-      { immediate: true }
+      { immediate: true, force: true }
     );
 
     if (updated && onUpdateStore) {
@@ -128,7 +128,11 @@ export const StudentInviteTableSection: React.FC<StudentInviteTableSectionProps>
   };
 
   const handleCopyInvite = async (student: Student, rawPassword: string) => {
-    const cleanPass = rawPassword.trim();
+    let cleanPass = rawPassword.trim();
+    if (cleanPass.length < 4) {
+      cleanPass = generateTemporaryPassword(6);
+      setDraftPasswords((prev) => ({ ...prev, [student.id]: cleanPass }));
+    }
     if (!persistPasswordForStudent(student, cleanPass, false)) return;
 
     const text = buildStudentTempPasswordWhatsAppText({

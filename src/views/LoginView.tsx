@@ -8,7 +8,7 @@ import {
   SavedStudentAccount,
   Student,
 } from '../types';
-import { hashPassword, COACH_HASH, uid, POWERLIFTING_DIVISIONS } from '../utils/calc';
+import { hashPassword, COACH_HASH, uid, POWERLIFTING_DIVISIONS, buildPasswordCandidates } from '../utils/calc';
 import {
   registerPendingStudent,
   loadLastLoginTab,
@@ -87,47 +87,42 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
   const normalizeLoginUser = (raw: string) => raw.trim().replace(/^@+/, '').toLowerCase();
 
-  const buildPasswordCandidates = (rawPass: string): string[] => {
-    const hashes = new Set<string>();
-    const trimmed = rawPass.trim();
-    const unwrapped = trimmed.replace(/^[*_`"']+|[*_`"']+$/g, '').trim();
-    [rawPass, trimmed, unwrapped].forEach((val) => {
-      if (val) {
-        hashes.add(hashPassword(val));
-        hashes.add(hashPassword(val.toLowerCase()));
-        hashes.add(hashPassword(val.toUpperCase()));
-        hashes.add(hashPassword(val.charAt(0).toUpperCase() + val.slice(1)));
-        hashes.add(hashPassword(val.charAt(0).toLowerCase() + val.slice(1)));
-      }
-    });
-    return Array.from(hashes);
-  };
-
   const findMatchingStudent = (
     studentsList: Student[],
     normalizedUser: string,
     rawPass: string
   ): Student | undefined => {
     if (!normalizedUser) return undefined;
-    const pool = studentsList.filter((s) => {
+    const hashes = buildPasswordCandidates(rawPass);
+
+    // 1. Exact username or ID matches
+    const exactMatches = studentsList.filter((s) => {
       const u = normalizeLoginUser(s.user || '');
       const id = (s.id || '').toLowerCase();
-      const name = (s.name || '').trim().toLowerCase();
-      return (
-        u === normalizedUser ||
-        id === normalizedUser ||
-        name === normalizedUser ||
-        u.includes(normalizedUser) ||
-        normalizedUser.includes(u)
-      );
+      return u === normalizedUser || id === normalizedUser;
     });
-
-    for (const candidate of pool) {
-      const hashes = buildPasswordCandidates(rawPass);
-      if (hashes.includes(candidate.ph)) {
-        return candidate;
-      }
+    for (const candidate of exactMatches) {
+      if (hashes.includes(candidate.ph)) return candidate;
     }
+
+    // 2. Exact full name match
+    const nameMatches = studentsList.filter((s) => {
+      const name = (s.name || '').trim().toLowerCase();
+      return name === normalizedUser;
+    });
+    for (const candidate of nameMatches) {
+      if (hashes.includes(candidate.ph)) return candidate;
+    }
+
+    // 3. Fallback: unique prefix match on username
+    const prefixMatches = studentsList.filter((s) => {
+      const u = normalizeLoginUser(s.user || '');
+      return u.startsWith(normalizedUser) || normalizedUser.startsWith(u);
+    });
+    if (prefixMatches.length === 1 && hashes.includes(prefixMatches[0].ph)) {
+      return prefixMatches[0];
+    }
+
     return undefined;
   };
 
@@ -180,6 +175,31 @@ export const LoginView: React.FC<LoginViewProps> = ({
         return;
       }
 
+      // Check if student exists by username to give a precise, helpful error
+      const existingStudent = currentStore.students.find((s) => {
+        const uNorm = normalizeLoginUser(s.user || '');
+        const idNorm = (s.id || '').toLowerCase();
+        const nameNorm = (s.name || '').trim().toLowerCase();
+        return uNorm === u || idNorm === u || nameNorm === u;
+      });
+
+      if (existingStudent) {
+        if (existingStudent.mustChangePassword) {
+          setMessage(
+            `Senha incorreta para @${existingStudent.user}. O treinador emitiu uma senha temporária. Verifique maiúsculas e minúsculas no seu WhatsApp ou solicite nova emissão ao treinador.`
+          );
+        } else if (existingStudent.ph === hashPassword('1234')) {
+          setMessage(
+            `Senha incorreta para @${existingStudent.user}. Se for o seu primeiro acesso ao app, tente a senha padrão 1234.`
+          );
+        } else {
+          setMessage(
+            `Senha incorreta para @${existingStudent.user}. Verifique os caracteres ou solicite a recuperação de senha ao treinador.`
+          );
+        }
+        return;
+      }
+
       const pendingHashes = buildPasswordCandidates(rawPass);
       const isPending = currentStore.pending.some(
         (p) => normalizeLoginUser(p.user || '') === u && pendingHashes.includes(p.ph)
@@ -187,7 +207,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
       setMessage(
         isPending
           ? 'Seu cadastro aguarda aprovação do treinador.'
-          : 'Usuário ou senha incorretos. Confira seu usuário e a senha enviada pelo treinador.'
+          : 'Usuário não encontrado. Confira o usuário informado ou cadastre-se abaixo.'
       );
     } finally {
       setIsLoggingIn(false);

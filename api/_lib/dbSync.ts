@@ -513,10 +513,14 @@ export async function writeDocWithCache(
   let kvSynced = false;
   if (hasKvConfigured()) {
     kvSynced = await kvSetJson(cacheKey, data);
-    if (collectionName === 'students' || collectionName === 'pending_students') {
+    if (
+      collectionName === 'students' ||
+      collectionName === 'pending_students' ||
+      collectionName === 'exercise_library'
+    ) {
       const colKey = `col:${collectionName}`;
       const existingList = (await kvGetJson<Record<string, any>[]>(colKey)) || [];
-      const idx = existingList.findIndex((s) => s?.id === docId);
+      const idx = existingList.findIndex((s) => (s?.id || s?._docId) === docId);
       const nextList =
         idx >= 0
           ? existingList.map((s, i) => (i === idx ? data : s))
@@ -526,11 +530,15 @@ export async function writeDocWithCache(
   }
 
   // Update warm memory collection cache too if present
-  if (collectionName === 'students' || collectionName === 'pending_students') {
+  if (
+    collectionName === 'students' ||
+    collectionName === 'pending_students' ||
+    collectionName === 'exercise_library'
+  ) {
     const colKey = `col:${collectionName}`;
     const staleCol = getStaleMemory<Record<string, any>[]>(colKey);
     if (Array.isArray(staleCol)) {
-      const idx = staleCol.findIndex((s) => s?.id === docId);
+      const idx = staleCol.findIndex((s) => (s?.id || s?._docId) === docId);
       const nextList =
         idx >= 0 ? staleCol.map((s, i) => (i === idx ? data : s)) : [...staleCol, data];
       setMemory(colKey, nextList);
@@ -629,13 +637,17 @@ export async function deleteDocWithCache(
   const cacheKey = `doc:${collectionName}:${docId}`;
   memoryCache.delete(cacheKey);
 
-  if (collectionName === 'students' || collectionName === 'pending_students') {
+  if (
+    collectionName === 'students' ||
+    collectionName === 'pending_students' ||
+    collectionName === 'exercise_library'
+  ) {
     const colKey = `col:${collectionName}`;
     const staleCol = getStaleMemory<Record<string, any>[]>(colKey);
     if (Array.isArray(staleCol)) {
       setMemory(
         colKey,
-        staleCol.filter((s) => s?.id !== docId)
+        staleCol.filter((s) => (s?.id || s?._docId) !== docId)
       );
     }
   }
@@ -652,12 +664,16 @@ export async function deleteDocWithCache(
         kvSynced = res.ok;
       } catch {}
     }
-    if (collectionName === 'students' || collectionName === 'pending_students') {
+    if (
+      collectionName === 'students' ||
+      collectionName === 'pending_students' ||
+      collectionName === 'exercise_library'
+    ) {
       const colKey = `col:${collectionName}`;
       const existingList = (await kvGetJson<Record<string, any>[]>(colKey)) || [];
       void kvSetJson(
         colKey,
-        existingList.filter((s) => s?.id !== docId)
+        existingList.filter((s) => (s?.id || s?._docId) !== docId)
       );
     }
   }

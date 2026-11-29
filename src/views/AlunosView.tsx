@@ -9,6 +9,7 @@ import {
   generateStudentAccessToken,
   buildStudentDirectAccessUrl,
   syncAllStudentsForTransfer,
+  flushPendingStoreSync,
 } from '../utils/storage';
 import { IMAGE_ACCEPT_ATTR, compressImageToDataUrl } from '../utils/imageUpload';
 import { Plus, Camera, Edit, Trash2, Calendar, TrendingUp, X, Target, Layers, AlertTriangle, Clock, Tag, Search, Link2, RefreshCw, ClipboardCheck, KeyRound, Phone, Check, Smartphone, CloudUpload, Loader2 } from 'lucide-react';
@@ -284,9 +285,12 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
           }
         }
       },
-      { immediate: true }
+      { immediate: true, force: Boolean(cleanEditPass.length >= 4) }
     );
-    if (updatedStore) onUpdateStore(updatedStore);
+    if (updatedStore) {
+      onUpdateStore(updatedStore);
+      void flushPendingStoreSync();
+    }
     setEditingStudent(null);
     appToast('Alterações salvas com sucesso!', 'success');
   };

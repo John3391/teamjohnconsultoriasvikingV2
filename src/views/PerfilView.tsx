@@ -9,6 +9,7 @@ import {
   REST_TIME_PRESETS,
   formatRestDuration,
   hashPassword,
+  buildPasswordCandidates,
 } from '../utils/calc';
 import {
   updateStudentInStore,
@@ -1325,11 +1326,8 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              const cleanCurrent = currentPassInput.trim();
-              if (
-                hashPassword(currentPassInput) !== student.ph &&
-                hashPassword(cleanCurrent) !== student.ph
-              ) {
+              const candidates = buildPasswordCandidates(currentPassInput);
+              if (!candidates.includes(student.ph)) {
                 appToast('A senha atual digitada está incorreta.', 'error');
                 return;
               }
@@ -1352,10 +1350,10 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
                   delete s.tempPasswordUpdatedAt;
                   delete s.tempPasswordPreview;
                 },
-                { immediate: true }
+                { immediate: true, force: true }
               );
               const updatedStudent = updatedStore.students.find((s) => s.id === student.id);
-              if (updatedStudent && loadSession()?.id === student.id) {
+              if (updatedStudent) {
                 saveStudentAccountLogin(updatedStudent);
               }
               onUpdateStore(updatedStore);

@@ -468,7 +468,13 @@ export const StudentPasswordsDirectoryModal: React.FC<StudentPasswordsDirectoryM
         student={resetTargetStudent}
         teamName={store.name}
         onClose={() => setResetTargetStudent(null)}
-        onUpdateStore={onUpdateStore}
+        onUpdateStore={(nextStore) => {
+          onUpdateStore(nextStore);
+          if (resetTargetStudent) {
+            const fresh = nextStore.students.find((s) => s.id === resetTargetStudent.id);
+            if (fresh) setResetTargetStudent(fresh);
+          }
+        }}
       />
     </div>
   );

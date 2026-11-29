@@ -66,10 +66,10 @@ export const ForceChangePasswordModal: React.FC<ForceChangePasswordModalProps> =
           delete s.tempPasswordUpdatedAt;
           delete s.tempPasswordPreview;
         },
-        { immediate: true }
+        { immediate: true, force: true }
       );
       const updatedStudent = updatedStore.students.find((s) => s.id === student.id);
-      if (updatedStudent && loadSession()?.id === student.id) {
+      if (updatedStudent) {
         saveStudentAccountLogin(updatedStudent);
       }
       onCompleted(updatedStore);

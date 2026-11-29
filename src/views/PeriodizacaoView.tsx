@@ -3294,6 +3294,9 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
     }
 
     const latest = getLatestStore();
+    const updatedRemoved = (latest.removedLibNames || []).filter(
+      (r) => r.trim().toLowerCase() !== trimmed.toLowerCase()
+    );
     const updatedStore: TeamStore = {
       ...latest,
       lib: [
@@ -3307,6 +3310,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
         },
         ...latest.lib,
       ],
+      removedLibNames: updatedRemoved,
     };
     saveStore(updatedStore, { immediate: true });
     onUpdateStore(updatedStore);

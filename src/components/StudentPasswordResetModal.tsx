@@ -110,7 +110,7 @@ export const StudentPasswordResetModal: React.FC<StudentPasswordResetModalProps>
             delete s.phone;
           }
         },
-        { immediate: true }
+        { immediate: true, force: true }
       );
       if (updated) {
         onUpdateStore(updated);

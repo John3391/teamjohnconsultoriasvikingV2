@@ -1254,7 +1254,9 @@ ${
             const existingRaw = fs.readFileSync(filePath, 'utf-8');
             const existingParsed = JSON.parse(existingRaw);
             const existingCount = Array.isArray(existingParsed?.students) ? existingParsed.students.length : -1;
-            if (existingCount === storeData.students.length) {
+            const sameLib =
+              JSON.stringify(existingParsed?.lib || []) === JSON.stringify(storeData.lib || []);
+            if (existingCount === storeData.students.length && sameLib) {
               return res.json({ ok: true, date: todayStr, skipped: true });
             }
           }
@@ -1633,7 +1635,71 @@ ${
         rosterSummaryOnly: true,
       }));
     }
+    if (JSON.stringify(payload).length > 750_000 && Array.isArray(payload.lib)) {
+      payload.lib = payload.lib.map((ex: any) => {
+        if (ex && typeof ex.im === 'string' && ex.im.startsWith('data:image/')) {
+          const { im: _droppedIm, ...rest } = ex;
+          return rest;
+        }
+        return ex;
+      });
+    }
     return payload;
+  };
+
+  const getExerciseDocId = (name: string): string => {
+    const clean = String(name || '').trim();
+    let hash = 2166136261;
+    for (let i = 0; i < clean.length; i++) {
+      hash ^= clean.charCodeAt(i);
+      hash = Math.imul(hash, 16777619);
+    }
+    const slug = clean
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 40);
+    return `ex_${slug || 'item'}_${(hash >>> 0).toString(36)}`;
+  };
+
+  const sanitizeExerciseDoc = (ex: Record<string, any>): Record<string, any> | null => {
+    const n = String(ex?.n || '').trim().slice(0, 100);
+    const g = String(ex?.g || 'Pernas').trim().slice(0, 50);
+    if (!n || !g) return null;
+    const id = String(ex?.id || '').trim() || getExerciseDocId(n);
+    const out: Record<string, any> = { ...ex, id, n, g };
+    for (const key of Object.keys(out)) {
+      if (out[key] === undefined) delete out[key];
+    }
+    return out;
+  };
+
+  const mergeLibArrays = (
+    lists: Array<any[] | undefined | null>,
+    removedNames?: string[] | null
+  ): any[] => {
+    const removedSet = new Set(
+      Array.isArray(removedNames) ? removedNames.map((n) => String(n || '').trim()).filter(Boolean) : []
+    );
+    const map = new Map<string, any>();
+    for (const list of lists) {
+      if (!Array.isArray(list)) continue;
+      for (const item of list) {
+        const name = String(item?.n || '').trim();
+        if (!name || removedSet.has(name)) continue;
+        const prev = map.get(name);
+        if (!prev) {
+          map.set(name, item);
+        } else {
+          const merged = { ...prev, ...item };
+          if (!item.im && prev.im) merged.im = prev.im;
+          map.set(name, merged);
+        }
+      }
+    }
+    return Array.from(map.values());
   };
 
   app.get('/api/sync', async (req, res) => {
@@ -1735,11 +1801,14 @@ ${
         });
       }
 
-      const [studentsRes, pendingRes] = await Promise.all([
+      const [studentsRes, pendingRes, exerciseLibRes] = await Promise.all([
         listCollectionWithCache<Record<string, any>>('students', {
           bypassMemory: fresh,
         }),
         listCollectionWithCache<Record<string, any>>('pending_students', {
+          bypassMemory: fresh,
+        }),
+        listCollectionWithCache<Record<string, any>>('exercise_library', {
           bypassMemory: fresh,
         }),
       ]);
@@ -1795,11 +1864,24 @@ ${
       const finalStudentsList = Array.from(mergedMap.values());
       const finalStudentIds = finalStudentsList.map((s) => String(s.id));
 
+      const combinedRemovedLib = Array.from(
+        new Set([
+          ...(Array.isArray(diskMainStore?.removedLibNames) ? diskMainStore!.removedLibNames : []),
+          ...(Array.isArray(remoteMainData?.removedLibNames) ? remoteMainData!.removedLibNames : []),
+        ])
+      );
+      const finalExerciseLib = mergeLibArrays(
+        [latestBackup?.lib, remoteMainData?.lib, diskMainStore?.lib, exerciseLibRes.data],
+        combinedRemovedLib
+      );
+
       const mergedMainStore = resolvedMainRaw
         ? {
             ...resolvedMainRaw,
             studentIds: finalStudentIds,
             students: finalStudentsList,
+            lib: finalExerciseLib,
+            removedLibNames: combinedRemovedLib,
           }
         : null;
 
@@ -1820,10 +1902,19 @@ ${
       });
 
       return res.json({
-        ok: Boolean(mergedMainStore || studentsRes.ok || pendingRes.ok || mergedMap.size > 0 || mergedPendingMap.size > 0),
+        ok: Boolean(
+          mergedMainStore ||
+            studentsRes.ok ||
+            pendingRes.ok ||
+            exerciseLibRes.ok ||
+            mergedMap.size > 0 ||
+            mergedPendingMap.size > 0 ||
+            finalExerciseLib.length > 0
+        ),
         mainStore: mergedMainStore,
         students: finalStudentsList,
         pendingStudents: Array.from(mergedPendingMap.values()),
+        exerciseLibrary: finalExerciseLib,
         deletedStudentIds: Array.from(deletedSet),
         source:
           mergedMap.size > 0 || mergedMainStore
@@ -1831,7 +1922,9 @@ ${
             : studentsRes.source !== 'none'
             ? studentsRes.source
             : mainRes.source,
-        quotaExceeded: Boolean(mainRes.quotaExceeded || studentsRes.quotaExceeded || pendingRes.quotaExceeded),
+        quotaExceeded: Boolean(
+          mainRes.quotaExceeded || studentsRes.quotaExceeded || pendingRes.quotaExceeded || exerciseLibRes.quotaExceeded
+        ),
         syncedAt: new Date().toISOString(),
       });
     } catch (err: any) {
@@ -2003,11 +2096,24 @@ ${
         ? req.body.deletedStudentIds.map((id: any) => String(id || '').trim()).filter((id: string) => isSafeEntityId(id))
         : [];
 
+      const rawExercises: Record<string, any>[] = Array.isArray(req.body?.exerciseLibrary)
+        ? req.body.exerciseLibrary
+        : [];
+      const validExercises = rawExercises
+        .map((ex) => sanitizeExerciseDoc(ex))
+        .filter((ex): ex is Record<string, any> => Boolean(ex && isSafeEntityId(String(ex.id))));
+      const deletedExerciseIds: string[] = Array.isArray(req.body?.deletedExerciseIds)
+        ? req.body.deletedExerciseIds
+            .map((id: any) => String(id || '').trim())
+            .filter((id: string) => isSafeEntityId(id))
+        : [];
+
       const deletedSet = readDeletedStudentIds();
       let deletedChanged = false;
       const localStore = readStudentsStore();
       let localStoreChanged = false;
       const syncedStudentIds: string[] = [];
+      const syncedExerciseIds: string[] = [];
       let firestoreSynced = false;
       let kvSynced = false;
       let quotaExceeded = false;
@@ -2024,6 +2130,7 @@ ${
       }
 
       const skipFirestore = Boolean(req.body?.skipFirestore);
+      const validStudentEntries: { sid: string; st: Record<string, any> }[] = [];
       for (const st of students) {
         if (!st || typeof st !== 'object') continue;
         const sid = String(st.id || '').trim();
@@ -2037,17 +2144,16 @@ ${
         };
         localStoreChanged = true;
         syncedStudentIds.push(sid);
-        const w = await writeDocWithCache('students', sid, st, { skipFirestore });
-        if (w.firestoreSynced) firestoreSynced = true;
-        if (w.kvSynced) kvSynced = true;
-        if (w.quotaExceeded) quotaExceeded = true;
+        validStudentEntries.push({ sid, st });
       }
 
       let mainSynced = false;
       let resolvedMainToSave = mainStore;
+      let firestoreMainPayload: Record<string, any> | null = null;
+      const existingMain = readMainStoreCache();
+
       if (mainStore) {
         const mainStudentsMap = new Map<string, any>();
-        const existingMain = readMainStoreCache();
 
         // Start from non-deleted localStore records & existing mainStore so partial payloads never wipe students
         if (Array.isArray(existingMain?.students)) {
@@ -2087,18 +2193,85 @@ ${
         }
 
         const consolidatedStudents = Array.from(mainStudentsMap.values());
+        const removedLibArr = Array.isArray(mainStore.removedLibNames)
+          ? mainStore.removedLibNames
+          : Array.isArray(existingMain?.removedLibNames)
+          ? existingMain!.removedLibNames
+          : [];
+        const deletedExIdSet = new Set(deletedExerciseIds);
+        const existingLibFiltered = Array.isArray(existingMain?.lib)
+          ? existingMain!.lib.filter((ex: any) => ex?.n && !deletedExIdSet.has(getExerciseDocId(ex.n)))
+          : [];
+        const mergedLib = mergeLibArrays(
+          [existingLibFiltered, mainStore.lib, validExercises],
+          removedLibArr
+        );
+
         resolvedMainToSave = {
           ...mainStore,
           studentIds: consolidatedStudents.map((st: any) => String(st.id)),
           students: consolidatedStudents,
+          lib: mergedLib,
+          removedLibNames: removedLibArr,
         };
 
         writeMainStoreCache(resolvedMainToSave);
         kvSynced = true;
-        const firestoreMainPayload = buildCompactMainForFirestore(resolvedMainToSave);
-        const wMain = await writeDocWithCache('team_config', 'main_store', firestoreMainPayload, {
-          skipFirestore,
+        firestoreMainPayload = buildCompactMainForFirestore(resolvedMainToSave);
+      } else if (existingMain && (validExercises.length > 0 || deletedExerciseIds.length > 0)) {
+        // Update disk cache lib incrementally when exerciseLibrary arrives standalone
+        const deletedExIdSet = new Set(deletedExerciseIds);
+        const existingLibFiltered = Array.isArray(existingMain.lib)
+          ? existingMain.lib.filter((ex: any) => ex?.n && !deletedExIdSet.has(getExerciseDocId(ex.n)))
+          : [];
+        const validExNames = new Set(validExercises.map((ex) => String(ex.n).trim()));
+        const nextRemovedLib = Array.isArray(existingMain.removedLibNames)
+          ? existingMain.removedLibNames.filter((n: any) => !validExNames.has(String(n || '').trim()))
+          : [];
+        const mergedLib = mergeLibArrays([existingLibFiltered, validExercises], nextRemovedLib);
+        writeMainStoreCache({
+          ...existingMain,
+          lib: mergedLib,
+          removedLibNames: nextRemovedLib,
         });
+        kvSynced = true;
+      }
+
+      const [studentWriteResults, wMain, exWriteResults, exDeleteResults] = await Promise.all([
+        runWithConcurrency(validStudentEntries, 4, async ({ sid, st }) =>
+          writeDocWithCache('students', sid, st, { skipFirestore })
+        ),
+        firestoreMainPayload
+          ? writeDocWithCache('team_config', 'main_store', firestoreMainPayload, {
+              skipFirestore,
+            })
+          : Promise.resolve(null),
+        runWithConcurrency(validExercises, 4, async (ex) => ({
+          id: String(ex.id),
+          res: await writeDocWithCache('exercise_library', String(ex.id), ex, { skipFirestore }),
+        })),
+        runWithConcurrency(deletedExerciseIds, 4, async (delId) =>
+          deleteDocWithCache('exercise_library', delId, { skipFirestore })
+        ),
+      ]);
+
+      for (const w of studentWriteResults) {
+        if (w.firestoreSynced) firestoreSynced = true;
+        if (w.kvSynced) kvSynced = true;
+        if (w.quotaExceeded) quotaExceeded = true;
+      }
+      for (const item of exWriteResults) {
+        if (item.res.ok) syncedExerciseIds.push(item.id);
+        if (item.res.firestoreSynced) firestoreSynced = true;
+        if (item.res.kvSynced) kvSynced = true;
+        if (item.res.quotaExceeded) quotaExceeded = true;
+      }
+      for (const item of exDeleteResults) {
+        if (item.firestoreSynced) firestoreSynced = true;
+        if (item.kvSynced) kvSynced = true;
+        if (item.quotaExceeded) quotaExceeded = true;
+      }
+      if (wMain) {
         mainSynced = true;
         if (wMain.firestoreSynced) firestoreSynced = true;
         if (wMain.kvSynced) kvSynced = true;
@@ -2115,9 +2288,10 @@ ${
       res.json({
         ok: true,
         syncedStudentIds,
+        syncedExerciseIds,
         mainSynced,
         firestoreSynced,
-        kvSynced: kvSynced || syncedStudentIds.length > 0 || mainSynced,
+        kvSynced: kvSynced || syncedStudentIds.length > 0 || syncedExerciseIds.length > 0 || mainSynced,
         quotaExceeded,
         syncedAt: new Date().toISOString(),
       });
@@ -2238,10 +2412,38 @@ ${
   app.get('/api/students/:studentId', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     try {
-      const studentId = String(req.params.studentId || '').trim();
+      let studentId = String(req.params.studentId || '').trim();
       if (!isSafeEntityId(studentId)) return res.status(400).json({ error: 'studentId inválido.' });
       const store = readStudentsStore();
-      const localRecord = store[studentId] || null;
+      let localRecord = store[studentId] || null;
+
+      // If not found by direct ID, search local store or main cache by username
+      if (!localRecord) {
+        const normKey = studentId.replace(/^@+/, '').toLowerCase();
+        const foundLocal = Object.values(store).find(
+          (r) =>
+            r?.student &&
+            (String(r.student.user || '').toLowerCase() === normKey ||
+              String(r.student.id || '').toLowerCase() === normKey)
+        );
+        if (foundLocal) {
+          localRecord = foundLocal;
+          studentId = foundLocal.student.id;
+        } else {
+          const mainCache = readMainStoreCache();
+          const foundMain = (mainCache?.students || []).find(
+            (s: any) =>
+              s &&
+              (String(s.user || '').toLowerCase() === normKey ||
+                String(s.id || '').toLowerCase() === normKey)
+          );
+          if (foundMain) {
+            localRecord = { student: foundMain, updatedAt: foundMain.updatedAt || new Date().toISOString() };
+            studentId = foundMain.id;
+          }
+        }
+      }
+
       const remoteRes = await readDocWithCache<Record<string, any>>('students', studentId);
       const chosen =
         remoteRes.data && localRecord?.student

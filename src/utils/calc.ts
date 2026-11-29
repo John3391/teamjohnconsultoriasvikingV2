@@ -1174,6 +1174,22 @@ export const hashPassword = (s: string): string => {
   return x.toString(36);
 };
 
+export const buildPasswordCandidates = (rawPass: string): string[] => {
+  const hashes = new Set<string>();
+  const trimmed = String(rawPass || '').trim();
+  const unwrapped = trimmed.replace(/^[*_`"']+|[*_`"']+$/g, '').trim();
+  [rawPass, trimmed, unwrapped].forEach((val) => {
+    if (val) {
+      hashes.add(hashPassword(val));
+      hashes.add(hashPassword(val.toLowerCase()));
+      hashes.add(hashPassword(val.toUpperCase()));
+      hashes.add(hashPassword(val.charAt(0).toUpperCase() + val.slice(1)));
+      hashes.add(hashPassword(val.charAt(0).toLowerCase() + val.slice(1)));
+    }
+  });
+  return Array.from(hashes);
+};
+
 export const generateTemporaryPassword = (length = 6): string => {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   let result = '';
@@ -1215,16 +1231,19 @@ export const buildStudentTempPasswordWhatsAppText = (params: {
 }): string => {
   const firstName = (params.studentName || 'Aluno').trim().split(/\s+/)[0];
   const appLabel = params.teamName?.trim() || 'Team John Consultorias';
+  const isTemp = params.requirePasswordChange !== false;
   const lines = [
     `Olá ${firstName}! Seguem seus dados para entrar no app *${appLabel}*:`,
     '',
     `👤 Usuário: *${params.username}*`,
-    `🔑 Senha temporária: *${params.tempPassword}*`,
+    isTemp
+      ? `🔑 Senha temporária: *${params.tempPassword}*`
+      : `🔑 Senha de acesso: *${params.tempPassword}*`,
   ];
   if (params.appUrl) {
     lines.push(`📱 Acesse o app: ${params.appUrl}`);
   }
-  if (params.requirePasswordChange !== false) {
+  if (isTemp) {
     lines.push('');
     lines.push('Assim que entrar com esta senha, o próprio app vai pedir para você criar a sua nova senha pessoal.');
   }

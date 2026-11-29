@@ -1,6 +1,7 @@
 import {
   ApiRequest,
   ApiResponse,
+  deleteDocWithCache,
   getQueryParam,
   handlePreflight,
   listCollectionWithCache,
@@ -10,6 +11,35 @@ import {
   sendJson,
   writeDocWithCache,
 } from './_lib/dbSync.ts';
+
+function getExerciseDocId(name: string): string {
+  const clean = String(name || '').trim();
+  let hash = 2166136261;
+  for (let i = 0; i < clean.length; i++) {
+    hash ^= clean.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  const slug = clean
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 40);
+  return `ex_${slug || 'item'}_${(hash >>> 0).toString(36)}`;
+}
+
+function sanitizeExerciseDoc(ex: Record<string, any>): Record<string, any> | null {
+  const n = String(ex?.n || '').trim().slice(0, 100);
+  const g = String(ex?.g || 'Pernas').trim().slice(0, 50);
+  if (!n || !g) return null;
+  const id = String(ex?.id || '').trim() || getExerciseDocId(n);
+  const out: Record<string, any> = { ...ex, id, n, g };
+  for (const key of Object.keys(out)) {
+    if (out[key] === undefined) delete out[key];
+  }
+  return out;
+}
 
 function buildSlimStudentSummary(st: Record<string, any>): Record<string, any> {
   return {
@@ -80,6 +110,15 @@ function buildCompactMainForFirestore(mainStore: Record<string, any>): Record<st
       rosterSummaryOnly: true,
     }));
   }
+  if (JSON.stringify(payload).length > 750_000 && Array.isArray(payload.lib)) {
+    payload.lib = payload.lib.map((ex: any) => {
+      if (ex && typeof ex.im === 'string' && ex.im.startsWith('data:image/')) {
+        const { im: _droppedIm, ...rest } = ex;
+        return rest;
+      }
+      return ex;
+    });
+  }
   return payload;
 }
 
@@ -112,7 +151,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         });
       }
 
-      const [mainRes, studentsRes, pendingRes] = await Promise.all([
+      const [mainRes, studentsRes, pendingRes, exerciseLibRes] = await Promise.all([
         readDocWithCache<Record<string, any>>('team_config', 'main_store', {
           bypassMemory: fresh,
         }),
@@ -120,6 +159,9 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
           bypassMemory: fresh,
         }),
         listCollectionWithCache<Record<string, any>>('pending_students', {
+          bypassMemory: fresh,
+        }),
+        listCollectionWithCache<Record<string, any>>('exercise_library', {
           bypassMemory: fresh,
         }),
       ]);
@@ -175,20 +217,48 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
           ? mainRes.data.pending
           : [];
 
-      return sendJson(res, mainRes.ok || studentsRes.ok || pendingRes.ok || finalStudents.length > 0 ? 200 : 503, {
-        ok: mainRes.ok || studentsRes.ok || pendingRes.ok || finalStudents.length > 0,
+      const removedLibSet = new Set<string>(
+        Array.isArray(mainRes.data?.removedLibNames)
+          ? mainRes.data.removedLibNames.map((n: any) => String(n || '').trim()).filter(Boolean)
+          : []
+      );
+      const mergedLibMap = new Map<string, Record<string, any>>();
+      const upsertLibItem = (item: any, fromDedicatedCollection = false) => {
+        if (!item?.n) return;
+        const name = String(item.n).trim();
+        if (!name || (!fromDedicatedCollection && removedLibSet.has(name))) return;
+        if (fromDedicatedCollection && removedLibSet.has(name)) return;
+        const prev = mergedLibMap.get(name);
+        if (!prev) {
+          mergedLibMap.set(name, item);
+          return;
+        }
+        const merged = { ...prev, ...item };
+        if (!item.im && prev.im) merged.im = prev.im;
+        mergedLibMap.set(name, merged);
+      };
+      if (Array.isArray(mainRes.data?.lib)) {
+        mainRes.data.lib.forEach((ex: any) => upsertLibItem(ex, false));
+      }
+      (exerciseLibRes.data || []).forEach((ex: any) => upsertLibItem(ex, true));
+      const finalExerciseLib = Array.from(mergedLibMap.values());
+
+      return sendJson(res, mainRes.ok || studentsRes.ok || pendingRes.ok || exerciseLibRes.ok || finalStudents.length > 0 ? 200 : 503, {
+        ok: mainRes.ok || studentsRes.ok || pendingRes.ok || exerciseLibRes.ok || finalStudents.length > 0,
         mainStore: mainRes.data
           ? {
               ...mainRes.data,
               studentIds: finalStudents.map((s) => String(s.id)),
               students: finalStudents,
+              lib: finalExerciseLib,
             }
           : null,
         students: finalStudents,
         pendingStudents: finalPending,
+        exerciseLibrary: finalExerciseLib,
         source: finalStudents.length > 0 ? 'firestore' : mainRes.source,
         quotaExceeded: Boolean(
-          mainRes.quotaExceeded || studentsRes.quotaExceeded || pendingRes.quotaExceeded
+          mainRes.quotaExceeded || studentsRes.quotaExceeded || pendingRes.quotaExceeded || exerciseLibRes.quotaExceeded
         ),
         syncedAt: new Date().toISOString(),
       });
@@ -205,14 +275,26 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       const mainStore: Record<string, any> | null =
         body?.mainStore && typeof body.mainStore === 'object' ? body.mainStore : null;
 
+      const rawExercises: Record<string, any>[] = Array.isArray(body?.exerciseLibrary)
+        ? body.exerciseLibrary
+        : [];
+      const validExercises = rawExercises
+        .map((ex) => sanitizeExerciseDoc(ex))
+        .filter((ex): ex is Record<string, any> => Boolean(ex));
+      const deletedExerciseIds: string[] = Array.isArray(body?.deletedExerciseIds)
+        ? body.deletedExerciseIds.map((id: any) => String(id || '').trim()).filter(Boolean)
+        : [];
+
       const results: {
         syncedStudentIds: string[];
+        syncedExerciseIds: string[];
         mainSynced: boolean;
         firestoreSynced: boolean;
         kvSynced: boolean;
         quotaExceeded: boolean;
       } = {
         syncedStudentIds: [],
+        syncedExerciseIds: [],
         mainSynced: false,
         firestoreSynced: false,
         kvSynced: false,
@@ -221,7 +303,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
 
       const skipFirestore = Boolean(body?.skipFirestore);
       const mainForFirestore = mainStore ? buildCompactMainForFirestore(mainStore) : null;
-      const [studentWriteResults, mainWriteResult] = await Promise.all([
+      const [studentWriteResults, mainWriteResult, exWriteResults, exDeleteResults] = await Promise.all([
         runWithConcurrency(validStudents, 5, async (st) => ({
           id: String(st.id),
           res: await writeDocWithCache('students', String(st.id), st, { skipFirestore }),
@@ -229,10 +311,29 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         mainForFirestore
           ? writeDocWithCache('team_config', 'main_store', mainForFirestore, { skipFirestore })
           : Promise.resolve(null),
+        runWithConcurrency(validExercises, 5, async (ex) => ({
+          id: String(ex.id),
+          res: await writeDocWithCache('exercise_library', String(ex.id), ex, { skipFirestore }),
+        })),
+        runWithConcurrency(deletedExerciseIds, 5, async (delId) => ({
+          id: delId,
+          res: await deleteDocWithCache('exercise_library', delId, { skipFirestore }),
+        })),
       ]);
 
       for (const item of studentWriteResults) {
         if (item.res.ok) results.syncedStudentIds.push(item.id);
+        if (item.res.firestoreSynced) results.firestoreSynced = true;
+        if (item.res.kvSynced) results.kvSynced = true;
+        if (item.res.quotaExceeded) results.quotaExceeded = true;
+      }
+      for (const item of exWriteResults) {
+        if (item.res.ok) results.syncedExerciseIds.push(item.id);
+        if (item.res.firestoreSynced) results.firestoreSynced = true;
+        if (item.res.kvSynced) results.kvSynced = true;
+        if (item.res.quotaExceeded) results.quotaExceeded = true;
+      }
+      for (const item of exDeleteResults) {
         if (item.res.firestoreSynced) results.firestoreSynced = true;
         if (item.res.kvSynced) results.kvSynced = true;
         if (item.res.quotaExceeded) results.quotaExceeded = true;
@@ -247,6 +348,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
 
       const overallOk =
         results.syncedStudentIds.length === validStudents.length &&
+        results.syncedExerciseIds.length === validExercises.length &&
         (!mainStore || results.mainSynced);
 
       return sendJson(res, overallOk ? 200 : 503, {
