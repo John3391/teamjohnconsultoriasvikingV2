@@ -235,6 +235,12 @@ export const GoogleSheetsView: React.FC<GoogleSheetsViewProps> = ({
       appToast('Conta Google conectada ao Google Sheets!', 'success');
       await fetchSpreadsheets(searchQuery);
     } catch (err: any) {
+      console.error('[GoogleSheetsView] Login Error:', {
+        code: err?.code,
+        message: err?.message,
+        stack: err?.stack,
+        full: err,
+      });
       const msg =
         err?.code === 'auth/popup-closed-by-user'
           ? 'Login cancelado antes da conclusão.'
@@ -250,6 +256,11 @@ export const GoogleSheetsView: React.FC<GoogleSheetsViewProps> = ({
     try {
       await googleSignInRedirect(forceSelect);
     } catch (err: any) {
+      console.error('[GoogleSheetsView] Redirect Login Error:', {
+        message: err?.message,
+        stack: err?.stack,
+        full: err,
+      });
       appToast(err?.message || 'Erro ao redirecionar para o Google.', 'error');
       setIsLoggingIn(false);
     }

@@ -155,6 +155,12 @@ export const GoogleFormsView: React.FC<GoogleFormsViewProps> = ({
       appToast('Conta Google conectada ao Google Forms!', 'success');
       await fetchDriveForms(searchQuery);
     } catch (err: any) {
+      console.error('[GoogleFormsView] Login Error:', {
+        code: err?.code,
+        message: err?.message,
+        stack: err?.stack,
+        full: err,
+      });
       const msg =
         err?.code === 'auth/popup-closed-by-user'
           ? 'Login cancelado antes da conclusão.'
@@ -170,6 +176,11 @@ export const GoogleFormsView: React.FC<GoogleFormsViewProps> = ({
     try {
       await googleSignInRedirect(forceSelect);
     } catch (err: any) {
+      console.error('[GoogleFormsView] Redirect Login Error:', {
+        message: err?.message,
+        stack: err?.stack,
+        full: err,
+      });
       appToast(err?.message || 'Erro ao redirecionar para o Google.', 'error');
       setIsLoggingIn(false);
     }

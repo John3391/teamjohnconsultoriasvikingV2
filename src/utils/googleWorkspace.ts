@@ -95,7 +95,14 @@ export const googleSignIn = async (
       cachedAccessToken = credential.accessToken;
       return { user: result.user, accessToken: cachedAccessToken };
     } catch (popupErr: any) {
-      console.warn('Popup sign in failed, checking error:', popupErr);
+      console.error('[Google Workspace Auth Error]', {
+        code: popupErr?.code,
+        message: popupErr?.message,
+        customData: popupErr?.customData,
+        credential: popupErr?.credential,
+        stack: popupErr?.stack,
+        raw: popupErr,
+      });
       const code = popupErr?.code;
       let friendlyMsg = 'Não foi possível conectar com o Google.';
       if (code === 'auth/popup-blocked') {
@@ -225,6 +232,13 @@ async function googleApiFetch<T>(url: string, init: RequestInit = {}): Promise<T
       parsed?.error?.message ||
       parsed?.message ||
       `Erro HTTP ${response.status} na API do Google.`;
+    console.error('[Google Workspace API Error]', {
+      url,
+      status: response.status,
+      statusText: response.statusText,
+      apiMessage,
+      parsed,
+    });
     if (response.status === 403 && /insufficient|scope|permission/i.test(apiMessage)) {
       cachedAccessToken = null;
       throw new WorkspaceAuthExpiredError(
