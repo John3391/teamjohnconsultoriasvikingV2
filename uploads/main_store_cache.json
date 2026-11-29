@@ -133004,7 +133004,9 @@
       ]
     }
   ],
-  "removedTemplateIds": [],
+  "removedTemplateIds": [
+    "__test_tpl_1795968887819"
+  ],
   "customFoods": [],
   "favoriteDietTemplateIds": [],
   "customDietTemplates": [],

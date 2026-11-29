@@ -26,7 +26,7 @@ import {
   uid,
   genWeeks,
 } from '../utils/calc';
-import { getLatestStore, saveStore } from '../utils/storage';
+import { flushPendingStoreSync, getLatestStore, saveStore } from '../utils/storage';
 import { appConfirm } from './AppDialogHost';
 import {
   Plus,
@@ -155,9 +155,14 @@ export const TemplateManager: React.FC<TemplateManagerProps> = ({
       ...latest,
       templates: [copy, ...(latest.templates || [])],
     };
-    saveStore(updatedStore);
-    onUpdateStore(updatedStore);
-    showToast(`Template "${tpl.name}" duplicado com sucesso.`);
+    const committed = saveStore(updatedStore, { immediate: true });
+    onUpdateStore(committed);
+    void flushPendingStoreSync()
+      .then((ok) => {
+        if (ok) onUpdateStore(getLatestStore());
+      })
+      .catch(() => {});
+    showToast(`Template "${tpl.name}" duplicado e salvo na nuvem.`);
   };
 
   const handleDeleteTemplate = async (tpl: WorkoutTemplate) => {
@@ -177,8 +182,13 @@ export const TemplateManager: React.FC<TemplateManagerProps> = ({
       templates: (latest.templates || []).filter((t) => t.id !== tpl.id),
       removedTemplateIds: nextRemoved,
     };
-    saveStore(updatedStore);
-    onUpdateStore(updatedStore);
+    const committed = saveStore(updatedStore, { immediate: true });
+    onUpdateStore(committed);
+    void flushPendingStoreSync()
+      .then((ok) => {
+        if (ok) onUpdateStore(getLatestStore());
+      })
+      .catch(() => {});
     showToast(`Estrutura "${tpl.name}" removida.`);
   };
 
@@ -306,13 +316,18 @@ export const TemplateManager: React.FC<TemplateManagerProps> = ({
     }
 
     const updatedStore: TeamStore = { ...latest, templates: nextTemplates };
-    saveStore(updatedStore);
-    onUpdateStore(updatedStore);
+    const committed = saveStore(updatedStore, { immediate: true });
+    onUpdateStore(committed);
+    void flushPendingStoreSync()
+      .then((ok) => {
+        if (ok) onUpdateStore(getLatestStore());
+      })
+      .catch(() => {});
     setIsBuilderOpen(false);
     showToast(
       editingTemplateId
-        ? `Estrutura "${cleanName}" atualizada.`
-        : `Estrutura "${cleanName}" salva na biblioteca.`
+        ? `Estrutura "${cleanName}" atualizada e salva.`
+        : `Estrutura "${cleanName}" salva na nuvem e biblioteca.`
     );
   };
 

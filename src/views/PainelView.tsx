@@ -365,11 +365,15 @@ export const PainelView: React.FC<PainelViewProps> = ({
   unreadFeedbacks.sort((a, b) => (a.date < b.date ? 1 : -1));
 
   const handleMarkFeedbackRead = (studentId: string, weekIdx: number, exIdx: number) => {
-    const committed = updateStudentInStore(studentId, (st) => {
-      if (st.weeks[weekIdx]?.ex[exIdx]) {
-        st.weeks[weekIdx].ex[exIdx].fbn = 0;
-      }
-    });
+    const committed = updateStudentInStore(
+      studentId,
+      (st) => {
+        if (st.weeks[weekIdx]?.ex[exIdx]) {
+          st.weeks[weekIdx].ex[exIdx].fbn = 0;
+        }
+      },
+      { immediate: true }
+    );
     onUpdateStore?.(committed);
   };
 

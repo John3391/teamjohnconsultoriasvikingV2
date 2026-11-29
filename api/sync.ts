@@ -41,6 +41,73 @@ function sanitizeExerciseDoc(ex: Record<string, any>): Record<string, any> | nul
   return out;
 }
 
+function sanitizeTemplateDoc(tpl: Record<string, any>): Record<string, any> | null {
+  const id = String(tpl?.id || '').trim().slice(0, 128);
+  const name = String(tpl?.name || '').trim().slice(0, 120);
+  if (!id || !name) return null;
+  const clean = JSON.parse(JSON.stringify(tpl)) as Record<string, any>;
+  delete clean.templateSummaryOnly;
+  const weeks = Array.isArray(clean.weeks) ? clean.weeks.slice(0, 52) : [];
+  return {
+    ...clean,
+    id,
+    name,
+    weeksCount: typeof clean.weeksCount === 'number' ? clean.weeksCount : weeks.length,
+    weeks,
+    updatedAt: String(clean.updatedAt || new Date().toISOString()).slice(0, 64),
+  };
+}
+
+function sanitizeStudentDoc(st: Record<string, any>): Record<string, any> | null {
+  if (!st || typeof st !== 'object' || st.rosterSummaryOnly) return null;
+  const id = String(st.id || '').trim().slice(0, 128);
+  if (!id) return null;
+  const clean = JSON.parse(JSON.stringify(st)) as Record<string, any>;
+  delete clean.rosterSummaryOnly;
+  const cleanRm: Record<string, number> = {};
+  if (clean.rm && typeof clean.rm === 'object') {
+    for (const [k, v] of Object.entries(clean.rm)) {
+      const num = Number(v);
+      if (Number.isFinite(num) && num >= 0) {
+        cleanRm[String(k).slice(0, 60)] = num;
+      }
+    }
+  }
+  if (Object.keys(cleanRm).length === 0) {
+    cleanRm.Agachamento = 100;
+    cleanRm.Supino = 70;
+    cleanRm.Terra = 120;
+  }
+  const name = String(clean.name || '').trim().slice(0, 100) || 'Aluno';
+  const user =
+    String(clean.user || '').trim().toLowerCase().slice(0, 50) ||
+    name.split(' ')[0].toLowerCase().slice(0, 50) ||
+    id.slice(0, 50);
+  const mod = String(clean.mod || 'Powerlifting').trim().slice(0, 50) || 'Powerlifting';
+  const out: Record<string, any> = {
+    ...clean,
+    id,
+    name,
+    user,
+    mod,
+    rm: cleanRm,
+    updatedAt: clean.updatedAt || new Date().toISOString(),
+  };
+  if (out.ph !== undefined && out.ph !== null) out.ph = String(out.ph).slice(0, 128);
+  if (out.division !== undefined && out.division !== null) out.division = String(out.division).slice(0, 30);
+  if (out.email !== undefined && out.email !== null) out.email = String(out.email).slice(0, 160);
+  if (out.phone !== undefined && out.phone !== null) out.phone = String(out.phone).slice(0, 40);
+  if (typeof out.photo === 'string') {
+    if (out.photo.length > 500_000) out.photo = null;
+  } else if (out.photo !== null && out.photo !== undefined) {
+    out.photo = null;
+  }
+  if (Array.isArray(out.tags)) out.tags = out.tags.slice(0, 50).map((t: any) => String(t ?? '').slice(0, 60));
+  if (Array.isArray(out.weeks)) out.weeks = out.weeks.slice(-200);
+  if (Array.isArray(out.logs)) out.logs = out.logs.slice(-5000);
+  return out;
+}
+
 function buildSlimStudentSummary(st: Record<string, any>): Record<string, any> {
   return {
     id: st.id,
@@ -119,6 +186,23 @@ function buildCompactMainForFirestore(mainStore: Record<string, any>): Record<st
       return ex;
     });
   }
+  if (JSON.stringify(payload).length > 750_000 && Array.isArray(payload.templates)) {
+    payload.templates = payload.templates.map((tpl: any) =>
+      tpl && tpl.id
+        ? {
+            id: tpl.id,
+            name: tpl.name,
+            modality: tpl.modality,
+            phase: tpl.phase,
+            weeksCount: Array.isArray(tpl.weeks) ? tpl.weeks.length : tpl.weeksCount || 0,
+            tags: tpl.tags,
+            updatedAt: tpl.updatedAt,
+            weeks: [],
+            templateSummaryOnly: true,
+          }
+        : tpl
+    );
+  }
   return payload;
 }
 
@@ -151,7 +235,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         });
       }
 
-      const [mainRes, studentsRes, pendingRes, exerciseLibRes] = await Promise.all([
+      const [mainRes, studentsRes, pendingRes, exerciseLibRes, templatesRes] = await Promise.all([
         readDocWithCache<Record<string, any>>('team_config', 'main_store', {
           bypassMemory: fresh,
         }),
@@ -162,6 +246,9 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
           bypassMemory: fresh,
         }),
         listCollectionWithCache<Record<string, any>>('exercise_library', {
+          bypassMemory: fresh,
+        }),
+        listCollectionWithCache<Record<string, any>>('workout_templates', {
           bypassMemory: fresh,
         }),
       ]);
@@ -243,22 +330,48 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       (exerciseLibRes.data || []).forEach((ex: any) => upsertLibItem(ex, true));
       const finalExerciseLib = Array.from(mergedLibMap.values());
 
-      return sendJson(res, mainRes.ok || studentsRes.ok || pendingRes.ok || exerciseLibRes.ok || finalStudents.length > 0 ? 200 : 503, {
-        ok: mainRes.ok || studentsRes.ok || pendingRes.ok || exerciseLibRes.ok || finalStudents.length > 0,
+      const removedTplSet = new Set<string>(
+        Array.isArray(mainRes.data?.removedTemplateIds)
+          ? mainRes.data.removedTemplateIds.map((id: any) => String(id || '').trim()).filter(Boolean)
+          : []
+      );
+      const mergedTemplatesMap = new Map<string, Record<string, any>>();
+      const upsertTemplate = (tpl: any, fromDedicated = false) => {
+        if (!tpl?.id || !tpl?.name) return;
+        const tid = String(tpl.id).trim();
+        if (!tid || removedTplSet.has(tid)) return;
+        const prev = mergedTemplatesMap.get(tid);
+        const incomingIsSummary = Boolean(tpl.templateSummaryOnly);
+        const prevIsFull = Boolean(prev && !prev.templateSummaryOnly && Array.isArray(prev.weeks) && prev.weeks.length > 0);
+        if (prevIsFull && incomingIsSummary) return;
+        if (!prev || fromDedicated || String(tpl.updatedAt || '') >= String(prev.updatedAt || '')) {
+          mergedTemplatesMap.set(tid, tpl);
+        }
+      };
+      if (Array.isArray(mainRes.data?.templates)) {
+        mainRes.data.templates.forEach((t: any) => upsertTemplate(t, false));
+      }
+      (templatesRes.data || []).forEach((t: any) => upsertTemplate(t, true));
+      const finalTemplates = Array.from(mergedTemplatesMap.values());
+
+      return sendJson(res, mainRes.ok || studentsRes.ok || pendingRes.ok || exerciseLibRes.ok || templatesRes.ok || finalStudents.length > 0 ? 200 : 503, {
+        ok: mainRes.ok || studentsRes.ok || pendingRes.ok || exerciseLibRes.ok || templatesRes.ok || finalStudents.length > 0,
         mainStore: mainRes.data
           ? {
               ...mainRes.data,
               studentIds: finalStudents.map((s) => String(s.id)),
               students: finalStudents,
               lib: finalExerciseLib,
+              ...(finalTemplates.length > 0 ? { templates: finalTemplates } : {}),
             }
           : null,
         students: finalStudents,
         pendingStudents: finalPending,
         exerciseLibrary: finalExerciseLib,
+        workoutTemplates: finalTemplates,
         source: finalStudents.length > 0 ? 'firestore' : mainRes.source,
         quotaExceeded: Boolean(
-          mainRes.quotaExceeded || studentsRes.quotaExceeded || pendingRes.quotaExceeded || exerciseLibRes.quotaExceeded
+          mainRes.quotaExceeded || studentsRes.quotaExceeded || pendingRes.quotaExceeded || exerciseLibRes.quotaExceeded || templatesRes.quotaExceeded
         ),
         syncedAt: new Date().toISOString(),
       });
@@ -269,9 +382,9 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       const rawStudents: Record<string, any>[] = Array.isArray(body?.students)
         ? body.students
         : [];
-      const validStudents = rawStudents.filter(
-        (st): st is Record<string, any> => Boolean(st && typeof st === 'object' && st.id)
-      );
+      const validStudents = rawStudents
+        .map((st) => sanitizeStudentDoc(st))
+        .filter((st): st is Record<string, any> => Boolean(st));
       const mainStore: Record<string, any> | null =
         body?.mainStore && typeof body.mainStore === 'object' ? body.mainStore : null;
 
@@ -285,9 +398,20 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         ? body.deletedExerciseIds.map((id: any) => String(id || '').trim()).filter(Boolean)
         : [];
 
+      const rawTemplates: Record<string, any>[] = Array.isArray(body?.workoutTemplates)
+        ? body.workoutTemplates
+        : [];
+      const validTemplates = rawTemplates
+        .map((tpl) => sanitizeTemplateDoc(tpl))
+        .filter((tpl): tpl is Record<string, any> => Boolean(tpl));
+      const deletedTemplateIds: string[] = Array.isArray(body?.deletedTemplateIds)
+        ? body.deletedTemplateIds.map((id: any) => String(id || '').trim()).filter(Boolean)
+        : [];
+
       const results: {
         syncedStudentIds: string[];
         syncedExerciseIds: string[];
+        syncedTemplateIds: string[];
         mainSynced: boolean;
         firestoreSynced: boolean;
         kvSynced: boolean;
@@ -295,6 +419,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       } = {
         syncedStudentIds: [],
         syncedExerciseIds: [],
+        syncedTemplateIds: [],
         mainSynced: false,
         firestoreSynced: false,
         kvSynced: false,
@@ -303,7 +428,14 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
 
       const skipFirestore = Boolean(body?.skipFirestore);
       const mainForFirestore = mainStore ? buildCompactMainForFirestore(mainStore) : null;
-      const [studentWriteResults, mainWriteResult, exWriteResults, exDeleteResults] = await Promise.all([
+      const [
+        studentWriteResults,
+        mainWriteResult,
+        exWriteResults,
+        exDeleteResults,
+        tplWriteResults,
+        tplDeleteResults,
+      ] = await Promise.all([
         runWithConcurrency(validStudents, 5, async (st) => ({
           id: String(st.id),
           res: await writeDocWithCache('students', String(st.id), st, { skipFirestore }),
@@ -318,6 +450,14 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         runWithConcurrency(deletedExerciseIds, 5, async (delId) => ({
           id: delId,
           res: await deleteDocWithCache('exercise_library', delId, { skipFirestore }),
+        })),
+        runWithConcurrency(validTemplates, 5, async (tpl) => ({
+          id: String(tpl.id),
+          res: await writeDocWithCache('workout_templates', String(tpl.id), tpl, { skipFirestore }),
+        })),
+        runWithConcurrency(deletedTemplateIds, 5, async (delId) => ({
+          id: delId,
+          res: await deleteDocWithCache('workout_templates', delId, { skipFirestore }),
         })),
       ]);
 
@@ -338,6 +478,17 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         if (item.res.kvSynced) results.kvSynced = true;
         if (item.res.quotaExceeded) results.quotaExceeded = true;
       }
+      for (const item of tplWriteResults) {
+        if (item.res.ok) results.syncedTemplateIds.push(item.id);
+        if (item.res.firestoreSynced) results.firestoreSynced = true;
+        if (item.res.kvSynced) results.kvSynced = true;
+        if (item.res.quotaExceeded) results.quotaExceeded = true;
+      }
+      for (const item of tplDeleteResults) {
+        if (item.res.firestoreSynced) results.firestoreSynced = true;
+        if (item.res.kvSynced) results.kvSynced = true;
+        if (item.res.quotaExceeded) results.quotaExceeded = true;
+      }
 
       if (mainWriteResult) {
         results.mainSynced = mainWriteResult.ok;
@@ -349,6 +500,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       const overallOk =
         results.syncedStudentIds.length === validStudents.length &&
         results.syncedExerciseIds.length === validExercises.length &&
+        results.syncedTemplateIds.length === validTemplates.length &&
         (!mainStore || results.mainSynced);
 
       return sendJson(res, overallOk ? 200 : 503, {

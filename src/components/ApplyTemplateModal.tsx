@@ -163,13 +163,11 @@ export const ApplyTemplateModal: React.FC<ApplyTemplateModalProps> = ({
 
     const committedStore = updateStudentsBatchInStore(batchTargets, { immediate: true });
     onUpdateStore(committedStore);
-    if (autoPublish) {
-      void flushPendingStoreSync()
-        .then((ok) => {
-          if (ok) onUpdateStore(getLatestStore());
-        })
-        .catch(() => {});
-    }
+    void flushPendingStoreSync()
+      .then((ok) => {
+        if (ok) onUpdateStore(getLatestStore());
+      })
+      .catch(() => {});
     onApplied?.(validTargets[0].id, applyMode, weeksAddedCount, validTargets.length);
     onClose();
   };

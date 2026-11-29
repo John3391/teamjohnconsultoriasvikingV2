@@ -1605,6 +1605,47 @@ const isUnmodifiedDefaultLibItem = (item: ExerciseLibraryItem): boolean => {
 export const getCustomExerciseLibraryItems = (store: TeamStore): ExerciseLibraryItem[] =>
   (store.lib || []).filter((ex) => !isUnmodifiedDefaultLibItem(ex));
 
+const DEFAULT_TEMPLATE_BY_ID = new Map<string, WorkoutTemplate>(
+  DEFAULT_TEMPLATES.map((t) => [t.id, t])
+);
+
+const isUnmodifiedDefaultTemplate = (tpl: WorkoutTemplate): boolean => {
+  const def = DEFAULT_TEMPLATE_BY_ID.get(tpl.id);
+  if (!def) return false;
+  return (
+    tpl.name === def.name &&
+    (tpl.description || '') === (def.description || '') &&
+    tpl.modality === def.modality &&
+    (tpl.division || '') === (def.division || '') &&
+    tpl.phase === def.phase &&
+    (tpl.objective || '') === (def.objective || '') &&
+    tpl.weeksCount === def.weeksCount &&
+    sameStringArray(tpl.tags, def.tags) &&
+    JSON.stringify(tpl.weeks || []) === JSON.stringify(def.weeks || [])
+  );
+};
+
+export const getCustomOrModifiedTemplates = (store: TeamStore): WorkoutTemplate[] =>
+  (store.templates || []).filter((tpl) => Boolean(tpl && tpl.id) && !isUnmodifiedDefaultTemplate(tpl));
+
+const sanitizeTemplateForFirestore = (tpl: WorkoutTemplate): Record<string, any> => {
+  const id = String(tpl.id || `tpl_${uid()}`).trim().slice(0, 128) || `tpl_${uid()}`;
+  const name = String(tpl.name || 'Estrutura de Treino').trim().slice(0, 120) || 'Estrutura de Treino';
+  const cleanWeeks = Array.isArray(tpl.weeks) ? tpl.weeks : [];
+  const raw: Record<string, any> = JSON.parse(
+    JSON.stringify({
+      ...tpl,
+      id,
+      name,
+      weeks: cleanWeeks,
+      weeksCount: cleanWeeks.length || tpl.weeksCount || 1,
+      updatedAt: tpl.updatedAt || new Date().toISOString(),
+    })
+  );
+  delete raw.templateSummaryOnly;
+  return raw;
+};
+
 export const normalizeStore = (raw: Partial<TeamStore> | null | undefined): TeamStore => {
   if (!raw || !Array.isArray(raw.students)) {
     return createSeedData();
@@ -1968,6 +2009,7 @@ const normalizeStudentRecord = (
 const UNSYNCED_FLAG_KEY = 'tj_local_unsynced_v1';
 const UNSYNCED_STUDENTS_KEY = 'tj_local_unsynced_students_v1';
 const UNSYNCED_LIB_KEY = 'tj_local_unsynced_lib_v1';
+const UNSYNCED_TEMPLATES_KEY = 'tj_local_unsynced_templates_v1';
 const CHAT_OUTBOX_KEY = 'tj_chat_outbox_v1';
 const REMOTE_SYNC_DEBOUNCE_MS = 4000; // Throttles write spikes during active typing & prescribing
 let quotaCooldownMs = 45 * 1000; // Progressive soft cooldown starting at 45 seconds (not 30 minutes)
@@ -1995,10 +2037,13 @@ const pendingDeletedPendingIds = new Set<string>();
 const recentlyProcessedPendingIds = new Map<string, number>();
 const pendingExerciseMap = new Map<string, ExerciseLibraryItem>();
 const pendingDeletedExerciseIds = new Set<string>();
+const pendingTemplateMap = new Map<string, WorkoutTemplate>();
+const pendingDeletedTemplateIds = new Set<string>();
 let lastRemoteMainStoreRaw: Partial<TeamStore> | null = null;
 const remoteStudentDocsMap = new Map<string, Student>();
 const remotePendingDocsMap = new Map<string, PendingStudent>();
 const remoteExerciseDocsMap = new Map<string, ExerciseLibraryItem>();
+const remoteTemplateDocsMap = new Map<string, WorkoutTemplate>();
 const localPendingRegisterMap = new Map<string, PendingStudent>();
 let remoteSyncTimer: number | null = null;
 let retrySyncTimer: number | null = null;
@@ -2045,20 +2090,24 @@ const readChatOutboxIdsCount = (): number => {
 const hasPendingStoreWork = (): boolean =>
   pendingStudentMap.size > 0 ||
   pendingExerciseMap.size > 0 ||
+  pendingTemplateMap.size > 0 ||
   pendingMainConfigSync ||
   pendingDeletedStudentIds.size > 0 ||
   pendingDeletedPendingIds.size > 0 ||
   pendingDeletedExerciseIds.size > 0 ||
+  pendingDeletedTemplateIds.size > 0 ||
   Boolean(pendingRemoteStore);
 
 export const getPendingSyncCount = (): number => {
   const count =
     pendingStudentMap.size +
     pendingExerciseMap.size +
+    pendingTemplateMap.size +
     (pendingMainConfigSync ? 1 : 0) +
     pendingDeletedStudentIds.size +
     pendingDeletedPendingIds.size +
     pendingDeletedExerciseIds.size +
+    pendingDeletedTemplateIds.size +
     readChatOutboxIdsCount();
   if (count > 0) return count;
   return pendingRemoteStore ? 1 : 0;
@@ -2168,6 +2217,7 @@ const tripQuotaCircuitBreaker = () => {
     hasPending:
       pendingStudentMap.size > 0 ||
       pendingExerciseMap.size > 0 ||
+      pendingTemplateMap.size > 0 ||
       pendingMainConfigSync ||
       readUnsyncedStudentIds().size > 0,
   });
@@ -2277,6 +2327,14 @@ const compactMainStoreForFirestore = (store: TeamStore): TeamStore => {
         return ex;
       });
     }
+    if (JSON.stringify(manifest).length > 750_000 && Array.isArray(manifest.templates)) {
+      // Full template weeks live in /workout_templates/{id}, Express disk cache, and IndexedDB
+      manifest.templates = manifest.templates.map((tpl) => ({
+        ...tpl,
+        weeks: [],
+        templateSummaryOnly: true,
+      })) as any;
+    }
   } catch {}
   return manifest;
 };
@@ -2335,6 +2393,41 @@ const writeUnsyncedLibState = (state: UnsyncedLibState) => {
       localStorage.removeItem(UNSYNCED_LIB_KEY);
     } else {
       localStorage.setItem(UNSYNCED_LIB_KEY, JSON.stringify({ dirtyNames, deletedNames }));
+    }
+  } catch {}
+};
+
+interface UnsyncedTemplatesState {
+  dirtyIds: string[];
+  deletedIds: string[];
+}
+
+const readUnsyncedTemplatesState = (): UnsyncedTemplatesState => {
+  try {
+    const raw = localStorage.getItem(UNSYNCED_TEMPLATES_KEY);
+    if (!raw) return { dirtyIds: [], deletedIds: [] };
+    const parsed = JSON.parse(raw);
+    return {
+      dirtyIds: Array.isArray(parsed?.dirtyIds)
+        ? parsed.dirtyIds.filter((x: any) => typeof x === 'string' && x.trim())
+        : [],
+      deletedIds: Array.isArray(parsed?.deletedIds)
+        ? parsed.deletedIds.filter((x: any) => typeof x === 'string' && x.trim())
+        : [],
+    };
+  } catch {
+    return { dirtyIds: [], deletedIds: [] };
+  }
+};
+
+const writeUnsyncedTemplatesState = (state: UnsyncedTemplatesState) => {
+  try {
+    const dirtyIds = Array.from(new Set(state.dirtyIds.filter(Boolean)));
+    const deletedIds = Array.from(new Set(state.deletedIds.filter(Boolean)));
+    if (dirtyIds.length === 0 && deletedIds.length === 0) {
+      localStorage.removeItem(UNSYNCED_TEMPLATES_KEY);
+    } else {
+      localStorage.setItem(UNSYNCED_TEMPLATES_KEY, JSON.stringify({ dirtyIds, deletedIds }));
     }
   } catch {}
 };
@@ -2889,6 +2982,21 @@ const hydratePendingSyncFromLocalStorage = (storeSnapshot: TeamStore) => {
         }
       });
     }
+    const unsyncedTemplates = readUnsyncedTemplatesState();
+    if (unsyncedTemplates.dirtyIds.length > 0 || unsyncedTemplates.deletedIds.length > 0) {
+      const tplById = new Map((storeSnapshot.templates || []).map((t) => [t.id, t]));
+      unsyncedTemplates.dirtyIds.forEach((id) => {
+        const tpl = tplById.get(id);
+        if (tpl) {
+          pendingTemplateMap.set(id, tpl);
+        }
+      });
+      unsyncedTemplates.deletedIds.forEach((id) => {
+        if (!tplById.has(id)) {
+          pendingDeletedTemplateIds.add(id);
+        }
+      });
+    }
     const hasPending = hasPendingStoreWork();
     if (hasPending) {
       updateSyncStatus({ hasPending: true });
@@ -3175,6 +3283,77 @@ const buildMergedRemoteStore = (
   const finalLibNames = new Set(finalLib.map((ex) => ex.n));
   const finalRemovedLibNames = Array.from(combinedRemovedSet).filter((n) => !finalLibNames.has(n));
 
+  // Merge workout templates safely: preserve local custom/edited templates + dedicated /workout_templates docs
+  const unsyncedTpls = readUnsyncedTemplatesState();
+  const localDeletedTplIds = new Set(unsyncedTpls.deletedIds);
+  const localDirtyTplIds = new Set(unsyncedTpls.dirtyIds);
+  const mainRemovedTplIds = new Set(
+    Array.isArray(mainRaw?.removedTemplateIds) ? mainRaw!.removedTemplateIds : []
+  );
+
+  const combinedRemovedTplSet = new Set<string>(baseNormalized.removedTemplateIds || []);
+  localDeletedTplIds.forEach((id) => combinedRemovedTplSet.add(id));
+  pendingDeletedTemplateIds.forEach((id) => combinedRemovedTplSet.add(id));
+  pendingTemplateMap.forEach((_, id) => combinedRemovedTplSet.delete(id));
+  localDirtyTplIds.forEach((id) => combinedRemovedTplSet.delete(id));
+
+  const mergedTemplatesById = new Map<string, WorkoutTemplate>();
+  const upsertTemplateEntry = (
+    tpl: (WorkoutTemplate & { templateSummaryOnly?: boolean }) | null | undefined,
+    allowIfMainRemoved = false
+  ) => {
+    if (!tpl || !tpl.id) return;
+    if (combinedRemovedTplSet.has(tpl.id)) return;
+    if (!allowIfMainRemoved && mainRemovedTplIds.has(tpl.id)) return;
+    const isSummary = Boolean(tpl.templateSummaryOnly) || (!Array.isArray(tpl.weeks) || tpl.weeks.length === 0);
+    const prev = mergedTemplatesById.get(tpl.id);
+    if (!prev) {
+      if (!isSummary) {
+        const cleanTpl = { ...tpl };
+        delete (cleanTpl as any).templateSummaryOnly;
+        mergedTemplatesById.set(tpl.id, cleanTpl);
+      }
+      return;
+    }
+    if (isSummary && Array.isArray(prev.weeks) && prev.weeks.length > 0) {
+      return;
+    }
+    const prevTs = prev.updatedAt || '';
+    const nextTs = tpl.updatedAt || '';
+    if (allowIfMainRemoved || nextTs >= prevTs) {
+      const cleanTpl = { ...tpl };
+      delete (cleanTpl as any).templateSummaryOnly;
+      mergedTemplatesById.set(tpl.id, cleanTpl);
+    }
+  };
+
+  (baseNormalized.templates || []).forEach((tpl) => upsertTemplateEntry(tpl, false));
+  getCustomOrModifiedTemplates(localCurrent).forEach((tpl) => {
+    const isLocallyDirty = localDirtyTplIds.has(tpl.id) || pendingTemplateMap.has(tpl.id);
+    upsertTemplateEntry(tpl, isLocallyDirty);
+  });
+  remoteTemplateDocsMap.forEach((tpl) => upsertTemplateEntry(tpl, true));
+  pendingTemplateMap.forEach((tpl) => upsertTemplateEntry(tpl, true));
+
+  DEFAULT_TEMPLATES.forEach((defTpl) => {
+    if (!mergedTemplatesById.has(defTpl.id) && !combinedRemovedTplSet.has(defTpl.id)) {
+      mergedTemplatesById.set(defTpl.id, defTpl);
+    }
+  });
+
+  const customTplsFirst: WorkoutTemplate[] = [];
+  const defaultTplsLater: WorkoutTemplate[] = [];
+  mergedTemplatesById.forEach((tpl) => {
+    if (!DEFAULT_TEMPLATE_BY_ID.has(tpl.id) || !isUnmodifiedDefaultTemplate(tpl)) {
+      customTplsFirst.push(tpl);
+    } else {
+      defaultTplsLater.push(tpl);
+    }
+  });
+  const finalTemplates = [...customTplsFirst, ...defaultTplsLater];
+  const finalTplIds = new Set(finalTemplates.map((t) => t.id));
+  const finalRemovedTemplateIds = Array.from(combinedRemovedTplSet).filter((id) => !finalTplIds.has(id));
+
   return {
     ...baseNormalized,
     studentIds: orderedIds,
@@ -3182,12 +3361,65 @@ const buildMergedRemoteStore = (
     pending: Array.from(mergedPendingMap.values()),
     lib: finalLib,
     removedLibNames: finalRemovedLibNames,
+    templates: finalTemplates,
+    removedTemplateIds: finalRemovedTemplateIds,
   };
+};
+
+const enforceFirestoreStudentConstraints = (cloned: Student): Student => {
+  delete cloned.rosterSummaryOnly;
+  const fallbackName = String(cloned.name || 'Aluno').trim().slice(0, 100) || 'Aluno';
+  const fallbackUser =
+    String(cloned.user || fallbackName.split(' ')[0] || 'atleta')
+      .trim()
+      .toLowerCase()
+      .slice(0, 50) || 'atleta';
+  cloned.id = String(cloned.id || uid()).trim().slice(0, 128) || uid();
+  cloned.name = fallbackName;
+  cloned.user = fallbackUser;
+  cloned.mod = (String(cloned.mod || 'Powerlifting').trim().slice(0, 50) || 'Powerlifting') as Student['mod'];
+
+  const cleanRm: Record<string, number> = {};
+  if (cloned.rm && typeof cloned.rm === 'object') {
+    for (const [k, v] of Object.entries(cloned.rm)) {
+      const n = Number(v);
+      cleanRm[k] = Number.isFinite(n) && n >= 0 ? n : 0;
+    }
+  }
+  cloned.rm = cleanRm;
+
+  if (typeof cloned.ph === 'string') {
+    cloned.ph = cloned.ph.slice(0, 128);
+  } else if (cloned.ph !== null && cloned.ph !== undefined) {
+    cloned.ph = String(cloned.ph).slice(0, 128);
+  }
+  if (typeof cloned.division === 'string') {
+    cloned.division = cloned.division.slice(0, 30) as Student['division'];
+  }
+  if (typeof cloned.email === 'string') {
+    cloned.email = cloned.email.slice(0, 160);
+  }
+  if (typeof cloned.phone === 'string') {
+    cloned.phone = cloned.phone.slice(0, 40);
+  }
+  if (typeof cloned.photo === 'string' && cloned.photo.length > 480_000) {
+    cloned.photo = null;
+  }
+  if (Array.isArray(cloned.tags) && cloned.tags.length > 50) {
+    cloned.tags = cloned.tags.slice(0, 50);
+  }
+  if (Array.isArray(cloned.weeks) && cloned.weeks.length > 200) {
+    cloned.weeks = cloned.weeks.slice(-200);
+  }
+  if (Array.isArray(cloned.logs) && cloned.logs.length > 5000) {
+    cloned.logs = cloned.logs.slice(-5000);
+  }
+  return cloned;
 };
 
 const compactStudentForRemote = (student: Student): Student => {
   const cloned: Student = JSON.parse(JSON.stringify(student));
-  delete cloned.rosterSummaryOnly;
+  enforceFirestoreStudentConstraints(cloned);
   if (cloned.dietPlan) {
     if (Array.isArray(cloned.dietPlan.versions) && cloned.dietPlan.versions.length > 5) {
       cloned.dietPlan.versions = cloned.dietPlan.versions.slice(0, 5);
@@ -3258,7 +3490,9 @@ async function runTasksWithConcurrency<T, R>(
 
 const prepareOutgoingStudentPayload = (student: Student): Student => {
   const compacted = compactStudentForRemote(student);
-  const cleanPayload = JSON.parse(JSON.stringify(compacted)) as Student;
+  const cleanPayload = enforceFirestoreStudentConstraints(
+    JSON.parse(JSON.stringify(compacted)) as Student
+  );
 
   // Stamp cloud confirmation directly into outgoing payload so Firestore + local stay 100% in sync in 1 write
   if (cleanPayload.lastWorkoutDelivery?.status === 'pending_cloud') {
@@ -3281,6 +3515,45 @@ const prepareOutgoingStudentPayload = (student: Student): Student => {
       );
     }
   }
+
+  // Protect prescribed & executed workouts against Firestore's 1 MiB document size ceiling
+  // by progressively trimming secondary bloat (version snapshots, thumbnails, old logs) if needed.
+  try {
+    if (JSON.stringify(cleanPayload).length > 750_000) {
+      if (cleanPayload.dietPlan) {
+        if (Array.isArray(cleanPayload.dietPlan.versions)) {
+          cleanPayload.dietPlan.versions = cleanPayload.dietPlan.versions.slice(0, 2);
+        }
+        if (Array.isArray(cleanPayload.dietPlan.auditLog)) {
+          cleanPayload.dietPlan.auditLog = cleanPayload.dietPlan.auditLog.slice(0, 5);
+        }
+      }
+      if (Array.isArray(cleanPayload.workoutDeliveryNotifications)) {
+        cleanPayload.workoutDeliveryNotifications = cleanPayload.workoutDeliveryNotifications.slice(0, 5);
+      }
+      if (Array.isArray(cleanPayload.weeks)) {
+        cleanPayload.weeks = cleanPayload.weeks.map((w) =>
+          Array.isArray(w.activityLog) && w.activityLog.length > 5
+            ? { ...w, activityLog: w.activityLog.slice(0, 5) }
+            : w
+        );
+      }
+      if (JSON.stringify(cleanPayload).length > 750_000 && typeof cleanPayload.photo === 'string' && cleanPayload.photo.startsWith('data:image/')) {
+        cleanPayload.photo = null;
+      }
+      if (JSON.stringify(cleanPayload).length > 750_000) {
+        if (Array.isArray(cleanPayload.habitLogs) && cleanPayload.habitLogs.length > 60) {
+          cleanPayload.habitLogs = cleanPayload.habitLogs.slice(-60);
+        }
+        if (Array.isArray(cleanPayload.mealLogs) && cleanPayload.mealLogs.length > 60) {
+          cleanPayload.mealLogs = cleanPayload.mealLogs.slice(-60);
+        }
+      }
+      if (JSON.stringify(cleanPayload).length > 750_000 && Array.isArray(cleanPayload.logs) && cleanPayload.logs.length > 500) {
+        cleanPayload.logs = cleanPayload.logs.slice(-500);
+      }
+    }
+  } catch {}
 
   return cleanPayload;
 };
@@ -3524,10 +3797,54 @@ const syncPendingToExpressCacheOnly = async (): Promise<boolean> => {
       }
     }
 
+    if (pendingDeletedTemplateIds.size > 0 || pendingTemplateMap.size > 0) {
+      const tplPayloads = Array.from(pendingTemplateMap.entries()).map(([id, tpl]) => ({
+        id,
+        original: tpl,
+        payload: sanitizeTemplateForFirestore(tpl),
+      }));
+      const delTplIds = Array.from(pendingDeletedTemplateIds);
+      const tplRelay = await safeFetchApiJson<{ ok?: boolean; syncedTemplateIds?: string[] }>(
+        '/api/sync',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            ...(tplPayloads.length > 0 ? { workoutTemplates: tplPayloads.map((p) => p.payload) } : {}),
+            ...(delTplIds.length > 0 ? { deletedTemplateIds: delTplIds } : {}),
+            skipFirestore: true,
+          }),
+        },
+        20_000
+      );
+      if (tplRelay.ok) {
+        delTplIds.forEach((delId) => {
+          pendingDeletedTemplateIds.delete(delId);
+          remoteTemplateDocsMap.delete(delId);
+        });
+        tplPayloads.forEach((p) => {
+          remoteTemplateDocsMap.set(p.id, p.original);
+          if (pendingTemplateMap.get(p.id) === p.original) {
+            pendingTemplateMap.delete(p.id);
+          }
+        });
+      } else {
+        hadPartialFailure = true;
+      }
+    }
+
     if (syncedStudentIds.length > 0) {
       const unsynced = readUnsyncedStudentIds();
       syncedStudentIds.forEach((id) => unsynced.delete(id));
       writeUnsyncedStudentIds(unsynced);
+    }
+    if (pendingTemplateMap.size === 0 && pendingDeletedTemplateIds.size === 0) {
+      writeUnsyncedTemplatesState({ dirtyIds: [], deletedIds: [] });
+    } else {
+      writeUnsyncedTemplatesState({
+        dirtyIds: Array.from(pendingTemplateMap.keys()),
+        deletedIds: Array.from(pendingDeletedTemplateIds),
+      });
     }
 
     const stillPending = hasPendingSyncWork();
@@ -3829,6 +4146,167 @@ export const syncStoreToFirebase = async (_store: TeamStore): Promise<boolean> =
       }
     }
 
+    // 1e. Delete any removed /workout_templates docs
+    const deletedTplIdsToRelay: string[] = [];
+    if (pendingDeletedTemplateIds.size > 0) {
+      await runTasksWithConcurrency(Array.from(pendingDeletedTemplateIds), 4, async (delTplId) => {
+        let deletedTpl = false;
+        if (!shouldBypassSdkWrites()) {
+          try {
+            await withWriteTimeout(deleteDoc(doc(getDb(), 'workout_templates', delTplId)));
+            deletedTpl = true;
+            deletedTplIdsToRelay.push(delTplId);
+          } catch (err) {
+            if (isFirestoreInternalAssertionError(err)) {
+              void reportFirestoreInternalFailure(err);
+            } else if (isQuotaExceededError(err)) {
+              throw err;
+            } else {
+              markSdkWriteDegradedIfTimeoutOrNetwork(err);
+            }
+          }
+        }
+        if (!deletedTpl) {
+          usedRelayFallback = true;
+          const delRelay = await safeFetchApiJson<{ ok?: boolean }>('/api/sync', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              deletedTemplateIds: [delTplId],
+              skipFirestore: isRemoteSyncQuotaBlocked(),
+            }),
+          });
+          if (delRelay.ok) {
+            deletedTpl = true;
+          }
+        }
+        if (deletedTpl) {
+          pendingDeletedTemplateIds.delete(delTplId);
+          remoteTemplateDocsMap.delete(delTplId);
+        } else {
+          hadPartialFailure = true;
+        }
+      });
+      if (deletedTplIdsToRelay.length > 0) {
+        void safeFetchApiJson('/api/sync', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            deletedTemplateIds: deletedTplIdsToRelay,
+            skipFirestore: true,
+          }),
+        });
+      }
+    }
+
+    // 1f. Write dirty custom/modified workout templates to isolated /workout_templates/{id} docs
+    if (pendingTemplateMap.size > 0) {
+      const tplEntries = Array.from(pendingTemplateMap.entries());
+      const sdkSyncedTemplates: Record<string, any>[] = [];
+      const fallbackTemplates: { id: string; original: WorkoutTemplate; payload: Record<string, any> }[] = [];
+      let quotaAbortedTpl = false;
+
+      if (!shouldBypassSdkWrites()) {
+        await runTasksWithConcurrency(tplEntries, 4, async ([tplId, tpl]) => {
+          const payload = sanitizeTemplateForFirestore(tpl);
+          if (quotaAbortedTpl || shouldBypassSdkWrites()) {
+            fallbackTemplates.push({ id: tplId, original: tpl, payload });
+            return;
+          }
+          try {
+            await withWriteTimeout(setDoc(doc(getDb(), 'workout_templates', tplId), payload));
+            sdkWriteDegradedUntil = 0;
+            sdkSyncedTemplates.push(payload);
+            remoteTemplateDocsMap.set(tplId, tpl);
+            if (pendingTemplateMap.get(tplId) === tpl) {
+              pendingTemplateMap.delete(tplId);
+            }
+          } catch (err) {
+            if (isQuotaExceededError(err)) {
+              quotaAbortedTpl = true;
+              throw err;
+            }
+            if (isFirestoreInternalAssertionError(err)) {
+              void reportFirestoreInternalFailure(err);
+            } else {
+              markSdkWriteDegradedIfTimeoutOrNetwork(err);
+            }
+            fallbackTemplates.push({ id: tplId, original: tpl, payload });
+          }
+        });
+
+        if (sdkSyncedTemplates.length > 0) {
+          void safeFetchApiJson('/api/sync', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ workoutTemplates: sdkSyncedTemplates, skipFirestore: true }),
+          });
+        }
+      } else {
+        for (const [tplId, tpl] of tplEntries) {
+          fallbackTemplates.push({ id: tplId, original: tpl, payload: sanitizeTemplateForFirestore(tpl) });
+        }
+      }
+
+      if (fallbackTemplates.length > 0) {
+        usedRelayFallback = true;
+        const TPL_BATCH_SIZE = 10;
+        for (let i = 0; i < fallbackTemplates.length; i += TPL_BATCH_SIZE) {
+          const chunk = fallbackTemplates.slice(i, i + TPL_BATCH_SIZE);
+          const relayRes = await safeFetchApiJson<{
+            ok?: boolean;
+            syncedTemplateIds?: string[];
+            firestoreSynced?: boolean;
+            kvSynced?: boolean;
+            quotaExceeded?: boolean;
+          }>(
+            '/api/sync',
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                workoutTemplates: chunk.map((c) => c.payload),
+                skipFirestore: isRemoteSyncQuotaBlocked(),
+              }),
+            },
+            20_000
+          );
+          if (relayRes.data?.quotaExceeded) {
+            if (relayRes.data?.kvSynced) {
+              tripQuotaCircuitBreaker();
+              chunk.forEach((c) => {
+                remoteTemplateDocsMap.set(c.id, c.original);
+                if (pendingTemplateMap.get(c.id) === c.original) {
+                  pendingTemplateMap.delete(c.id);
+                }
+              });
+              break;
+            }
+            throw new Error('resource-exhausted: quota limit exceeded');
+          }
+          if (relayRes.ok && (relayRes.data?.firestoreSynced || relayRes.data?.kvSynced || relayRes.data?.ok)) {
+            const confirmedTplIds = new Set(
+              Array.isArray(relayRes.data?.syncedTemplateIds) && relayRes.data.syncedTemplateIds.length > 0
+                ? relayRes.data.syncedTemplateIds
+                : chunk.map((c) => c.id)
+            );
+            chunk.forEach((c) => {
+              if (confirmedTplIds.has(c.id)) {
+                remoteTemplateDocsMap.set(c.id, c.original);
+                if (pendingTemplateMap.get(c.id) === c.original) {
+                  pendingTemplateMap.delete(c.id);
+                }
+              } else {
+                hadPartialFailure = true;
+              }
+            });
+          } else {
+            hadPartialFailure = true;
+          }
+        }
+      }
+    }
+
     // Prepare main_store manifest if needed so batch relay can coalesce it in 1 round-trip
     let mainCompactedExpress: TeamStore | null = null;
     let mainFirestoreManifestJson: string | null = null;
@@ -4074,6 +4552,14 @@ export const syncStoreToFirebase = async (_store: TeamStore): Promise<boolean> =
       );
       writeUnsyncedLibState({ dirtyNames: remainingDirty, deletedNames: remainingDeleted });
     }
+    if (pendingTemplateMap.size === 0 && pendingDeletedTemplateIds.size === 0) {
+      writeUnsyncedTemplatesState({ dirtyIds: [], deletedIds: [] });
+    } else {
+      writeUnsyncedTemplatesState({
+        dirtyIds: Array.from(pendingTemplateMap.keys()),
+        deletedIds: Array.from(pendingDeletedTemplateIds),
+      });
+    }
     if (hadPartialFailure) {
       updateSyncStatus({
         phase: 'offline',
@@ -4304,6 +4790,7 @@ export const refreshStoreFromServer = async (
       students?: Student[];
       pendingStudents?: PendingStudent[];
       exerciseLibrary?: ExerciseLibraryItem[];
+      workoutTemplates?: WorkoutTemplate[];
       deletedStudentIds?: string[];
       syncedAt?: string;
     }>(url, undefined, 10000);
@@ -4326,6 +4813,7 @@ export const refreshStoreFromServer = async (
     const serverStudents = Array.isArray(res.data.students) ? res.data.students : [];
     const serverPending = Array.isArray(res.data.pendingStudents) ? res.data.pendingStudents : [];
     const serverExerciseLibrary = Array.isArray(res.data.exerciseLibrary) ? res.data.exerciseLibrary : [];
+    const serverWorkoutTemplates = Array.isArray(res.data.workoutTemplates) ? res.data.workoutTemplates : [];
     const serverDeletedIds = new Set<string>(
       Array.isArray(res.data.deletedStudentIds)
         ? res.data.deletedStudentIds.map((id) => String(id || '').trim()).filter(Boolean)
@@ -4336,7 +4824,8 @@ export const refreshStoreFromServer = async (
     if (!scopedId && !serverMain && serverStudents.length === 0) {
       const localStore = getLatestStore();
       const customEx = getCustomExerciseLibraryItems(localStore);
-      if ((localStore.students || []).length > 0 || customEx.length > 0) {
+      const customTpls = getCustomOrModifiedTemplates(localStore);
+      if ((localStore.students || []).length > 0 || customEx.length > 0 || customTpls.length > 0) {
         const compacted = compactStoreForRemote(localStore);
         await safeFetchApiJson('/api/sync', {
           method: 'POST',
@@ -4345,6 +4834,7 @@ export const refreshStoreFromServer = async (
             mainStore: compacted,
             students: compacted.students,
             exerciseLibrary: customEx.map(sanitizeExerciseForFirestore),
+            workoutTemplates: customTpls.map(sanitizeTemplateForFirestore),
             skipFirestore: true,
           }),
         });
@@ -4372,6 +4862,7 @@ export const refreshStoreFromServer = async (
       remoteStudentDocsMap.clear();
       remotePendingDocsMap.clear();
       remoteExerciseDocsMap.clear();
+      remoteTemplateDocsMap.clear();
     } else {
       serverDeletedIds.forEach((delId) => remoteStudentDocsMap.delete(delId));
     }
@@ -4396,11 +4887,16 @@ export const refreshStoreFromServer = async (
         remoteExerciseDocsMap.set(ex.n, ex);
       }
     });
+    serverWorkoutTemplates.forEach((tpl) => {
+      if (tpl?.id && !pendingDeletedTemplateIds.has(tpl.id)) {
+        remoteTemplateDocsMap.set(tpl.id, tpl);
+      }
+    });
 
     const merged = buildMergedRemoteStore(lastRemoteMainStoreRaw, remoteStudentDocsMap, serverDeletedIds);
 
-    // If the client had registered local students missing or newer than the server, push them back up cleanly
-    if (!scopedId && merged.students.length > 0) {
+    // If the client had registered local students or workout templates missing/newer than server, push them back up cleanly
+    if (!scopedId && (merged.students.length > 0 || (merged.templates || []).length > 0)) {
       const serverIds = new Set<string>();
       (serverMain?.students || []).forEach((s) => {
         if (s?.id) serverIds.add(s.id);
@@ -4420,22 +4916,46 @@ export const refreshStoreFromServer = async (
         }
         return true;
       });
-      if (dirtyOrMissingOnServer.length > 0) {
+      const serverTemplateIds = new Set(
+        serverWorkoutTemplates.map((t) => t?.id).filter((id): id is string => Boolean(id))
+      );
+      const dirtyOrMissingTemplates = getCustomOrModifiedTemplates(merged).filter((tpl) => {
+        if (!tpl?.id || pendingDeletedTemplateIds.has(tpl.id)) return false;
+        if (!serverTemplateIds.has(tpl.id)) return true;
+        const serverTpl = remoteTemplateDocsMap.get(tpl.id);
+        return !serverTpl || (tpl.updatedAt || '') > (serverTpl.updatedAt || '');
+      });
+      if (dirtyOrMissingOnServer.length > 0 || dirtyOrMissingTemplates.length > 0) {
         const compacted = compactStoreForRemote(merged);
-        const compactedMissing = dirtyOrMissingOnServer.map((st) => compactStudentForRemote(st));
+        const compactedMissing = dirtyOrMissingOnServer.map((st) => prepareOutgoingStudentPayload(st));
+        const missingTemplatePayloads = dirtyOrMissingTemplates.map(sanitizeTemplateForFirestore);
         const pushRes = await safeFetchApiJson<{ ok?: boolean }>('/api/sync', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             mainStore: compacted,
-            students: compactedMissing,
-            skipFirestore: true,
+            ...(compactedMissing.length > 0 ? { students: compactedMissing } : {}),
+            ...(missingTemplatePayloads.length > 0 ? { workoutTemplates: missingTemplatePayloads } : {}),
+            skipFirestore: isRemoteSyncQuotaBlocked(),
           }),
         });
         if (pushRes.ok) {
           lastRemoteMainStoreRaw = compacted;
           lastSyncedRemoteJson = JSON.stringify(compacted);
           compactedMissing.forEach((st) => remoteStudentDocsMap.set(st.id, st));
+          dirtyOrMissingTemplates.forEach((tpl) => remoteTemplateDocsMap.set(tpl.id, tpl));
+        } else if (!isRemoteSyncQuotaBlocked()) {
+          // Ensure missing students/templates also get queued for Firestore retry
+          const unsyncedIds = readUnsyncedStudentIds();
+          dirtyOrMissingOnServer.forEach((st) => {
+            pendingStudentMap.set(st.id, st);
+            unsyncedIds.add(st.id);
+          });
+          writeUnsyncedStudentIds(unsyncedIds);
+          dirtyOrMissingTemplates.forEach((tpl) => pendingTemplateMap.set(tpl.id, tpl));
+          if (dirtyOrMissingOnServer.length > 0 || dirtyOrMissingTemplates.length > 0) {
+            scheduleRemoteFlush(false);
+          }
         }
       }
     }
@@ -4855,7 +5375,42 @@ const attachStoreListeners = (
     }
   );
 
-  activeStoreUnsubs = [unsubMain, unsubStudents, unsubPending, unsubExerciseLib];
+  const unsubWorkoutTemplates = onSnapshot(
+    collection(currentDb, 'workout_templates'),
+    (snapshot) => {
+      if (token !== storeSubToken) return;
+      if (snapshot.metadata.hasPendingWrites) return;
+      if (snapshot.empty && remoteTemplateDocsMap.size === 0) return;
+
+      remoteTemplateDocsMap.clear();
+      snapshot.forEach((d) => {
+        const tplData = d.data() as WorkoutTemplate & { templateSummaryOnly?: boolean };
+        if (tplData && tplData.id && !tplData.templateSummaryOnly && !pendingDeletedTemplateIds.has(tplData.id)) {
+          remoteTemplateDocsMap.set(tplData.id, tplData);
+        }
+      });
+      emitMergedFromRemote();
+    },
+    (error) => {
+      if (isFirestoreInternalAssertionError(error)) {
+        void reportFirestoreInternalFailure(error);
+        return;
+      }
+      if (isQuotaExceededError(error)) {
+        tripQuotaCircuitBreaker();
+        return;
+      }
+      const code = typeof error === 'object' && error !== null ? String((error as any).code || '') : '';
+      if (code === 'permission-denied') {
+        return;
+      }
+      if (!isConnectionError(error)) {
+        logFirestoreError(error, OperationType.LIST, 'workout_templates');
+      }
+    }
+  );
+
+  activeStoreUnsubs = [unsubMain, unsubStudents, unsubPending, unsubExerciseLib, unsubWorkoutTemplates];
 };
 
 const attachChatListener = (
@@ -5889,6 +6444,59 @@ export const saveStore = (store: TeamStore, options?: { immediate?: boolean }): 
       deletedNames: [
         ...existingLibDirty.deletedNames.filter((n) => !dirtySetNow.has(n)),
         ...deletedLibNames,
+      ],
+    });
+  }
+
+  // Diff custom/modified workout templates so additions/edits/deletions sync directly to /workout_templates/{id}
+  const prevTemplatesById = new Map(
+    getCustomOrModifiedTemplates(prevStore).map((tpl) => [tpl.id, tpl])
+  );
+  const nextTemplatesById = new Map(
+    getCustomOrModifiedTemplates(finalStore).map((tpl) => [tpl.id, tpl])
+  );
+  const prevRemovedTplSet = new Set(prevStore.removedTemplateIds || []);
+  const nextRemovedTplSet = new Set(finalStore.removedTemplateIds || []);
+  const dirtyTemplateIds: string[] = [];
+  const deletedTemplateIdsNow: string[] = [];
+
+  nextTemplatesById.forEach((tpl, tplId) => {
+    pendingDeletedTemplateIds.delete(tplId);
+    const prevTpl = prevTemplatesById.get(tplId);
+    if (!prevTpl || JSON.stringify(prevTpl) !== JSON.stringify(tpl)) {
+      pendingTemplateMap.set(tplId, tpl);
+      dirtyTemplateIds.push(tplId);
+    }
+  });
+
+  prevTemplatesById.forEach((_, tplId) => {
+    if (!nextTemplatesById.has(tplId)) {
+      pendingTemplateMap.delete(tplId);
+      pendingDeletedTemplateIds.add(tplId);
+      deletedTemplateIdsNow.push(tplId);
+    }
+  });
+
+  nextRemovedTplSet.forEach((tplId) => {
+    if (!prevRemovedTplSet.has(tplId)) {
+      pendingTemplateMap.delete(tplId);
+      pendingDeletedTemplateIds.add(tplId);
+      deletedTemplateIdsNow.push(tplId);
+    }
+  });
+
+  if (dirtyTemplateIds.length > 0 || deletedTemplateIdsNow.length > 0) {
+    const existingTplDirty = readUnsyncedTemplatesState();
+    const deletedTplSetNow = new Set(deletedTemplateIdsNow);
+    const dirtyTplSetNow = new Set(dirtyTemplateIds);
+    writeUnsyncedTemplatesState({
+      dirtyIds: [
+        ...existingTplDirty.dirtyIds.filter((id) => !deletedTplSetNow.has(id)),
+        ...dirtyTemplateIds,
+      ],
+      deletedIds: [
+        ...existingTplDirty.deletedIds.filter((id) => !dirtyTplSetNow.has(id)),
+        ...deletedTemplateIdsNow,
       ],
     });
   }
@@ -8072,6 +8680,7 @@ export const syncAllStudentsForTransfer = async (
   ok: boolean;
   studentCount: number;
   firestoreCount: number;
+  templateCount: number;
   firestoreSynced: boolean;
   kvSynced: boolean;
   quotaExceeded: boolean;
@@ -8080,7 +8689,13 @@ export const syncAllStudentsForTransfer = async (
   const normalized = normalizeStore(store);
   const compacted = compactStoreForRemote(normalized);
   const firestoreManifest = compactMainStoreForFirestore(normalized);
-  const compactedStudents = compacted.students.map((st) => compactStudentForRemote(st));
+  const compactedStudents = compacted.students.map((st) => prepareOutgoingStudentPayload(st));
+  const customTemplates = getCustomOrModifiedTemplates(normalized);
+  const tplPayloads = customTemplates.map((tpl) => ({
+    id: tpl.id,
+    original: tpl,
+    payload: sanitizeTemplateForFirestore(tpl),
+  }));
 
   persistLocalStoreSnapshot(normalized, false);
 
@@ -8173,6 +8788,39 @@ export const syncAllStudentsForTransfer = async (
     }
   }
 
+  // 1b. Sync custom/modified workout templates to /workout_templates/{id}
+  const fallbackTemplates: typeof tplPayloads = [];
+  if (!shouldBypassSdkWrites() && !isRemoteSyncQuotaBlocked() && tplPayloads.length > 0) {
+    let quotaHitTpl = false;
+    await runTasksWithConcurrency(tplPayloads, 4, async (entry) => {
+      if (quotaHitTpl || shouldBypassSdkWrites() || isRemoteSyncQuotaBlocked()) {
+        fallbackTemplates.push(entry);
+        return;
+      }
+      try {
+        await withWriteTimeout(setDoc(doc(getDb(), 'workout_templates', entry.id), entry.payload));
+        sdkWriteDegradedUntil = 0;
+        remoteTemplateDocsMap.set(entry.id, entry.original);
+        pendingTemplateMap.delete(entry.id);
+        anyOk = true;
+        firestoreSynced = true;
+      } catch (err: any) {
+        if (isQuotaExceededError(err)) {
+          quotaHitTpl = true;
+          quotaExceeded = true;
+          tripQuotaCircuitBreaker();
+        } else if (isFirestoreInternalAssertionError(err)) {
+          void reportFirestoreInternalFailure(err);
+        } else {
+          markSdkWriteDegradedIfTimeoutOrNetwork(err);
+        }
+        fallbackTemplates.push(entry);
+      }
+    });
+  } else {
+    fallbackTemplates.push(...tplPayloads);
+  }
+
   // 2. Write slim team_config/main_store manifest (with studentIds + slim roster) directly to Firestore
   const cleanFirestoreManifest = JSON.parse(JSON.stringify(firestoreManifest)) as TeamStore;
   const cleanExpressMain = JSON.parse(JSON.stringify(compacted)) as TeamStore;
@@ -8198,7 +8846,8 @@ export const syncAllStudentsForTransfer = async (
     }
   }
 
-  // 3. Push consolidated store to Express / Vercel server cache (and Firestore REST fallback if SDK skipped)
+  // 3. Push consolidated store & workoutTemplates to Express / Vercel server cache (and Firestore REST fallback if SDK skipped)
+  const deletedTplIds = Array.from(pendingDeletedTemplateIds);
   const mainRes = await safeFetchApiJson<{
     ok?: boolean;
     firestoreSynced?: boolean;
@@ -8212,7 +8861,9 @@ export const syncAllStudentsForTransfer = async (
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         mainStore: cleanExpressMain,
-        skipFirestore: mainWrittenToFirestore || isRemoteSyncQuotaBlocked(),
+        ...(tplPayloads.length > 0 ? { workoutTemplates: tplPayloads.map((t) => t.payload) } : {}),
+        ...(deletedTplIds.length > 0 ? { deletedTemplateIds: deletedTplIds } : {}),
+        skipFirestore: (mainWrittenToFirestore && fallbackTemplates.length === 0) || isRemoteSyncQuotaBlocked(),
       }),
     },
     20_000
@@ -8223,6 +8874,11 @@ export const syncAllStudentsForTransfer = async (
     if (mainRes.data.firestoreSynced) firestoreSynced = true;
     if (mainRes.data.kvSynced) kvSynced = true;
     if (mainRes.data.quotaExceeded) quotaExceeded = true;
+    tplPayloads.forEach((t) => {
+      remoteTemplateDocsMap.set(t.id, t.original);
+      pendingTemplateMap.delete(t.id);
+    });
+    pendingDeletedTemplateIds.clear();
   } else if (mainRes.data?.error) {
     lastError = mainRes.data.error;
   }
@@ -8244,6 +8900,7 @@ export const syncAllStudentsForTransfer = async (
       ok: false,
       studentCount: normalized.students.length,
       firestoreCount: 0,
+      templateCount: customTemplates.length,
       firestoreSynced: false,
       kvSynced: false,
       quotaExceeded,
@@ -8259,6 +8916,7 @@ export const syncAllStudentsForTransfer = async (
   try {
     localStorage.removeItem(UNSYNCED_FLAG_KEY);
     writeUnsyncedStudentIds(new Set());
+    writeUnsyncedTemplatesState({ dirtyIds: [], deletedIds: [] });
   } catch {}
 
   updateSyncStatus({
@@ -8271,16 +8929,81 @@ export const syncAllStudentsForTransfer = async (
   addSyncLog({
     type: 'success',
     source: 'syncAllStudentsForTransfer',
-    message: `${firestoreCount}/${normalized.students.length} aluno(s) salvo(s) no Firebase e servidor.`,
+    message: `${firestoreCount}/${normalized.students.length} aluno(s) e ${customTemplates.length} template(s) salvos no Firebase e servidor.`,
   });
 
   return {
     ok: true,
     studentCount: normalized.students.length,
     firestoreCount,
+    templateCount: customTemplates.length,
     firestoreSynced,
     kvSynced,
     quotaExceeded,
+  };
+};
+
+export const syncAllWorkoutsToCloudNow = async (
+  storeOverride?: TeamStore
+): Promise<{
+  ok: boolean;
+  studentCount: number;
+  totalWeeks: number;
+  templateCount: number;
+  firestoreSynced: boolean;
+  kvSynced: boolean;
+  quotaExceeded: boolean;
+  offline?: boolean;
+  error?: string;
+}> => {
+  const normalized = normalizeStore(storeOverride || getLatestStore());
+  const totalWeeks = normalized.students.reduce(
+    (sum, s) => sum + (Array.isArray(s.weeks) ? s.weeks.length : 0),
+    0
+  );
+  const customTemplates = getCustomOrModifiedTemplates(normalized);
+
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    const unsyncedIds = readUnsyncedStudentIds();
+    normalized.students.forEach((st) => {
+      pendingStudentMap.set(st.id, st);
+      unsyncedIds.add(st.id);
+    });
+    writeUnsyncedStudentIds(unsyncedIds);
+    customTemplates.forEach((tpl) => pendingTemplateMap.set(tpl.id, tpl));
+    writeUnsyncedTemplatesState({
+      dirtyIds: customTemplates.map((t) => t.id),
+      deletedIds: Array.from(pendingDeletedTemplateIds),
+    });
+    persistLocalStoreSnapshot(normalized, true, normalized.students.map((s) => s.id));
+    updateSyncStatus({ phase: 'offline', hasPending: true, connectionSource: 'local' });
+    return {
+      ok: false,
+      studentCount: normalized.students.length,
+      totalWeeks,
+      templateCount: customTemplates.length,
+      firestoreSynced: false,
+      kvSynced: false,
+      quotaExceeded: false,
+      offline: true,
+      error: 'Sem conexão com a internet. Os treinos estão protegidos no dispositivo e serão enviados assim que conectar.',
+    };
+  }
+
+  checkAndSaveSignificantStoreBackup(
+    normalized,
+    `Backup completo de treinos (${normalized.students.length} alunos · ${totalWeeks} semanas)`
+  );
+  const transferRes = await syncAllStudentsForTransfer(normalized);
+  return {
+    ok: transferRes.ok,
+    studentCount: transferRes.studentCount,
+    totalWeeks,
+    templateCount: transferRes.templateCount,
+    firestoreSynced: transferRes.firestoreSynced,
+    kvSynced: transferRes.kvSynced,
+    quotaExceeded: transferRes.quotaExceeded,
+    error: transferRes.error,
   };
 };
 

@@ -1644,6 +1644,23 @@ ${
         return ex;
       });
     }
+    if (JSON.stringify(payload).length > 750_000 && Array.isArray(payload.templates)) {
+      payload.templates = payload.templates.map((tpl: any) =>
+        tpl && tpl.id
+          ? {
+              id: tpl.id,
+              name: tpl.name,
+              modality: tpl.modality,
+              phase: tpl.phase,
+              weeksCount: Array.isArray(tpl.weeks) ? tpl.weeks.length : tpl.weeksCount || 0,
+              tags: tpl.tags,
+              updatedAt: tpl.updatedAt,
+              weeks: [],
+              templateSummaryOnly: true,
+            }
+          : tpl
+      );
+    }
     return payload;
   };
 
@@ -1676,6 +1693,76 @@ ${
     return out;
   };
 
+  const sanitizeTemplateDoc = (tpl: Record<string, any>): Record<string, any> | null => {
+    const id = String(tpl?.id || '').trim().slice(0, 128);
+    const name = String(tpl?.name || '').trim().slice(0, 120);
+    if (!id || !name) return null;
+    const clean = JSON.parse(JSON.stringify(tpl)) as Record<string, any>;
+    delete clean.templateSummaryOnly;
+    const weeks = Array.isArray(clean.weeks) ? clean.weeks.slice(0, 52) : [];
+    return {
+      ...clean,
+      id,
+      name,
+      weeksCount: typeof clean.weeksCount === 'number' ? clean.weeksCount : weeks.length,
+      weeks,
+      updatedAt: String(clean.updatedAt || new Date().toISOString()).slice(0, 64),
+    };
+  };
+
+  const sanitizeStudentDoc = (
+    st: Record<string, any>,
+    studentIdOverride?: string
+  ): Record<string, any> | null => {
+    if (!st || typeof st !== 'object' || st.rosterSummaryOnly) return null;
+    const id = String(studentIdOverride || st.id || '').trim().slice(0, 128);
+    if (!id) return null;
+    const clean = JSON.parse(JSON.stringify(st)) as Record<string, any>;
+    delete clean.rosterSummaryOnly;
+    const cleanRm: Record<string, number> = {};
+    if (clean.rm && typeof clean.rm === 'object') {
+      for (const [k, v] of Object.entries(clean.rm)) {
+        const num = Number(v);
+        if (Number.isFinite(num) && num >= 0) {
+          cleanRm[String(k).slice(0, 60)] = num;
+        }
+      }
+    }
+    if (Object.keys(cleanRm).length === 0) {
+      cleanRm.Agachamento = 100;
+      cleanRm.Supino = 70;
+      cleanRm.Terra = 120;
+    }
+    const name = String(clean.name || '').trim().slice(0, 100) || 'Aluno';
+    const user =
+      String(clean.user || '').trim().toLowerCase().slice(0, 50) ||
+      name.split(' ')[0].toLowerCase().slice(0, 50) ||
+      id.slice(0, 50);
+    const mod = String(clean.mod || 'Powerlifting').trim().slice(0, 50) || 'Powerlifting';
+    const out: Record<string, any> = {
+      ...clean,
+      id,
+      name,
+      user,
+      mod,
+      rm: cleanRm,
+      updatedAt: clean.updatedAt || new Date().toISOString(),
+    };
+    if (out.ph !== undefined && out.ph !== null) out.ph = String(out.ph).slice(0, 128);
+    if (out.division !== undefined && out.division !== null) out.division = String(out.division).slice(0, 30);
+    if (out.email !== undefined && out.email !== null) out.email = String(out.email).slice(0, 160);
+    if (out.phone !== undefined && out.phone !== null) out.phone = String(out.phone).slice(0, 40);
+    if (typeof out.photo === 'string') {
+      if (out.photo.length > 500_000) out.photo = null;
+    } else if (out.photo !== null && out.photo !== undefined) {
+      out.photo = null;
+    }
+    if (Array.isArray(out.tags)) out.tags = out.tags.slice(0, 50).map((t: any) => String(t ?? '').slice(0, 60));
+    if (Array.isArray(out.weeks)) out.weeks = out.weeks.slice(-200);
+    if (Array.isArray(out.logs)) out.logs = out.logs.slice(-5000);
+    return out;
+  };
+
   const mergeLibArrays = (
     lists: Array<any[] | undefined | null>,
     removedNames?: string[] | null
@@ -1696,6 +1783,32 @@ ${
           const merged = { ...prev, ...item };
           if (!item.im && prev.im) merged.im = prev.im;
           map.set(name, merged);
+        }
+      }
+    }
+    return Array.from(map.values());
+  };
+
+  const mergeTemplateArrays = (
+    lists: Array<any[] | undefined | null>,
+    removedIds?: string[] | null
+  ): any[] => {
+    const removedSet = new Set(
+      Array.isArray(removedIds) ? removedIds.map((id) => String(id || '').trim()).filter(Boolean) : []
+    );
+    const map = new Map<string, any>();
+    for (const list of lists) {
+      if (!Array.isArray(list)) continue;
+      for (const item of list) {
+        const id = String(item?.id || '').trim();
+        const name = String(item?.name || '').trim();
+        if (!id || !name || removedSet.has(id)) continue;
+        const prev = map.get(id);
+        const incomingIsSummary = Boolean(item.templateSummaryOnly);
+        const prevIsFull = Boolean(prev && !prev.templateSummaryOnly && Array.isArray(prev.weeks) && prev.weeks.length > 0);
+        if (prevIsFull && incomingIsSummary) continue;
+        if (!prev || (!prevIsFull && !incomingIsSummary) || String(item.updatedAt || '') >= String(prev.updatedAt || '')) {
+          map.set(id, item);
         }
       }
     }
@@ -1801,7 +1914,7 @@ ${
         });
       }
 
-      const [studentsRes, pendingRes, exerciseLibRes] = await Promise.all([
+      const [studentsRes, pendingRes, exerciseLibRes, templatesRes] = await Promise.all([
         listCollectionWithCache<Record<string, any>>('students', {
           bypassMemory: fresh,
         }),
@@ -1809,6 +1922,9 @@ ${
           bypassMemory: fresh,
         }),
         listCollectionWithCache<Record<string, any>>('exercise_library', {
+          bypassMemory: fresh,
+        }),
+        listCollectionWithCache<Record<string, any>>('workout_templates', {
           bypassMemory: fresh,
         }),
       ]);
@@ -1875,6 +1991,17 @@ ${
         combinedRemovedLib
       );
 
+      const combinedRemovedTemplates = Array.from(
+        new Set([
+          ...(Array.isArray(diskMainStore?.removedTemplateIds) ? diskMainStore!.removedTemplateIds : []),
+          ...(Array.isArray(remoteMainData?.removedTemplateIds) ? remoteMainData!.removedTemplateIds : []),
+        ])
+      );
+      const finalTemplates = mergeTemplateArrays(
+        [latestBackup?.templates, remoteMainData?.templates, diskMainStore?.templates, templatesRes.data],
+        combinedRemovedTemplates
+      );
+
       const mergedMainStore = resolvedMainRaw
         ? {
             ...resolvedMainRaw,
@@ -1882,6 +2009,8 @@ ${
             students: finalStudentsList,
             lib: finalExerciseLib,
             removedLibNames: combinedRemovedLib,
+            ...(finalTemplates.length > 0 ? { templates: finalTemplates } : {}),
+            removedTemplateIds: combinedRemovedTemplates,
           }
         : null;
 
@@ -1907,14 +2036,17 @@ ${
             studentsRes.ok ||
             pendingRes.ok ||
             exerciseLibRes.ok ||
+            templatesRes.ok ||
             mergedMap.size > 0 ||
             mergedPendingMap.size > 0 ||
-            finalExerciseLib.length > 0
+            finalExerciseLib.length > 0 ||
+            finalTemplates.length > 0
         ),
         mainStore: mergedMainStore,
         students: finalStudentsList,
         pendingStudents: Array.from(mergedPendingMap.values()),
         exerciseLibrary: finalExerciseLib,
+        workoutTemplates: finalTemplates,
         deletedStudentIds: Array.from(deletedSet),
         source:
           mergedMap.size > 0 || mergedMainStore
@@ -1923,7 +2055,7 @@ ${
             ? studentsRes.source
             : mainRes.source,
         quotaExceeded: Boolean(
-          mainRes.quotaExceeded || studentsRes.quotaExceeded || pendingRes.quotaExceeded || exerciseLibRes.quotaExceeded
+          mainRes.quotaExceeded || studentsRes.quotaExceeded || pendingRes.quotaExceeded || exerciseLibRes.quotaExceeded || templatesRes.quotaExceeded
         ),
         syncedAt: new Date().toISOString(),
       });
@@ -2108,12 +2240,25 @@ ${
             .filter((id: string) => isSafeEntityId(id))
         : [];
 
+      const rawTemplates: Record<string, any>[] = Array.isArray(req.body?.workoutTemplates)
+        ? req.body.workoutTemplates
+        : [];
+      const validTemplates = rawTemplates
+        .map((tpl) => sanitizeTemplateDoc(tpl))
+        .filter((tpl): tpl is Record<string, any> => Boolean(tpl && isSafeEntityId(String(tpl.id))));
+      const deletedTemplateIds: string[] = Array.isArray(req.body?.deletedTemplateIds)
+        ? req.body.deletedTemplateIds
+            .map((id: any) => String(id || '').trim())
+            .filter((id: string) => isSafeEntityId(id))
+        : [];
+
       const deletedSet = readDeletedStudentIds();
       let deletedChanged = false;
       const localStore = readStudentsStore();
       let localStoreChanged = false;
       const syncedStudentIds: string[] = [];
       const syncedExerciseIds: string[] = [];
+      const syncedTemplateIds: string[] = [];
       let firestoreSynced = false;
       let kvSynced = false;
       let quotaExceeded = false;
@@ -2131,20 +2276,26 @@ ${
 
       const skipFirestore = Boolean(req.body?.skipFirestore);
       const validStudentEntries: { sid: string; st: Record<string, any> }[] = [];
-      for (const st of students) {
-        if (!st || typeof st !== 'object') continue;
-        const sid = String(st.id || '').trim();
+      for (const rawSt of students) {
+        const cleanSt = sanitizeStudentDoc(rawSt);
+        if (!cleanSt) continue;
+        const sid = String(cleanSt.id);
         if (!isSafeEntityId(sid)) continue;
         if (deletedSet.delete(sid)) {
           deletedChanged = true;
         }
-        localStore[sid] = {
-          student: st,
-          updatedAt: st.updatedAt || new Date().toISOString(),
-        };
-        localStoreChanged = true;
+        const existingRec = localStore[sid]?.student;
+        const existingTs = String(existingRec?.updatedAt || '');
+        const incomingTs = String(cleanSt.updatedAt || '');
+        if (!existingRec || existingRec.rosterSummaryOnly || incomingTs >= existingTs) {
+          localStore[sid] = {
+            student: cleanSt,
+            updatedAt: cleanSt.updatedAt,
+          };
+          localStoreChanged = true;
+          validStudentEntries.push({ sid, st: cleanSt });
+        }
         syncedStudentIds.push(sid);
-        validStudentEntries.push({ sid, st });
       }
 
       let mainSynced = false;
@@ -2177,15 +2328,17 @@ ${
             const sid = String(st.id);
             if (deletedSet.has(sid)) return;
             if (st.rosterSummaryOnly) return; // Never overwrite full student records with slim manifest summaries
+            const cleanSt = sanitizeStudentDoc(st, sid);
+            if (!cleanSt) return;
             const prev = mainStudentsMap.get(sid);
-            if (!prev || prev.rosterSummaryOnly || String(st.updatedAt || '') >= String(prev.updatedAt || '')) {
-              mainStudentsMap.set(sid, st);
+            if (!prev || prev.rosterSummaryOnly || String(cleanSt.updatedAt || '') >= String(prev.updatedAt || '')) {
+              mainStudentsMap.set(sid, cleanSt);
             }
             const cachedRec = localStore[sid]?.student;
-            if (!cachedRec || String(st.updatedAt || '') >= String(cachedRec.updatedAt || '')) {
+            if (!cachedRec || String(cleanSt.updatedAt || '') >= String(cachedRec.updatedAt || '')) {
               localStore[sid] = {
-                student: st,
-                updatedAt: st.updatedAt || new Date().toISOString(),
+                student: cleanSt,
+                updatedAt: cleanSt.updatedAt,
               };
               localStoreChanged = true;
             }
@@ -2207,19 +2360,48 @@ ${
           removedLibArr
         );
 
+        const deletedTplIdSet = new Set(deletedTemplateIds);
+        const removedTplArr = Array.from(
+          new Set([
+            ...(Array.isArray(mainStore.removedTemplateIds)
+              ? mainStore.removedTemplateIds
+              : Array.isArray(existingMain?.removedTemplateIds)
+              ? existingMain!.removedTemplateIds
+              : []),
+            ...deletedTemplateIds,
+          ])
+        );
+        const validTplIdsSet = new Set(validTemplates.map((t) => String(t.id)));
+        const cleanedRemovedTplArr = removedTplArr.filter((id) => !validTplIdsSet.has(String(id)));
+        const existingTplFiltered = Array.isArray(existingMain?.templates)
+          ? existingMain!.templates.filter((t: any) => t?.id && !deletedTplIdSet.has(String(t.id)))
+          : [];
+        const mergedTemplates = mergeTemplateArrays(
+          [existingTplFiltered, mainStore.templates, validTemplates],
+          cleanedRemovedTplArr
+        );
+
         resolvedMainToSave = {
           ...mainStore,
           studentIds: consolidatedStudents.map((st: any) => String(st.id)),
           students: consolidatedStudents,
           lib: mergedLib,
           removedLibNames: removedLibArr,
+          ...(mergedTemplates.length > 0 ? { templates: mergedTemplates } : {}),
+          removedTemplateIds: cleanedRemovedTplArr,
         };
 
         writeMainStoreCache(resolvedMainToSave);
         kvSynced = true;
         firestoreMainPayload = buildCompactMainForFirestore(resolvedMainToSave);
-      } else if (existingMain && (validExercises.length > 0 || deletedExerciseIds.length > 0)) {
-        // Update disk cache lib incrementally when exerciseLibrary arrives standalone
+      } else if (
+        existingMain &&
+        (validExercises.length > 0 ||
+          deletedExerciseIds.length > 0 ||
+          validTemplates.length > 0 ||
+          deletedTemplateIds.length > 0)
+      ) {
+        // Update disk cache lib/templates incrementally when arriving standalone
         const deletedExIdSet = new Set(deletedExerciseIds);
         const existingLibFiltered = Array.isArray(existingMain.lib)
           ? existingMain.lib.filter((ex: any) => ex?.n && !deletedExIdSet.has(getExerciseDocId(ex.n)))
@@ -2229,15 +2411,40 @@ ${
           ? existingMain.removedLibNames.filter((n: any) => !validExNames.has(String(n || '').trim()))
           : [];
         const mergedLib = mergeLibArrays([existingLibFiltered, validExercises], nextRemovedLib);
+
+        const deletedTplIdSet = new Set(deletedTemplateIds);
+        const validTplIds = new Set(validTemplates.map((t) => String(t.id)));
+        const nextRemovedTpl = Array.from(
+          new Set([
+            ...(Array.isArray(existingMain.removedTemplateIds)
+              ? existingMain.removedTemplateIds.filter((id: any) => !validTplIds.has(String(id || '').trim()))
+              : []),
+            ...deletedTemplateIds,
+          ])
+        );
+        const existingTplFiltered = Array.isArray(existingMain.templates)
+          ? existingMain.templates.filter((t: any) => t?.id && !deletedTplIdSet.has(String(t.id)))
+          : [];
+        const mergedTemplates = mergeTemplateArrays([existingTplFiltered, validTemplates], nextRemovedTpl);
+
         writeMainStoreCache({
           ...existingMain,
           lib: mergedLib,
           removedLibNames: nextRemovedLib,
+          ...(mergedTemplates.length > 0 ? { templates: mergedTemplates } : {}),
+          removedTemplateIds: nextRemovedTpl,
         });
         kvSynced = true;
       }
 
-      const [studentWriteResults, wMain, exWriteResults, exDeleteResults] = await Promise.all([
+      const [
+        studentWriteResults,
+        wMain,
+        exWriteResults,
+        exDeleteResults,
+        tplWriteResults,
+        tplDeleteResults,
+      ] = await Promise.all([
         runWithConcurrency(validStudentEntries, 4, async ({ sid, st }) =>
           writeDocWithCache('students', sid, st, { skipFirestore })
         ),
@@ -2253,6 +2460,13 @@ ${
         runWithConcurrency(deletedExerciseIds, 4, async (delId) =>
           deleteDocWithCache('exercise_library', delId, { skipFirestore })
         ),
+        runWithConcurrency(validTemplates, 4, async (tpl) => ({
+          id: String(tpl.id),
+          res: await writeDocWithCache('workout_templates', String(tpl.id), tpl, { skipFirestore }),
+        })),
+        runWithConcurrency(deletedTemplateIds, 4, async (delId) =>
+          deleteDocWithCache('workout_templates', delId, { skipFirestore })
+        ),
       ]);
 
       for (const w of studentWriteResults) {
@@ -2267,6 +2481,17 @@ ${
         if (item.res.quotaExceeded) quotaExceeded = true;
       }
       for (const item of exDeleteResults) {
+        if (item.firestoreSynced) firestoreSynced = true;
+        if (item.kvSynced) kvSynced = true;
+        if (item.quotaExceeded) quotaExceeded = true;
+      }
+      for (const item of tplWriteResults) {
+        if (item.res.ok) syncedTemplateIds.push(item.id);
+        if (item.res.firestoreSynced) firestoreSynced = true;
+        if (item.res.kvSynced) kvSynced = true;
+        if (item.res.quotaExceeded) quotaExceeded = true;
+      }
+      for (const item of tplDeleteResults) {
         if (item.firestoreSynced) firestoreSynced = true;
         if (item.kvSynced) kvSynced = true;
         if (item.quotaExceeded) quotaExceeded = true;
@@ -2289,9 +2514,15 @@ ${
         ok: true,
         syncedStudentIds,
         syncedExerciseIds,
+        syncedTemplateIds,
         mainSynced,
         firestoreSynced,
-        kvSynced: kvSynced || syncedStudentIds.length > 0 || syncedExerciseIds.length > 0 || mainSynced,
+        kvSynced:
+          kvSynced ||
+          syncedStudentIds.length > 0 ||
+          syncedExerciseIds.length > 0 ||
+          syncedTemplateIds.length > 0 ||
+          mainSynced,
         quotaExceeded,
         syncedAt: new Date().toISOString(),
       });
@@ -2471,17 +2702,32 @@ ${
       if (!incomingStudent || typeof incomingStudent !== 'object') {
         return res.status(400).json({ error: 'Dados do aluno inválidos.' });
       }
-      const nowIso = new Date().toISOString();
-      const payload = {
-        ...incomingStudent,
-        id: studentId,
-        updatedAt: incomingStudent.updatedAt || nowIso,
-      };
+      if (incomingStudent.rosterSummaryOnly) {
+        return res.status(400).json({ error: 'Resumo leve não pode sobrescrever os treinos completos do aluno.' });
+      }
+      const payload = sanitizeStudentDoc(incomingStudent, studentId);
+      if (!payload) {
+        return res.status(400).json({ error: 'Dados do aluno inválidos.' });
+      }
       const deletedSet = readDeletedStudentIds();
       if (deletedSet.delete(studentId)) {
         writeDeletedStudentIds(deletedSet);
       }
       const store = readStudentsStore();
+      const existingCached = store[studentId]?.student;
+      const incomingTs = String(payload.updatedAt || '');
+      const existingTs = String(existingCached?.updatedAt || '');
+      if (existingCached && !existingCached.rosterSummaryOnly && existingTs > incomingTs && incomingStudent.updatedAt) {
+        return res.json({
+          ok: true,
+          studentId,
+          updatedAt: existingTs,
+          firestoreSynced: false,
+          kvSynced: true,
+          quotaExceeded: false,
+          preservedNewer: true,
+        });
+      }
       store[studentId] = {
         student: payload,
         updatedAt: payload.updatedAt,

@@ -516,7 +516,8 @@ export async function writeDocWithCache(
     if (
       collectionName === 'students' ||
       collectionName === 'pending_students' ||
-      collectionName === 'exercise_library'
+      collectionName === 'exercise_library' ||
+      collectionName === 'workout_templates'
     ) {
       const colKey = `col:${collectionName}`;
       const existingList = (await kvGetJson<Record<string, any>[]>(colKey)) || [];
@@ -533,7 +534,8 @@ export async function writeDocWithCache(
   if (
     collectionName === 'students' ||
     collectionName === 'pending_students' ||
-    collectionName === 'exercise_library'
+    collectionName === 'exercise_library' ||
+    collectionName === 'workout_templates'
   ) {
     const colKey = `col:${collectionName}`;
     const staleCol = getStaleMemory<Record<string, any>[]>(colKey);
@@ -640,7 +642,8 @@ export async function deleteDocWithCache(
   if (
     collectionName === 'students' ||
     collectionName === 'pending_students' ||
-    collectionName === 'exercise_library'
+    collectionName === 'exercise_library' ||
+    collectionName === 'workout_templates'
   ) {
     const colKey = `col:${collectionName}`;
     const staleCol = getStaleMemory<Record<string, any>[]>(colKey);
@@ -667,7 +670,8 @@ export async function deleteDocWithCache(
     if (
       collectionName === 'students' ||
       collectionName === 'pending_students' ||
-      collectionName === 'exercise_library'
+      collectionName === 'exercise_library' ||
+      collectionName === 'workout_templates'
     ) {
       const colKey = `col:${collectionName}`;
       const existingList = (await kvGetJson<Record<string, any>[]>(colKey)) || [];

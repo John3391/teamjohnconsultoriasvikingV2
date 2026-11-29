@@ -1,7 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { Student, TeamStore } from '../types';
 import { e1, formatDateBR, iso, getExerciseSetsCount } from '../utils/calc';
-import { saveStore } from '../utils/storage';
+import { updateStudentInStore } from '../utils/storage';
 import {
   Calendar as CalendarIcon,
   ChevronLeft,
@@ -430,20 +430,19 @@ export const TrainingCalendar: React.FC<TrainingCalendarProps> = ({
 
   const handleToggleCheckIn = (studentId: string) => {
     if (!store || !onUpdateStore) return;
-    const updatedStudents = store.students.map((s) => {
-      if (s.id !== studentId) return s;
-      const existing = s.checkInDates || [];
-      let nextDates: string[];
-      if (existing.includes(selectedDate)) {
-        nextDates = existing.filter((d) => d !== selectedDate);
-      } else {
-        nextDates = [...existing, selectedDate].sort();
-      }
-      return { ...s, checkInDates: nextDates };
-    });
-    const updatedStore = { ...store, students: updatedStudents };
-    saveStore(updatedStore);
-    onUpdateStore(updatedStore);
+    const committedStore = updateStudentInStore(
+      studentId,
+      (draft) => {
+        const existing = draft.checkInDates || [];
+        if (existing.includes(selectedDate)) {
+          draft.checkInDates = existing.filter((d) => d !== selectedDate);
+        } else {
+          draft.checkInDates = [...existing, selectedDate].sort();
+        }
+      },
+      { immediate: true }
+    );
+    onUpdateStore(committedStore);
   };
 
   return (
