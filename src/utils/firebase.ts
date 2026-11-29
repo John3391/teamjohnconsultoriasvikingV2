@@ -89,6 +89,10 @@ export function isFirestoreInternalAssertionError(err: unknown): boolean {
 // memoryLocalCache avoids persisting failed writes across reloads (which would otherwise cause
 // infinite SDK backoff retries on resource-exhausted), while experimentalForceLongPolling
 // avoids WebChannel proxy buffering & transport-switch target races (ID: ca9) inside Cloud Run/iframes.
+const RESOLVED_FIRESTORE_DB_ID =
+  (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId ||
+  'ai-studio-remixteamjohncon-725f9f70-5a06-455e-aa8c-f12934f489f1';
+
 function createFirestoreInstance(targetApp: FirebaseApp, forceLongPolling = true): Firestore {
   const pollingSetting = forceLongPolling
     ? { experimentalForceLongPolling: true }
@@ -101,17 +105,17 @@ function createFirestoreInstance(targetApp: FirebaseApp, forceLongPolling = true
         localCache: memoryLocalCache(),
         ...pollingSetting,
       },
-      firebaseConfig.firestoreDatabaseId
+      RESOLVED_FIRESTORE_DB_ID
     );
   } catch {
     try {
       return initializeFirestore(
         targetApp,
         pollingSetting,
-        firebaseConfig.firestoreDatabaseId
+        RESOLVED_FIRESTORE_DB_ID
       );
     } catch {
-      return getFirestore(targetApp, firebaseConfig.firestoreDatabaseId);
+      return getFirestore(targetApp, RESOLVED_FIRESTORE_DB_ID);
     }
   }
 }
@@ -120,6 +124,7 @@ const primaryApp = initializeApp(firebaseConfig);
 let currentFirebaseApp: FirebaseApp = primaryApp;
 let dbInstance: Firestore = createFirestoreInstance(primaryApp, true);
 
+export const firebaseApp: FirebaseApp = primaryApp;
 export let db: Firestore = dbInstance;
 export const auth = getAuth(primaryApp);
 
