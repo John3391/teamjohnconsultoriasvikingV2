@@ -2,6 +2,8 @@ import {
   GoogleAuthProvider,
   onAuthStateChanged,
   signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
   type User,
 } from 'firebase/auth';
 import { auth } from './firebase';
@@ -32,6 +34,19 @@ let isSigningIn = false;
 // Access token is cached strictly in memory (never in localStorage or sessionStorage).
 let cachedAccessToken: string | null = null;
 
+void getRedirectResult(auth)
+  .then((result) => {
+    if (result) {
+      const credential = GoogleAuthProvider.credentialFromResult(result);
+      if (credential?.accessToken) {
+        cachedAccessToken = credential.accessToken;
+      }
+    }
+  })
+  .catch((err) => {
+    console.error('Erro ao processar redirecionamento do Google:', err);
+  });
+
 export class WorkspaceAuthExpiredError extends Error {
   constructor(message = 'Sessão do Google expirada. Faça login com o Google novamente.') {
     super(message);
@@ -58,19 +73,46 @@ export const initWorkspaceAuth = (
   });
 };
 
+export const googleSignInRedirect = async (
+  forceAccountSelect = false
+): Promise<void> => {
+  const provider = createProvider(forceAccountSelect);
+  await signInWithRedirect(auth, provider);
+};
+
 export const googleSignIn = async (
   forceAccountSelect = false
 ): Promise<{ user: User; accessToken: string }> => {
   isSigningIn = true;
   try {
     const provider = createProvider(forceAccountSelect);
-    const result = await signInWithPopup(auth, provider);
-    const credential = GoogleAuthProvider.credentialFromResult(result);
-    if (!credential?.accessToken) {
-      throw new Error('Não foi possível obter o token de acesso do Google.');
+    try {
+      const result = await signInWithPopup(auth, provider);
+      const credential = GoogleAuthProvider.credentialFromResult(result);
+      if (!credential?.accessToken) {
+        throw new Error('Não foi possível obter o token de acesso do Google.');
+      }
+      cachedAccessToken = credential.accessToken;
+      return { user: result.user, accessToken: cachedAccessToken };
+    } catch (popupErr: any) {
+      console.warn('Popup sign in failed, checking error:', popupErr);
+      const code = popupErr?.code;
+      let friendlyMsg = 'Não foi possível conectar com o Google.';
+      if (code === 'auth/popup-blocked') {
+        friendlyMsg = 'O navegador bloqueou a janela pop-up de login do Google. Utilize o botão de Redirecionamento.';
+      } else if (code === 'auth/popup-closed-by-user') {
+        friendlyMsg = 'A janela de login do Google foi fechada antes de concluir.';
+      } else if (code === 'auth/cancelled-popup-request') {
+        friendlyMsg = 'A solicitação de login foi cancelada.';
+      } else if (code === 'auth/unauthorized-domain') {
+        friendlyMsg = 'Este domínio não está autorizado nas configurações do Firebase.';
+      } else if (code === 'auth/operation-not-allowed') {
+        friendlyMsg = 'O login com Google não está habilitado no Firebase Auth.';
+      } else if (popupErr?.message) {
+        friendlyMsg = popupErr.message;
+      }
+      throw new Error(friendlyMsg);
     }
-    cachedAccessToken = credential.accessToken;
-    return { user: result.user, accessToken: cachedAccessToken };
   } finally {
     isSigningIn = false;
   }

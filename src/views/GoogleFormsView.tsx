@@ -30,6 +30,7 @@ import {
   getFormMetadata,
   getFormResponses,
   googleSignIn,
+  googleSignInRedirect,
   initWorkspaceAuth,
   listDriveForms,
   createSpreadsheet,
@@ -160,6 +161,16 @@ export const GoogleFormsView: React.FC<GoogleFormsViewProps> = ({
           : err?.message || 'Não foi possível conectar com o Google.';
       appToast(msg, 'error');
     } finally {
+      setIsLoggingIn(false);
+    }
+  };
+
+  const handleGoogleRedirectLogin = async (forceSelect = false) => {
+    setIsLoggingIn(true);
+    try {
+      await googleSignInRedirect(forceSelect);
+    } catch (err: any) {
+      appToast(err?.message || 'Erro ao redirecionar para o Google.', 'error');
       setIsLoggingIn(false);
     }
   };
@@ -399,6 +410,14 @@ export const GoogleFormsView: React.FC<GoogleFormsViewProps> = ({
               disabled={isLoggingIn}
               label={isLoggingIn ? 'Conectando...' : 'Sign in with Google'}
             />
+            <button
+              type="button"
+              onClick={() => void handleGoogleRedirectLogin(false)}
+              disabled={isLoggingIn}
+              className="text-xs text-[#34d399] hover:underline bg-transparent border-none cursor-pointer py-1"
+            >
+              Problemas com pop-up? Conectar via Redirecionamento
+            </button>
             {googleUser?.email && (
               <p className="text-xs text-[#ab9a86]">
                 Conta detectada ({googleUser.email}) — clique acima para renovar o acesso.
