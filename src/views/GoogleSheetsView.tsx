@@ -3,6 +3,8 @@ import type { User } from 'firebase/auth';
 import {
   AlertTriangle,
   Check,
+  ChevronDown,
+  ChevronUp,
   Database,
   DollarSign,
   Dumbbell,
@@ -15,24 +17,28 @@ import {
   RefreshCw,
   Save,
   Search,
+  SlidersHorizontal,
   Table2,
   Trash2,
   Upload,
   Users,
   X,
 } from 'lucide-react';
-import type { TeamStore } from '../types';
+import type { Student, TeamStore } from '../types';
 import { hashPassword, uid } from '../utils/calc';
-import { saveStore } from '../utils/storage';
+import { flushPendingStoreSync, saveStore } from '../utils/storage';
 import {
   addSheetTab,
   appendSheetRows,
+  buildCustomPeriodizationSheetRows,
   buildFinancialSheetRows,
+  buildRmSummarySheetRows,
   buildStudentFromImportCandidate,
   buildStudentsSheetRows,
-  buildStudentWorkoutSheetRows,
   createSpreadsheet,
+  DEFAULT_PERIODIZATION_COLUMNS,
   deleteDriveFile,
+  detectStudentImportColumns,
   type DriveSpreadsheetFile,
   getAccessToken,
   getCurrentGoogleUser,
@@ -40,9 +46,13 @@ import {
   googleSignIn,
   initWorkspaceAuth,
   listDriveSpreadsheets,
-  parseStudentsFromSheetRows,
+  mergeImportCandidateIntoStudent,
+  parseStudentsWithMapping,
+  PERIODIZATION_COLUMN_DEFS,
+  type PeriodizationColumnKey,
   readSheetValues,
   type SpreadsheetMetadata,
+  type StudentImportColumnMap,
   updateSheetValues,
   WorkspaceAuthExpiredError,
   workspaceLogout,
@@ -63,6 +73,24 @@ interface PendingConfirmation {
   danger?: boolean;
   onConfirm: () => Promise<void>;
 }
+
+type ExportKind = 'periodization' | 'students' | 'financial';
+
+const IMPORT_FIELD_LABELS: { key: keyof StudentImportColumnMap; label: string }[] = [
+  { key: 'name', label: 'Nome *' },
+  { key: 'user', label: 'Usuário' },
+  { key: 'mod', label: 'Modalidade' },
+  { key: 'bw', label: 'Peso (kg)' },
+  { key: 'squat', label: '1RM Agachamento' },
+  { key: 'bench', label: '1RM Supino' },
+  { key: 'deadlift', label: '1RM Terra' },
+  { key: 'email', label: 'E-mail' },
+  { key: 'phone', label: 'Telefone' },
+  { key: 'plan', label: 'Plano' },
+  { key: 'monthlyValue', label: 'Mensalidade' },
+  { key: 'dueDate', label: 'Vencimento' },
+  { key: 'tags', label: 'Tags' },
+];
 
 const formatDriveDate = (iso?: string): string => {
   if (!iso) return '';
@@ -104,8 +132,31 @@ export const GoogleSheetsView: React.FC<GoogleSheetsViewProps> = ({
   const [newSpreadsheetTitle, setNewSpreadsheetTitle] = useState<string>('');
   const [newTabTitle, setNewTabTitle] = useState<string>('');
   const [newRowInput, setNewRowInput] = useState<string>('');
+
+  // Custom Export Builder state
+  const [exportKind, setExportKind] = useState<ExportKind>('periodization');
+  const [exportScopeMode, setExportScopeMode] = useState<'single' | 'all'>('single');
   const [selectedStudentIdForExport, setSelectedStudentIdForExport] = useState<string>(
     () => store.students[0]?.id || ''
+  );
+  const [weekFilter, setWeekFilter] = useState<'all' | 'published' | 'completed'>('all');
+  const [selectedColumns, setSelectedColumns] = useState<PeriodizationColumnKey[]>(
+    DEFAULT_PERIODIZATION_COLUMNS
+  );
+  const [includeRmSummaryTab, setIncludeRmSummaryTab] = useState<boolean>(true);
+  const [customExportSheetTitle, setCustomExportSheetTitle] = useState<string>('');
+  const [customExportTabTitle, setCustomExportTabTitle] = useState<string>('');
+  const [showColumnCustomizer, setShowColumnCustomizer] = useState<boolean>(false);
+
+  // Student Import Wizard state
+  const [showImportPanel, setShowImportPanel] = useState<boolean>(false);
+  const [importHasHeader, setImportHasHeader] = useState<boolean>(true);
+  const [importMapping, setImportMapping] = useState<StudentImportColumnMap>(() =>
+    detectStudentImportColumns([])
+  );
+  const [updateExistingOnImport, setUpdateExistingOnImport] = useState<boolean>(false);
+  const [selectedImportRowNums, setSelectedImportRowNums] = useState<Set<number>>(
+    new Set()
   );
 
   const [isBusyAction, setIsBusyAction] = useState<boolean>(false);
@@ -206,22 +257,40 @@ export const GoogleSheetsView: React.FC<GoogleSheetsViewProps> = ({
     appToast('Sessão do Google desconectada.', 'info');
   };
 
+  const applyLoadedRows = useCallback(
+    (loadedRows: string[][]) => {
+      setRows(loadedRows);
+      setEditedRows(loadedRows.map((r) => [...r]));
+      setHasUnsavedEdits(false);
+      const detected = detectStudentImportColumns(loadedRows[0] || []);
+      setImportMapping(detected);
+      const parsed = parseStudentsWithMapping(
+        loadedRows,
+        store.students,
+        detected,
+        importHasHeader
+      );
+      setSelectedImportRowNums(
+        new Set(parsed.filter((c) => !c.alreadyExists).map((c) => c.rowNumber))
+      );
+    },
+    [store.students, importHasHeader]
+  );
+
   const loadTabContent = useCallback(
     async (spreadsheetId: string, tabTitle: string, suffix = rangeSuffix) => {
       if (!spreadsheetId || !tabTitle) return;
       setIsLoadingSheet(true);
       try {
         const result = await readSheetValues(spreadsheetId, tabTitle, suffix);
-        setRows(result.values);
-        setEditedRows(result.values.map((r) => [...r]));
-        setHasUnsavedEdits(false);
+        applyLoadedRows(result.values);
       } catch (err) {
         handleApiError(err, 'Não foi possível ler os dados desta aba.');
       } finally {
         setIsLoadingSheet(false);
       }
     },
-    [rangeSuffix, handleApiError]
+    [rangeSuffix, handleApiError, applyLoadedRows]
   );
 
   const handleOpenSpreadsheet = async (spreadsheetIdOrUrl: string) => {
@@ -233,13 +302,9 @@ export const GoogleSheetsView: React.FC<GoogleSheetsViewProps> = ({
       setSelectedTabTitle(firstTab);
       if (firstTab) {
         const result = await readSheetValues(meta.spreadsheetId, firstTab, rangeSuffix);
-        setRows(result.values);
-        setEditedRows(result.values.map((r) => [...r]));
-        setHasUnsavedEdits(false);
+        applyLoadedRows(result.values);
       } else {
-        setRows([]);
-        setEditedRows([]);
-        setHasUnsavedEdits(false);
+        applyLoadedRows([]);
       }
     } catch (err) {
       handleApiError(err, 'Não foi possível abrir a planilha selecionada.');
@@ -254,9 +319,153 @@ export const GoogleSheetsView: React.FC<GoogleSheetsViewProps> = ({
   }, [editedRows]);
 
   const importCandidates = useMemo(
-    () => parseStudentsFromSheetRows(editedRows, store.students),
-    [editedRows, store.students]
+    () =>
+      parseStudentsWithMapping(
+        editedRows,
+        store.students,
+        importMapping,
+        importHasHeader
+      ),
+    [editedRows, store.students, importMapping, importHasHeader]
   );
+
+  const selectableImportCandidates = useMemo(
+    () =>
+      importCandidates.filter(
+        (c) => !c.alreadyExists || updateExistingOnImport
+      ),
+    [importCandidates, updateExistingOnImport]
+  );
+
+  const defaultExportTitles = useMemo(() => {
+    const todayBr = new Date().toLocaleDateString('pt-BR');
+    const selectedStudent = store.students.find(
+      (s) => s.id === selectedStudentIdForExport
+    );
+    if (exportKind === 'students') {
+      return {
+        sheetTitle: `Team John - Alunos (${todayBr})`,
+        tabTitle: 'Alunos',
+      };
+    }
+    if (exportKind === 'financial') {
+      return {
+        sheetTitle: `Team John - Financeiro (${todayBr})`,
+        tabTitle: 'Financeiro',
+      };
+    }
+    if (exportScopeMode === 'single' && selectedStudent) {
+      return {
+        sheetTitle: `Periodização - ${selectedStudent.name} (${todayBr})`,
+        tabTitle: 'Periodização',
+      };
+    }
+    return {
+      sheetTitle: `Team John - Periodização Geral (${todayBr})`,
+      tabTitle: 'Periodização',
+    };
+  }, [
+    exportKind,
+    exportScopeMode,
+    selectedStudentIdForExport,
+    store.students,
+  ]);
+
+  const buildExportPayload = useCallback((): {
+    sheetTitle: string;
+    tabTitle: string;
+    rows: (string | number | boolean)[][];
+    summaryLabel: string;
+    extraTabs: { title: string; rows: (string | number | boolean)[][] }[];
+  } | null => {
+    const sheetTitle =
+      customExportSheetTitle.trim() || defaultExportTitles.sheetTitle;
+    const tabTitle = customExportTabTitle.trim() || defaultExportTitles.tabTitle;
+
+    if (exportKind === 'students') {
+      const sheetRows = buildStudentsSheetRows(store.students);
+      return {
+        sheetTitle,
+        tabTitle,
+        rows: sheetRows,
+        summaryLabel: `${store.students.length} aluno(s)`,
+        extraTabs: [],
+      };
+    }
+
+    if (exportKind === 'financial') {
+      const sheetRows = buildFinancialSheetRows(store.students);
+      return {
+        sheetTitle,
+        tabTitle,
+        rows: sheetRows,
+        summaryLabel: `${store.students.length} registro(s) financeiros`,
+        extraTabs: [],
+      };
+    }
+
+    let targetStudents: Student[] = [];
+    if (exportScopeMode === 'single') {
+      const st = store.students.find((s) => s.id === selectedStudentIdForExport);
+      if (!st) {
+        appToast('Selecione um aluno para exportar a periodização.', 'info');
+        return null;
+      }
+      targetStudents = [st];
+    } else {
+      targetStudents = store.students;
+    }
+
+    const sheetRows = buildCustomPeriodizationSheetRows(targetStudents, {
+      weekFilter,
+      columns: selectedColumns,
+    });
+
+    const extraTabs =
+      includeRmSummaryTab && tabTitle.toLowerCase() !== 'resumo 1rm'
+        ? [
+            {
+              title: 'Resumo 1RM',
+              rows: buildRmSummarySheetRows(targetStudents),
+            },
+          ]
+        : [];
+
+    const scopeLabel =
+      exportScopeMode === 'single'
+        ? `Aluno: ${targetStudents[0].name}`
+        : `Todos os alunos (${targetStudents.length})`;
+
+    return {
+      sheetTitle,
+      tabTitle,
+      rows: sheetRows,
+      summaryLabel: `${scopeLabel} · ${Math.max(sheetRows.length - 1, 0)} exercício(s)/linha(s) · ${selectedColumns.length} coluna(s)`,
+      extraTabs,
+    };
+  }, [
+    customExportSheetTitle,
+    customExportTabTitle,
+    defaultExportTitles,
+    exportKind,
+    exportScopeMode,
+    selectedStudentIdForExport,
+    store.students,
+    weekFilter,
+    selectedColumns,
+    includeRmSummaryTab,
+  ]);
+
+  const togglePeriodizationColumn = (colKey: PeriodizationColumnKey) => {
+    setSelectedColumns((prev) => {
+      if (prev.includes(colKey)) {
+        if (prev.length <= 1) return prev;
+        return prev.filter((k) => k !== colKey);
+      }
+      const order = PERIODIZATION_COLUMN_DEFS.map((d) => d.key);
+      return [...prev, colKey].sort((a, b) => order.indexOf(a) - order.indexOf(b));
+    });
+  };
 
   const runConfirmedAction = async () => {
     if (!pendingConfirm || isBusyAction) return;
@@ -271,6 +480,107 @@ export const GoogleSheetsView: React.FC<GoogleSheetsViewProps> = ({
     }
   };
 
+  const requestCreateCustomSpreadsheet = () => {
+    const payload = buildExportPayload();
+    if (!payload) return;
+
+    const tabsList = [payload.tabTitle, ...payload.extraTabs.map((t) => t.title)];
+
+    setPendingConfirm({
+      title: `Criar planilha personalizada "${payload.sheetTitle}"?`,
+      description:
+        'Uma nova planilha do Google Sheets será criada no seu Google Drive com os dados configurados.',
+      details: [
+        `Planilha: ${payload.sheetTitle}`,
+        `Aba(s): ${tabsList.join(', ')}`,
+        `Conteúdo: ${payload.summaryLabel}`,
+      ],
+      confirmLabel: 'Criar e Exportar',
+      onConfirm: async () => {
+        const created = await createSpreadsheet(payload.sheetTitle, [
+          { title: payload.tabTitle, rows: payload.rows },
+          ...payload.extraTabs,
+        ]);
+        await fetchSpreadsheets(searchQuery);
+        setActiveSpreadsheet(created);
+        setSelectedTabTitle(payload.tabTitle);
+        await loadTabContent(created.spreadsheetId, payload.tabTitle);
+        appToast(`Planilha "${created.title}" criada no Google Sheets!`, 'success');
+      },
+    });
+  };
+
+  const requestExportAsNewTabInActive = () => {
+    if (!activeSpreadsheet) return;
+    const payload = buildExportPayload();
+    if (!payload) return;
+
+    const uniqueTabTitle = activeSpreadsheet.sheets.some(
+      (s) => s.title.toLowerCase() === payload.tabTitle.toLowerCase()
+    )
+      ? `${payload.tabTitle} (${new Date().toLocaleTimeString('pt-BR', {
+          hour: '2-digit',
+          minute: '2-digit',
+        })})`
+      : payload.tabTitle;
+
+    setPendingConfirm({
+      title: `Adicionar nova aba "${uniqueTabTitle}" em "${activeSpreadsheet.title}"?`,
+      description:
+        'Uma nova aba será criada na planilha aberta e preenchida com os dados exportados.',
+      details: [
+        `Planilha destino: ${activeSpreadsheet.title}`,
+        `Nova aba: ${uniqueTabTitle}`,
+        `Conteúdo: ${payload.summaryLabel}`,
+      ],
+      confirmLabel: 'Criar Aba e Gravar',
+      onConfirm: async () => {
+        const updated = await addSheetTab(
+          activeSpreadsheet.spreadsheetId,
+          uniqueTabTitle
+        );
+        await updateSheetValues(
+          activeSpreadsheet.spreadsheetId,
+          uniqueTabTitle,
+          payload.rows,
+          { clearTabFirst: false }
+        );
+        setActiveSpreadsheet(updated);
+        setSelectedTabTitle(uniqueTabTitle);
+        await loadTabContent(updated.spreadsheetId, uniqueTabTitle);
+        appToast(`Aba "${uniqueTabTitle}" criada e exportada!`, 'success');
+      },
+    });
+  };
+
+  const requestOverwriteCurrentTab = () => {
+    if (!activeSpreadsheet || !selectedTabTitle) return;
+    const payload = buildExportPayload();
+    if (!payload) return;
+
+    setPendingConfirm({
+      title: `Substituir a aba "${selectedTabTitle}" de "${activeSpreadsheet.title}"?`,
+      description: `Todo o conteúdo atual da aba "${selectedTabTitle}" será apagado e substituído pelos dados selecionados.`,
+      details: [
+        `Planilha: ${activeSpreadsheet.title}`,
+        `Aba afetada: ${selectedTabTitle}`,
+        `Novos dados: ${payload.summaryLabel}`,
+      ],
+      confirmLabel: 'Confirmar Substituição',
+      danger: true,
+      onConfirm: async () => {
+        await updateSheetValues(
+          activeSpreadsheet.spreadsheetId,
+          selectedTabTitle,
+          payload.rows,
+          { clearTabFirst: true }
+        );
+        await loadTabContent(activeSpreadsheet.spreadsheetId, selectedTabTitle);
+        appToast(`Aba "${selectedTabTitle}" atualizada com sucesso!`, 'success');
+      },
+    });
+  };
+
   const requestCreateBlankSpreadsheet = () => {
     const title =
       newSpreadsheetTitle.trim() ||
@@ -278,7 +588,7 @@ export const GoogleSheetsView: React.FC<GoogleSheetsViewProps> = ({
     setPendingConfirm({
       title: `Criar nova planilha "${title}" no Google Drive?`,
       description:
-        'Uma nova planilha do Google Sheets será criada na sua conta Google Drive.',
+        'Uma nova planilha em branco do Google Sheets será criada na sua conta Google Drive.',
       details: [`Título: ${title}`, 'Aba inicial: Dados'],
       confirmLabel: 'Confirmar e Criar',
       onConfirm: async () => {
@@ -292,144 +602,6 @@ export const GoogleSheetsView: React.FC<GoogleSheetsViewProps> = ({
         setSelectedTabTitle(firstTab);
         await loadTabContent(created.spreadsheetId, firstTab);
         appToast(`Planilha "${created.title}" criada com sucesso!`, 'success');
-      },
-    });
-  };
-
-  const requestCreateCoachingSpreadsheet = (
-    kind: 'students' | 'workout' | 'financial'
-  ) => {
-    const todayBr = new Date().toLocaleDateString('pt-BR');
-    if (kind === 'students') {
-      const sheetRows = buildStudentsSheetRows(store.students);
-      const title = `Team John - Alunos (${todayBr})`;
-      setPendingConfirm({
-        title: `Criar nova planilha "${title}" com todos os alunos?`,
-        description:
-          'Os dados cadastrados dos alunos serão gravados em uma nova planilha do Google Sheets.',
-        details: [
-          `Planilha: ${title}`,
-          'Aba: Alunos',
-          `Registros: ${store.students.length} aluno(s)`,
-        ],
-        confirmLabel: 'Confirmar Exportação',
-        onConfirm: async () => {
-          const created = await createSpreadsheet(title, [
-            { title: 'Alunos', rows: sheetRows },
-          ]);
-          await fetchSpreadsheets(searchQuery);
-          setActiveSpreadsheet(created);
-          setSelectedTabTitle('Alunos');
-          await loadTabContent(created.spreadsheetId, 'Alunos');
-          appToast('Planilha de alunos criada no Google Sheets!', 'success');
-        },
-      });
-      return;
-    }
-
-    if (kind === 'financial') {
-      const sheetRows = buildFinancialSheetRows(store.students);
-      const title = `Team John - Financeiro (${todayBr})`;
-      setPendingConfirm({
-        title: `Criar nova planilha "${title}" com o resumo financeiro?`,
-        description:
-          'Os planos, valores, vencimentos e histórico resumido dos alunos serão gravados em uma nova planilha.',
-        details: [
-          `Planilha: ${title}`,
-          'Aba: Financeiro',
-          `Registros: ${store.students.length} aluno(s)`,
-        ],
-        confirmLabel: 'Confirmar Exportação',
-        onConfirm: async () => {
-          const created = await createSpreadsheet(title, [
-            { title: 'Financeiro', rows: sheetRows },
-          ]);
-          await fetchSpreadsheets(searchQuery);
-          setActiveSpreadsheet(created);
-          setSelectedTabTitle('Financeiro');
-          await loadTabContent(created.spreadsheetId, 'Financeiro');
-          appToast('Planilha financeira criada no Google Sheets!', 'success');
-        },
-      });
-      return;
-    }
-
-    const targetStudent = store.students.find(
-      (s) => s.id === selectedStudentIdForExport
-    );
-    if (!targetStudent) {
-      appToast('Selecione um aluno para exportar os treinos.', 'info');
-      return;
-    }
-    const sheetRows = buildStudentWorkoutSheetRows(targetStudent);
-    const title = `Treino - ${targetStudent.name} (${todayBr})`;
-    setPendingConfirm({
-      title: `Criar nova planilha "${title}" com os treinos de ${targetStudent.name}?`,
-      description:
-        'Todas as semanas, exercícios, cargas e RPE do aluno serão exportados para o Google Sheets.',
-      details: [
-        `Planilha: ${title}`,
-        'Aba: Periodização',
-        `Semanas: ${(targetStudent.weeks || []).length} | Linhas: ${Math.max(sheetRows.length - 1, 0)}`,
-      ],
-      confirmLabel: 'Confirmar Exportação',
-      onConfirm: async () => {
-        const created = await createSpreadsheet(title, [
-          { title: 'Periodização', rows: sheetRows },
-        ]);
-        await fetchSpreadsheets(searchQuery);
-        setActiveSpreadsheet(created);
-        setSelectedTabTitle('Periodização');
-        await loadTabContent(created.spreadsheetId, 'Periodização');
-        appToast(`Treinos de ${targetStudent.name} exportados!`, 'success');
-      },
-    });
-  };
-
-  const requestOverwriteCurrentTabWithCoachingData = (
-    kind: 'students' | 'workout' | 'financial'
-  ) => {
-    if (!activeSpreadsheet || !selectedTabTitle) return;
-
-    let sheetRows: (string | number | boolean)[][] = [];
-    let label = '';
-    if (kind === 'students') {
-      sheetRows = buildStudentsSheetRows(store.students);
-      label = `${store.students.length} aluno(s)`;
-    } else if (kind === 'financial') {
-      sheetRows = buildFinancialSheetRows(store.students);
-      label = `${store.students.length} registro(s) financeiros`;
-    } else {
-      const targetStudent = store.students.find(
-        (s) => s.id === selectedStudentIdForExport
-      );
-      if (!targetStudent) {
-        appToast('Selecione um aluno para exportar o treino.', 'info');
-        return;
-      }
-      sheetRows = buildStudentWorkoutSheetRows(targetStudent);
-      label = `Treinos de ${targetStudent.name} (${Math.max(sheetRows.length - 1, 0)} linhas)`;
-    }
-
-    setPendingConfirm({
-      title: `Substituir o conteúdo da aba "${selectedTabTitle}"?`,
-      description: `Os dados atuais da aba "${selectedTabTitle}" na planilha "${activeSpreadsheet.title}" serão limpos e substituídos pelos dados do aplicativo.`,
-      details: [
-        `Planilha: ${activeSpreadsheet.title}`,
-        `Aba afetada: ${selectedTabTitle}`,
-        `Dados a gravar: ${label}`,
-      ],
-      confirmLabel: 'Confirmar Substituição',
-      danger: true,
-      onConfirm: async () => {
-        await updateSheetValues(
-          activeSpreadsheet.spreadsheetId,
-          selectedTabTitle,
-          sheetRows,
-          { clearTabFirst: true }
-        );
-        await loadTabContent(activeSpreadsheet.spreadsheetId, selectedTabTitle);
-        appToast(`Aba "${selectedTabTitle}" atualizada com sucesso!`, 'success');
       },
     });
   };
@@ -483,9 +655,7 @@ export const GoogleSheetsView: React.FC<GoogleSheetsViewProps> = ({
 
   const requestAppendRow = () => {
     if (!activeSpreadsheet || !selectedTabTitle) return;
-    const cells = newRowInput
-      .split(';')
-      .map((cell) => cell.trim());
+    const cells = newRowInput.split(';').map((cell) => cell.trim());
     if (cells.every((c) => !c)) {
       appToast('Preencha ao menos um valor separado por ponto e vírgula (;).', 'info');
       return;
@@ -528,9 +698,7 @@ export const GoogleSheetsView: React.FC<GoogleSheetsViewProps> = ({
         if (activeSpreadsheet?.spreadsheetId === file.id) {
           setActiveSpreadsheet(null);
           setSelectedTabTitle('');
-          setRows([]);
-          setEditedRows([]);
-          setHasUnsavedEdits(false);
+          applyLoadedRows([]);
         }
         await fetchSpreadsheets(searchQuery);
         appToast(`Planilha "${file.name}" excluída do Google Drive.`, 'success');
@@ -538,48 +706,69 @@ export const GoogleSheetsView: React.FC<GoogleSheetsViewProps> = ({
     });
   };
 
-  const requestImportStudents = () => {
-    const newCandidates = importCandidates.filter((c) => !c.alreadyExists);
-    if (newCandidates.length === 0) {
+  const requestImportSelectedStudents = () => {
+    const selectedList = selectableImportCandidates.filter((c) =>
+      selectedImportRowNums.has(c.rowNumber)
+    );
+    const toCreate = selectedList.filter((c) => !c.alreadyExists);
+    const toUpdate = updateExistingOnImport
+      ? selectedList.filter((c) => c.alreadyExists && c.matchedStudentId)
+      : [];
+
+    if (toCreate.length === 0 && toUpdate.length === 0) {
       appToast(
-        'Nenhum aluno novo encontrado nesta aba (verifique se há coluna "Nome" e se os alunos ainda não existem).',
+        'Selecione ao menos um aluno na pré-visualização para importar ou atualizar.',
         'info'
       );
       return;
     }
 
-    const previewNames = newCandidates
-      .slice(0, 5)
-      .map((c) => `${c.name} (@${c.user})`)
+    const previewNames = selectedList
+      .slice(0, 6)
+      .map(
+        (c) =>
+          `${c.name} (${c.alreadyExists ? 'atualizar' : 'novo · @' + c.user})`
+      )
       .join(', ');
     const moreSuffix =
-      newCandidates.length > 5 ? ` e mais ${newCandidates.length - 5}` : '';
+      selectedList.length > 6 ? ` e mais ${selectedList.length - 6}` : '';
 
     setPendingConfirm({
-      title: `Importar ${newCandidates.length} novo(s) aluno(s) para o aplicativo?`,
+      title: `Confirmar importação de ${selectedList.length} aluno(s) da planilha?`,
       description:
-        'Os alunos lidos da aba atual serão cadastrados no Team John com senha temporária padrão "1234" e salvos no banco de dados.',
+        'Os novos alunos serão cadastrados no Team John (com senha temporária "1234") e sincronizados com o banco de dados na nuvem.',
       details: [
         `Origem: ${activeSpreadsheet?.title || 'Planilha'} · Aba "${selectedTabTitle}"`,
-        `Novos alunos: ${newCandidates.length} (${importCandidates.length - newCandidates.length} já cadastrados ignorados)`,
-        `Lista: ${previewNames}${moreSuffix}`,
+        `Novos cadastros: ${toCreate.length} | Atualizações: ${toUpdate.length}`,
+        `Alunos: ${previewNames}${moreSuffix}`,
       ],
-      confirmLabel: 'Importar Alunos',
+      confirmLabel: 'Importar para o App',
       onConfirm: async () => {
         const defaultHash = hashPassword('1234');
-        const createdStudents = newCandidates.map((cand) =>
+        const updateMap = new Map(
+          toUpdate.map((cand) => [cand.matchedStudentId!, cand])
+        );
+
+        const updatedStudents = store.students.map((st) => {
+          const cand = updateMap.get(st.id);
+          return cand ? mergeImportCandidateIntoStudent(st, cand, importMapping) : st;
+        });
+
+        const createdStudents = toCreate.map((cand) =>
           buildStudentFromImportCandidate(cand, uid(), defaultHash, '1234')
         );
+
         const committed = saveStore(
           {
             ...store,
-            students: [...store.students, ...createdStudents],
+            students: [...updatedStudents, ...createdStudents],
           },
           { immediate: true }
         );
         onUpdateStore(committed);
+        void flushPendingStoreSync();
         appToast(
-          `${createdStudents.length} aluno(s) importado(s) e salvo(s) na nuvem!`,
+          `Importação concluída: ${createdStudents.length} novo(s) e ${toUpdate.length} atualizado(s)!`,
           'success'
         );
       },
@@ -602,9 +791,20 @@ export const GoogleSheetsView: React.FC<GoogleSheetsViewProps> = ({
     if (editedRows.length === 0) {
       setEditedRows([['Coluna 1']]);
     } else {
-      setEditedRows((prev) => prev.map((r, i) => [...r, i === 0 ? `Coluna ${colCount + 1}` : '']));
+      setEditedRows((prev) =>
+        prev.map((r, i) => [...r, i === 0 ? `Coluna ${colCount + 1}` : ''])
+      );
     }
     setHasUnsavedEdits(true);
+  };
+
+  const toggleImportRowSelection = (rowNumber: number) => {
+    setSelectedImportRowNums((prev) => {
+      const next = new Set(prev);
+      if (next.has(rowNumber)) next.delete(rowNumber);
+      else next.add(rowNumber);
+      return next;
+    });
   };
 
   if (needsAuth) {
@@ -620,10 +820,10 @@ export const GoogleSheetsView: React.FC<GoogleSheetsViewProps> = ({
               Conectar ao Google Sheets
             </h2>
             <p className="text-sm text-[#f2e8d2]/90">
-              Conecte sua conta Google para listar planilhas do Google Drive, ler e editar abas em tempo real, exportar seus alunos, treinos e financeiro ou importar novos cadastros.
+              Conecte sua conta Google para exportar dados de periodização, cadastro de alunos e financeiro para planilhas personalizadas, além de importar alunos diretamente de qualquer aba do seu Google Drive.
             </p>
             <p className="text-xs text-[#ab9a86]">
-              O acesso aos arquivos acontece somente com sua permissão, e toda alteração ou exclusão em planilhas exige sua confirmação explícita antes de ser executada.
+              O acesso ocorre somente com sua permissão e toda gravação, criação ou exclusão de planilhas exige sua confirmação explícita antes de acontecer.
             </p>
           </div>
 
@@ -635,7 +835,7 @@ export const GoogleSheetsView: React.FC<GoogleSheetsViewProps> = ({
             />
             {googleUser?.email && (
               <p className="text-xs text-[#ab9a86]">
-                Conta detectada ({googleUser.email}) — clique acima para renovar a permissão das planilhas nesta sessão.
+                Conta detectada ({googleUser.email}) — clique acima para renovar o acesso nesta sessão.
               </p>
             )}
           </div>
@@ -643,6 +843,8 @@ export const GoogleSheetsView: React.FC<GoogleSheetsViewProps> = ({
       </div>
     );
   }
+
+  const headerOptions = editedRows[0] || [];
 
   return (
     <div className="space-y-5 animate-fade-in">
@@ -682,7 +884,9 @@ export const GoogleSheetsView: React.FC<GoogleSheetsViewProps> = ({
             disabled={isLoggingIn}
             className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-xs font-semibold text-[#f2e8d2] cursor-pointer flex items-center gap-1.5"
           >
-            <RefreshCw className={`w-3.5 h-3.5 text-[#d9ac3c] ${isLoggingIn ? 'animate-spin' : ''}`} />
+            <RefreshCw
+              className={`w-3.5 h-3.5 text-[#d9ac3c] ${isLoggingIn ? 'animate-spin' : ''}`}
+            />
             <span>Trocar Conta</span>
           </button>
           <button
@@ -696,86 +900,289 @@ export const GoogleSheetsView: React.FC<GoogleSheetsViewProps> = ({
         </div>
       </div>
 
-      {/* Quick Export to New Google Sheet */}
-      <div className="card-viking p-4 sm:p-5 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+      {/* Custom Spreadsheet Export Builder */}
+      <div className="card-viking p-4 sm:p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h3 className="font-cinzel text-sm sm:text-base font-bold text-[#d9ac3c] flex items-center gap-2">
               <Database className="w-4 h-4 text-[#d9ac3c]" />
-              <span>Exportar Dados do Team John para Nova Planilha</span>
+              <span>Exportar para Planilha Personalizada</span>
             </h3>
             <p className="text-xs text-[#ab9a86]">
-              Crie uma planilha pronta no seu Google Drive com alunos, periodização de treinos ou controle financeiro.
+              Personalize colunas, filtros e destino para criar novas planilhas ou atualizar abas existentes no Google Sheets.
             </p>
+          </div>
+
+          <div className="flex flex-wrap gap-1.5">
+            <button
+              type="button"
+              onClick={() => setExportKind('periodization')}
+              className={`min-h-[36px] px-3 py-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 cursor-pointer transition-colors ${
+                exportKind === 'periodization'
+                  ? 'bg-[#d9ac3c] text-[#17130a] border-[#d9ac3c]'
+                  : 'bg-[#211312] text-[#f2e8d2] border-[#3b1b18] hover:border-[#d9ac3c]'
+              }`}
+            >
+              <Dumbbell className="w-3.5 h-3.5" />
+              <span>Periodização</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setExportKind('students')}
+              className={`min-h-[36px] px-3 py-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 cursor-pointer transition-colors ${
+                exportKind === 'students'
+                  ? 'bg-[#d9ac3c] text-[#17130a] border-[#d9ac3c]'
+                  : 'bg-[#211312] text-[#f2e8d2] border-[#3b1b18] hover:border-[#d9ac3c]'
+              }`}
+            >
+              <Users className="w-3.5 h-3.5" />
+              <span>Alunos</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setExportKind('financial')}
+              className={`min-h-[36px] px-3 py-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 cursor-pointer transition-colors ${
+                exportKind === 'financial'
+                  ? 'bg-[#d9ac3c] text-[#17130a] border-[#d9ac3c]'
+                  : 'bg-[#211312] text-[#f2e8d2] border-[#3b1b18] hover:border-[#d9ac3c]'
+              }`}
+            >
+              <DollarSign className="w-3.5 h-3.5" />
+              <span>Financeiro</span>
+            </button>
           </div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-          <button
-            type="button"
-            onClick={() => requestCreateCoachingSpreadsheet('students')}
-            className="min-h-[46px] p-3 rounded-xl bg-[#211312] border border-[#d9ac3c]/50 hover:border-[#d9ac3c] hover:bg-[#2a1715] text-left flex items-center gap-3 cursor-pointer transition-colors"
-          >
-            <span className="w-9 h-9 rounded-lg bg-[#d9ac3c]/15 border border-[#d9ac3c]/40 flex items-center justify-center shrink-0">
-              <Users className="w-4 h-4 text-[#d9ac3c]" />
-            </span>
-            <div className="min-w-0">
-              <strong className="text-xs font-bold text-[#f2e8d2] block truncate">
-                Exportar Todos os Alunos
-              </strong>
-              <span className="text-[11px] text-[#ab9a86] block truncate">
-                {store.students.length} aluno(s) · 1RM, planos e contatos
-              </span>
-            </div>
-          </button>
+        {/* Periodization-specific options */}
+        {exportKind === 'periodization' && (
+          <div className="p-3.5 rounded-xl bg-[#160d0c] border border-[#3b1b18] space-y-3">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div className="space-y-1">
+                <label className="text-[11px] font-semibold text-[#ab9a86] block">
+                  Escopo dos Atletas
+                </label>
+                <div className="flex gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setExportScopeMode('single')}
+                    className={`flex-1 min-h-[36px] px-2.5 rounded-lg text-xs font-bold border cursor-pointer ${
+                      exportScopeMode === 'single'
+                        ? 'bg-[#6fa8bf]/20 border-[#6fa8bf] text-[#9ed3e8]'
+                        : 'bg-[#211312] border-[#3b1b18] text-[#ab9a86]'
+                    }`}
+                  >
+                    1 Aluno
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setExportScopeMode('all')}
+                    className={`flex-1 min-h-[36px] px-2.5 rounded-lg text-xs font-bold border cursor-pointer ${
+                      exportScopeMode === 'all'
+                        ? 'bg-[#6fa8bf]/20 border-[#6fa8bf] text-[#9ed3e8]'
+                        : 'bg-[#211312] border-[#3b1b18] text-[#ab9a86]'
+                    }`}
+                  >
+                    Todos ({store.students.length})
+                  </button>
+                </div>
+              </div>
 
-          <div className="p-2.5 rounded-xl bg-[#211312] border border-[#3b1b18] flex flex-col gap-2">
-            <div className="flex items-center gap-2">
-              <Dumbbell className="w-4 h-4 text-[#6fa8bf] shrink-0" />
-              <select
-                value={selectedStudentIdForExport}
-                onChange={(e) => setSelectedStudentIdForExport(e.target.value)}
-                aria-label="Selecionar aluno para exportar treino"
-                className="flex-1 min-w-0 bg-[#150c0c] border border-[#3b1b18] rounded-lg px-2.5 py-1.5 text-xs text-[#f2e8d2] focus:outline-none focus:border-[#d9ac3c]"
-              >
-                {store.students.map((st) => (
-                  <option key={st.id} value={st.id}>
-                    {st.name} ({st.weeks?.length || 0} sem.)
-                  </option>
-                ))}
-              </select>
+              {exportScopeMode === 'single' && (
+                <div className="space-y-1">
+                  <label className="text-[11px] font-semibold text-[#ab9a86] block">
+                    Selecionar Aluno
+                  </label>
+                  <select
+                    value={selectedStudentIdForExport}
+                    onChange={(e) => setSelectedStudentIdForExport(e.target.value)}
+                    className="w-full min-h-[36px] bg-[#211312] border border-[#3b1b18] rounded-lg px-2.5 py-1.5 text-xs text-[#f2e8d2] focus:outline-none focus:border-[#d9ac3c]"
+                  >
+                    {store.students.map((st) => (
+                      <option key={st.id} value={st.id}>
+                        {st.name} ({st.weeks?.length || 0} sem.)
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <div className="space-y-1">
+                <label className="text-[11px] font-semibold text-[#ab9a86] block">
+                  Filtro de Semanas
+                </label>
+                <select
+                  value={weekFilter}
+                  onChange={(e) =>
+                    setWeekFilter(e.target.value as 'all' | 'published' | 'completed')
+                  }
+                  className="w-full min-h-[36px] bg-[#211312] border border-[#3b1b18] rounded-lg px-2.5 py-1.5 text-xs text-[#f2e8d2] focus:outline-none focus:border-[#d9ac3c]"
+                >
+                  <option value="all">Todas as semanas (inclui rascunhos)</option>
+                  <option value="published">Somente semanas publicadas</option>
+                  <option value="completed">Somente semanas concluídas</option>
+                </select>
+              </div>
             </div>
-            <button
-              type="button"
-              onClick={() => requestCreateCoachingSpreadsheet('workout')}
-              disabled={!selectedStudentIdForExport}
-              className="min-h-[36px] px-3 py-1.5 rounded-lg bg-[#6fa8bf]/15 border border-[#6fa8bf]/50 hover:border-[#6fa8bf] text-[#9ed3e8] text-xs font-bold cursor-pointer disabled:opacity-40"
-            >
-              Criar Planilha com Treinos do Aluno
-            </button>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <label className="inline-flex items-center gap-2 text-xs text-[#f2e8d2] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={includeRmSummaryTab}
+                  onChange={(e) => setIncludeRmSummaryTab(e.target.checked)}
+                  className="accent-[#d9ac3c] w-4 h-4"
+                />
+                <span>Incluir aba extra "Resumo 1RM" ao criar nova planilha</span>
+              </label>
+
+              <button
+                type="button"
+                onClick={() => setShowColumnCustomizer((prev) => !prev)}
+                className="min-h-[32px] px-3 py-1 rounded-lg bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-xs font-semibold text-[#d9ac3c] flex items-center gap-1.5 cursor-pointer"
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+                <span>Personalizar Colunas ({selectedColumns.length})</span>
+                {showColumnCustomizer ? (
+                  <ChevronUp className="w-3.5 h-3.5" />
+                ) : (
+                  <ChevronDown className="w-3.5 h-3.5" />
+                )}
+              </button>
+            </div>
+
+            {showColumnCustomizer && (
+              <div className="pt-2 border-t border-[#3b1b18] space-y-2">
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedColumns(DEFAULT_PERIODIZATION_COLUMNS)}
+                    className="px-2.5 py-1 rounded-lg bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[11px] text-[#f2e8d2] cursor-pointer"
+                  >
+                    Padrão Completo
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSelectedColumns([
+                        'student',
+                        'week',
+                        'phase',
+                        'day',
+                        'exercise',
+                        'setsReps',
+                        'pct1RM',
+                        'loadKg',
+                        'rpe',
+                      ])
+                    }
+                    className="px-2.5 py-1 rounded-lg bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[11px] text-[#f2e8d2] cursor-pointer"
+                  >
+                    Somente Prescrição
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSelectedColumns(PERIODIZATION_COLUMN_DEFS.map((d) => d.key))
+                    }
+                    className="px-2.5 py-1 rounded-lg bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[11px] text-[#f2e8d2] cursor-pointer"
+                  >
+                    Todas as Colunas
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap gap-1.5">
+                  {PERIODIZATION_COLUMN_DEFS.map((col) => {
+                    const active = selectedColumns.includes(col.key);
+                    return (
+                      <button
+                        key={col.key}
+                        type="button"
+                        onClick={() => togglePeriodizationColumn(col.key)}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer transition-colors ${
+                          active
+                            ? 'bg-[#d9ac3c]/20 border-[#d9ac3c] text-[#f2e8d2]'
+                            : 'bg-[#150c0c] border-[#3b1b18] text-[#ab9a86]'
+                        }`}
+                      >
+                        {active ? '✓ ' : ''}
+                        {col.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Custom Title / Tab Name + Export Targets */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div className="space-y-1">
+            <label className="text-[11px] font-semibold text-[#ab9a86] block">
+              Nome da Nova Planilha (opcional)
+            </label>
+            <input
+              type="text"
+              value={customExportSheetTitle}
+              onChange={(e) => setCustomExportSheetTitle(e.target.value)}
+              placeholder={defaultExportTitles.sheetTitle}
+              className="w-full bg-[#211312] border border-[#3b1b18] rounded-xl px-3 py-2 text-xs text-[#f2e8d2] focus:outline-none focus:border-[#d9ac3c]"
+            />
           </div>
 
+          <div className="space-y-1">
+            <label className="text-[11px] font-semibold text-[#ab9a86] block">
+              Nome da Aba (opcional)
+            </label>
+            <input
+              type="text"
+              value={customExportTabTitle}
+              onChange={(e) => setCustomExportTabTitle(e.target.value)}
+              placeholder={defaultExportTitles.tabTitle}
+              className="w-full bg-[#211312] border border-[#3b1b18] rounded-xl px-3 py-2 text-xs text-[#f2e8d2] focus:outline-none focus:border-[#d9ac3c]"
+            />
+          </div>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
           <button
             type="button"
-            onClick={() => requestCreateCoachingSpreadsheet('financial')}
-            className="min-h-[46px] p-3 rounded-xl bg-[#211312] border border-[#34d399]/50 hover:border-[#34d399] hover:bg-[#19231d] text-left flex items-center gap-3 cursor-pointer transition-colors"
+            onClick={requestCreateCustomSpreadsheet}
+            className="min-h-[40px] px-4 py-2 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] text-xs font-bold flex items-center gap-2 hover:brightness-110 cursor-pointer shadow-md"
           >
-            <span className="w-9 h-9 rounded-lg bg-[#34d399]/15 border border-[#34d399]/40 flex items-center justify-center shrink-0">
-              <DollarSign className="w-4 h-4 text-[#34d399]" />
-            </span>
-            <div className="min-w-0">
-              <strong className="text-xs font-bold text-[#f2e8d2] block truncate">
-                Exportar Financeiro
-              </strong>
-              <span className="text-[11px] text-[#ab9a86] block truncate">
-                Mensalidades, vencimentos e status
-              </span>
-            </div>
+            <Plus className="w-4 h-4" />
+            <span>Criar Nova Planilha Personalizada</span>
           </button>
+
+          {activeSpreadsheet && (
+            <>
+              <button
+                type="button"
+                onClick={requestExportAsNewTabInActive}
+                className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[#211312] border border-[#d9ac3c]/60 hover:border-[#d9ac3c] text-xs font-bold text-[#d9ac3c] flex items-center gap-1.5 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Nova Aba em "{activeSpreadsheet.title}"</span>
+              </button>
+
+              {selectedTabTitle && (
+                <button
+                  type="button"
+                  onClick={requestOverwriteCurrentTab}
+                  className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[#211312] border border-[#34d399]/60 hover:border-[#34d399] text-xs font-bold text-[#34d399] flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  <span>Atualizar Aba "{selectedTabTitle}"</span>
+                </button>
+              )}
+            </>
+          )}
         </div>
       </div>
 
-      {/* Main Split Workspace: Drive Files + Active Spreadsheet Viewer/Editor */}
+      {/* Main Split Workspace: Drive Files + Active Spreadsheet Viewer/Editor & Student Importer */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         {/* Left Column: Drive Browser & Create Blank */}
         <div className="lg:col-span-4 space-y-4">
@@ -858,16 +1265,16 @@ export const GoogleSheetsView: React.FC<GoogleSheetsViewProps> = ({
                 type="text"
                 value={newSpreadsheetTitle}
                 onChange={(e) => setNewSpreadsheetTitle(e.target.value)}
-                placeholder="Nome da nova planilha..."
+                placeholder="Nome de planilha em branco..."
                 className="flex-1 min-w-0 bg-[#211312] border border-[#3b1b18] rounded-xl px-3 py-2 text-xs text-[#f2e8d2] focus:outline-none focus:border-[#d9ac3c]"
               />
               <button
                 type="button"
                 onClick={requestCreateBlankSpreadsheet}
-                className="min-h-[36px] px-3 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] text-xs font-bold flex items-center gap-1 hover:brightness-110 cursor-pointer shrink-0"
+                className="min-h-[36px] px-3 rounded-xl bg-[#211312] border border-[#d9ac3c] text-[#d9ac3c] text-xs font-bold flex items-center gap-1 hover:bg-[#d9ac3c]/15 cursor-pointer shrink-0"
               >
                 <Plus className="w-3.5 h-3.5" />
-                <span>Nova</span>
+                <span>Em Branco</span>
               </button>
             </div>
 
@@ -938,16 +1345,16 @@ export const GoogleSheetsView: React.FC<GoogleSheetsViewProps> = ({
           </div>
         </div>
 
-        {/* Right Column: Active Spreadsheet Inspector, Editor & Coaching Sync */}
+        {/* Right Column: Active Spreadsheet Inspector, Student Importer & Editor */}
         <div className="lg:col-span-8 space-y-4">
           {!activeSpreadsheet ? (
             <div className="card-viking p-8 text-center space-y-3">
               <Table2 className="w-10 h-10 text-[#d9ac3c]/70 mx-auto" />
               <h3 className="font-cinzel text-base font-bold text-[#d9ac3c]">
-                Selecione ou crie uma planilha
+                Selecione uma planilha para visualizar, editar ou importar alunos
               </h3>
               <p className="text-xs text-[#ab9a86] max-w-md mx-auto">
-                Escolha uma planilha na lista do Google Drive ao lado, cole um link do Google Sheets ou use os botões acima para exportar seus alunos, treinos ou financeiro.
+                Escolha uma planilha do Google Drive ao lado, cole o link/ID de uma planilha compartilhada ou use o painel acima para gerar uma planilha personalizada de periodização.
               </p>
             </div>
           ) : (
@@ -972,7 +1379,7 @@ export const GoogleSheetsView: React.FC<GoogleSheetsViewProps> = ({
                     )}
                   </div>
                   <span className="text-[11px] text-[#ab9a86] block">
-                    {activeSpreadsheet.sheets.length} aba(s) disponível(is) · {rows.length} linha(s) lida(s)
+                    {activeSpreadsheet.sheets.length} aba(s) · {rows.length} linha(s) lida(s)
                   </span>
                 </div>
 
@@ -1053,51 +1460,190 @@ export const GoogleSheetsView: React.FC<GoogleSheetsViewProps> = ({
                 </div>
               </div>
 
-              {/* Coaching Sync Actions for Selected Tab */}
-              <div className="p-3 rounded-xl bg-[#160d0c] border border-[#3b1b18] space-y-2.5">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-[#d9ac3c] block">
-                  Ações na Aba "{selectedTabTitle}"
-                </span>
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    onClick={() => requestOverwriteCurrentTabWithCoachingData('students')}
-                    className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[#211312] border border-[#d9ac3c]/50 hover:border-[#d9ac3c] text-xs font-semibold text-[#f2e8d2] flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Users className="w-3.5 h-3.5 text-[#d9ac3c]" />
-                    <span>Atualizar Aba com Alunos</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => requestOverwriteCurrentTabWithCoachingData('workout')}
-                    className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[#211312] border border-[#6fa8bf]/50 hover:border-[#6fa8bf] text-xs font-semibold text-[#f2e8d2] flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Dumbbell className="w-3.5 h-3.5 text-[#6fa8bf]" />
-                    <span>Atualizar Aba com Treino do Aluno</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => requestOverwriteCurrentTabWithCoachingData('financial')}
-                    className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[#211312] border border-[#34d399]/50 hover:border-[#34d399] text-xs font-semibold text-[#f2e8d2] flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <DollarSign className="w-3.5 h-3.5 text-[#34d399]" />
-                    <span>Atualizar Aba com Financeiro</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={requestImportStudents}
-                    className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[#211510] border border-[#e8c056] text-xs font-bold text-[#e8c056] hover:bg-[#d9ac3c]/15 flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Upload className="w-3.5 h-3.5" />
-                    <span>
-                      Importar Alunos desta Aba (
-                      {importCandidates.filter((c) => !c.alreadyExists).length} novo(s))
+              {/* Student Import Panel Toggle & Interactive Mapper */}
+              <div className="rounded-xl bg-[#160d0c] border border-[#d9ac3c]/40 overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setShowImportPanel((prev) => !prev)}
+                  className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-[#1f1210] cursor-pointer"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Upload className="w-4 h-4 text-[#e8c056] shrink-0" />
+                    <strong className="text-xs font-bold text-[#e8c056] truncate">
+                      Importar Alunos desta Aba ("{selectedTabTitle}")
+                    </strong>
+                    <span className="px-2 py-0.5 rounded-md bg-[#211312] border border-[#3b1b18] text-[10px] text-[#f2e8d2] shrink-0">
+                      {importCandidates.filter((c) => !c.alreadyExists).length} novo(s) ·{' '}
+                      {importCandidates.filter((c) => c.alreadyExists).length} existente(s)
                     </span>
-                  </button>
-                </div>
+                  </div>
+                  {showImportPanel ? (
+                    <ChevronUp className="w-4 h-4 text-[#d9ac3c] shrink-0" />
+                  ) : (
+                    <ChevronDown className="w-4 h-4 text-[#d9ac3c] shrink-0" />
+                  )}
+                </button>
+
+                {showImportPanel && (
+                  <div className="p-3.5 pt-2 border-t border-[#3b1b18] space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label className="inline-flex items-center gap-2 text-xs text-[#f2e8d2] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={importHasHeader}
+                          onChange={(e) => setImportHasHeader(e.target.checked)}
+                          className="accent-[#d9ac3c] w-4 h-4"
+                        />
+                        <span>Primeira linha contém os nomes das colunas</span>
+                      </label>
+
+                      <label className="inline-flex items-center gap-2 text-xs text-[#f2e8d2] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={updateExistingOnImport}
+                          onChange={(e) => {
+                            const checked = e.target.checked;
+                            setUpdateExistingOnImport(checked);
+                            if (checked) {
+                              setSelectedImportRowNums(
+                                new Set(importCandidates.map((c) => c.rowNumber))
+                              );
+                            } else {
+                              setSelectedImportRowNums(
+                                new Set(
+                                  importCandidates
+                                    .filter((c) => !c.alreadyExists)
+                                    .map((c) => c.rowNumber)
+                                )
+                              );
+                            }
+                          }}
+                          className="accent-[#d9ac3c] w-4 h-4"
+                        />
+                        <span>Permitir atualizar alunos já cadastrados (1RM, contato e plano)</span>
+                      </label>
+                    </div>
+
+                    {/* Column mapping dropdowns */}
+                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">
+                      {IMPORT_FIELD_LABELS.map(({ key, label }) => (
+                        <div key={key} className="space-y-1">
+                          <label className="text-[10px] text-[#ab9a86] font-semibold block truncate">
+                            {label}
+                          </label>
+                          <select
+                            value={importMapping[key]}
+                            onChange={(e) => {
+                              const colIdx = Number(e.target.value);
+                              setImportMapping((prev) => ({
+                                ...prev,
+                                [key]: colIdx,
+                              }));
+                            }}
+                            className="w-full bg-[#211312] border border-[#3b1b18] rounded-lg px-2 py-1 text-[11px] text-[#f2e8d2] focus:outline-none focus:border-[#d9ac3c]"
+                          >
+                            <option value={-1}>— Ignorar —</option>
+                            {Array.from({ length: colCount }).map((_, idx) => (
+                              <option key={idx} value={idx}>
+                                Col {idx + 1}
+                                {importHasHeader && headerOptions[idx]
+                                  ? ` (${headerOptions[idx]})`
+                                  : ''}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      ))}
+                    </div>
+
+                    {/* Preview table of detected students */}
+                    {selectableImportCandidates.length === 0 ? (
+                      <p className="text-xs text-[#ab9a86] italic py-2">
+                        Nenhum aluno novo detectado nesta aba com o mapeamento atual. Ajuste a coluna "Nome" acima ou marque a opção para atualizar alunos existentes.
+                      </p>
+                    ) : (
+                      <div className="space-y-2">
+                        <div className="max-h-52 overflow-y-auto border border-[#3b1b18] rounded-lg bg-[#120a0a]">
+                          <table className="w-full text-left text-[11px] border-collapse">
+                            <thead className="bg-[#231412] text-[#d9ac3c] sticky top-0">
+                              <tr>
+                                <th className="p-2 w-8 text-center">Sel</th>
+                                <th className="p-2">Nome</th>
+                                <th className="p-2">Modalidade</th>
+                                <th className="p-2">S / B / D (kg)</th>
+                                <th className="p-2">Status</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {selectableImportCandidates.map((cand) => {
+                                const checked = selectedImportRowNums.has(
+                                  cand.rowNumber
+                                );
+                                return (
+                                  <tr
+                                    key={cand.rowNumber}
+                                    className="border-t border-[#3b1b18]/60 hover:bg-[#1d1110]"
+                                  >
+                                    <td className="p-2 text-center">
+                                      <input
+                                        type="checkbox"
+                                        checked={checked}
+                                        onChange={() =>
+                                          toggleImportRowSelection(cand.rowNumber)
+                                        }
+                                        className="accent-[#d9ac3c] w-3.5 h-3.5"
+                                      />
+                                    </td>
+                                    <td className="p-2 font-semibold text-[#f2e8d2]">
+                                      {cand.name}
+                                      <span className="block text-[10px] text-[#ab9a86]">
+                                        @{cand.user}
+                                      </span>
+                                    </td>
+                                    <td className="p-2 text-[#f2e8d2]">{cand.mod}</td>
+                                    <td className="p-2 text-[#ab9a86] tabular-nums">
+                                      {cand.squat} / {cand.bench} / {cand.deadlift}
+                                    </td>
+                                    <td className="p-2">
+                                      {cand.alreadyExists ? (
+                                        <span className="px-1.5 py-0.5 rounded bg-sky-500/15 border border-sky-500/40 text-sky-300 text-[10px] font-bold">
+                                          Atualizar
+                                        </span>
+                                      ) : (
+                                        <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-[10px] font-bold">
+                                          Novo
+                                        </span>
+                                      )}
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-[11px] text-[#ab9a86]">
+                            {
+                              selectableImportCandidates.filter((c) =>
+                                selectedImportRowNums.has(c.rowNumber)
+                              ).length
+                            }{' '}
+                            selecionado(s) de {selectableImportCandidates.length}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={requestImportSelectedStudents}
+                            className="min-h-[38px] px-4 py-1.5 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] text-xs font-bold flex items-center gap-1.5 cursor-pointer hover:brightness-110"
+                          >
+                            <Upload className="w-3.5 h-3.5" />
+                            <span>Importar Selecionados para o App</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* Save Edits & Append Row Controls */}
@@ -1158,7 +1704,10 @@ export const GoogleSheetsView: React.FC<GoogleSheetsViewProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      setEditedRows([['Coluna 1', 'Coluna 2', 'Coluna 3'], ['', '', '']]);
+                      setEditedRows([
+                        ['Coluna 1', 'Coluna 2', 'Coluna 3'],
+                        ['', '', ''],
+                      ]);
                       setHasUnsavedEdits(true);
                     }}
                     className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[#211312] border border-[#d9ac3c]/60 text-xs font-bold text-[#d9ac3c] cursor-pointer"

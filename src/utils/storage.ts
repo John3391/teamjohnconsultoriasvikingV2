@@ -7099,7 +7099,7 @@ const fetchFirestoreMediaDocViaRest = async (
   docId: string
 ): Promise<Record<string, any> | null> => {
   const projectId = firebaseConfig?.projectId;
-  const databaseId = firebaseConfig?.firestoreDatabaseId || '(default)';
+  const databaseId = (firebaseConfig as any).firestoreDatabaseId || '(default)';
   const apiKey = firebaseConfig?.apiKey;
   if (!projectId || !apiKey) return null;
 

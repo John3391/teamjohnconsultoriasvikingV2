@@ -14,6 +14,7 @@ import {
   MessageSquare,
   Utensils,
   FileSpreadsheet,
+  ClipboardList,
 } from 'lucide-react';
 import { UserSession } from '../types';
 import { appConfirm } from './AppDialogHost';
@@ -29,6 +30,7 @@ export type ViewType =
   | 'chat'
   | 'fin'
   | 'sheets'
+  | 'forms'
   | 'marca'
   | 'perfil';
 
@@ -81,6 +83,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'chat', rune: 'ᚲ', label: 'Chat Alunos', icon: <MessageSquare className="w-5 h-5 text-[#d9ac3c]" /> },
     { id: 'fin', rune: 'ᛈ', label: 'Financeiro', icon: <DollarSign className="w-5 h-5 text-[#d9ac3c]" /> },
     { id: 'sheets', rune: 'ᛜ', label: 'Google Sheets', icon: <FileSpreadsheet className="w-5 h-5 text-[#34d399]" /> },
+    { id: 'forms', rune: 'ᛡ', label: 'Google Forms', icon: <ClipboardList className="w-5 h-5 text-[#38bdf8]" /> },
     { id: 'marca', rune: 'ᛟ', label: 'Marca', icon: <Shield className="w-5 h-5 text-[#d9ac3c]" /> },
   ];
 

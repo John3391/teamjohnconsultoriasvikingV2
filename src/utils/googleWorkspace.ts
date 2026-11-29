@@ -14,6 +14,9 @@ export const SCOPES = [
   'https://www.googleapis.com/auth/drive.readonly',
   'https://www.googleapis.com/auth/spreadsheets',
   'https://www.googleapis.com/auth/spreadsheets.readonly',
+  'https://www.googleapis.com/auth/forms.body',
+  'https://www.googleapis.com/auth/forms.body.readonly',
+  'https://www.googleapis.com/auth/forms.responses.readonly',
 ] as const;
 
 const createProvider = (forceAccountSelect = false): GoogleAuthProvider => {
@@ -484,86 +487,213 @@ export const buildStudentsSheetRows = (
   return [header, ...rows];
 };
 
-export const buildStudentWorkoutSheetRows = (
-  student: Student
+export type PeriodizationColumnKey =
+  | 'student'
+  | 'week'
+  | 'cycle'
+  | 'phase'
+  | 'division'
+  | 'published'
+  | 'day'
+  | 'exercise'
+  | 'setsReps'
+  | 'pct1RM'
+  | 'loadKg'
+  | 'rpe'
+  | 'methodology'
+  | 'rest'
+  | 'execution'
+  | 'notes';
+
+export const PERIODIZATION_COLUMN_DEFS: {
+  key: PeriodizationColumnKey;
+  label: string;
+}[] = [
+  { key: 'student', label: 'Aluno' },
+  { key: 'week', label: 'Semana' },
+  { key: 'cycle', label: 'Ciclo' },
+  { key: 'phase', label: 'Fase' },
+  { key: 'division', label: 'Divisão' },
+  { key: 'published', label: 'Publicado' },
+  { key: 'day', label: 'Dia/Treino' },
+  { key: 'exercise', label: 'Exercício' },
+  { key: 'setsReps', label: 'Séries x Reps' },
+  { key: 'pct1RM', label: '% 1RM' },
+  { key: 'loadKg', label: 'Carga (kg)' },
+  { key: 'rpe', label: 'RPE Alvo' },
+  { key: 'methodology', label: 'Metodologia' },
+  { key: 'rest', label: 'Descanso (s)' },
+  { key: 'execution', label: 'Execução / RPE Real' },
+  { key: 'notes', label: 'Notas & Progressão' },
+];
+
+export const DEFAULT_PERIODIZATION_COLUMNS: PeriodizationColumnKey[] = [
+  'student',
+  'week',
+  'phase',
+  'division',
+  'published',
+  'day',
+  'exercise',
+  'setsReps',
+  'pct1RM',
+  'loadKg',
+  'rpe',
+  'methodology',
+  'execution',
+  'notes',
+];
+
+export interface CustomPeriodizationExportOptions {
+  weekFilter?: 'all' | 'published' | 'completed';
+  columns?: PeriodizationColumnKey[];
+}
+
+export const buildCustomPeriodizationSheetRows = (
+  students: Student[],
+  options: CustomPeriodizationExportOptions = {}
 ): (string | number | boolean)[][] => {
-  const header = [
-    'Aluno',
-    'Semana',
-    'Fase',
-    'Divisão',
-    'Publicado',
-    'Dia/Treino',
-    'Exercício',
-    'Séries x Reps',
-    '% 1RM',
-    'Carga (kg)',
-    'RPE',
-    'Metodologia',
-    'Concluído',
-    'Observações do Treinador / Aluno',
-  ];
+  const weekFilter = options.weekFilter || 'all';
+  const activeCols: PeriodizationColumnKey[] =
+    options.columns && options.columns.length > 0
+      ? options.columns
+      : DEFAULT_PERIODIZATION_COLUMNS;
 
+  const labelByKey = new Map(PERIODIZATION_COLUMN_DEFS.map((d) => [d.key, d.label]));
+  const header = activeCols.map((k) => labelByKey.get(k) || k);
   const rows: (string | number | boolean)[][] = [];
-  (student.weeks || []).forEach((w, weekIdx) => {
-    const divLabel = DIVISION_LABELS[w.division || ''] || w.division || 'Raw (Joelheira)';
-    const pubLabel = w.pub ? 'Sim' : 'Rascunho';
-    if (!w.ex || w.ex.length === 0) {
-      rows.push([
-        student.name,
-        `Semana ${weekIdx + 1}`,
-        w.ph,
-        divLabel,
-        pubLabel,
-        '-',
-        '(Sem exercícios)',
-        '',
-        w.p || 0,
-        '',
-        w.r || 0,
-        '',
-        '',
-        '',
-      ]);
-      return;
-    }
 
-    w.ex.forEach((ex) => {
-      const doneCount = Object.values(ex.dn || {}).filter(Boolean).length;
-      const doneText = ex.fin
-        ? `Finalizado (${ex.fin})`
-        : doneCount > 0
-        ? `${doneCount} série(s) marcada(s)`
-        : 'Pendente';
-      const notesParts = [
-        ex.progression ? `Progressão: ${ex.progression}` : '',
-        ex.studentNotes ? `Aluno: ${ex.studentNotes}` : '',
-        ex.fb?.t ? `Feedback: ${ex.fb.t}` : '',
-      ].filter(Boolean);
+  students.forEach((student) => {
+    const weeks = student.weeks || [];
+    weeks.forEach((w, weekIdx) => {
+      if (weekFilter === 'published' && !w.pub) return;
+      if (weekFilter === 'completed' && !w.fin && !(w.completedTabs?.length)) return;
 
-      rows.push([
-        student.name,
-        `Semana ${weekIdx + 1}`,
-        w.ph,
-        divLabel,
-        pubLabel,
-        ex.d,
-        ex.n,
-        ex.sr,
-        ex.p || 0,
-        ex.k || 0,
-        ex.r || 0,
-        ex.method || 'Tradicional',
-        doneText,
-        notesParts.join(' | '),
-      ]);
+      const divLabel =
+        DIVISION_LABELS[w.division || student.division || ''] ||
+        w.division ||
+        'Raw (Joelheira)';
+      const pubLabel = w.fin ? 'Concluída' : w.pub ? 'Publicada' : 'Rascunho';
+
+      if (!w.ex || w.ex.length === 0) {
+        const emptyMap: Record<PeriodizationColumnKey, string | number | boolean> = {
+          student: student.name,
+          week: `Semana ${weekIdx + 1}`,
+          cycle: w.cy || '-',
+          phase: w.ph,
+          division: divLabel,
+          published: pubLabel,
+          day: '-',
+          exercise: '(Sem exercícios)',
+          setsReps: '',
+          pct1RM: w.p || 0,
+          loadKg: '',
+          rpe: w.r || 0,
+          methodology: '',
+          rest: '',
+          execution: '',
+          notes: '',
+        };
+        rows.push(activeCols.map((k) => emptyMap[k]));
+        return;
+      }
+
+      w.ex.forEach((ex) => {
+        const doneCount = Object.values(ex.dn || {}).filter(Boolean).length;
+        const rpeValues = Object.values(ex.rpe || {}).filter(
+          (v) => typeof v === 'number' && Number.isFinite(v)
+        );
+        const avgRpe =
+          rpeValues.length > 0
+            ? (
+                rpeValues.reduce((sum, v) => sum + v, 0) / rpeValues.length
+              ).toFixed(1)
+            : '';
+
+        const execParts = [
+          ex.fin
+            ? `Finalizado (${ex.fin})`
+            : doneCount > 0
+            ? `${doneCount} série(s) feita(s)`
+            : 'Pendente',
+          avgRpe ? `RPE médio ${avgRpe}` : '',
+        ].filter(Boolean);
+
+        const notesParts = [
+          ex.progression ? `Progressão: ${ex.progression}` : '',
+          ex.methodDetail ? `Detalhe: ${ex.methodDetail}` : '',
+          ex.studentNotes ? `Aluno: ${ex.studentNotes}` : '',
+          ex.fb?.t ? `Feedback: ${ex.fb.t}` : '',
+          ex.fr ? `Resposta: ${ex.fr}` : '',
+        ].filter(Boolean);
+
+        const rowMap: Record<PeriodizationColumnKey, string | number | boolean> = {
+          student: student.name,
+          week: `Semana ${weekIdx + 1}`,
+          cycle: w.cy || '-',
+          phase: w.ph,
+          division: divLabel,
+          published: pubLabel,
+          day: ex.d,
+          exercise: ex.n,
+          setsReps: ex.sr,
+          pct1RM: ex.p || 0,
+          loadKg: ex.k || 0,
+          rpe: ex.r || 0,
+          methodology: ex.method || 'Tradicional',
+          rest: ex.restSec ?? student.defaultRestSec ?? 120,
+          execution: execParts.join(' · '),
+          notes: notesParts.join(' | '),
+        };
+
+        rows.push(activeCols.map((k) => rowMap[k]));
+      });
     });
   });
 
   if (rows.length === 0) {
-    rows.push([student.name, 'Semana 1', '-', '-', 'Rascunho', '-', '(Sem treinos cadastrados)', '', '', '', '', '', '', '']);
+    const emptyFallback = activeCols.map((k, idx) =>
+      idx === 0
+        ? students.length === 1
+          ? students[0].name
+          : 'Equipe'
+        : k === 'exercise'
+        ? '(Nenhum treino encontrado para este filtro)'
+        : ''
+    );
+    rows.push(emptyFallback);
   }
 
+  return [header, ...rows];
+};
+
+export const buildStudentWorkoutSheetRows = (
+  student: Student
+): (string | number | boolean)[][] => {
+  return buildCustomPeriodizationSheetRows([student], {
+    weekFilter: 'all',
+    columns: DEFAULT_PERIODIZATION_COLUMNS,
+  });
+};
+
+export const buildRmSummarySheetRows = (
+  students: Student[]
+): (string | number | boolean)[][] => {
+  const extraLifts = new Set<string>(['Agachamento', 'Supino', 'Terra']);
+  students.forEach((s) => {
+    Object.keys(s.rm || {}).forEach((lift) => {
+      if (lift.trim()) extraLifts.add(lift);
+    });
+  });
+  const liftCols = Array.from(extraLifts).slice(0, 12);
+  const header = ['Aluno', 'Modalidade', 'Divisão', 'Peso (kg)', ...liftCols];
+  const rows = students.map((s) => [
+    s.name,
+    s.mod,
+    DIVISION_LABELS[s.division || ''] || s.division || 'Raw (Joelheira)',
+    s.bw || 0,
+    ...liftCols.map((lift) => s.rm?.[lift] ?? 0),
+  ]);
   return [header, ...rows];
 };
 
@@ -610,7 +740,71 @@ export const buildFinancialSheetRows = (
   return [header, ...rows];
 };
 
+export const buildStudentAnamnesisAndEvolutionSheetRows = (
+  student: Student
+): (string | number | boolean)[][] => {
+  const anam = student.anamnesis?.data || {};
+  const rows: (string | number | boolean)[][] = [
+    ['=== PERFIL E ANAMNESE DO ATLETA ===', ''],
+    ['Nome Completo', student.name],
+    ['Usuário / Login', student.user],
+    ['Modalidade', student.mod],
+    ['Peso Corporal Atual (kg)', student.bw],
+    ['E-mail', student.email || '-'],
+    ['Telefone / WhatsApp', student.phone || '-'],
+    ['Status Anamnese', student.anamnesis?.status || 'nao_enviada'],
+    ['Idade (Anos)', anam.age || '-'],
+    ['Altura (cm)', anam.heightCm || '-'],
+    ['Peso Inicial (kg)', anam.initialWeightKg || '-'],
+    ['Profissão', anam.occupation || '-'],
+    ['Objetivo Principal', anam.primaryObjective || '-'],
+    ['Experiência de Treino', anam.trainingExperience || '-'],
+    ['Disponibilidade Semanal (dias)', anam.weeklyAvailabilityDays || '-'],
+    ['Duração da Sessão (min)', anam.sessionDurationMinutes || '-'],
+    ['Média de Horas de Sono', anam.sleepHoursAvg || '-'],
+    ['Qualidade do Sono', anam.sleepQuality || '-'],
+    ['Nível de Estresse', anam.stressLevel || '-'],
+    ['Ingestão de Água (L)', anam.waterIntakeLiters || '-'],
+    ['Lesões ou Cirurgias', anam.injuriesOrSurgeries || '-'],
+    ['Condições Médicas', anam.medicalConditions || '-'],
+    ['Medicamentos em Uso', anam.medications || '-'],
+    ['Liberação Médica', anam.medicalClearance || '-'],
+    ['Alergias / Restrições Alimentares', anam.foodAllergiesOrRestrictions || '-'],
+    ['Rotina e Notas de Dieta', anam.dietRoutineNotes || '-'],
+    ['Observações Adicionais', anam.additionalNotes || '-'],
+    ['', ''],
+    ['=== HISTÓRICO DE 1RM ===', ''],
+    ['Exercício / Lift', 'Carga (kg)'],
+    ...Object.entries(student.rm || {}).map(([lift, val]) => [lift, val]),
+    ['', ''],
+    ['=== HISTÓRICO DE PESO CORPORAL (BW LOGS) ===', 'Data', 'Peso (kg)', 'Notas'],
+    ...(student.bwLogs || []).map((b) => ['Peso', b.d, b.bw, b.notes || '']),
+    ['', ''],
+    ['=== REGISTROS DE EVOLUÇÃO E TREINOS (LOGS) ===', 'Data', 'Exercício / Lift', 'Carga (kg)', 'Reps', 'Observações'],
+    ...(student.logs || []).slice(-50).map((l) => ['Treino', l.d, l.l, l.k, l.r, l.notes || '']),
+  ];
+
+  return rows;
+};
+
+export interface StudentImportColumnMap {
+  name: number;
+  user: number;
+  mod: number;
+  bw: number;
+  squat: number;
+  bench: number;
+  deadlift: number;
+  email: number;
+  phone: number;
+  plan: number;
+  monthlyValue: number;
+  dueDate: number;
+  tags: number;
+}
+
 export interface ParsedImportStudentCandidate {
+  rowNumber: number;
   name: string;
   user: string;
   mod: Modality;
@@ -623,7 +817,10 @@ export interface ParsedImportStudentCandidate {
   plan: PaymentPlan;
   monthlyValue: number;
   dueDate: string;
+  tags: string[];
   alreadyExists: boolean;
+  matchedStudentId?: string;
+  matchedStudentName?: string;
 }
 
 const normalizeColKey = (value: string): string =>
@@ -657,71 +854,108 @@ const normalizePlan = (raw: string | undefined): PaymentPlan => {
   return 'Mensal';
 };
 
-export const parseStudentsFromSheetRows = (
-  rows: string[][],
-  existingStudents: Student[]
-): ParsedImportStudentCandidate[] => {
-  if (!rows || rows.length < 2) return [];
-
-  const headers = rows[0].map((h) => normalizeColKey(String(h || '')));
+export const detectStudentImportColumns = (
+  headerRow: string[]
+): StudentImportColumnMap => {
+  const headers = (headerRow || []).map((h) => normalizeColKey(String(h || '')));
   const findCol = (patterns: string[]): number =>
     headers.findIndex((h) => patterns.some((p) => h === p || h.includes(p)));
 
   const nameIdx = findCol(['nome', 'name', 'aluno', 'atleta']);
-  const userIdx = findCol(['usuario', 'user', 'login']);
-  const modIdx = findCol(['modalidade', 'mod', 'esporte']);
-  const bwIdx = findCol(['peso', 'bw', 'weight']);
-  const squatIdx = findCol(['agachamento', 'squat']);
-  const benchIdx = findCol(['supino', 'bench']);
-  const deadliftIdx = findCol(['terra', 'deadlift']);
-  const emailIdx = findCol(['email', 'e-mail']);
-  const phoneIdx = findCol(['telefone', 'celular', 'whatsapp', 'phone']);
-  const planIdx = findCol(['plano', 'plan']);
-  const valIdx = findCol(['mensalidade', 'valor', 'price']);
-  const dueIdx = findCol(['vencimento', 'due']);
+  return {
+    name: nameIdx >= 0 ? nameIdx : 0,
+    user: findCol(['usuario', 'user', 'login']),
+    mod: findCol(['modalidade', 'mod', 'esporte']),
+    bw: findCol(['peso', 'bw', 'weight']),
+    squat: findCol(['agachamento', 'squat', 'agach']),
+    bench: findCol(['supino', 'bench']),
+    deadlift: findCol(['terra', 'deadlift']),
+    email: findCol(['email', 'e-mail']),
+    phone: findCol(['telefone', 'celular', 'whatsapp', 'phone']),
+    plan: findCol(['plano', 'plan']),
+    monthlyValue: findCol(['mensalidade', 'valor', 'price']),
+    dueDate: findCol(['vencimento', 'due']),
+    tags: findCol(['tags', 'etiquetas', 'grupo']),
+  };
+};
 
-  const effectiveNameIdx = nameIdx >= 0 ? nameIdx : 0;
-  const existingUsers = new Set(
-    existingStudents.map((s) => normalizeColKey(s.user))
-  );
-  const existingNames = new Set(
-    existingStudents.map((s) => normalizeColKey(s.name))
-  );
+export const parseStudentsWithMapping = (
+  rows: string[][],
+  existingStudents: Student[],
+  mapping?: StudentImportColumnMap,
+  hasHeaderRow = true
+): ParsedImportStudentCandidate[] => {
+  if (!rows || rows.length === 0) return [];
+  if (hasHeaderRow && rows.length < 2) return [];
+
+  const resolvedMap = mapping || detectStudentImportColumns(rows[0] || []);
+  const startIdx = hasHeaderRow ? 1 : 0;
+
+  const existingByUser = new Map<string, Student>();
+  const existingByName = new Map<string, Student>();
+  existingStudents.forEach((s) => {
+    existingByUser.set(normalizeColKey(s.user), s);
+    existingByName.set(normalizeColKey(s.name), s);
+  });
 
   const candidates: ParsedImportStudentCandidate[] = [];
 
-  for (let i = 1; i < rows.length; i++) {
+  for (let i = startIdx; i < rows.length; i++) {
     const row = rows[i] || [];
-    const name = String(row[effectiveNameIdx] || '').trim();
+    const name =
+      resolvedMap.name >= 0 ? String(row[resolvedMap.name] || '').trim() : '';
     if (!name) continue;
 
-    const rawUser = userIdx >= 0 ? String(row[userIdx] || '').trim() : '';
+    const rawUser =
+      resolvedMap.user >= 0 ? String(row[resolvedMap.user] || '').trim() : '';
     const generatedUser =
       rawUser ||
       normalizeColKey(name)
         .replace(/[^a-z0-9]+/g, '')
         .slice(0, 18) ||
-      `atleta${i}`;
+      `atleta${i + 1}`;
 
-    const mod = modIdx >= 0 ? normalizeModality(row[modIdx]) : 'Powerlifting';
-    const bw = bwIdx >= 0 ? parseNumericCell(row[bwIdx], 80) : 80;
-    const squat = squatIdx >= 0 ? parseNumericCell(row[squatIdx], 100) : 100;
-    const bench = benchIdx >= 0 ? parseNumericCell(row[benchIdx], 70) : 70;
-    const deadlift = deadliftIdx >= 0 ? parseNumericCell(row[deadliftIdx], 120) : 120;
-    const email = emailIdx >= 0 ? String(row[emailIdx] || '').trim() : '';
-    const phone = phoneIdx >= 0 ? String(row[phoneIdx] || '').trim() : '';
-    const plan = planIdx >= 0 ? normalizePlan(row[planIdx]) : 'Mensal';
-    const monthlyValue = valIdx >= 0 ? parseNumericCell(row[valIdx], 250) : 250;
+    const mod =
+      resolvedMap.mod >= 0 ? normalizeModality(row[resolvedMap.mod]) : 'Powerlifting';
+    const bw =
+      resolvedMap.bw >= 0 ? parseNumericCell(row[resolvedMap.bw], 80) : 80;
+    const squat =
+      resolvedMap.squat >= 0 ? parseNumericCell(row[resolvedMap.squat], 100) : 100;
+    const bench =
+      resolvedMap.bench >= 0 ? parseNumericCell(row[resolvedMap.bench], 70) : 70;
+    const deadlift =
+      resolvedMap.deadlift >= 0
+        ? parseNumericCell(row[resolvedMap.deadlift], 120)
+        : 120;
+    const email =
+      resolvedMap.email >= 0 ? String(row[resolvedMap.email] || '').trim() : '';
+    const phone =
+      resolvedMap.phone >= 0 ? String(row[resolvedMap.phone] || '').trim() : '';
+    const plan =
+      resolvedMap.plan >= 0 ? normalizePlan(row[resolvedMap.plan]) : 'Mensal';
+    const monthlyValue =
+      resolvedMap.monthlyValue >= 0
+        ? parseNumericCell(row[resolvedMap.monthlyValue], 250)
+        : 250;
     const dueDate =
-      dueIdx >= 0 && row[dueIdx]
-        ? String(row[dueIdx]).trim()
+      resolvedMap.dueDate >= 0 && row[resolvedMap.dueDate]
+        ? String(row[resolvedMap.dueDate]).trim()
         : new Date(Date.now() + 30 * 86400000).toLocaleDateString('en-CA');
+    const tags =
+      resolvedMap.tags >= 0 && row[resolvedMap.tags]
+        ? String(row[resolvedMap.tags])
+            .split(/[,;]/)
+            .map((t) => t.trim())
+            .filter(Boolean)
+            .slice(0, 10)
+        : [];
 
-    const alreadyExists =
-      existingUsers.has(normalizeColKey(generatedUser)) ||
-      existingNames.has(normalizeColKey(name));
+    const matched =
+      existingByUser.get(normalizeColKey(generatedUser)) ||
+      existingByName.get(normalizeColKey(name));
 
     candidates.push({
+      rowNumber: i + 1,
       name,
       user: generatedUser,
       mod,
@@ -734,11 +968,21 @@ export const parseStudentsFromSheetRows = (
       plan,
       monthlyValue: monthlyValue >= 0 ? monthlyValue : 250,
       dueDate,
-      alreadyExists,
+      tags,
+      alreadyExists: Boolean(matched),
+      matchedStudentId: matched?.id,
+      matchedStudentName: matched?.name,
     });
   }
 
   return candidates;
+};
+
+export const parseStudentsFromSheetRows = (
+  rows: string[][],
+  existingStudents: Student[]
+): ParsedImportStudentCandidate[] => {
+  return parseStudentsWithMapping(rows, existingStudents);
 };
 
 export const buildStudentFromImportCandidate = (
@@ -768,6 +1012,7 @@ export const buildStudentFromImportCandidate = (
     rm,
     weeks: genWeeks(4, rm, 0, 'raw_joelheira', true),
     logs: [],
+    tags: cand.tags.length > 0 ? cand.tags : undefined,
     email: cand.email || undefined,
     phone: cand.phone || undefined,
     ps: todayIso,
@@ -781,3 +1026,246 @@ export const buildStudentFromImportCandidate = (
     updatedAt: new Date().toISOString(),
   };
 };
+
+export const mergeImportCandidateIntoStudent = (
+  existing: Student,
+  cand: ParsedImportStudentCandidate,
+  mapping: StudentImportColumnMap
+): Student => {
+  const nextRm = { ...(existing.rm || {}) };
+  if (mapping.squat >= 0 && cand.squat > 0) nextRm.Agachamento = cand.squat;
+  if (mapping.bench >= 0 && cand.bench > 0) nextRm.Supino = cand.bench;
+  if (mapping.deadlift >= 0 && cand.deadlift > 0) nextRm.Terra = cand.deadlift;
+
+  const nextTags =
+    mapping.tags >= 0 && cand.tags.length > 0
+      ? Array.from(new Set([...(existing.tags || []), ...cand.tags]))
+      : existing.tags;
+
+  return {
+    ...existing,
+    name: cand.name.slice(0, 100) || existing.name,
+    mod: mapping.mod >= 0 ? cand.mod : existing.mod,
+    bw: mapping.bw >= 0 && cand.bw > 0 ? cand.bw : existing.bw,
+    rm: nextRm,
+    email: mapping.email >= 0 && cand.email ? cand.email : existing.email,
+    phone: mapping.phone >= 0 && cand.phone ? cand.phone : existing.phone,
+    tags: nextTags,
+    pay:
+      mapping.plan >= 0 || mapping.monthlyValue >= 0 || mapping.dueDate >= 0
+        ? {
+            plan: mapping.plan >= 0 ? cand.plan : existing.pay?.plan || 'Mensal',
+            val:
+              mapping.monthlyValue >= 0
+                ? cand.monthlyValue
+                : existing.pay?.val ?? 0,
+            due:
+              mapping.dueDate >= 0 && cand.dueDate
+                ? cand.dueDate
+                : existing.pay?.due || '',
+            start: existing.pay?.start || new Date().toLocaleDateString('en-CA'),
+            hist: existing.pay?.hist || [],
+          }
+        : existing.pay,
+    updatedAt: new Date().toISOString(),
+  };
+};
+
+export interface DriveFormFile {
+  id: string;
+  name: string;
+  modifiedTime?: string;
+  webViewLink?: string;
+  responderUri?: string;
+}
+
+export interface FormQuestionItem {
+  questionId: string;
+  title: string;
+  type: string;
+}
+
+export interface FormMetadata {
+  formId: string;
+  title: string;
+  description?: string;
+  responderUri?: string;
+  items: FormQuestionItem[];
+}
+
+export interface FormResponseEntity {
+  responseId: string;
+  createTime: string;
+  lastSubmittedTime: string;
+  answers: Record<string, { questionId: string; textAnswers?: { value: string }[] }>;
+}
+
+export interface FormResponsesResponse {
+  responses: FormResponseEntity[];
+}
+
+export const listDriveForms = async (
+  searchQuery = ''
+): Promise<DriveFormFile[]> => {
+  const parts = [
+    "mimeType='application/vnd.google-apps.form'",
+    'trashed=false',
+  ];
+  const cleanSearch = searchQuery.trim().replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+  if (cleanSearch) {
+    parts.push(`name contains '${cleanSearch}'`);
+  }
+
+  const params = new URLSearchParams({
+    q: parts.join(' and '),
+    fields: 'files(id,name,modifiedTime,webViewLink,responderUri)',
+    orderBy: 'modifiedTime desc',
+    pageSize: '30',
+    supportsAllDrives: 'true',
+    includeItemsFromAllDrives: 'true',
+  });
+
+  const data = await googleApiFetch<{ files?: DriveFormFile[] }>(
+    `https://www.googleapis.com/drive/v3/files?${params.toString()}`
+  );
+  return data.files || [];
+};
+
+export const getFormMetadata = async (formId: string): Promise<FormMetadata> => {
+  const safeId = encodeURIComponent(formId.trim());
+  const data = await googleApiFetch<any>(`https://forms.googleapis.com/v1/forms/${safeId}`);
+  const items: FormQuestionItem[] = [];
+  (data.items || []).forEach((item: any) => {
+    if (item?.questionItem?.question) {
+      const q = item.questionItem.question;
+      const typeKey = Object.keys(q).find((k) => k.endsWith('Question')) || 'question';
+      items.push({
+        questionId: q.questionId || item.itemId,
+        title: item.title || 'Pergunta',
+        type: typeKey,
+      });
+    }
+  });
+
+  return {
+    formId: data.formId || formId,
+    title: data.info?.title || 'Formulário sem título',
+    description: data.info?.description,
+    responderUri: data.responderUri,
+    items,
+  };
+};
+
+export const createGoogleForm = async (
+  title: string,
+  description: string,
+  questions: {
+    title: string;
+    type: 'text' | 'paragraph' | 'choice' | 'scale';
+    options?: string[];
+  }[]
+): Promise<FormMetadata> => {
+  const cleanTitle = title.trim() || 'Team John - Formulário';
+  const created = await googleApiFetch<any>('https://forms.googleapis.com/v1/forms', {
+    method: 'POST',
+    body: JSON.stringify({
+      info: {
+        title: cleanTitle,
+        description: description.trim(),
+      },
+    }),
+  });
+
+  const formId = String(created.formId || '');
+  if (!formId) {
+    throw new Error('Falha ao criar o Google Form.');
+  }
+
+  if (questions.length > 0) {
+    const requests = questions.map((q, idx) => {
+      const qConfig: any = {};
+      if (q.type === 'paragraph') {
+        qConfig.textQuestion = { paragraph: true };
+      } else if (q.type === 'choice' && q.options && q.options.length > 0) {
+        qConfig.choiceQuestion = {
+          type: 'RADIO',
+          options: q.options.map((opt) => ({ value: opt })),
+        };
+      } else if (q.type === 'scale') {
+        qConfig.scaleQuestion = { low: 1, high: 5, lowLabel: 'Ruim', highLabel: 'Excelente' };
+      } else {
+        qConfig.textQuestion = { paragraph: false };
+      }
+
+      return {
+        createItem: {
+          item: {
+            title: q.title,
+            questionItem: {
+              question: qConfig,
+            },
+          },
+          location: { index: idx },
+        },
+      };
+    });
+
+    await googleApiFetch(
+      `https://forms.googleapis.com/v1/forms/${encodeURIComponent(formId)}:batchUpdate`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ requests }),
+      }
+    );
+  }
+
+  return getFormMetadata(formId);
+};
+
+export const createAnamnesisGoogleForm = async (teamName = 'Team John'): Promise<FormMetadata> => {
+  const title = `${teamName} - Anamnese & Avaliação Inicial`;
+  const description =
+    'Formulário oficial de anamnese e triagem inicial de atletas para periodização de força e hipertrofia.';
+  const questions = [
+    { title: 'Nome Completo', type: 'text' as const },
+    { title: 'Usuário / Apelido no App', type: 'text' as const },
+    {
+      title: 'Modalidade Principal',
+      type: 'choice' as const,
+      options: ['Powerlifting', 'Hipertrofia', 'Funcional', 'Emagrecimento', 'Crossfit'],
+    },
+    { title: 'Peso Corporal Atual (kg)', type: 'text' as const },
+    { title: '1RM Estimado - Agachamento (kg)', type: 'text' as const },
+    { title: '1RM Estimado - Supino (kg)', type: 'text' as const },
+    { title: '1RM Estimado - Terra (kg)', type: 'text' as const },
+    { title: 'E-mail para Notificações', type: 'text' as const },
+    { title: 'Telefone / WhatsApp', type: 'text' as const },
+    {
+      title: 'Histórico de Lesões, Cirurgias ou Condições Médicas',
+      type: 'paragraph' as const,
+    },
+    {
+      title: 'Qualidade Média do Sono (1 a 5)',
+      type: 'scale' as const,
+    },
+  ];
+
+  return createGoogleForm(title, description, questions);
+};
+
+export const getFormResponses = async (formId: string): Promise<FormResponsesResponse> => {
+  const safeId = encodeURIComponent(formId.trim());
+  const data = await googleApiFetch<any>(
+    `https://forms.googleapis.com/v1/forms/${safeId}/responses`
+  );
+  return {
+    responses: (data.responses || []).map((resp: any) => ({
+      responseId: resp.responseId,
+      createTime: resp.createTime,
+      lastSubmittedTime: resp.lastSubmittedTime || resp.createTime,
+      answers: resp.answers || {},
+    })),
+  };
+};
+
+
