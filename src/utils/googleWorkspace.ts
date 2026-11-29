@@ -108,6 +108,15 @@ export const googleSignIn = async (
         friendlyMsg = 'Este domínio não está autorizado nas configurações do Firebase.';
       } else if (code === 'auth/operation-not-allowed') {
         friendlyMsg = 'O login com Google não está habilitado no Firebase Auth.';
+      } else if (code === 'auth/account-exists-with-different-credential') {
+        const email = popupErr?.customData?.email || '';
+        friendlyMsg = email
+          ? `Já existe uma conta no Firebase cadastrada com o e-mail ${email} usando outro método de acesso.`
+          : 'Já existe uma conta no Firebase com este e-mail usando outro método de acesso.';
+      } else if (code === 'auth/credential-already-in-use') {
+        friendlyMsg = 'Esta conta Google já está vinculada a outro usuário.';
+      } else if (code === 'auth/network-request-failed') {
+        friendlyMsg = 'Falha de rede ao conectar com os servidores do Google/Firebase. Verifique sua conexão.';
       } else if (popupErr?.message) {
         friendlyMsg = popupErr.message;
       }
