@@ -10,6 +10,7 @@ import {
   getDocFromServer,
   Firestore,
 } from 'firebase/firestore';
+import { getStorage, type FirebaseStorage } from 'firebase/storage';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 export const FIRESTORE_QUOTA_BLOCK_KEY = 'tj_firestore_quota_blocked_until';
@@ -91,7 +92,7 @@ export function isFirestoreInternalAssertionError(err: unknown): boolean {
 // avoids WebChannel proxy buffering & transport-switch target races (ID: ca9) inside Cloud Run/iframes.
 const RESOLVED_FIRESTORE_DB_ID =
   (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId ||
-  'ai-studio-remixteamjohncon-725f9f70-5a06-455e-aa8c-f12934f489f1';
+  '(default)';
 
 function createFirestoreInstance(targetApp: FirebaseApp, forceLongPolling = true): Firestore {
   const pollingSetting = forceLongPolling
@@ -128,8 +129,27 @@ export const firebaseApp: FirebaseApp = primaryApp;
 export let db: Firestore = dbInstance;
 export const auth = getAuth(primaryApp);
 
+let storageInstance: FirebaseStorage | null = null;
+try {
+  storageInstance = getStorage(primaryApp);
+  storageInstance.maxOperationRetryTime = 10_000;
+  storageInstance.maxUploadRetryTime = 15_000;
+} catch (err) {
+  console.warn('Firebase Storage initialization skipped:', err);
+}
+
+export const storage: FirebaseStorage | null = storageInstance;
+
 export function getDb(): Firestore {
   return dbInstance;
+}
+
+export function getFirebaseStorage(): FirebaseStorage | null {
+  return storageInstance;
+}
+
+export function getFirebaseStorageBucket(): string {
+  return (firebaseConfig as { storageBucket?: string }).storageBucket || '';
 }
 
 const APP_BOOT_AT = Date.now();
@@ -474,7 +494,7 @@ export async function testConnection() {
     return;
   }
   try {
-    await withConnectivityTimeout(getDocFromServer(doc(getDb(), 'test', 'connection')), 8000);
+    await withConnectivityTimeout(getDocFromServer(doc(getDb(), 'test', 'connection')), 4000);
     console.log('Firebase Firestore connection active.');
   } catch (error) {
     if (isFirestoreInternalAssertionError(error)) {
@@ -487,10 +507,27 @@ export async function testConnection() {
       void pauseFirestoreNetwork();
       return;
     }
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+    if (
+      msg.includes('the client is offline') ||
+      msg.includes('unavailable') ||
+      msg.includes('not-found') ||
+      msg.includes('not found') ||
+      msg.includes('failed-precondition') ||
+      msg.includes('connectivity-timeout')
+    ) {
+      firestorePermanentFallback = true;
+      console.warn('Firebase Firestore remote endpoint unreachable; continuing with fast Express server sync fallback.');
+      lifecycleHandlers.forEach((h) => {
+        try {
+          h.onPermanentFallback?.();
+        } catch {}
+      });
     }
   }
+}
+
+export function setFirestorePermanentFallback(val: boolean): void {
+  firestorePermanentFallback = val;
 }
 
 if (typeof window !== 'undefined') {

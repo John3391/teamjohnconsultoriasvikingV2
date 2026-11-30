@@ -32,6 +32,7 @@ import { ReminderPreferencesPanel } from '../components/ReminderPreferencesPanel
 import { HealthDashboardSection } from '../components/HealthDashboardSection';
 import { AnamnesisScheduleSection } from '../components/AnamnesisScheduleSection';
 import { StudentPasswordResetModal } from '../components/StudentPasswordResetModal';
+import { FirebaseStorageBackupView } from '../components/FirebaseStorageBackupView';
 import {
   Camera,
   LogOut,
@@ -58,6 +59,7 @@ import {
   Upload,
   KeyRound,
   ShieldCheck,
+  Cloud,
 } from 'lucide-react';
 
 interface PerfilViewProps {
@@ -80,7 +82,7 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
   onLogout,
 }) => {
   const effectiveViewerRole: 'c' | 'a' = viewerRole ?? (readOnly ? 'a' : 'c');
-  const [activeProfileTab, setActiveProfileTab] = useState<'geral' | 'refeicoes' | 'macros'>('geral');
+  const [activeProfileTab, setActiveProfileTab] = useState<'geral' | 'refeicoes' | 'macros' | 'backups'>('geral');
   const [editingRmGoals, setEditingRmGoals] = useState(false);
   const [draftTargets, setDraftTargets] = useState<Record<string, number>>({});
   const [draftDeadlines, setDraftDeadlines] = useState<Record<string, string>>({});
@@ -403,7 +405,11 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
       {effectiveViewerRole === 'a' && <PWAInstallButton variant="banner" />}
 
       {/* Profile Navigation Tabs */}
-      <div className="grid grid-cols-3 gap-1.5 sm:gap-2 p-1.5 rounded-2xl bg-[#150c0c] border border-[#3b1b18]">
+      <div
+        className={`grid ${
+          effectiveViewerRole === 'c' ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3'
+        } gap-1.5 sm:gap-2 p-1.5 rounded-2xl bg-[#150c0c] border border-[#3b1b18]`}
+      >
         <button
           type="button"
           onClick={() => setActiveProfileTab('geral')}
@@ -464,6 +470,20 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
             </span>
           )}
         </button>
+        {effectiveViewerRole === 'c' && (
+          <button
+            type="button"
+            onClick={() => setActiveProfileTab('backups')}
+            className={`min-h-[44px] py-2.5 px-2 sm:px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+              activeProfileTab === 'backups'
+                ? 'bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] shadow-md'
+                : 'text-[#ab9a86] hover:text-[#f2e8d2] hover:bg-[#211312]'
+            }`}
+          >
+            <Cloud className="w-4 h-4 flex-none" />
+            <span className="truncate">Backups Storage</span>
+          </button>
+        )}
       </div>
 
       {activeProfileTab === 'geral' ? (
@@ -1253,6 +1273,25 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
             />
           </label>
         </div>
+
+        {effectiveViewerRole === 'c' && (
+          <div className="pt-2 border-t border-[#3b1b18]/70 flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[11px] text-[#ab9a86]">
+              Backup automático diário do IndexedDB ativado para o Firebase Storage.
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveProfileTab('backups');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              className="text-xs font-bold text-[#d9ac3c] hover:underline inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Cloud className="w-3.5 h-3.5" />
+              <span>Abrir Histórico Firebase Storage</span>
+            </button>
+          </div>
+        )}
       </div>
         </>
       ) : activeProfileTab === 'refeicoes' ? (
@@ -1269,6 +1308,12 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
             onUpdateStore={onUpdateStore}
           />
         </div>
+      ) : activeProfileTab === 'backups' && effectiveViewerRole === 'c' ? (
+        /* Firebase Storage Backups Tab (Coach Only) */
+        <FirebaseStorageBackupView
+          store={store}
+          onUpdateStore={onUpdateStore}
+        />
       ) : (
         /* Macro Calculator Tab */
         <div className="animate-fade-in">
@@ -1282,6 +1327,7 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
       )}
 
       {/* Segurança de Acesso (Redefinição de Senha pelo Treinador ou Alteração pelo Aluno) */}
+      {activeProfileTab !== 'backups' && (
       <div className="card-viking p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#3b1b18]">
           <div className="flex items-center gap-2.5">
@@ -1419,6 +1465,7 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
           </form>
         )}
       </div>
+      )}
 
       {/* Logout Button */}
       {effectiveViewerRole === 'a' && (

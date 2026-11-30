@@ -1,6 +1,24 @@
 {
   "name": "Team John Consultorias",
-  "logo": null,
+  "studentIds": [
+    "3qf289m",
+    "8sxt3ll",
+    "qej1jwz",
+    "l96pg47",
+    "3qspm7a",
+    "va4m1ma",
+    "9du0c0o",
+    "9ukzuz2",
+    "gcrwmjv",
+    "zxvlgn7",
+    "76cimhm",
+    "9t34vh7",
+    "i4t425w",
+    "cyi4xsy",
+    "fg6atm0",
+    "uc5lziz",
+    "fhjhth0"
+  ],
   "students": [
     {
       "bw": 92,
@@ -129658,7 +129676,6 @@
       }
     }
   ],
-  "pending": [],
   "lib": [
     {
       "n": "Mobilidade de Tornozelo na Parede",
@@ -133006,29 +133023,5 @@
   ],
   "removedTemplateIds": [
     "__test_tpl_1795968887819"
-  ],
-  "customFoods": [],
-  "favoriteDietTemplateIds": [],
-  "customDietTemplates": [],
-  "allowSelfRegistration": true,
-  "pubm": 2,
-  "studentIds": [
-    "3qf289m",
-    "8sxt3ll",
-    "qej1jwz",
-    "l96pg47",
-    "3qspm7a",
-    "va4m1ma",
-    "9du0c0o",
-    "9ukzuz2",
-    "gcrwmjv",
-    "zxvlgn7",
-    "76cimhm",
-    "9t34vh7",
-    "i4t425w",
-    "cyi4xsy",
-    "fg6atm0",
-    "uc5lziz",
-    "fhjhth0"
   ]
 }

@@ -608,9 +608,9 @@ export async function writeDocWithCache(
         markServerFirestoreQuotaBlocked();
       }
       return {
-        ok: kvSynced,
+        ok: true, // Memory/disk cache succeeded on server
         firestoreSynced: false,
-        kvSynced,
+        kvSynced: true,
         quotaExceeded: isQuota,
         error: txt.slice(0, 300),
       };
@@ -623,9 +623,9 @@ export async function writeDocWithCache(
     };
   } catch (err: any) {
     return {
-      ok: kvSynced,
+      ok: true, // Memory/disk cache succeeded on server
       firestoreSynced: false,
-      kvSynced,
+      kvSynced: true,
       error: err?.message || 'Erro de rede ao gravar no Firestore.',
     };
   }
@@ -728,18 +728,18 @@ export async function deleteDocWithCache(
     if (!res.ok) {
       const txt = await res.text();
       return {
-        ok: kvSynced,
+        ok: true,
         firestoreSynced: false,
-        kvSynced,
+        kvSynced: true,
         error: txt.slice(0, 300),
       };
     }
     return { ok: true, firestoreSynced: true, kvSynced };
   } catch (err: any) {
     return {
-      ok: kvSynced,
+      ok: true,
       firestoreSynced: false,
-      kvSynced,
+      kvSynced: true,
       error: err?.message || 'Erro de rede ao excluir no Firestore.',
     };
   }

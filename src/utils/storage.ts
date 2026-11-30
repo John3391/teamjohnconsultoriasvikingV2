@@ -2610,6 +2610,200 @@ export const restoreIndexedDBBackupIfNeeded = async (): Promise<TeamStore | null
   }
 };
 
+export interface IndexedDbBackupSnapshotInfo {
+  latestStore: TeamStore | null;
+  latestSignificant: AutoBackupSnapshotRecord | null;
+  keys: string[];
+  totalBytes: number;
+  hasIndexedDb: boolean;
+}
+
+export const readIndexedDBBackupSnapshot = async (): Promise<IndexedDbBackupSnapshotInfo> => {
+  if (typeof indexedDB === 'undefined') {
+    return {
+      latestStore: null,
+      latestSignificant: null,
+      keys: [],
+      totalBytes: 0,
+      hasIndexedDb: false,
+    };
+  }
+  try {
+    return await new Promise((resolve) => {
+      const req = indexedDB.open(STORE_IDB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const idb = req.result;
+        if (!idb.objectStoreNames.contains(STORE_IDB_STORE)) {
+          idb.createObjectStore(STORE_IDB_STORE);
+        }
+      };
+      req.onerror = () =>
+        resolve({
+          latestStore: null,
+          latestSignificant: null,
+          keys: [],
+          totalBytes: 0,
+          hasIndexedDb: false,
+        });
+      req.onsuccess = () => {
+        const idb = req.result;
+        const closeDb = () => {
+          try {
+            idb.close();
+          } catch {}
+        };
+        try {
+          const tx = idb.transaction(STORE_IDB_STORE, 'readonly');
+          const os = tx.objectStore(STORE_IDB_STORE);
+          let latestRaw: string | null = null;
+          let sigRaw: string | null = null;
+          let keys: string[] = [];
+
+          const getKeysReq = os.getAllKeys();
+          const getLatestReq = os.get('latest');
+          const getSigReq = os.get('latest_significant');
+
+          getKeysReq.onsuccess = () => {
+            keys = Array.isArray(getKeysReq.result)
+              ? getKeysReq.result.map((k) => String(k))
+              : [];
+          };
+          getLatestReq.onsuccess = () => {
+            latestRaw = typeof getLatestReq.result === 'string' ? getLatestReq.result : null;
+          };
+          getSigReq.onsuccess = () => {
+            sigRaw = typeof getSigReq.result === 'string' ? getSigReq.result : null;
+          };
+
+          tx.oncomplete = () => {
+            closeDb();
+            let latestStore: TeamStore | null = null;
+            let latestSignificant: AutoBackupSnapshotRecord | null = null;
+            try {
+              if (latestRaw) {
+                const parsed = JSON.parse(latestRaw);
+                if (parsed && Array.isArray(parsed.students)) {
+                  latestStore = normalizeStore(parsed);
+                }
+              }
+            } catch {}
+            try {
+              if (sigRaw) {
+                const parsedSig = JSON.parse(sigRaw) as AutoBackupSnapshotRecord;
+                if (parsedSig && parsedSig.store && Array.isArray(parsedSig.store.students)) {
+                  latestSignificant = parsedSig;
+                }
+              }
+            } catch {}
+            const totalBytes =
+              (latestRaw ? new Blob([latestRaw]).size : 0) +
+              (sigRaw ? new Blob([sigRaw]).size : 0);
+            resolve({
+              latestStore,
+              latestSignificant,
+              keys,
+              totalBytes,
+              hasIndexedDb: true,
+            });
+          };
+
+          const onFail = () => {
+            closeDb();
+            resolve({
+              latestStore: null,
+              latestSignificant: null,
+              keys: [],
+              totalBytes: 0,
+              hasIndexedDb: true,
+            });
+          };
+          tx.onerror = onFail;
+          tx.onabort = onFail;
+        } catch {
+          closeDb();
+          resolve({
+            latestStore: null,
+            latestSignificant: null,
+            keys: [],
+            totalBytes: 0,
+            hasIndexedDb: true,
+          });
+        }
+      };
+    });
+  } catch {
+    return {
+      latestStore: null,
+      latestSignificant: null,
+      keys: [],
+      totalBytes: 0,
+      hasIndexedDb: false,
+    };
+  }
+};
+
+export const writeIndexedDBBackupSnapshot = async (
+  rawStore: Partial<TeamStore>,
+  options?: { reason?: string; preserveToAppStore?: boolean }
+): Promise<TeamStore> => {
+  const normalized = normalizeStore(rawStore);
+  const jsonStr = JSON.stringify(normalized);
+
+  if (typeof indexedDB !== 'undefined') {
+    await new Promise<void>((resolve) => {
+      try {
+        const req = indexedDB.open(STORE_IDB_NAME, 1);
+        req.onupgradeneeded = () => {
+          const idb = req.result;
+          if (!idb.objectStoreNames.contains(STORE_IDB_STORE)) {
+            idb.createObjectStore(STORE_IDB_STORE);
+          }
+        };
+        req.onerror = () => resolve();
+        req.onsuccess = () => {
+          const idb = req.result;
+          const closeDb = () => {
+            try {
+              idb.close();
+            } catch {}
+          };
+          try {
+            const tx = idb.transaction(STORE_IDB_STORE, 'readwrite');
+            tx.oncomplete = () => {
+              closeDb();
+              resolve();
+            };
+            tx.onerror = () => {
+              closeDb();
+              resolve();
+            };
+            tx.onabort = () => {
+              closeDb();
+              resolve();
+            };
+            tx.objectStore(STORE_IDB_STORE).put(jsonStr, 'latest');
+          } catch {
+            closeDb();
+            resolve();
+          }
+        };
+      } catch {
+        resolve();
+      }
+    });
+  }
+
+  if (options?.preserveToAppStore !== false) {
+    saveStore(normalized, { immediate: true });
+    checkAndSaveSignificantStoreBackup(
+      normalized,
+      options?.reason || 'Restauração manual de backup do Firebase Storage'
+    );
+  }
+
+  return normalized;
+};
+
 export const AUTO_BACKUP_SIGNIFICANT_KEY = 'tj_auto_backup_significant_v1';
 export const AUTO_BACKUP_META_KEY = 'tj_auto_backup_meta_v1';
 export const AUTO_BACKUP_HISTORY_KEY = 'tj_auto_backup_history_v1';
@@ -5223,9 +5417,11 @@ const attachStoreListeners = (
         tripQuotaCircuitBreaker();
         return;
       }
-      if (!isConnectionError(error)) {
-        logFirestoreError(error, OperationType.GET, 'team_config/main_store');
+      if (isConnectionError(error) || String(error).toLowerCase().includes('not-found')) {
+        startStoreRestFallbackPolling(onUpdate, filterStudentId);
+        return;
       }
+      logFirestoreError(error, OperationType.GET, 'team_config/main_store');
     }
   );
 
@@ -5254,9 +5450,11 @@ const attachStoreListeners = (
             tripQuotaCircuitBreaker();
             return;
           }
-          if (!isConnectionError(error)) {
-            logFirestoreError(error, OperationType.GET, `students/${filterStudentId}`);
+          if (isConnectionError(error) || String(error).toLowerCase().includes('not-found')) {
+            startStoreRestFallbackPolling(onUpdate, filterStudentId);
+            return;
           }
+          logFirestoreError(error, OperationType.GET, `students/${filterStudentId}`);
         }
       )
     : onSnapshot(
@@ -5299,9 +5497,11 @@ const attachStoreListeners = (
             }
             return;
           }
-          if (!isConnectionError(error)) {
-            logFirestoreError(error, OperationType.LIST, 'students');
+          if (isConnectionError(error) || String(error).toLowerCase().includes('not-found')) {
+            startStoreRestFallbackPolling(onUpdate, filterStudentId);
+            return;
           }
+          logFirestoreError(error, OperationType.LIST, 'students');
         }
       );
 

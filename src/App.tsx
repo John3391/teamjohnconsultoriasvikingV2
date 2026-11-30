@@ -62,6 +62,7 @@ import {
   getAppUpdateState,
   AppUpdateState,
 } from './utils/appUpdater';
+import { runDailyIndexedDbBackupIfDue } from './utils/firebaseStorageBackup';
 
 import { Header } from './components/Header';
 import { Sidebar, type ViewType } from './components/Sidebar';
@@ -592,6 +593,28 @@ export default function App() {
     }, filterStudentId);
     return () => unsubscribeChat();
   }, [session?.r, storeFilterStudentId]);
+
+  // Automatic daily backup of IndexedDB state to Firebase Storage for coach sessions
+  useEffect(() => {
+    if (session?.r !== 'c' || !hasSyncedServer) return;
+
+    const triggerDailyCheck = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      void runDailyIndexedDbBackupIfDue(getLatestStore());
+    };
+
+    const initialTimer = window.setTimeout(triggerDailyCheck, 4000);
+    const intervalTimer = window.setInterval(triggerDailyCheck, 30 * 60 * 1000);
+    document.addEventListener('visibilitychange', triggerDailyCheck);
+    window.addEventListener('online', triggerDailyCheck);
+
+    return () => {
+      window.clearTimeout(initialTimer);
+      window.clearInterval(intervalTimer);
+      document.removeEventListener('visibilitychange', triggerDailyCheck);
+      window.removeEventListener('online', triggerDailyCheck);
+    };
+  }, [session?.r, hasSyncedServer]);
 
   // Sync initial views upon login/session changes & honor PWA ?view= shortcut param
   useEffect(() => {
