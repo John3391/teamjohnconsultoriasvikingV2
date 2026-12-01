@@ -6,16 +6,18 @@ import { exportPersonalRecordsPDF, exportStrengthEvolutionPDF } from '../utils/p
 import {
   calculateStudentVolumeSummary,
   extractUnifiedExerciseSessions,
+  resolveWeekReferenceDate,
 } from '../utils/performance';
 import { appConfirm, appPrompt, appToast } from '../components/AppDialogHost';
 import { DiarioBordo, isDiarioLogEntry } from '../components/DiarioBordo';
 import { RmHistoryChart } from '../components/RmHistoryChart';
 import { Last12WeeksLoadChart } from '../components/Last12WeeksLoadChart';
-import { WeeklySbdVolumeBarChart } from '../components/WeeklySbdVolumeBarChart';
+import { WeeklySbdVolumeBarChart, SbdMonthsRange } from '../components/WeeklySbdVolumeBarChart';
 import { MonthlyProgressSummaryCard } from '../components/MonthlyProgressSummaryCard';
 import { WeightRpeScatterChart } from '../components/WeightRpeScatterChart';
 import { RpeTrendSection } from '../components/RpeTrendSection';
 import { BodyWeightChart } from '../components/BodyWeightChart';
+import { BodyWeightVsRmScatterChart } from '../components/BodyWeightVsRmScatterChart';
 import { RmGoalsSection } from '../components/RmGoalsSection';
 import { BodyWeightGoalsSection } from '../components/BodyWeightGoalsSection';
 import { WaterIntakeSection } from '../components/WaterIntakeSection';
@@ -39,6 +41,7 @@ import {
   Award,
   Layers,
   Dumbbell,
+  Calendar,
 } from 'lucide-react';
 import { WeeklyReportModal } from '../components/WeeklyReportModal';
 import {
@@ -72,6 +75,7 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
 }) => {
   const [evolTab, setEvolTab] = useState<'graficos' | 'metas' | 'registros'>('graficos');
   const [periodFilter, setPeriodFilter] = useState<'w' | 'm' | 'y'>('m');
+  const [longTermRange, setLongTermRange] = useState<SbdMonthsRange>('all');
   const [gainMode, setGainMode] = useState<'kg' | 'pct'>('kg');
   const [focusedLift, setFocusedLift] = useState<'all' | 'Agachamento' | 'Supino' | 'Terra'>('all');
   const [prFilterMode, setPrFilterMode] = useState<'all' | 'prs'>('all');
@@ -137,6 +141,35 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
     () => extractUnifiedExerciseSessions(student, store.lib),
     [student, store.lib]
   );
+
+  // Month-horizon filter (3M / 6M / 1A / Tudo) for long-term 1RM and training volume charts
+  const { rangeFilteredSessions, rangeCutoffISO, rangeWindowLabel } = useMemo(() => {
+    const labelMap: Record<SbdMonthsRange, string> = {
+      '3m': 'Últimos 3 meses',
+      '6m': 'Últimos 6 meses',
+      '1y': 'Último 1 ano',
+      all: 'Todo o histórico',
+    };
+    if (longTermRange === 'all' || unifiedSessions.length === 0) {
+      return {
+        rangeFilteredSessions: unifiedSessions,
+        rangeCutoffISO: null as string | null,
+        rangeWindowLabel: labelMap[longTermRange],
+      };
+    }
+    const latestISO = unifiedSessions[unifiedSessions.length - 1].dateISO;
+    const [ly, lm] = latestISO.slice(0, 7).split('-').map(Number);
+    const monthsBack = longTermRange === '3m' ? 2 : longTermRange === '6m' ? 5 : 11;
+    const cutoff = new Date(Date.UTC(ly || 2026, (lm || 1) - 1 - monthsBack, 1))
+      .toISOString()
+      .slice(0, 10);
+
+    return {
+      rangeFilteredSessions: unifiedSessions.filter((s) => s.dateISO >= cutoff),
+      rangeCutoffISO: cutoff,
+      rangeWindowLabel: labelMap[longTermRange],
+    };
+  }, [unifiedSessions, longTermRange]);
 
   // Latest all-time e1RM per main lift for RM goal fallback
   const latestRmByLift = useMemo(() => {
@@ -414,9 +447,88 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
     [student, store.lib]
   );
 
-  const last12WeeksVolume = useMemo(() => {
-    const weeks = weeklyVolumeSummary.weeks || [];
-    return weeks.slice(-12).map((w) => ({
+  const filteredWeeklyVolumeSummary = useMemo(() => {
+    const allWeeks = weeklyVolumeSummary.weeks || [];
+    if (longTermRange === 'all' || allWeeks.length === 0) {
+      return weeklyVolumeSummary;
+    }
+    const weekRefDates = allWeeks.map((w) => {
+      const wkObj = student.weeks?.[w.weekIndex];
+      return wkObj ? resolveWeekReferenceDate(student, wkObj, w.weekIndex) : '';
+    });
+    const validDates = weekRefDates.filter(Boolean).sort();
+    if (validDates.length === 0) return weeklyVolumeSummary;
+
+    const latestWkISO = validDates[validDates.length - 1];
+    const [wy, wm] = latestWkISO.slice(0, 7).split('-').map(Number);
+    const monthsBack = longTermRange === '3m' ? 2 : longTermRange === '6m' ? 5 : 11;
+    const wkCutoff = new Date(Date.UTC(wy || 2026, (wm || 1) - 1 - monthsBack, 1))
+      .toISOString()
+      .slice(0, 10);
+
+    const filteredWeeks = allWeeks.filter((_, idx) => {
+      const ref = weekRefDates[idx];
+      return !ref || ref >= wkCutoff;
+    });
+    const totalPrescribed = filteredWeeks.reduce((acc, w) => acc + w.prescribedVolumeKg, 0);
+    const totalExecuted = filteredWeeks.reduce((acc, w) => acc + w.executedVolumeKg, 0);
+    const adherencePct =
+      totalPrescribed > 0
+        ? Math.min(100, Math.round((totalExecuted / totalPrescribed) * 100))
+        : 0;
+
+    return {
+      ...weeklyVolumeSummary,
+      weeks: filteredWeeks,
+      totalPrescribedVolumeKg: totalPrescribed,
+      totalExecutedVolumeKg: totalExecuted,
+      totalPrescribedTons: +(totalPrescribed / 1000).toFixed(2),
+      totalExecutedTons: +(totalExecuted / 1000).toFixed(2),
+      adherencePct,
+    };
+  }, [weeklyVolumeSummary, longTermRange, student]);
+
+  const periodTrendVolume = useMemo(() => {
+    const PT_MONTH_SHORT = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
+    const weeks = filteredWeeklyVolumeSummary.weeks || [];
+
+    if (periodFilter === 'm' || periodFilter === 'y') {
+      const bucketMap = new Map<string, { executedKg: number; prescribedKg: number }>();
+      weeks.forEach((w) => {
+        const wkObj = student.weeks?.[w.weekIndex];
+        const refDate = wkObj ? resolveWeekReferenceDate(student, wkObj, w.weekIndex) : '';
+        if (!refDate) return;
+        const key = periodFilter === 'y' ? refDate.slice(0, 4) : refDate.slice(0, 7);
+        const prev = bucketMap.get(key) || { executedKg: 0, prescribedKg: 0 };
+        prev.executedKg += w.executedVolumeKg || 0;
+        prev.prescribedKg += w.prescribedVolumeKg || 0;
+        bucketMap.set(key, prev);
+      });
+
+      const sortedKeys = Array.from(bucketMap.keys()).sort();
+      if (sortedKeys.length > 0) {
+        return sortedKeys.map((k) => {
+          const item = bucketMap.get(k)!;
+          let label = k;
+          if (periodFilter === 'm') {
+            const [yr, mo] = k.split('-');
+            const mIdx = Math.max(0, Math.min(11, Number(mo) - 1));
+            label = `${PT_MONTH_SHORT[mIdx] || mo}/${(yr || '').slice(-2)}`;
+          }
+          return {
+            weekLabel: label,
+            phase: periodFilter === 'y' ? 'Anual' : 'Mensal',
+            executedKg: Math.round(item.executedKg),
+            prescribedKg: Math.round(item.prescribedKg),
+            executedTons: +(item.executedKg / 1000).toFixed(2),
+            prescribedTons: +(item.prescribedKg / 1000).toFixed(2),
+          };
+        });
+      }
+    }
+
+    const scopedWeeks = longTermRange === 'all' ? weeks.slice(-16) : weeks;
+    return scopedWeeks.map((w) => ({
       weekLabel: w.weekLabel || `Sem ${w.weekIndex + 1}`,
       phase: w.phase || 'Base',
       executedKg: w.executedVolumeKg || 0,
@@ -424,13 +536,14 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
       executedTons: w.executedTons || 0,
       prescribedTons: w.prescribedTons || 0,
     }));
-  }, [weeklyVolumeSummary.weeks]);
+  }, [filteredWeeklyVolumeSummary.weeks, periodFilter, longTermRange, student]);
 
-  // Aggregation of unified performance sessions into period buckets
+  // Aggregation of unified performance sessions into period buckets (honoring longTermRange)
   const aggData = useMemo(() => {
+    const PT_MONTH_SHORT = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
     const map: Record<string, { e: Record<string, number>; v: number }> = {};
 
-    unifiedSessions.forEach((x) => {
+    rangeFilteredSessions.forEach((x) => {
       const dateObj = new Date(x.dateISO + 'T12:00:00');
       let key = x.dateISO.slice(0, 7); // monthly default
       if (periodFilter === 'w') key = getISOWeek(dateObj);
@@ -442,11 +555,17 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
     });
 
     let keys = Object.keys(map).sort();
-    if (periodFilter !== 'y') keys = keys.slice(-12);
+    if (longTermRange === 'all' && periodFilter === 'w') {
+      keys = keys.slice(-24);
+    }
 
     const labels = keys.map((k) => {
       if (periodFilter === 'w') return 'S' + k.slice(-2);
-      if (periodFilter === 'm') return k.slice(5) + '/' + k.slice(2, 4);
+      if (periodFilter === 'm') {
+        const [yr, mo] = k.split('-');
+        const mIdx = Math.max(0, Math.min(11, Number(mo) - 1));
+        return `${PT_MONTH_SHORT[mIdx] || mo}/${(yr || '').slice(-2)}`;
+      }
       return k;
     });
 
@@ -495,13 +614,13 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
     });
 
     return { labels, series, volumeValues, chartData, baselines };
-  }, [unifiedSessions, periodFilter]);
+  }, [rangeFilteredSessions, periodFilter, longTermRange]);
 
-  // Build side-by-side comparison dataset across all unified exercise sessions
+  // Build side-by-side comparison dataset across filtered exercise sessions
   const comparisonModel = useMemo(() => {
     const exercisePointsMap: Record<string, { date: string; val: number }[]> = {};
 
-    unifiedSessions.forEach((sess) => {
+    rangeFilteredSessions.forEach((sess) => {
       if (!sess.liftName || !sess.dateISO || sess.e1rm <= 0) return;
       if (!exercisePointsMap[sess.liftName]) exercisePointsMap[sess.liftName] = [];
       exercisePointsMap[sess.liftName].push({
@@ -592,7 +711,7 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
           ? Math.round(((latestB - baseB) / baseB) * 1000) / 10
           : null,
     };
-  }, [unifiedSessions, periodFilter, compareExA, compareExB]);
+  }, [rangeFilteredSessions, periodFilter, compareExA, compareExB]);
 
   // Last 4 weeks main lifts volume summary (séries x repetições x carga)
   const mainLiftsVolumeLast4Weeks = useMemo(() => {
@@ -692,8 +811,9 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
         });
       }
 
-      const periodLabel =
+      const basePeriodLabel =
         periodFilter === 'w' ? 'Semanal' : periodFilter === 'y' ? 'Anual' : 'Mensal';
+      const periodLabel = `${basePeriodLabel} · ${rangeWindowLabel}`;
 
       const result = await exportStrengthEvolutionPDF({
         store,
@@ -701,8 +821,8 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
         chartsContainer: reportRef.current,
         periodLabel,
         currentBw,
-        unifiedSessions,
-        weeklyVolumeSummary,
+        unifiedSessions: rangeFilteredSessions,
+        weeklyVolumeSummary: filteredWeeklyVolumeSummary,
         prItems: prModel.orderedList,
         aggSeries: aggData.series,
         latestRmByLift,
@@ -1013,28 +1133,61 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
           </button>
         </div>
 
-        {/* Period Filter Buttons */}
-        <div className="flex gap-1.5 p-1 rounded-xl bg-[#110909] border border-[#3b1b18] self-start lg:self-auto">
-          {(
-            [
-              ['w', 'Semanal'],
-              ['m', 'Mensal'],
-              ['y', 'Anual'],
-            ] as const
-          ).map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              onClick={() => setPeriodFilter(key)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                periodFilter === key
-                  ? 'bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] shadow'
-                  : 'text-[#ab9a86] hover:text-[#f2e8d2]'
-              }`}
-            >
-              {label}
-            </button>
-          ))}
+        {/* Period & Month Range Filter Bar */}
+        <div className="flex flex-wrap items-center gap-2 self-start lg:self-auto">
+          <div className="flex gap-1 p-1 rounded-xl bg-[#110909] border border-[#3b1b18]">
+            {(
+              [
+                ['w', 'Semanal'],
+                ['m', 'Mensal'],
+                ['y', 'Anual'],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setPeriodFilter(key)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                  periodFilter === key
+                    ? 'bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] shadow'
+                    : 'text-[#ab9a86] hover:text-[#f2e8d2]'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <div
+            className="flex items-center gap-1 p-1 rounded-xl bg-[#110909] border border-[#d9ac3c]/40"
+            title="Filtrar janela de meses para gráficos de Volume e Recordes (1RM)"
+          >
+            <span className="hidden sm:inline-flex items-center gap-1 px-2 text-[11px] font-semibold text-[#ab9a86]">
+              <Calendar className="w-3.5 h-3.5 text-[#d9ac3c]" />
+              <span>Janela:</span>
+            </span>
+            {(
+              [
+                ['3m', '3 Meses'],
+                ['6m', '6 Meses'],
+                ['1y', '1 Ano'],
+                ['all', 'Tudo'],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setLongTermRange(key)}
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap tabular-nums ${
+                  longTermRange === key
+                    ? 'bg-[#d9ac3c] text-black shadow'
+                    : 'text-[#ab9a86] hover:text-[#f2e8d2]'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
@@ -1252,12 +1405,13 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
           )}
         </div>
 
-        {/* Comparative Grouped Bar Chart - Weekly Volume (Sets x Reps x Load) for Squat, Bench, Deadlift */}
+        {/* Comparative Grouped Bar Chart - Weekly/Monthly Volume (Sets x Reps x Load) for Squat, Bench, Deadlift */}
         <div data-pdf-chart-card="true">
           <WeeklySbdVolumeBarChart
             student={student}
             lib={store.lib}
             onLogFirstLoad={handleJumpToLoadLogger}
+            monthsRange={longTermRange}
           />
         </div>
 
@@ -1272,7 +1426,12 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
 
         {/* Interactive Recharts RM History Line Chart (All Lifts Chronological) */}
         <div data-pdf-chart-card="true">
-          <RmHistoryChart student={student} lib={store.lib} onLogFirstLoad={handleJumpToLoadLogger} />
+          <RmHistoryChart
+            student={student}
+            lib={store.lib}
+            onLogFirstLoad={handleJumpToLoadLogger}
+            externalRangeFilter={longTermRange === '3m' ? '90d' : longTermRange}
+          />
         </div>
 
         {/* Recharts Scatter Chart - Load vs RPE Correlation */}
@@ -1896,23 +2055,38 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
           <BodyWeightChart student={student} onLogFirstBw={handleJumpToBwLogger} />
         </div>
 
-        {/* Recharts Line Chart - Volume Trend over Last 12 Weeks (Séries x Reps x Carga) */}
+        {/* Scatter Plot: Body Weight vs Max Load (1RM) */}
+        <div data-pdf-chart-card="true">
+          <BodyWeightVsRmScatterChart
+            student={student}
+            lib={store.lib}
+            monthsRange={longTermRange}
+            onLogFirstLoad={handleJumpToLoadLogger}
+            onLogFirstBw={handleJumpToBwLogger}
+          />
+        </div>
+
+        {/* Recharts Line Chart - Volume Trend over Selected Period (Séries x Reps x Carga) */}
         <div data-pdf-chart-card="true" className="card-viking p-5 space-y-3">
-          <div>
-            <h3 className="font-cinzel text-base md:text-lg font-bold text-[#d9ac3c] flex items-center gap-2">
-              <TrendingUp className="w-5 h-5 text-[#d9ac3c]" />
-              <span>Tendência do Volume Total de Treino (Últimas 12 Semanas)</span>
-            </h3>
-            <span className="text-xs text-[#ab9a86]">
-              Evolução semanal do volume acumulado (séries × repetições × carga em kg)
-            </span>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="font-cinzel text-base md:text-lg font-bold text-[#d9ac3c] flex items-center gap-2">
+                <TrendingUp className="w-5 h-5 text-[#d9ac3c]" />
+                <span>
+                  Tendência do Volume Total de Treino ({periodFilter === 'm' ? 'Por Mês' : periodFilter === 'y' ? 'Por Ano' : 'Por Semana'})
+                </span>
+              </h3>
+              <span className="text-xs text-[#ab9a86]">
+                Evolução do volume acumulado (séries × repetições × carga em kg) · {rangeWindowLabel}
+              </span>
+            </div>
           </div>
 
           <div className="pt-2">
-            {last12WeeksVolume.length > 0 ? (
+            {periodTrendVolume.length > 0 ? (
               <ResponsiveContainer width="100%" height={260}>
                 <LineChart
-                  data={last12WeeksVolume}
+                  data={periodTrendVolume}
                   margin={{ top: 10, right: 16, left: -4, bottom: 5 }}
                 >
                   <CartesianGrid strokeDasharray="3 3" stroke="#3b1b18" />
@@ -1964,7 +2138,7 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
               </ResponsiveContainer>
             ) : (
               <div className="p-8 text-center text-[#ab9a86] bg-[#211312] rounded-xl border border-[#3b1b18]">
-                Nenhum dado de volume semanal disponível para este aluno.
+                Nenhum dado de volume disponível para este período.
               </div>
             )}
           </div>
@@ -1978,23 +2152,23 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
                 Volume Prescrito vs Realizado por Semana (Toneladas)
               </h3>
               <span className="text-xs text-[#ab9a86]">
-                Acompanhamento semanal da carga planejada e do volume executado nos treinos
+                Acompanhamento semanal da carga planejada e do volume executado nos treinos · {rangeWindowLabel}
               </span>
             </div>
 
-            {weeklyVolumeSummary.weeks.length > 0 && (
+            {filteredWeeklyVolumeSummary.weeks.length > 0 && (
               <div className="flex items-center gap-3 px-3 py-1.5 rounded-xl bg-[#211312] border border-[#3b1b18] text-xs tabular-nums">
                 <span className="text-[#ab9a86]">
                   Adesão Geral:{' '}
                   <strong className="text-[#10b981] font-bold">
-                    {weeklyVolumeSummary.adherencePct}%
+                    {filteredWeeklyVolumeSummary.adherencePct}%
                   </strong>
                 </span>
                 <span className="text-[#3b1b18]">|</span>
                 <span className="text-[#ab9a86]">
                   Executado:{' '}
                   <strong className="text-[#d9ac3c] font-bold">
-                    {weeklyVolumeSummary.totalExecutedTons} t
+                    {filteredWeeklyVolumeSummary.totalExecutedTons} t
                   </strong>
                 </span>
               </div>
@@ -2002,10 +2176,10 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
           </div>
 
           <div className="pt-2">
-            {weeklyVolumeSummary.weeks.length > 0 ? (
+            {filteredWeeklyVolumeSummary.weeks.length > 0 ? (
               <ResponsiveContainer width="100%" height={240}>
                 <BarChart
-                  data={weeklyVolumeSummary.weeks}
+                  data={filteredWeeklyVolumeSummary.weeks}
                   margin={{ top: 10, right: 16, left: -8, bottom: 5 }}
                 >
                   <CartesianGrid strokeDasharray="3 3" stroke="#3b1b18" />
@@ -2040,7 +2214,7 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
               </ResponsiveContainer>
             ) : (
               <div className="p-8 text-center text-[#ab9a86] bg-[#211312] rounded-xl border border-[#3b1b18]">
-                Nenhuma semana prescrita para este aluno.
+                Nenhuma semana prescrita para o período selecionado.
               </div>
             )}
           </div>
@@ -2048,9 +2222,14 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
 
         {/* Recharts Volume Tonnage Bar Chart */}
         <div data-pdf-chart-card="true" className="card-viking p-5 space-y-3">
-          <h3 className="font-cinzel text-base md:text-lg font-bold text-[#d9ac3c]">
-            Volume Total Levantado por Período (Toneladas)
-          </h3>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="font-cinzel text-base md:text-lg font-bold text-[#d9ac3c]">
+              Volume Total Levantado por Período (Toneladas)
+            </h3>
+            <span className="text-xs text-[#ab9a86]">
+              {periodFilter === 'm' ? 'Mensal' : periodFilter === 'y' ? 'Anual' : 'Semanal'} · {rangeWindowLabel}
+            </span>
+          </div>
           <div className="pt-2">
             {aggData.chartData.length > 0 ? (
               <ResponsiveContainer width="100%" height={220}>

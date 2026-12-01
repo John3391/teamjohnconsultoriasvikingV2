@@ -20,6 +20,7 @@ interface RmHistoryChartProps {
   student: Student;
   lib?: ExerciseLibraryItem[];
   onLogFirstLoad?: () => void;
+  externalRangeFilter?: RangeFilter;
 }
 
 type MetricMode = 'e1rm' | 'pr' | 'raw';
@@ -168,10 +169,17 @@ export const RmHistoryChart: React.FC<RmHistoryChartProps> = ({
   student,
   lib = [],
   onLogFirstLoad,
+  externalRangeFilter,
 }) => {
   const [metricMode, setMetricMode] = useState<MetricMode>('e1rm');
-  const [rangeFilter, setRangeFilter] = useState<RangeFilter>('all');
+  const [rangeFilter, setRangeFilter] = useState<RangeFilter>(externalRangeFilter || 'all');
   const [selectedLifts, setSelectedLifts] = useState<string[]>([]);
+
+  useEffect(() => {
+    if (externalRangeFilter) {
+      setRangeFilter(externalRangeFilter);
+    }
+  }, [externalRangeFilter]);
 
   // Extract all valid lift logs + executed workouts and build chronological history
   const model = useMemo(() => {

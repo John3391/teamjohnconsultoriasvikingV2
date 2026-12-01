@@ -13,7 +13,7 @@ import {
   parseExercisePrescription,
   resolveTopSetBackOffConfig,
 } from '../utils/calc';
-import { extractUnifiedExerciseSessions } from '../utils/performance';
+import { extractUnifiedExerciseSessions, resolveWeekReferenceDate } from '../utils/performance';
 import {
   ResponsiveContainer,
   BarChart,
@@ -29,11 +29,22 @@ import { BarChart3, Plus, RotateCcw } from 'lucide-react';
 type MainLift = (typeof LIFTS)[number];
 type VolumeSourceMode = 'executed' | 'prescribed';
 type VolumeUnitMode = 'kg' | 't';
+type VolumeGroupingMode = 'week' | 'month';
+export type SbdMonthsRange = '3m' | '6m' | '1y' | 'all';
+
+const PT_MONTH_SHORT = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
+
+const formatYearMonthShort = (ym: string): string => {
+  const [yr, mo] = ym.split('-');
+  const mIdx = Math.max(0, Math.min(11, Number(mo) - 1));
+  return `${PT_MONTH_SHORT[mIdx] || mo}/${(yr || '').slice(-2)}`;
+};
 
 interface WeeklySbdVolumeBarChartProps {
   student: Student;
   lib?: ExerciseLibraryItem[];
   onLogFirstLoad?: () => void;
+  monthsRange?: SbdMonthsRange;
 }
 
 interface LiftWeekStats {
@@ -231,20 +242,37 @@ export const WeeklySbdVolumeBarChart: React.FC<WeeklySbdVolumeBarChartProps> = (
   student,
   lib = [],
   onLogFirstLoad,
+  monthsRange = 'all',
 }) => {
   const [sourceMode, setSourceMode] = useState<VolumeSourceMode>('executed');
   const [unitMode, setUnitMode] = useState<VolumeUnitMode>('kg');
+  const [groupingMode, setGroupingMode] = useState<VolumeGroupingMode>('week');
   const [includeVariations, setIncludeVariations] = useState<boolean>(true);
   const [visibleLifts, setVisibleLifts] = useState<MainLift[]>([...LIFTS]);
 
   const model = useMemo(() => {
-    // 1. Build executed weekly volume buckets from unified sessions
+    // 1. Build executed volume buckets from unified sessions (respecting monthsRange)
     const allSessions = extractUnifiedExerciseSessions(student, lib);
+    let cutoffISO: string | null = null;
+    if (monthsRange !== 'all' && allSessions.length > 0) {
+      const latestISO = allSessions[allSessions.length - 1].dateISO;
+      const [ly, lm] = latestISO.slice(0, 7).split('-').map(Number);
+      const monthsBack = monthsRange === '3m' ? 2 : monthsRange === '6m' ? 5 : 11;
+      cutoffISO = new Date(Date.UTC(ly || 2026, (lm || 1) - 1 - monthsBack, 1))
+        .toISOString()
+        .slice(0, 10);
+    }
+
+    const rangedSessions = cutoffISO
+      ? allSessions.filter((s) => s.dateISO >= cutoffISO)
+      : allSessions;
+
     let executedVariationCount = 0;
     let executedExactCount = 0;
 
     interface BucketEntry {
       mondayMs: number;
+      yearMonth: string;
       lift: MainLift;
       isVariation: boolean;
       volumeKg: number;
@@ -254,7 +282,7 @@ export const WeeklySbdVolumeBarChart: React.FC<WeeklySbdVolumeBarChartProps> = (
     }
 
     const executedEntries: BucketEntry[] = [];
-    allSessions.forEach((sess) => {
+    rangedSessions.forEach((sess) => {
       const vol = sess.tonnageKg || Math.round((sess.weight || 0) * (sess.reps || 1) * (sess.sets || 1));
       if (vol <= 0) return;
       const match = classifySbdLift(sess.liftName);
@@ -267,6 +295,7 @@ export const WeeklySbdVolumeBarChart: React.FC<WeeklySbdVolumeBarChartProps> = (
 
       executedEntries.push({
         mondayMs,
+        yearMonth: sess.dateISO.slice(0, 7),
         lift: match.lift,
         isVariation: match.isVariation,
         volumeKg: Math.round(vol),
@@ -278,6 +307,56 @@ export const WeeklySbdVolumeBarChart: React.FC<WeeklySbdVolumeBarChartProps> = (
 
     const buildExecutedPoints = (withVariations: boolean): WeeklySbdVolumePoint[] => {
       const scoped = executedEntries.filter((e) => withVariations || !e.isVariation);
+
+      if (groupingMode === 'month') {
+        const monthMap = new Map<string, Record<MainLift, LiftWeekStats>>();
+        scoped.forEach((entry) => {
+          let bucket = monthMap.get(entry.yearMonth);
+          if (!bucket) {
+            bucket = {
+              Agachamento: createEmptyLiftStats(),
+              Supino: createEmptyLiftStats(),
+              Terra: createEmptyLiftStats(),
+            };
+            monthMap.set(entry.yearMonth, bucket);
+          }
+          const target = bucket[entry.lift];
+          target.volumeKg += entry.volumeKg;
+          target.sets += entry.sets;
+          target.reps += entry.reps;
+          target.sessionsCount += 1;
+          if (!target.exercises.includes(entry.exerciseName)) {
+            target.exercises.push(entry.exerciseName);
+          }
+        });
+
+        const sortedMonths = Array.from(monthMap.keys()).sort();
+        return sortedMonths.map((ym) => {
+          const details = monthMap.get(ym)!;
+          const totalKg =
+            details.Agachamento.volumeKg + details.Supino.volumeKg + details.Terra.volumeKg;
+          return {
+            weekKey: ym,
+            weekShort: formatYearMonthShort(ym),
+            rangeLabel: formatYearMonthShort(ym),
+            Agachamento:
+              unitMode === 't'
+                ? +(details.Agachamento.volumeKg / 1000).toFixed(2)
+                : details.Agachamento.volumeKg,
+            Supino:
+              unitMode === 't'
+                ? +(details.Supino.volumeKg / 1000).toFixed(2)
+                : details.Supino.volumeKg,
+            Terra:
+              unitMode === 't'
+                ? +(details.Terra.volumeKg / 1000).toFixed(2)
+                : details.Terra.volumeKg,
+            totalKg,
+            _details: details,
+          };
+        });
+      }
+
       const weekMap = new Map<number, Record<MainLift, LiftWeekStats>>();
 
       scoped.forEach((entry) => {
@@ -300,9 +379,8 @@ export const WeeklySbdVolumeBarChart: React.FC<WeeklySbdVolumeBarChartProps> = (
         }
       });
 
-      const sortedMondays = Array.from(weekMap.keys())
-        .sort((a, b) => a - b)
-        .slice(-12);
+      const allMondays = Array.from(weekMap.keys()).sort((a, b) => a - b);
+      const sortedMondays = monthsRange === 'all' ? allMondays.slice(-24) : allMondays;
 
       return sortedMondays.map((mondayMs) => {
         const startISO = new Date(mondayMs).toISOString().slice(0, 10);
@@ -333,17 +411,31 @@ export const WeeklySbdVolumeBarChart: React.FC<WeeklySbdVolumeBarChartProps> = (
       });
     };
 
-    // 2. Build prescribed weekly volume buckets from student.weeks
+    // 2. Build prescribed volume buckets from student.weeks
     let prescribedVariationCount = 0;
     let prescribedExactCount = 0;
 
     const buildPrescribedPoints = (withVariations: boolean): WeeklySbdVolumePoint[] => {
       const step = getStudentLoadRoundingStep(student);
-      const weeks = (student.weeks || []).slice(-12);
-      const baseOffset = Math.max(0, (student.weeks || []).length - weeks.length);
+      const allWeeks = student.weeks || [];
+      const weekDates = allWeeks.map((w, idx) => resolveWeekReferenceDate(student, w, idx));
+      let weekCutoff: string | null = null;
+      if (monthsRange !== 'all' && weekDates.length > 0) {
+        const latestWeekISO = weekDates.slice().sort()[weekDates.length - 1];
+        const [wy, wm] = latestWeekISO.slice(0, 7).split('-').map(Number);
+        const monthsBack = monthsRange === '3m' ? 2 : monthsRange === '6m' ? 5 : 11;
+        weekCutoff = new Date(Date.UTC(wy || 2026, (wm || 1) - 1 - monthsBack, 1))
+          .toISOString()
+          .slice(0, 10);
+      }
 
-      return weeks
-        .map((w, idx) => {
+      const rawWeeksWithIdx = allWeeks
+        .map((w, idx) => ({ w, idx, refDate: weekDates[idx] }))
+        .filter((item) => !weekCutoff || item.refDate >= weekCutoff);
+      const weeksSlice = monthsRange === 'all' ? rawWeeksWithIdx.slice(-24) : rawWeeksWithIdx;
+
+      const perWeekPoints = weeksSlice
+        .map(({ w, idx, refDate }) => {
           const details: Record<MainLift, LiftWeekStats> = {
             Agachamento: createEmptyLiftStats(),
             Supino: createEmptyLiftStats(),
@@ -403,12 +495,13 @@ export const WeeklySbdVolumeBarChart: React.FC<WeeklySbdVolumeBarChartProps> = (
 
           const totalKg =
             details.Agachamento.volumeKg + details.Supino.volumeKg + details.Terra.volumeKg;
-          const weekNum = baseOffset + idx + 1;
+          const weekNum = idx + 1;
 
           return {
             weekKey: `w-${weekNum}`,
             weekShort: `Sem ${weekNum}`,
             rangeLabel: `Semana ${weekNum}`,
+            yearMonth: refDate.slice(0, 7),
             phase: w.ph || 'Acumulação',
             Agachamento:
               unitMode === 't'
@@ -427,6 +520,56 @@ export const WeeklySbdVolumeBarChart: React.FC<WeeklySbdVolumeBarChartProps> = (
           };
         })
         .filter((pt) => pt.totalKg > 0);
+
+      if (groupingMode === 'month') {
+        const monthMap = new Map<string, Record<MainLift, LiftWeekStats>>();
+        perWeekPoints.forEach((wp) => {
+          let bucket = monthMap.get(wp.yearMonth);
+          if (!bucket) {
+            bucket = {
+              Agachamento: createEmptyLiftStats(),
+              Supino: createEmptyLiftStats(),
+              Terra: createEmptyLiftStats(),
+            };
+            monthMap.set(wp.yearMonth, bucket);
+          }
+          LIFTS.forEach((lift) => {
+            bucket![lift].volumeKg += wp._details[lift].volumeKg;
+            bucket![lift].sets += wp._details[lift].sets;
+            bucket![lift].reps += wp._details[lift].reps;
+            bucket![lift].sessionsCount += wp._details[lift].sessionsCount;
+          });
+        });
+
+        return Array.from(monthMap.keys())
+          .sort()
+          .map((ym) => {
+            const details = monthMap.get(ym)!;
+            const totalKg =
+              details.Agachamento.volumeKg + details.Supino.volumeKg + details.Terra.volumeKg;
+            return {
+              weekKey: ym,
+              weekShort: formatYearMonthShort(ym),
+              rangeLabel: formatYearMonthShort(ym),
+              Agachamento:
+                unitMode === 't'
+                  ? +(details.Agachamento.volumeKg / 1000).toFixed(2)
+                  : details.Agachamento.volumeKg,
+              Supino:
+                unitMode === 't'
+                  ? +(details.Supino.volumeKg / 1000).toFixed(2)
+                  : details.Supino.volumeKg,
+              Terra:
+                unitMode === 't'
+                  ? +(details.Terra.volumeKg / 1000).toFixed(2)
+                  : details.Terra.volumeKg,
+              totalKg,
+              _details: details,
+            };
+          });
+      }
+
+      return perWeekPoints;
     };
 
     const executedPoints = buildExecutedPoints(includeVariations);
@@ -475,7 +618,7 @@ export const WeeklySbdVolumeBarChart: React.FC<WeeklySbdVolumeBarChartProps> = (
       summaries,
       hasVariations,
     };
-  }, [student, lib, sourceMode, unitMode, includeVariations]);
+  }, [student, lib, sourceMode, unitMode, includeVariations, monthsRange, groupingMode]);
 
   const toggleLift = (lift: MainLift) => {
     setVisibleLifts((prev) => {
@@ -494,16 +637,56 @@ export const WeeklySbdVolumeBarChart: React.FC<WeeklySbdVolumeBarChartProps> = (
         <div>
           <h3 className="font-cinzel text-base md:text-lg font-bold text-[#d9ac3c] flex items-center gap-2">
             <BarChart3 className="w-5 h-5 text-[#d9ac3c] shrink-0" />
-            <span>Volume Semanal Comparativo · Agachamento, Supino e Terra</span>
+            <span>
+              {groupingMode === 'month'
+                ? 'Volume Mensal Comparativo · Agachamento, Supino e Terra'
+                : 'Volume Semanal Comparativo · Agachamento, Supino e Terra'}
+            </span>
           </h3>
           <p className="text-xs text-[#ab9a86]">
-            Comparativo semanal do volume total de treino (séries × repetições × carga) por levantamento básico
+            {groupingMode === 'month'
+              ? 'Comparativo mensal do volume total de treino (séries × repetições × carga) por levantamento básico'
+              : 'Comparativo semanal do volume total de treino (séries × repetições × carga) por levantamento básico'}
             {model.points.length > 0 &&
-              ` · ${model.points.length} ${model.points.length === 1 ? 'semana' : 'semanas'}`}
+              ` · ${model.points.length} ${
+                groupingMode === 'month'
+                  ? model.points.length === 1
+                    ? 'mês'
+                    : 'meses'
+                  : model.points.length === 1
+                  ? 'semana'
+                  : 'semanas'
+              }`}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {/* Grouping Toggle: Week vs Month */}
+          <div className="flex items-center gap-1 p-1 rounded-xl bg-[#150c0c] border border-[#3b1b18]">
+            <button
+              type="button"
+              onClick={() => setGroupingMode('week')}
+              className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                groupingMode === 'week'
+                  ? 'bg-[#d9ac3c] text-black'
+                  : 'text-[#ab9a86] hover:text-[#f2e8d2]'
+              }`}
+            >
+              Por Semana
+            </button>
+            <button
+              type="button"
+              onClick={() => setGroupingMode('month')}
+              className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                groupingMode === 'month'
+                  ? 'bg-[#d9ac3c] text-black'
+                  : 'text-[#ab9a86] hover:text-[#f2e8d2]'
+              }`}
+            >
+              Por Mês
+            </button>
+          </div>
+
           {/* Source Toggle: Executed vs Prescribed */}
           <div className="flex items-center gap-1 p-1 rounded-xl bg-[#150c0c] border border-[#3b1b18]">
             <button
