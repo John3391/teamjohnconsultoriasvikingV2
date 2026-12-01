@@ -17,6 +17,7 @@ import {
   findExerciseLibraryItem,
   getResolvedMethodPairs,
   formatMethodPairSummary,
+  iso,
 } from '../utils/calc';
 import {
   markStudentWorkoutDeliverySeen,
@@ -25,6 +26,7 @@ import {
   getOfflineWeekCachePath,
   OfflineWeekSnapshot,
 } from '../utils/storage';
+import { getVisibleAthleteNotes } from '../utils/athleteNotes';
 import { appToast } from '../components/AppDialogHost';
 import { DiarioBordo } from '../components/DiarioBordo';
 import { StudentMacroProgressCard } from '../components/StudentMacroProgressCard';
@@ -33,16 +35,24 @@ import { StudentPlanSummaryCard } from '../components/StudentPlanSummaryCard';
 import { AthleteNotesSection } from '../components/AthleteNotesSection';
 import { PeriodizacaoView } from './PeriodizacaoView';
 import {
+  AlertTriangle,
   Bell,
   Calendar,
   Smartphone,
+  ChevronDown,
   ChevronRight,
+  ChevronUp,
+  CreditCard,
+  Eye,
+  EyeOff,
+  Lock,
   Pin,
   WifiOff,
   HardDriveDownload,
   RefreshCw,
   CheckCircle2,
   LayoutGrid,
+  ShieldCheck,
 } from 'lucide-react';
 
 interface InicioViewProps {
@@ -92,8 +102,37 @@ export const InicioView: React.FC<InicioViewProps> = ({
   };
 
   const paymentStat = getPaymentStatus(student);
+  const sharedAthleteNotes = getVisibleAthleteNotes(student, 'a');
+  const activeNoticeCount =
+    (student.overdueMessage ? 1 : 0) +
+    (unseenNewCount > 0 ? 1 : 0) +
+    sharedAthleteNotes.length;
+
+  const dueCountdownLabel = (() => {
+    const due = student.pay?.due;
+    if (!due) return 'Data não definida';
+    const today = new Date(`${iso(new Date())}T12:00:00`);
+    const dueDate = new Date(`${due}T12:00:00`);
+    const diffDays = Math.round((dueDate.getTime() - today.getTime()) / 864e5);
+    if (diffDays < 0) return `Vencido há ${-diffDays}d`;
+    if (diffDays === 0) return 'Vence hoje';
+    return `Faltam ${diffDays}d`;
+  })();
 
   const [activeInicioTab, setActiveInicioTab] = useState<'geral' | 'offline'>('geral');
+  const [showPaymentsPanel, setShowPaymentsPanel] = useState<boolean>(true);
+  const [hidePaymentValues, setHidePaymentValues] = useState<boolean>(false);
+  const [showFullPlanDetails, setShowFullPlanDetails] = useState<boolean>(false);
+  const [showNoticesPanel, setShowNoticesPanel] = useState<boolean>(
+    () => Boolean(student.overdueMessage || unseenNewCount > 0 || sharedAthleteNotes.length > 0)
+  );
+
+  useEffect(() => {
+    setShowFullPlanDetails(false);
+    setShowNoticesPanel(
+      Boolean(student.overdueMessage || unseenNewCount > 0 || sharedAthleteNotes.length > 0)
+    );
+  }, [student.id]);
   const [selectedOfflineDay, setSelectedOfflineDay] = useState<string>('ALL');
   const [isOnline, setIsOnline] = useState<boolean>(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true
@@ -238,19 +277,7 @@ export const InicioView: React.FC<InicioViewProps> = ({
   })();
 
   return (
-    <div className="space-y-3 sm:space-y-5 animate-fade-in">
-      {/* Overdue Payment Alert Banner */}
-      {student.overdueMessage && (
-        <div className="card-viking p-3 sm:p-4 border-[#c0261c] bg-gradient-to-r from-[#3b1313] to-[#1c0a0a] space-y-1 shadow-lg animate-fade-in">
-          <div className="flex items-center gap-2 font-cinzel text-xs sm:text-sm font-bold text-[#f87171]">
-            <span>⚠️ Aviso Importante do Treinador · Pendência Financeira</span>
-          </div>
-          <p className="text-xs text-[#f2e8d2] leading-relaxed">
-            {student.overdueMessage}
-          </p>
-        </div>
-      )}
-
+    <div className="space-y-3 sm:space-y-4 animate-fade-in">
       {/* Slim Hero Welcome Card + 1-Tap Workout Launcher */}
       <div className="card-viking p-3.5 sm:p-5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 sm:gap-4">
         <div className="flex items-center gap-3 sm:gap-4 min-w-0 flex-1">
@@ -276,14 +303,6 @@ export const InicioView: React.FC<InicioViewProps> = ({
               <span className="text-[#d9ac3c] font-bold tabular-nums whitespace-nowrap">
                 1RM: {totalRm} kg
               </span>
-              <span aria-hidden="true" className="text-[#3b1b18]">·</span>
-              <span
-                className="font-semibold whitespace-nowrap"
-                style={{ color: student.blocked ? '#c0261c' : paymentStat.c }}
-              >
-                {student.pay?.plan || 'Mensal'}
-                {student.pay?.due ? ` · Venc. ${formatDateBR(student.pay.due)}` : ''}
-              </span>
             </div>
           </div>
         </div>
@@ -302,50 +321,6 @@ export const InicioView: React.FC<InicioViewProps> = ({
           </button>
         )}
       </div>
-
-      {/* New Workout Notification Banner */}
-      {unseenNewCount > 0 && (
-        <div className="card-viking p-3 sm:p-4 border-[#d9ac3c] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 sm:gap-3 bg-gradient-to-r from-[#2e1d08] to-[#1a100e] shadow-lg">
-          <div className="flex items-center gap-2.5 sm:gap-3">
-            <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-full bg-[#d9ac3c]/20 border border-[#d9ac3c] flex items-center justify-center flex-none">
-              <Bell className="w-4 h-4 sm:w-5 sm:h-5 text-[#d9ac3c] animate-bounce" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <strong className="text-sm text-[#f2e8d2] block font-cinzel">Novo Treino Postado!</strong>
-                <span className="px-1.5 py-0.5 rounded text-[9px] font-black uppercase bg-[#d9ac3c] text-black">
-                  ★ No Mapa
-                </span>
-              </div>
-              <span className="text-xs text-[#ab9a86]">
-                Seu treinador publicou {unseenNewCount} nova(s) semana(s) no mapa da periodização.
-              </span>
-            </div>
-          </div>
-          <div className="flex items-center gap-2 self-end sm:self-center">
-            <button
-              onClick={() => {
-                handleMarkSeen();
-                if (onNavigateToPeriodizacao) {
-                  onNavigateToPeriodizacao();
-                } else if (activeWeekIndex >= 0) {
-                  onOpenWorkoutSheet(activeWeekIndex, activeWeek?.tr?.[0] || 'A');
-                }
-              }}
-              className="px-4 py-2 rounded-xl bg-[#d9ac3c] text-black font-bold text-xs hover:brightness-110 flex items-center gap-1.5 shadow cursor-pointer"
-            >
-              <span>Ver no Mapa</span>
-              <ChevronRight className="w-3.5 h-3.5" />
-            </button>
-            <button
-              onClick={handleMarkSeen}
-              className="px-3 py-2 rounded-xl bg-[#211312] border border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2] text-xs font-semibold cursor-pointer"
-            >
-              Dispensar
-            </button>
-          </div>
-        </div>
-      )}
 
       {/* Navigation Tabs inside Início */}
       <div
@@ -750,7 +725,221 @@ export const InicioView: React.FC<InicioViewProps> = ({
         </div>
       ) : (
         <>
-          {/* Diário de Bordo Pré-Treino logo no início ao entrar no app */}
+          {/* Pagamentos & Avisos Visibility Strip */}
+          <section aria-label="Pagamentos e Avisos" className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#140b0b] border border-[#3b1b18]">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-[#ab9a86]">
+                Visibilidade na Entrada
+              </span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setShowPaymentsPanel((prev) => !prev)}
+                  aria-pressed={showPaymentsPanel}
+                  className={`min-h-[32px] px-2.5 py-1 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                    showPaymentsPanel
+                      ? 'bg-[#211512] border-[#d9ac3c]/60 text-[#f2e8d2]'
+                      : 'bg-[#110808] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2]'
+                  }`}
+                >
+                  <CreditCard className="w-3.5 h-3.5 text-[#d9ac3c]" />
+                  <span>Pagamentos</span>
+                  <span
+                    className="w-2 h-2 rounded-full"
+                    style={{ backgroundColor: student.blocked ? '#c0261c' : paymentStat.c }}
+                  />
+                  {showPaymentsPanel ? (
+                    <ChevronUp className="w-3 h-3 text-[#ab9a86]" />
+                  ) : (
+                    <ChevronDown className="w-3 h-3 text-[#ab9a86]" />
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setShowNoticesPanel((prev) => !prev)}
+                  aria-pressed={showNoticesPanel}
+                  className={`min-h-[32px] px-2.5 py-1 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                    showNoticesPanel
+                      ? 'bg-[#211512] border-[#d9ac3c]/60 text-[#f2e8d2]'
+                      : 'bg-[#110808] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2]'
+                  }`}
+                >
+                  <Bell
+                    className={`w-3.5 h-3.5 ${
+                      student.overdueMessage
+                        ? 'text-[#f87171]'
+                        : activeNoticeCount > 0
+                        ? 'text-[#d9ac3c]'
+                        : 'text-[#ab9a86]'
+                    }`}
+                  />
+                  <span>Avisos ({activeNoticeCount})</span>
+                  {showNoticesPanel ? (
+                    <ChevronUp className="w-3 h-3 text-[#ab9a86]" />
+                  ) : (
+                    <ChevronDown className="w-3 h-3 text-[#ab9a86]" />
+                  )}
+                </button>
+              </div>
+            </div>
+
+            {/* Payments Quick Visibility Card */}
+            {showPaymentsPanel && (
+              showFullPlanDetails ? (
+                <div className="space-y-1.5 animate-fade-in">
+                  <StudentPlanSummaryCard student={student} compact={true} />
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={() => setShowFullPlanDetails(false)}
+                      className="text-[11px] font-semibold text-[#ab9a86] hover:text-[#d9ac3c] cursor-pointer px-2 py-1"
+                    >
+                      Recolher detalhes do plano ↑
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="card-viking px-3.5 py-3 sm:px-4 flex flex-wrap items-center justify-between gap-2.5 animate-fade-in">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0">
+                    <span
+                      className="px-2.5 py-0.5 rounded-full text-[11px] font-bold border inline-flex items-center gap-1 whitespace-nowrap"
+                      style={{
+                        color: student.blocked ? '#c0261c' : paymentStat.c,
+                        borderColor: student.blocked ? '#c0261c' : paymentStat.c,
+                      }}
+                    >
+                      {student.blocked ? (
+                        <Lock className="w-3 h-3" />
+                      ) : paymentStat.k === 'ok' ? (
+                        <ShieldCheck className="w-3 h-3" />
+                      ) : (
+                        <Calendar className="w-3 h-3" />
+                      )}
+                      <span>{student.blocked ? 'Bloqueado' : paymentStat.t}</span>
+                    </span>
+
+                    <div className="text-xs text-[#f2e8d2] font-semibold tabular-nums flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                      <span>{student.pay?.plan || 'Mensal'}</span>
+                      <span className="text-[#3b1b18]">·</span>
+                      <span className="text-[#d9ac3c] font-bold">
+                        {hidePaymentValues ? 'R$ •••••' : formatBRL(student.pay?.val || 0)}
+                      </span>
+                      <span className="text-[#3b1b18]">·</span>
+                      <span className="text-[#ab9a86]">
+                        Venc.{' '}
+                        <strong className="text-[#f2e8d2]">
+                          {student.pay?.due ? formatDateBR(student.pay.due) : '—'}
+                        </strong>{' '}
+                        ({dueCountdownLabel})
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 ml-auto">
+                    <button
+                      type="button"
+                      onClick={() => setHidePaymentValues((prev) => !prev)}
+                      title={hidePaymentValues ? 'Mostrar valor do plano' : 'Ocultar valor do plano'}
+                      aria-label={hidePaymentValues ? 'Mostrar valor do plano' : 'Ocultar valor do plano'}
+                      className="p-1.5 rounded-lg bg-[#150c0c] border border-[#3b1b18] text-[#ab9a86] hover:text-[#d9ac3c] cursor-pointer transition-colors"
+                    >
+                      {hidePaymentValues ? (
+                        <Eye className="w-3.5 h-3.5" />
+                      ) : (
+                        <EyeOff className="w-3.5 h-3.5" />
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowFullPlanDetails(true)}
+                      className="px-2.5 py-1.5 rounded-lg bg-[#150c0c] border border-[#3b1b18] hover:border-[#d9ac3c]/60 text-[11px] font-semibold text-[#d9ac3c] cursor-pointer whitespace-nowrap transition-colors"
+                    >
+                      Ver histórico e detalhes
+                    </button>
+                  </div>
+                </div>
+              )
+            )}
+
+            {/* Notices & Coach Shared Notes Visibility Panel */}
+            {showNoticesPanel && (
+              <div className="space-y-2.5 animate-fade-in">
+                {student.overdueMessage && (
+                  <div className="card-viking p-3 sm:p-3.5 border-[#c0261c] bg-gradient-to-r from-[#3b1313] to-[#1c0a0a] flex items-start gap-2.5 shadow-md">
+                    <AlertTriangle className="w-4 h-4 text-[#f87171] shrink-0 mt-0.5" />
+                    <div className="min-w-0">
+                      <strong className="font-cinzel text-xs sm:text-sm font-bold text-[#f87171] block">
+                        Aviso do Treinador · Pendência Financeira
+                      </strong>
+                      <p className="text-xs text-[#f2e8d2] leading-relaxed mt-0.5">
+                        {student.overdueMessage}
+                      </p>
+                    </div>
+                  </div>
+                )}
+
+                {unseenNewCount > 0 && (
+                  <div className="card-viking p-3 sm:p-3.5 border-[#d9ac3c] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 bg-gradient-to-r from-[#2e1d08] to-[#1a100e] shadow-md">
+                    <div className="flex items-center gap-2.5">
+                      <div className="w-8 h-8 rounded-full bg-[#d9ac3c]/20 border border-[#d9ac3c] flex items-center justify-center flex-none">
+                        <Bell className="w-4 h-4 text-[#d9ac3c]" />
+                      </div>
+                      <div>
+                        <strong className="text-xs sm:text-sm text-[#f2e8d2] block font-cinzel">
+                          Novo Treino Postado! ({unseenNewCount} semana{unseenNewCount === 1 ? '' : 's'})
+                        </strong>
+                        <span className="text-[11px] text-[#ab9a86]">
+                          Disponível no mapa da periodização.
+                        </span>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 self-end sm:self-center">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handleMarkSeen();
+                          if (onNavigateToPeriodizacao) {
+                            onNavigateToPeriodizacao();
+                          } else if (activeWeekIndex >= 0) {
+                            onOpenWorkoutSheet(activeWeekIndex, activeWeek?.tr?.[0] || 'A');
+                          }
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-[#d9ac3c] text-black font-bold text-xs hover:brightness-110 flex items-center gap-1 cursor-pointer"
+                      >
+                        <span>Ver no Mapa</span>
+                        <ChevronRight className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleMarkSeen}
+                        className="px-2.5 py-1.5 rounded-lg bg-[#211312] border border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2] text-xs font-semibold cursor-pointer"
+                      >
+                        Dispensar
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <AthleteNotesSection
+                  student={student}
+                  viewerRole="a"
+                  readOnly={true}
+                  onUpdateStore={onUpdateStore}
+                  compact={true}
+                />
+
+                {activeNoticeCount === 0 && (
+                  <div className="px-3.5 py-2.5 rounded-xl bg-[#150c0c] border border-[#3b1b18] text-xs text-[#ab9a86] flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <span>Nenhum aviso ou anotação pendente do treinador no momento.</span>
+                  </div>
+                )}
+              </div>
+            )}
+          </section>
+
+          {/* Diário de Bordo Pré-Treino */}
           <DiarioBordo
             store={store}
             student={student}
@@ -759,16 +948,7 @@ export const InicioView: React.FC<InicioViewProps> = ({
             compact={true}
           />
 
-          {/* Anotações em cores compartilhadas pelo treinador */}
-          <AthleteNotesSection
-            student={student}
-            viewerRole="a"
-            readOnly={true}
-            onUpdateStore={onUpdateStore}
-            compact={true}
-          />
-
-          {/* Active Workout (Embedded right at the top so student executes immediately on entry) */}
+          {/* Active Workout (Clean Header + Collapsible List on Entry) */}
           {activeWeek ? (
             <PeriodizacaoView
               store={store}
@@ -808,9 +988,6 @@ export const InicioView: React.FC<InicioViewProps> = ({
             onOpenMeals={onOpenDiet}
             onOpenCalculator={onOpenDiet}
           />
-
-          {/* Plan, Due Dates & Payment History Card */}
-          <StudentPlanSummaryCard student={student} compact={true} />
         </>
       )}
     </div>

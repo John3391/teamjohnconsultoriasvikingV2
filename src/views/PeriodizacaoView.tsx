@@ -513,6 +513,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
     'semanas' | 'mapa' | 'cargas' | 'calendario'
   >('semanas');
   const [showDeliveryDetails, setShowDeliveryDetails] = useState<boolean>(false);
+  const [isEmbeddedWorkoutExpanded, setIsEmbeddedWorkoutExpanded] = useState<boolean>(false);
   const [calendarYear, setCalendarYear] = useState<number>(new Date().getFullYear());
   const [calendarMonth, setCalendarMonth] = useState<number>(new Date().getMonth());
   const [calendarModalDate, setCalendarModalDate] = useState<string | null>(null);
@@ -6195,7 +6196,13 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
           >
             {/* Sheet Header with Live Session Progress */}
             <div className="shrink-0 border-b border-[#3b1b18] bg-[#211312]">
-              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 px-3 py-2.5 sm:px-5 sm:py-3.5 lg:px-6">
+              <div
+                className={
+                  studentHomeEmbedded
+                    ? 'flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2.5 sm:px-5 sm:py-3'
+                    : 'flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 px-3 py-2.5 sm:px-5 sm:py-3.5 lg:px-6'
+                }
+              >
                 <div className="min-w-0 flex-1">
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
@@ -6245,7 +6252,8 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                           {activeWeek.ph}
                         </span>
                       )}
-                      {(student.mod === 'Powerlifting' || activeWeek.division) && (() => {
+                      {(!studentHomeEmbedded || isEmbeddedWorkoutExpanded) &&
+                        (student.mod === 'Powerlifting' || activeWeek.division) && (() => {
                         const activeWkDiv = getDivisionMeta(activeWeek.division || student.division);
                         return !readOnly ? (
                           <select
@@ -6299,12 +6307,19 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                       </button>
                     )}
                   </div>
-                  <div className="flex items-center justify-between gap-1.5 text-[11px] sm:text-xs text-[#ab9a86] tabular-nums mt-1">
-                    <span className="truncate">
-                      Treino {activeTab}: <strong className="text-[#f2e8d2]">{tabCompletedExercises}/{tabExercises.length}</strong> ex ·{' '}
-                      <strong className="text-[#f2e8d2]">{tabDoneSets}/{tabTotalSets}</strong> sér ·{' '}
-                      <strong className="text-[#d9ac3c]">{getWeekPctMetrics(activeWeek).effectivePct}%</strong> 1RM · RPE {activeWeek.r}
-                    </span>
+                  <div className="flex items-center justify-between gap-1.5 text-[11px] sm:text-xs text-[#ab9a86] tabular-nums mt-0.5">
+                    {studentHomeEmbedded && !isEmbeddedWorkoutExpanded ? (
+                      <span className="truncate">
+                        Treino {activeTab} · <strong className="text-[#f2e8d2]">{tabCompletedExercises}/{tabExercises.length}</strong> exercícios ·{' '}
+                        <strong className="text-[#f2e8d2]">{tabDoneSets}/{tabTotalSets}</strong> séries
+                      </span>
+                    ) : (
+                      <span className="truncate">
+                        Treino {activeTab}: <strong className="text-[#f2e8d2]">{tabCompletedExercises}/{tabExercises.length}</strong> ex ·{' '}
+                        <strong className="text-[#f2e8d2]">{tabDoneSets}/{tabTotalSets}</strong> sér ·{' '}
+                        <strong className="text-[#d9ac3c]">{getWeekPctMetrics(activeWeek).effectivePct}%</strong> 1RM · RPE {activeWeek.r}
+                      </span>
+                    )}
                     {!readOnly && (
                       <label className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-lg bg-[#150c0c] border border-[#3b1b18] text-[10px] sm:text-[11px] text-[#ab9a86] shrink-0">
                         <span>Base:</span>
@@ -6326,49 +6341,83 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-3 gap-1.5 w-full sm:w-auto sm:flex sm:items-center shrink-0">
+                <div
+                  className={
+                    studentHomeEmbedded
+                      ? 'flex items-center gap-1.5 shrink-0'
+                      : 'grid grid-cols-3 gap-1.5 w-full sm:w-auto sm:flex sm:items-center shrink-0'
+                  }
+                >
                   {studentHomeEmbedded && readOnly && onRequestFullscreen && (
                     <button
                       type="button"
                       onClick={() => onRequestFullscreen(activeWeekIndex, activeTab, currentExIndex)}
-                      className="min-h-[34px] px-2.5 py-1.5 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] hover:brightness-110 text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer transition-all whitespace-nowrap shadow-sm col-span-3 sm:col-auto"
+                      className="min-h-[34px] px-3 py-1.5 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] hover:brightness-110 text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-all whitespace-nowrap shadow-sm"
                       title="Abrir treino em tela cheia para focar na execução"
                     >
                       <Maximize2 className="w-3.5 h-3.5" />
                       <span>Tela Cheia</span>
                     </button>
                   )}
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setExportModalConfig({
-                        scope: 'tab',
-                        weekIndex: activeWeekIndex,
-                        tab: activeTab,
-                      })
-                    }
-                    className="min-h-[34px] px-2 py-1.5 rounded-xl bg-[#150c0c] border border-[#d9ac3c]/60 text-[#d9ac3c] hover:bg-[#d9ac3c] hover:text-black text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer transition-colors whitespace-nowrap"
-                    title={`Exportar Treino ${activeTab} em Imagem ou PDF`}
-                  >
-                    <Share2 className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">Exportar {activeTab}</span>
-                    <span className="sm:hidden">Exportar</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setExportModalConfig({
-                        scope: 'week',
-                        weekIndex: activeWeekIndex,
-                        tab: activeTab,
-                      })
-                    }
-                    className="hidden sm:flex min-h-[34px] px-2.5 py-1.5 rounded-xl bg-[#150c0c] border border-[#3b1b18] text-[#ab9a86] hover:text-[#d9ac3c] hover:border-[#d9ac3c] text-[11px] font-semibold items-center gap-1 cursor-pointer transition-colors whitespace-nowrap"
-                    title="Exportar toda a semana em Imagem ou PDF"
-                  >
-                    <FileDown className="w-3.5 h-3.5" />
-                    <span>Sem.</span>
-                  </button>
+                  {studentHomeEmbedded && (
+                    <button
+                      type="button"
+                      onClick={() => setIsEmbeddedWorkoutExpanded((prev) => !prev)}
+                      className="min-h-[34px] px-3 py-1.5 rounded-xl bg-[#150c0c] border border-[#3b1b18] hover:border-[#d9ac3c]/60 text-[#f2e8d2] text-[11px] font-semibold flex items-center justify-center gap-1 cursor-pointer transition-colors whitespace-nowrap"
+                      title={
+                        isEmbeddedWorkoutExpanded
+                          ? 'Recolher lista de exercícios'
+                          : 'Expandir exercícios desta semana'
+                      }
+                    >
+                      {isEmbeddedWorkoutExpanded ? (
+                        <>
+                          <ChevronUp className="w-3.5 h-3.5 text-[#d9ac3c]" />
+                          <span>Recolher</span>
+                        </>
+                      ) : (
+                        <>
+                          <ChevronDown className="w-3.5 h-3.5 text-[#d9ac3c]" />
+                          <span>Exercícios ({tabExercises.length})</span>
+                        </>
+                      )}
+                    </button>
+                  )}
+                  {(!studentHomeEmbedded || isEmbeddedWorkoutExpanded) && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExportModalConfig({
+                          scope: 'tab',
+                          weekIndex: activeWeekIndex,
+                          tab: activeTab,
+                        })
+                      }
+                      className="min-h-[34px] px-2 py-1.5 rounded-xl bg-[#150c0c] border border-[#d9ac3c]/60 text-[#d9ac3c] hover:bg-[#d9ac3c] hover:text-black text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer transition-colors whitespace-nowrap"
+                      title={`Exportar Treino ${activeTab} em Imagem ou PDF`}
+                    >
+                      <Share2 className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">Exportar {activeTab}</span>
+                      <span className="sm:hidden">Exportar</span>
+                    </button>
+                  )}
+                  {!studentHomeEmbedded && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExportModalConfig({
+                          scope: 'week',
+                          weekIndex: activeWeekIndex,
+                          tab: activeTab,
+                        })
+                      }
+                      className="hidden sm:flex min-h-[34px] px-2.5 py-1.5 rounded-xl bg-[#150c0c] border border-[#3b1b18] text-[#ab9a86] hover:text-[#d9ac3c] hover:border-[#d9ac3c] text-[11px] font-semibold items-center gap-1 cursor-pointer transition-colors whitespace-nowrap"
+                      title="Exportar toda a semana em Imagem ou PDF"
+                    >
+                      <FileDown className="w-3.5 h-3.5" />
+                      <span>Sem.</span>
+                    </button>
+                  )}
                   {!readOnly && (
                     <>
                       <button
@@ -8267,8 +8316,60 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                     )}
                   </div>
 
-                  {/* Swipe-Enabled Weekly Day Sheet Container */}
-                  {(() => {
+                  {/* Swipe-Enabled Weekly Day Sheet Container (compact summary by default when embedded on Inicio) */}
+                  {studentHomeEmbedded && !isEmbeddedWorkoutExpanded ? (
+                    <div className="space-y-2.5 pt-1">
+                      {tabExercises.length === 0 ? (
+                        <div className="p-3 rounded-xl bg-[#150c0c] border border-[#3b1b18] text-center text-xs text-[#ab9a86]">
+                          Nenhum exercício prescrito para o Treino {activeTab}.
+                        </div>
+                      ) : (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {tabExercises.map((exItem, exIdx) => {
+                            const totalS = getExerciseSetsCount(exItem, store.lib);
+                            const dnMap = exItem.dn || {};
+                            const doneS = Object.keys(dnMap).filter((k) => k.startsWith('s') && dnMap[k]).length;
+                            const doneEx = totalS > 0 && doneS >= totalS;
+                            return (
+                              <button
+                                key={`${activeTab}_chip_${exIdx}_${exItem.n}`}
+                                type="button"
+                                onClick={() =>
+                                  readOnly && onRequestFullscreen
+                                    ? onRequestFullscreen(activeWeekIndex, activeTab, exIdx)
+                                    : setIsEmbeddedWorkoutExpanded(true)
+                                }
+                                className={`px-2.5 py-1.5 rounded-lg border text-[11px] flex items-center gap-1.5 cursor-pointer transition-colors ${
+                                  doneEx
+                                    ? 'bg-[#2a2008] border-[#d9ac3c]/60 text-[#d9ac3c]'
+                                    : 'bg-[#160d0d] border-[#3b1b18] hover:border-[#d9ac3c]/50 text-[#f2e8d2]'
+                                }`}
+                              >
+                                <span className="font-semibold truncate max-w-[170px] sm:max-w-[240px]">
+                                  {exIdx + 1}. {exItem.n}
+                                </span>
+                                <span className="text-[10px] text-[#ab9a86] tabular-nums">
+                                  {doneS}/{totalS}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] text-[#ab9a86]">
+                        <span>
+                          Toque em um exercício para iniciar ou clique em &quot;Exercícios&quot; para editar na tela inicial.
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setIsEmbeddedWorkoutExpanded(true)}
+                          className="text-[#d9ac3c] font-semibold hover:underline cursor-pointer"
+                        >
+                          Expandir lista completa →
+                        </button>
+                      </div>
+                    </div>
+                  ) : (() => {
                     const activeTabIdx = activeWeek.tr.indexOf(activeTab);
                     const prevDayLetter = activeTabIdx > 0 ? activeWeek.tr[activeTabIdx - 1] : null;
                     const nextDayLetter =
