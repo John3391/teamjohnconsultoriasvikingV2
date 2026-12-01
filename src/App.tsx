@@ -1070,80 +1070,81 @@ export default function App() {
 
     const dietPlan = currentStudent.dietPlan;
     const dietPushEnabled = prefs.diet?.push ?? true;
-    if (
-      dietPushEnabled &&
-      dietPlan?.published &&
-      dietPlan.publishedAt &&
-      dietPlan.publishedAt !== currentStudent.dietPlanSeenAt
-    ) {
-      const key = `diet:${currentStudent.id}:${dietPlan.publishedAt}`;
-      if (!notifiedKeysRef.current.has(key)) {
-        notifiedKeysRef.current.add(key);
-        appToast(`Nova dieta publicada: ${dietPlan.title || 'Plano Alimentar'}!`, 'success');
-        if (hasPermission) {
-          void sendBrowserPushNotification(
-            'Nova Dieta Publicada!',
-            `Seu treinador publicou um novo plano alimentar: ${dietPlan.title || 'Dieta'}. Toque para conferir.`,
-            key
+    if (dietPushEnabled && dietPlan?.published) {
+      const todayIso = getLocalDateISO();
+      const dailyDietEntryKey = `jc_diet_entry_notified:${currentStudent.id}:${todayIso}`;
+      const legacyDailyDietKey = `jc_diet_daily_reminder:${currentStudent.id}:${todayIso}`;
+      const legacyDeadlineKey = dietPlan.endDate
+        ? `jc_diet_deadline:${currentStudent.id}:${dietPlan.endDate}:${todayIso}`
+        : '';
+
+      let alreadyNotifiedDietToday =
+        notifiedKeysRef.current.has(dailyDietEntryKey) ||
+        notifiedKeysRef.current.has(legacyDailyDietKey) ||
+        (Boolean(legacyDeadlineKey) && notifiedKeysRef.current.has(legacyDeadlineKey));
+
+      if (!alreadyNotifiedDietToday) {
+        try {
+          alreadyNotifiedDietToday = Boolean(
+            window.localStorage.getItem(dailyDietEntryKey) ||
+              window.localStorage.getItem(legacyDailyDietKey) ||
+              (legacyDeadlineKey && window.localStorage.getItem(legacyDeadlineKey))
           );
-        }
+        } catch {}
       }
-    }
 
-    if (dietPlan?.published) {
-      const todayIso = getLocalDateISO();
-      const dailyDietKey = `jc_diet_daily_reminder:${currentStudent.id}:${todayIso}`;
-      let alreadyNotifiedToday = notifiedKeysRef.current.has(dailyDietKey);
-      if (!alreadyNotifiedToday) {
-        try {
-          alreadyNotifiedToday = Boolean(window.localStorage.getItem(dailyDietKey));
-        } catch {}
-      }
-      if (!alreadyNotifiedToday) {
-        notifiedKeysRef.current.add(dailyDietKey);
-        try {
-          window.localStorage.setItem(dailyDietKey, new Date().toISOString());
-        } catch {}
-        appToast(`Lembrete de Dieta: Seu plano alimentar "${dietPlan.title || 'Dieta'}" está disponível para acesso hoje!`, 'info');
+      if (alreadyNotifiedDietToday) {
+        notifiedKeysRef.current.add(dailyDietEntryKey);
       } else {
-        notifiedKeysRef.current.add(dailyDietKey);
-      }
-    }
+        notifiedKeysRef.current.add(dailyDietEntryKey);
+        try {
+          window.localStorage.setItem(dailyDietEntryKey, new Date().toISOString());
+        } catch {}
 
-    if (dietPushEnabled && dietPlan?.published && dietPlan.endDate) {
-      const todayIso = getLocalDateISO();
-      const endMs = Date.parse(`${dietPlan.endDate}T12:00:00`);
-      const todayMs = Date.parse(`${todayIso}T12:00:00`);
-      if (Number.isFinite(endMs) && Number.isFinite(todayMs)) {
-        const daysRemaining = Math.round((endMs - todayMs) / 86400000);
-        if (daysRemaining >= 0 && daysRemaining <= 3) {
-          const deadlineKey = `jc_diet_deadline:${currentStudent.id}:${dietPlan.endDate}:${todayIso}`;
-          let alreadyNotifiedDeadline = notifiedKeysRef.current.has(deadlineKey);
-          if (!alreadyNotifiedDeadline) {
-            try {
-              alreadyNotifiedDeadline = Boolean(window.localStorage.getItem(deadlineKey));
-            } catch {}
-          }
-          if (!alreadyNotifiedDeadline) {
-            notifiedKeysRef.current.add(deadlineKey);
-            try {
-              window.localStorage.setItem(deadlineKey, new Date().toISOString());
-            } catch {}
-            const deadlineMsg =
-              daysRemaining === 0
-                ? `O prazo do seu plano alimentar "${dietPlan.title || 'Dieta'}" encerra hoje.`
-                : `Faltam ${daysRemaining} dia(s) para o prazo do seu plano alimentar "${dietPlan.title || 'Dieta'}".`;
-            appToast(deadlineMsg, 'info');
-            if (hasPermission) {
-              void sendBrowserPushNotification(
-                daysRemaining === 0 ? 'Prazo da Dieta Vence Hoje' : 'Prazo da Dieta se Aproximando',
-                deadlineMsg,
-                deadlineKey
-              );
+        const hasUnseenPublishedDiet = Boolean(
+          dietPlan.publishedAt && dietPlan.publishedAt !== currentStudent.dietPlanSeenAt
+        );
+
+        let daysRemaining: number | null = null;
+        if (dietPlan.endDate) {
+          const endMs = Date.parse(`${dietPlan.endDate}T12:00:00`);
+          const todayMs = Date.parse(`${todayIso}T12:00:00`);
+          if (Number.isFinite(endMs) && Number.isFinite(todayMs)) {
+            const diff = Math.round((endMs - todayMs) / 86400000);
+            if (diff >= 0 && diff <= 3) {
+              daysRemaining = diff;
             }
-          } else {
-            notifiedKeysRef.current.add(deadlineKey);
           }
+        }
+
+        if (hasUnseenPublishedDiet) {
+          const pushTag = `diet:${currentStudent.id}:${dietPlan.publishedAt}:${todayIso}`;
+          appToast(`Nova dieta publicada: ${dietPlan.title || 'Plano Alimentar'}!`, 'success');
+          if (hasPermission) {
+            void sendBrowserPushNotification(
+              'Nova Dieta Publicada!',
+              `Seu treinador publicou um novo plano alimentar: ${dietPlan.title || 'Dieta'}. Toque para conferir.`,
+              pushTag
+            );
+          }
+        } else if (daysRemaining !== null) {
+          const deadlineMsg =
+            daysRemaining === 0
+              ? `O prazo do seu plano alimentar "${dietPlan.title || 'Dieta'}" encerra hoje.`
+              : `Faltam ${daysRemaining} dia(s) para o prazo do seu plano alimentar "${dietPlan.title || 'Dieta'}".`;
+          appToast(deadlineMsg, 'info');
+          if (hasPermission) {
+            void sendBrowserPushNotification(
+              daysRemaining === 0 ? 'Prazo da Dieta Vence Hoje' : 'Prazo da Dieta se Aproximando',
+              deadlineMsg,
+              dailyDietEntryKey
+            );
+          }
+        } else {
+          appToast(
+            `Lembrete de Dieta: Seu plano alimentar "${dietPlan.title || 'Dieta'}" está disponível para acesso hoje!`,
+            'info'
+          );
         }
       }
     }
