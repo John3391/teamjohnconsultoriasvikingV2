@@ -2,7 +2,7 @@ import React, { useState, useRef, useMemo, useEffect } from 'react';
 import { Student, TeamStore } from '../types';
 import { LIFTS, e1, iso, formatDateBR } from '../utils/calc';
 import { updateStudentInStore } from '../utils/storage';
-import { exportStrengthEvolutionPDF } from '../utils/pdf';
+import { exportPersonalRecordsPDF, exportStrengthEvolutionPDF } from '../utils/pdf';
 import {
   calculateStudentVolumeSummary,
   extractUnifiedExerciseSessions,
@@ -76,6 +76,7 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
   const [prFilterMode, setPrFilterMode] = useState<'all' | 'prs'>('all');
   const [isWeeklyReportModalOpen, setIsWeeklyReportModalOpen] = useState(false);
   const [isGeneratingPDF, setIsGeneratingPDF] = useState(false);
+  const [isGeneratingRecordsPDF, setIsGeneratingRecordsPDF] = useState(false);
   const reportRef = useRef<HTMLDivElement>(null);
   const loadWeightInputRef = useRef<HTMLInputElement>(null);
   const bwWeightInputRef = useRef<HTMLInputElement>(null);
@@ -209,6 +210,11 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
       latestReps: number;
       latestE1rm: number;
       latestDate: string;
+      bestWeight: number;
+      bestReps: number;
+      bestDate: string;
+      bestE1rm: number;
+      bestE1rmDate: string;
       previousWeight: number | null;
       previousReps: number | null;
       previousE1rm: number | null;
@@ -265,6 +271,26 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
       const priorMaxWeight =
         priorEntries.length > 0 ? Math.max(...priorEntries.map((p) => p.weight)) : null;
 
+      let bestWeightEntry = rawList[0];
+      let bestE1rmEntry = rawList[0];
+      rawList.forEach((entry) => {
+        if (
+          entry.weight > bestWeightEntry.weight ||
+          (entry.weight === bestWeightEntry.weight && entry.reps > bestWeightEntry.reps) ||
+          (entry.weight === bestWeightEntry.weight &&
+            entry.reps === bestWeightEntry.reps &&
+            entry.dateISO > bestWeightEntry.dateISO)
+        ) {
+          bestWeightEntry = entry;
+        }
+        if (
+          entry.e1rm > bestE1rmEntry.e1rm ||
+          (entry.e1rm === bestE1rmEntry.e1rm && entry.dateISO > bestE1rmEntry.dateISO)
+        ) {
+          bestE1rmEntry = entry;
+        }
+      });
+
       const deltaWeightKg =
         previous !== null ? Math.round((latest.weight - previous.weight) * 10) / 10 : null;
       const deltaWeightPct =
@@ -281,6 +307,11 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
         latestReps: latest.reps,
         latestE1rm: Math.round(latest.e1rm),
         latestDate: latest.dateISO,
+        bestWeight: bestWeightEntry.weight,
+        bestReps: bestWeightEntry.reps,
+        bestDate: bestWeightEntry.dateISO,
+        bestE1rm: Math.round(bestE1rmEntry.e1rm),
+        bestE1rmDate: bestE1rmEntry.dateISO,
         previousWeight: previous ? previous.weight : null,
         previousReps: previous ? previous.reps : null,
         previousE1rm: previous ? Math.round(previous.e1rm) : null,
@@ -692,6 +723,36 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
     }
   };
 
+  // Personal Records Summary PDF Handler (pure jsPDF vector summary)
+  const handleExportRecordsPDF = async () => {
+    if (isGeneratingRecordsPDF) return;
+    setIsGeneratingRecordsPDF(true);
+
+    try {
+      const result = await exportPersonalRecordsPDF({
+        store,
+        student,
+        currentBw,
+        prItems: prModel.orderedList,
+        latestRmByLift,
+      });
+
+      if (result.method !== 'cancelled') {
+        appToast(
+          result.method === 'shared'
+            ? 'PDF de recordes pronto para salvar ou compartilhar!'
+            : 'Resumo em PDF dos recordes baixado com sucesso!',
+          'success'
+        );
+      }
+    } catch (err) {
+      console.error('Failed generating Personal Records PDF:', err);
+      appToast('Erro ao gerar PDF dos recordes.', 'error');
+    } finally {
+      setIsGeneratingRecordsPDF(false);
+    }
+  };
+
   // Handlers for Load Logs
   const handleAddLog = (e: React.FormEvent) => {
     e.preventDefault();
@@ -843,9 +904,10 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
           </div>
         )}
 
-        {/* Action Buttons: Weekly Report & PDF Export */}
+        {/* Action Buttons: Weekly Report, Records PDF & Full Charts PDF */}
         <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 sm:gap-2.5">
           <button
+            type="button"
             onClick={() => setIsWeeklyReportModalOpen(true)}
             className="min-h-[42px] px-3 sm:px-4 py-2 sm:py-2.5 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-xs hover:brightness-110 flex items-center justify-center gap-1.5 sm:gap-2 shadow-md transition-all flex-none cursor-pointer"
             title="Gerar Relatório Semanal compilando recordes pessoais batidos, variações de carga e volume semanal"
@@ -856,9 +918,30 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
 
           <button
             type="button"
+            onClick={handleExportRecordsPDF}
+            disabled={isGeneratingRecordsPDF}
+            className="min-h-[42px] px-3 sm:px-4 py-2 sm:py-2.5 rounded-xl bg-[#211312] border border-[#d9ac3c]/60 hover:border-[#d9ac3c] hover:bg-[#2a1715] text-[#f5d478] font-bold text-xs flex items-center justify-center gap-1.5 sm:gap-2 shadow-md disabled:opacity-50 transition-all flex-none cursor-pointer"
+            title="Gerar e baixar resumo em PDF com todos os recordes pessoais (PRs e 1RMs) do aluno"
+          >
+            {isGeneratingRecordsPDF ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin text-[#d9ac3c] shrink-0" />
+                <span className="truncate">Gerando...</span>
+              </>
+            ) : (
+              <>
+                <Medal className="w-4 h-4 text-[#d9ac3c] shrink-0" />
+                <span className="truncate sm:hidden">Recordes (PDF)</span>
+                <span className="truncate hidden sm:inline">Resumo de Recordes (PDF)</span>
+              </>
+            )}
+          </button>
+
+          <button
+            type="button"
             onClick={handleExportPDF}
             disabled={isGeneratingPDF}
-            className="min-h-[42px] px-3 sm:px-4 py-2 sm:py-2.5 rounded-xl bg-[#211312] border border-[#d9ac3c]/60 hover:border-[#d9ac3c] hover:bg-[#2a1715] text-[#f2e8d2] font-bold text-xs flex items-center justify-center gap-1.5 sm:gap-2 shadow-md disabled:opacity-50 transition-all flex-none cursor-pointer"
+            className="col-span-2 sm:col-span-1 min-h-[42px] px-3 sm:px-4 py-2 sm:py-2.5 rounded-xl bg-[#211312] border border-[#d9ac3c]/60 hover:border-[#d9ac3c] hover:bg-[#2a1715] text-[#f2e8d2] font-bold text-xs flex items-center justify-center gap-1.5 sm:gap-2 shadow-md disabled:opacity-50 transition-all flex-none cursor-pointer"
             title="Exportar gráficos de evolução e tabelas de progresso do aluno para PDF"
           >
             {isGeneratingPDF ? (
@@ -869,7 +952,7 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
             ) : (
               <>
                 <FileDown className="w-4 h-4 text-[#d9ac3c] shrink-0" />
-                <span className="truncate sm:hidden">Exportar PDF</span>
+                <span className="truncate sm:hidden">Gráficos e Tabelas (PDF)</span>
                 <span className="truncate hidden sm:inline">Exportar Gráficos e Tabelas (PDF)</span>
               </>
             )}
@@ -2168,33 +2251,50 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
                 </p>
               </div>
 
-              {prModel.orderedList.length > 0 && (
-                <div className="flex items-center gap-1 p-1 rounded-xl bg-[#150c0c] border border-[#3b1b18] self-start sm:self-auto">
-                  <button
-                    type="button"
-                    onClick={() => setPrFilterMode('all')}
-                    className={`min-h-[38px] px-3 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
-                      prFilterMode === 'all'
-                        ? 'bg-[#d9ac3c] text-black'
-                        : 'text-[#ab9a86] hover:text-[#f2e8d2]'
-                    }`}
-                  >
-                    Todos ({prModel.orderedList.length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setPrFilterMode('prs')}
-                    className={`min-h-[38px] px-3 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5 ${
-                      prFilterMode === 'prs'
-                        ? 'bg-[#d9ac3c] text-black'
-                        : 'text-[#ab9a86] hover:text-[#f2e8d2]'
-                    }`}
-                  >
-                    <Medal className="w-3.5 h-3.5" />
-                    <span>Somente PRs ({prModel.prCount})</span>
-                  </button>
-                </div>
-              )}
+              <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+                <button
+                  type="button"
+                  onClick={handleExportRecordsPDF}
+                  disabled={isGeneratingRecordsPDF}
+                  className="min-h-[40px] px-3 py-1.5 rounded-xl bg-[#211312] border border-[#d9ac3c]/60 hover:border-[#d9ac3c] text-[#f5d478] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition-colors"
+                  title="Baixar resumo em PDF com todos os recordes do aluno"
+                >
+                  {isGeneratingRecordsPDF ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-[#d9ac3c]" />
+                  ) : (
+                    <FileDown className="w-3.5 h-3.5 text-[#d9ac3c]" />
+                  )}
+                  <span>{isGeneratingRecordsPDF ? 'Gerando...' : 'Baixar Recordes (PDF)'}</span>
+                </button>
+
+                {prModel.orderedList.length > 0 && (
+                  <div className="flex items-center gap-1 p-1 rounded-xl bg-[#150c0c] border border-[#3b1b18]">
+                    <button
+                      type="button"
+                      onClick={() => setPrFilterMode('all')}
+                      className={`min-h-[38px] px-3 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                        prFilterMode === 'all'
+                          ? 'bg-[#d9ac3c] text-black'
+                          : 'text-[#ab9a86] hover:text-[#f2e8d2]'
+                      }`}
+                    >
+                      Todos ({prModel.orderedList.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPrFilterMode('prs')}
+                      className={`min-h-[38px] px-3 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5 ${
+                        prFilterMode === 'prs'
+                          ? 'bg-[#d9ac3c] text-black'
+                          : 'text-[#ab9a86] hover:text-[#f2e8d2]'
+                      }`}
+                    >
+                      <Medal className="w-3.5 h-3.5" />
+                      <span>Somente PRs ({prModel.prCount})</span>
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
 
             {(() => {

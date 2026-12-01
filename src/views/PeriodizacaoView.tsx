@@ -405,6 +405,7 @@ interface PeriodizacaoViewProps {
     tab: string;
     singleExerciseMode?: boolean;
     initialExerciseIndex?: number;
+    viewMode?: 'semanas' | 'mapa' | 'cargas' | 'calendario';
   } | null;
   onClearWorkoutConfig?: () => void;
   onOpenChatWithExercise?: (exerciseRef: string) => void;
@@ -1269,6 +1270,9 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
       }
       if (initialWorkoutConfig.initialExerciseIndex !== undefined) {
         setCurrentExIndex(initialWorkoutConfig.initialExerciseIndex);
+      }
+      if (initialWorkoutConfig.viewMode) {
+        setPeriodizationViewMode(initialWorkoutConfig.viewMode);
       }
       if (onClearWorkoutConfig) {
         onClearWorkoutConfig();
@@ -4003,18 +4007,20 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
       })()}
 
       {/* 1RM Reference Card for Non-Powerlifting Modalities (so % of 3 Lifts + OHP & rounding also work) */}
-      {student.mod !== 'Powerlifting' && !readOnly && (
+      {student.mod !== 'Powerlifting' && (
         <div className="card-viking p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="font-cinzel text-sm md:text-base font-bold text-[#d9ac3c]">
-                1RM Base para %1RM (3 Lifts + OHP) & Anilhas
+                1RM Base para %1RM (3 Lifts + OHP) &amp; Anilhas
               </h3>
               <p className="text-[11px] text-[#ab9a86]">
-                Defina os 1RMs de referência para prescrever qualquer exercício como % de Agachamento Livre, Supino, Terra ou OHP.
+                {readOnly
+                  ? 'Valores de 1RM usados como referência para o cálculo automático das cargas.'
+                  : 'Defina os 1RMs de referência para prescrever qualquer exercício como % de Agachamento Livre, Supino, Terra ou OHP.'}
               </p>
             </div>
-            {!student.rm[OHP_BASE_KEY] && (student.rm.Supino || 0) > 0 && (
+            {!readOnly && !student.rm[OHP_BASE_KEY] && (student.rm.Supino || 0) > 0 && (
               <button
                 type="button"
                 onClick={() => {
@@ -4052,21 +4058,31 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                       ? ` (Est. ${ohpBaseInfo.rm})`
                       : ''}
                   </label>
-                  <input
-                    type="number"
-                    step={studentRoundingStep}
-                    min="0"
-                    placeholder={opt.id === 'OHP' && ohpBaseInfo.isEstimated ? String(ohpBaseInfo.rm) : '0'}
-                    value={curVal || ''}
-                    onChange={(e) => {
-                      const val = parseFloat(e.target.value) || 0;
-                      updateStudent((st) => {
-                        if (val > 0) st.rm[opt.id] = val;
-                        else delete st.rm[opt.id];
-                      });
-                    }}
-                    className="w-full bg-[#211312] border border-[#3b1b18] focus:border-[#d9ac3c] rounded px-2 py-1 text-xs font-bold text-[#f2e8d2] tabular-nums focus:outline-none"
-                  />
+                  {readOnly ? (
+                    <strong className="text-sm font-bold text-[#f2e8d2] tabular-nums block">
+                      {curVal > 0
+                        ? `${curVal} kg`
+                        : opt.id === 'OHP' && ohpBaseInfo.isEstimated
+                        ? `${ohpBaseInfo.rm} kg`
+                        : '—'}
+                    </strong>
+                  ) : (
+                    <input
+                      type="number"
+                      step={studentRoundingStep}
+                      min="0"
+                      placeholder={opt.id === 'OHP' && ohpBaseInfo.isEstimated ? String(ohpBaseInfo.rm) : '0'}
+                      value={curVal || ''}
+                      onChange={(e) => {
+                        const val = parseFloat(e.target.value) || 0;
+                        updateStudent((st) => {
+                          if (val > 0) st.rm[opt.id] = val;
+                          else delete st.rm[opt.id];
+                        });
+                      }}
+                      className="w-full bg-[#211312] border border-[#3b1b18] focus:border-[#d9ac3c] rounded px-2 py-1 text-xs font-bold text-[#f2e8d2] tabular-nums focus:outline-none"
+                    />
+                  )}
                 </div>
               );
             })}
@@ -4099,7 +4115,12 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
           </div>
         </div>
       )}
+      </div>
+      )}
 
+      {/* Window 2: Mapa da Periodização & Competições */}
+      {periodizationViewMode === 'mapa' && (
+      <div className="space-y-4 animate-fade-in">
       {/* Periodization Timeline Map */}
       <div className="card-viking p-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">

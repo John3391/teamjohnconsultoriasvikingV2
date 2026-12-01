@@ -303,6 +303,7 @@ export default function App() {
     tab: string;
     singleExerciseMode?: boolean;
     initialExerciseIndex?: number;
+    viewMode?: 'semanas' | 'mapa' | 'cargas' | 'calendario';
   } | null>(null);
 
   // Real-time chat messages & pre-selected exercise tag
@@ -1931,7 +1932,10 @@ export default function App() {
                   setChatExerciseRef(ref);
                   navigateTo('chat');
                 }}
-                onNavigateToPeriodizacao={() => navigateTo('per')}
+                onNavigateToPeriodizacao={() => {
+                  setWorkoutSheetConfig({ weekIndex: -1, tab: '', viewMode: 'mapa' });
+                  navigateTo('per');
+                }}
                 onOpenDiet={() => {
                   setMacroDietInitialTab(currentStudent.dietPlan?.published ? 'dieta' : 'dia');
                   setShowMacroDietModal(true);

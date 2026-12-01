@@ -2873,3 +2873,420 @@ export const exportStrengthEvolutionPDF = async ({
   const filename = `evolucao_forca_${slugifyFilename(student.name)}_${iso(new Date())}.pdf`;
   return deliverPDF(doc, filename);
 };
+
+export interface PersonalRecordPdfItem {
+  liftName: string;
+  latestWeight: number;
+  latestReps: number;
+  latestE1rm: number;
+  latestDate: string;
+  bestWeight: number;
+  bestReps: number;
+  bestDate: string;
+  bestE1rm: number;
+  bestE1rmDate: string;
+  previousWeight: number | null;
+  deltaWeightKg: number | null;
+  deltaWeightPct: number | null;
+  isAllTimePR: boolean;
+  hasSurpassedPrevious: boolean;
+  sessionsCount: number;
+}
+
+export interface ExportPersonalRecordsPDFOptions {
+  store: TeamStore;
+  student: Student;
+  currentBw: number;
+  prItems: PersonalRecordPdfItem[];
+  latestRmByLift: Record<string, number>;
+}
+
+export const exportPersonalRecordsPDF = async ({
+  store,
+  student,
+  currentBw,
+  prItems,
+  latestRmByLift,
+}: ExportPersonalRecordsPDFOptions): Promise<PDFExportResult> => {
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const marginX = 12;
+  const contentWidth = pageWidth - marginX * 2;
+  const bottomLimit = pageHeight - 16;
+
+  let y = 12;
+  const ensureSpace = (neededMm: number, onNewPage?: () => void) => {
+    if (y + neededMm > bottomLimit) {
+      doc.addPage();
+      y = 14;
+      onNewPage?.();
+    }
+  };
+
+  const drawSectionHeading = (title: string, subtitle?: string) => {
+    ensureSpace(subtitle ? 15 : 11);
+    doc.setFillColor(33, 19, 18);
+    doc.roundedRect(marginX, y, contentWidth, subtitle ? 9.5 : 6.8, 1.2, 1.2, 'F');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.8);
+    doc.setTextColor(217, 172, 60);
+    doc.text(cleanPdfText(title), marginX + 3, y + 4.6);
+    if (subtitle) {
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(7.2);
+      doc.setTextColor(224, 214, 198);
+      doc.text(cleanPdfText(subtitle), marginX + 3, y + 8.1);
+    }
+    y += (subtitle ? 9.5 : 6.8) + 1.8;
+  };
+
+  // Top Header Banner
+  doc.setFillColor(21, 12, 12);
+  doc.roundedRect(marginX, y, contentWidth, 24, 2.5, 2.5, 'F');
+  doc.setDrawColor(217, 172, 60);
+  doc.roundedRect(marginX, y, contentWidth, 24, 2.5, 2.5, 'S');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(13);
+  doc.setTextColor(217, 172, 60);
+  doc.text(cleanPdfText(store.name || 'Team John Consultorias').toUpperCase(), marginX + 4, y + 7.5);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9.5);
+  doc.setTextColor(242, 232, 210);
+  doc.text(cleanPdfText('Resumo Oficial de Recordes Pessoais (PRs e 1RMs)'), marginX + 4, y + 13.8);
+  doc.setFontSize(7.8);
+  doc.setTextColor(185, 168, 150);
+  doc.text(
+    cleanPdfText(
+      `Atleta: ${student.name} (${student.mod}) | Peso Corporal: ${currentBw > 0 ? `${currentBw} kg` : 'Nao informado'} | Emitido em ${formatDateBR(iso(new Date()))}`
+    ),
+    marginX + 4,
+    y + 19.8
+  );
+  y += 28;
+
+  // Compute SBD & Highlights
+  const prByLiftMap = new Map<string, PersonalRecordPdfItem>();
+  prItems.forEach((item) => prByLiftMap.set(item.liftName, item));
+
+  const getMainLiftBestRm = (liftName: string): number => {
+    const prItem = prByLiftMap.get(liftName);
+    return Math.max(
+      prItem?.bestE1rm || 0,
+      latestRmByLift[liftName] || 0,
+      student.rm?.[liftName] || 0
+    );
+  };
+
+  const sbdTotal = LIFTS.reduce((sum, lift) => sum + getMainLiftBestRm(lift), 0);
+  const sbdRatio = currentBw > 0 && sbdTotal > 0 ? (sbdTotal / currentBw).toFixed(2) : null;
+  const activePrCount = prItems.filter((i) => i.hasSurpassedPrevious || i.isAllTimePR).length;
+
+  const topWeightPr = prItems.reduce<PersonalRecordPdfItem | null>((best, item) => {
+    if (!best || item.bestWeight > best.bestWeight) return item;
+    return best;
+  }, null);
+
+  // KPI Strip (4 cards)
+  const kpiGap = 3;
+  const kpiW = (contentWidth - kpiGap * 3) / 4;
+  const kpiCards = [
+    {
+      label: 'TOTAL SBD (1RM)',
+      value: sbdTotal > 0 ? `${Math.round(sbdTotal)} kg` : '-',
+      sub: sbdRatio ? `${sbdRatio}x Peso Corporal` : 'Agach. + Supino + Terra',
+    },
+    {
+      label: 'EXERCICIOS COM REGISTRO',
+      value: String(prItems.length),
+      sub: 'No historico unificado',
+    },
+    {
+      label: 'PRs CONQUISTADOS',
+      value: String(activePrCount),
+      sub: 'Evolucoes recentes',
+    },
+    {
+      label: 'MAIOR CARGA MAXIMA',
+      value: topWeightPr ? `${topWeightPr.bestWeight} kg` : '-',
+      sub: topWeightPr ? cleanPdfText(topWeightPr.liftName).slice(0, 22) : 'Sem carga registrada',
+    },
+  ];
+
+  kpiCards.forEach((card, idx) => {
+    const x = marginX + idx * (kpiW + kpiGap);
+    doc.setFillColor(248, 244, 236);
+    doc.roundedRect(x, y, kpiW, 17, 1.5, 1.5, 'F');
+    doc.setDrawColor(217, 172, 60);
+    doc.roundedRect(x, y, kpiW, 17, 1.5, 1.5, 'S');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(6.5);
+    doc.setTextColor(120, 98, 76);
+    doc.text(cleanPdfText(card.label), x + 2.5, y + 4.8);
+    doc.setFontSize(11.5);
+    doc.setTextColor(28, 22, 20);
+    doc.text(cleanPdfText(card.value), x + 2.5, y + 10.8);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(6.8);
+    doc.setTextColor(105, 92, 82);
+    doc.text(cleanPdfText(card.sub), x + 2.5, y + 14.8);
+  });
+  y += 21;
+
+  // Section 1: Main Lifts & Registered 1RMs
+  const extraRmLifts = Array.from(
+    new Set([
+      ...LIFTS,
+      ...Object.keys(student.rm || {}).filter((k) => (student.rm?.[k] || 0) > 0),
+      ...Object.keys(latestRmByLift || {}).filter((k) => (latestRmByLift?.[k] || 0) > 0),
+    ])
+  ).filter((liftName, idx, arr) => arr.indexOf(liftName) === idx);
+
+  drawSectionHeading(
+    '1. Recordes de Forca Maxima (1RM) e Metas Principais',
+    'Consolidado de 1RM registrado, melhor e1RM obtido e forca relativa ao peso corporal'
+  );
+
+  const drawMainRmHeader = () => {
+    doc.setFillColor(48, 32, 28);
+    doc.rect(marginX, y, contentWidth, 6.5, 'F');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.4);
+    doc.setTextColor(242, 232, 210);
+    doc.text('LEVANTAMENTO', marginX + 3, y + 4.4);
+    doc.text('1RM RECORD', marginX + 64, y + 4.4);
+    doc.text('FORCA RELATIVA', marginX + 98, y + 4.4);
+    doc.text('META ALVO', marginX + 134, y + 4.4);
+    doc.text('% DA META', pageWidth - marginX - 3, y + 4.4, { align: 'right' });
+    y += 6.5;
+  };
+  drawMainRmHeader();
+
+  let totalTargetSbd = 0;
+  extraRmLifts.slice(0, 12).forEach((liftName, idx) => {
+    const isCoreSbd = LIFTS.includes(liftName as (typeof LIFTS)[number]);
+    const prItem = prByLiftMap.get(liftName);
+    const bestRm = Math.max(
+      prItem?.bestE1rm || 0,
+      latestRmByLift[liftName] || 0,
+      student.rm?.[liftName] || 0
+    );
+    const target = student.rmTargets?.[liftName] ?? student.rmGoals?.[liftName]?.target ?? 0;
+    if (isCoreSbd) totalTargetSbd += target;
+
+    const pctTarget = target > 0 && bestRm > 0 ? Math.min(999, Math.round((bestRm / target) * 100)) : 0;
+    const relStr = currentBw > 0 && bestRm > 0 ? `${(bestRm / currentBw).toFixed(2)}x PC` : '-';
+
+    ensureSpace(6.8, drawMainRmHeader);
+    if (idx % 2 === 1) {
+      doc.setFillColor(250, 247, 242);
+      doc.rect(marginX, y, contentWidth, 6.6, 'F');
+    }
+    doc.setDrawColor(230, 222, 210);
+    doc.line(marginX, y + 6.6, marginX + contentWidth, y + 6.6);
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.8);
+    doc.setTextColor(28, 22, 20);
+    doc.text(cleanPdfText(liftName).slice(0, 32), marginX + 3, y + 4.5);
+    doc.setTextColor(184, 138, 34);
+    doc.text(cleanPdfText(bestRm > 0 ? `${Math.round(bestRm)} kg` : '-'), marginX + 64, y + 4.5);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(65, 55, 48);
+    doc.text(cleanPdfText(relStr), marginX + 98, y + 4.5);
+    doc.text(cleanPdfText(target > 0 ? `${target} kg` : 'Sem meta'), marginX + 134, y + 4.5);
+
+    doc.setFont('helvetica', 'bold');
+    if (pctTarget >= 100) doc.setTextColor(34, 139, 94);
+    else if (pctTarget >= 75) doc.setTextColor(184, 138, 34);
+    else doc.setTextColor(105, 92, 82);
+    doc.text(
+      cleanPdfText(target > 0 ? `${pctTarget}%` : '-'),
+      pageWidth - marginX - 3,
+      y + 4.5,
+      { align: 'right' }
+    );
+    y += 6.6;
+  });
+
+  // Total SBD Row
+  ensureSpace(8);
+  const totalSbdPct =
+    totalTargetSbd > 0 && sbdTotal > 0 ? Math.min(999, Math.round((sbdTotal / totalTargetSbd) * 100)) : 0;
+  doc.setFillColor(237, 228, 210);
+  doc.rect(marginX, y, contentWidth, 7, 'F');
+  doc.setDrawColor(184, 138, 34);
+  doc.line(marginX, y + 7, marginX + contentWidth, y + 7);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8);
+  doc.setTextColor(28, 22, 20);
+  doc.text('Total SBD (Agach. + Supino + Terra)', marginX + 3, y + 4.8);
+  doc.text(cleanPdfText(sbdTotal > 0 ? `${Math.round(sbdTotal)} kg` : '-'), marginX + 64, y + 4.8);
+  doc.text(cleanPdfText(sbdRatio ? `${sbdRatio}x PC` : '-'), marginX + 98, y + 4.8);
+  doc.text(cleanPdfText(totalTargetSbd > 0 ? `${Math.round(totalTargetSbd)} kg` : '-'), marginX + 134, y + 4.8);
+  doc.text(
+    cleanPdfText(totalTargetSbd > 0 ? `${totalSbdPct}%` : '-'),
+    pageWidth - marginX - 3,
+    y + 4.8,
+    { align: 'right' }
+  );
+  y += 11;
+
+  // Section 2: All-Time Personal Records per Exercise
+  drawSectionHeading(
+    '2. Quadro Geral de Recordes por Exercicio (PRs)',
+    'Melhor marca historica registrada, e1RM maximo, data do recorde e progressao recente'
+  );
+
+  if (prItems.length > 0) {
+    const drawPrTableHeader = () => {
+      doc.setFillColor(48, 32, 28);
+      doc.rect(marginX, y, contentWidth, 6.5, 'F');
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.1);
+      doc.setTextColor(242, 232, 210);
+      doc.text('EXERCICIO', marginX + 3, y + 4.4);
+      doc.text('RECORDE MAX', marginX + 60, y + 4.4);
+      doc.text('MELHOR e1RM', marginX + 93, y + 4.4);
+      doc.text('DATA PR', marginX + 118, y + 4.4);
+      doc.text('ULTIMA / DELTA', marginX + 140, y + 4.4);
+      doc.text('STATUS', pageWidth - marginX - 3, y + 4.4, { align: 'right' });
+      y += 6.5;
+    };
+    drawPrTableHeader();
+
+    prItems.forEach((item, idx) => {
+      ensureSpace(6.8, drawPrTableHeader);
+      if (idx % 2 === 1) {
+        doc.setFillColor(250, 247, 242);
+        doc.rect(marginX, y, contentWidth, 6.6, 'F');
+      }
+      doc.setDrawColor(230, 222, 210);
+      doc.line(marginX, y + 6.6, marginX + contentWidth, y + 6.6);
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.4);
+      doc.setTextColor(28, 22, 20);
+      doc.text(cleanPdfText(item.liftName).slice(0, 30), marginX + 3, y + 4.5);
+
+      doc.setTextColor(184, 138, 34);
+      doc.text(cleanPdfText(`${item.bestWeight} kg x ${item.bestReps}`), marginX + 60, y + 4.5);
+
+      doc.setFont('helvetica', 'normal');
+      doc.setTextColor(28, 22, 20);
+      doc.text(cleanPdfText(`${item.bestE1rm} kg`), marginX + 93, y + 4.5);
+      doc.setTextColor(95, 85, 76);
+      doc.text(cleanPdfText(formatDateBR(item.bestDate)), marginX + 118, y + 4.5);
+
+      const deltaSuffix =
+        item.deltaWeightKg !== null && item.deltaWeightKg !== 0
+          ? ` (${item.deltaWeightKg > 0 ? '+' : ''}${item.deltaWeightKg})`
+          : '';
+      if (item.deltaWeightKg !== null && item.deltaWeightKg > 0) doc.setTextColor(34, 139, 94);
+      else if (item.deltaWeightKg !== null && item.deltaWeightKg < 0) doc.setTextColor(192, 38, 28);
+      else doc.setTextColor(65, 55, 48);
+      doc.text(cleanPdfText(`${item.latestWeight} kg${deltaSuffix}`), marginX + 140, y + 4.5);
+
+      doc.setFont('helvetica', 'bold');
+      const statusLabel = item.isAllTimePR
+        ? 'PR Atual'
+        : item.hasSurpassedPrevious
+        ? 'Avanco'
+        : item.sessionsCount > 1
+        ? 'Historico'
+        : '1o Reg.';
+      if (item.isAllTimePR) doc.setTextColor(184, 138, 34);
+      else if (item.hasSurpassedPrevious) doc.setTextColor(34, 139, 94);
+      else doc.setTextColor(105, 92, 82);
+      doc.text(cleanPdfText(statusLabel), pageWidth - marginX - 3, y + 4.5, { align: 'right' });
+
+      y += 6.6;
+    });
+    y += 5;
+  } else {
+    ensureSpace(12);
+    doc.setFillColor(250, 247, 242);
+    doc.roundedRect(marginX, y, contentWidth, 10, 1.5, 1.5, 'F');
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8);
+    doc.setTextColor(105, 92, 82);
+    doc.text(
+      cleanPdfText('Nenhum registro de carga executado ou manual encontrado para este aluno ainda.'),
+      marginX + 4,
+      y + 6.2
+    );
+    y += 14;
+  }
+
+  // Section 3: Recent Surpassed PRs Highlights
+  const recentPrHighlights = prItems.filter((item) => item.hasSurpassedPrevious && item.deltaWeightKg !== null);
+  if (recentPrHighlights.length > 0) {
+    drawSectionHeading(
+      '3. Destaques de Progressao Recente',
+      'Exercicios onde o atleta superou a marca anterior'
+    );
+
+    recentPrHighlights.slice(0, 12).forEach((item, idx) => {
+      ensureSpace(6.8);
+      if (idx % 2 === 1) {
+        doc.setFillColor(250, 247, 242);
+        doc.rect(marginX, y, contentWidth, 6.4, 'F');
+      }
+      doc.setDrawColor(230, 222, 210);
+      doc.line(marginX, y + 6.4, marginX + contentWidth, y + 6.4);
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.6);
+      doc.setTextColor(28, 22, 20);
+      doc.text(cleanPdfText(item.liftName).slice(0, 34), marginX + 3, y + 4.3);
+
+      doc.setFont('helvetica', 'normal');
+      doc.setTextColor(80, 70, 62);
+      doc.text(
+        cleanPdfText(
+          `De ${item.previousWeight ?? '-'} kg para ${item.latestWeight} kg x ${item.latestReps} em ${formatDateBR(item.latestDate)}`
+        ),
+        marginX + 64,
+        y + 4.3
+      );
+
+      doc.setFont('helvetica', 'bold');
+      doc.setTextColor(34, 139, 94);
+      const pctTxt =
+        item.deltaWeightPct !== null
+          ? ` (+${item.deltaWeightPct}%)`
+          : '';
+      doc.text(
+        cleanPdfText(`+${item.deltaWeightKg} kg${pctTxt}`),
+        pageWidth - marginX - 3,
+        y + 4.3,
+        { align: 'right' }
+      );
+      y += 6.4;
+    });
+  }
+
+  // Page numbers & footer on all pages
+  const totalPages = doc.getNumberOfPages();
+  for (let p = 1; p <= totalPages; p++) {
+    doc.setPage(p);
+    doc.setDrawColor(224, 214, 198);
+    doc.line(marginX, pageHeight - 11, pageWidth - marginX, pageHeight - 11);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.5);
+    doc.setTextColor(105, 92, 82);
+    doc.text(
+      cleanPdfText(`${store.name || 'Team John'} · Recordes Pessoais de ${student.name}`),
+      marginX,
+      pageHeight - 6.5
+    );
+    doc.text(`Pagina ${p} de ${totalPages}`, pageWidth - marginX, pageHeight - 6.5, {
+      align: 'right',
+    });
+  }
+
+  const filename = `recordes_${slugifyFilename(student.name)}_${iso(new Date())}.pdf`;
+  return deliverPDF(doc, filename);
+};
+
