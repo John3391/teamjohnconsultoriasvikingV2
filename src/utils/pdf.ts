@@ -4,6 +4,7 @@ import { DietDayKey, Student, StudentDietPlan, TeamStore, WeekPeriod } from '../
 import {
   LIFTS,
   RPG_CHAIN_LABELS,
+  e1,
   formatBRL,
   formatDateBR,
   generateWarmupRoutine,
@@ -25,6 +26,7 @@ import {
   parseExercisePrescription,
   resolveTopSetBackOffConfig,
 } from './calc';
+import type { StudentVolumeSummary, UnifiedPerformanceSession } from './performance';
 import {
   DIET_DAY_META,
   DIET_DAY_ORDER,
@@ -940,29 +942,25 @@ const findCleanPageBreakY = (
   return idealEndY;
 };
 
-export interface ExportElementToPDFOptions {
+export interface CaptureSanitizedCanvasOptions {
   element: HTMLElement;
-  filename: string;
   backgroundColor?: string;
-  marginMm?: number;
   windowWidth?: number;
-  imageType?: 'PNG' | 'JPEG';
+  scale?: number;
 }
 
-export const exportHtmlElementToPDF = async ({
+const captureSanitizedElementCanvas = async ({
   element,
-  filename,
   backgroundColor = '#080505',
-  marginMm = 8,
   windowWidth = 1100,
-  imageType = 'JPEG',
-}: ExportElementToPDFOptions): Promise<PDFExportResult> => {
+  scale = 2,
+}: CaptureSanitizedCanvasOptions): Promise<HTMLCanvasElement> => {
   try {
     await (document as unknown as { fonts?: { ready: Promise<unknown> } }).fonts?.ready;
   } catch {}
 
   const canvas = await html2canvas(element, {
-    scale: 2,
+    scale,
     backgroundColor,
     useCORS: true,
     allowTaint: false,
@@ -977,6 +975,13 @@ export const exportHtmlElementToPDF = async ({
         !!n && typeof n === 'object' && (n as Node).nodeType === 1 && 'style' in n;
 
       // 1. Ensure cloned element has stable target layout width & unhides hidden offscreen containers
+      if (clonedEl.classList.contains('hidden')) {
+        clonedEl.classList.remove('hidden');
+        clonedEl.style.display = 'block';
+      }
+      clonedEl.style.position = 'static';
+      clonedEl.style.left = 'auto';
+      clonedEl.style.top = 'auto';
       clonedEl.style.width = `${windowWidth}px`;
       clonedEl.style.maxWidth = 'none';
       clonedEl.style.boxSizing = 'border-box';
@@ -984,6 +989,10 @@ export const exportHtmlElementToPDF = async ({
       let cur: HTMLElement | null = clonedEl as HTMLElement;
       while (cur && cur.tagName !== 'BODY') {
         const s = cur.style;
+        if (cur.classList.contains('hidden') || s.display === 'none') {
+          cur.classList.remove('hidden');
+          s.display = 'block';
+        }
         if (cur.classList.contains('opacity-0') || s.opacity === '0') s.opacity = '1';
         if (cur.classList.contains('h-0') || s.height === '0px') s.height = 'auto';
         if (cur.classList.contains('w-0') || s.width === '0px') s.width = `${windowWidth}px`;
@@ -1148,6 +1157,33 @@ export const exportHtmlElementToPDF = async ({
         // Ignore styleSheets iteration errors
       }
     },
+  });
+
+  return canvas;
+};
+
+export interface ExportElementToPDFOptions {
+  element: HTMLElement;
+  filename: string;
+  backgroundColor?: string;
+  marginMm?: number;
+  windowWidth?: number;
+  imageType?: 'PNG' | 'JPEG';
+}
+
+export const exportHtmlElementToPDF = async ({
+  element,
+  filename,
+  backgroundColor = '#080505',
+  marginMm = 8,
+  windowWidth = 1100,
+  imageType = 'JPEG',
+}: ExportElementToPDFOptions): Promise<PDFExportResult> => {
+  const canvas = await captureSanitizedElementCanvas({
+    element,
+    backgroundColor,
+    windowWidth,
+    scale: 2,
   });
 
   if (canvas.width <= 0 || canvas.height <= 0) {
@@ -2338,5 +2374,502 @@ export const exportPrescribedDietPDF = async (
   }
 
   const filename = `dieta_prescrita_${slugifyFilename(student.name)}_${versionTag}_${iso(new Date())}.pdf`;
+  return deliverPDF(doc, filename);
+};
+
+export interface StrengthPrSummaryItem {
+  liftName: string;
+  latestWeight: number;
+  latestReps: number;
+  latestE1rm: number;
+  latestDate: string;
+  previousWeight: number | null;
+  deltaWeightKg: number | null;
+  deltaWeightPct: number | null;
+  isAllTimePR: boolean;
+  hasSurpassedPrevious: boolean;
+}
+
+export interface ExportStrengthEvolutionPDFOptions {
+  store: TeamStore;
+  student: Student;
+  chartsContainer?: HTMLElement | null;
+  periodLabel?: string;
+  currentBw: number;
+  unifiedSessions: UnifiedPerformanceSession[];
+  weeklyVolumeSummary: StudentVolumeSummary;
+  prItems: StrengthPrSummaryItem[];
+  aggSeries: Array<{ name: string; values: Array<number | null> }>;
+  latestRmByLift: Record<string, number>;
+}
+
+export const exportStrengthEvolutionPDF = async ({
+  store,
+  student,
+  chartsContainer,
+  periodLabel = 'Mensal',
+  currentBw,
+  unifiedSessions,
+  weeklyVolumeSummary,
+  prItems,
+  aggSeries,
+  latestRmByLift,
+}: ExportStrengthEvolutionPDFOptions): Promise<PDFExportResult> => {
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const marginX = 12;
+  const contentWidth = pageWidth - marginX * 2;
+  const bottomLimit = pageHeight - 16;
+
+  let y = 12;
+  const ensureSpace = (neededMm: number, onNewPage?: () => void) => {
+    if (y + neededMm > bottomLimit) {
+      doc.addPage();
+      y = 14;
+      onNewPage?.();
+    }
+  };
+
+  const drawSectionHeading = (title: string, subtitle?: string) => {
+    ensureSpace(subtitle ? 14 : 10);
+    doc.setFillColor(33, 19, 18);
+    doc.roundedRect(marginX, y, contentWidth, subtitle ? 9.5 : 6.8, 1.2, 1.2, 'F');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.8);
+    doc.setTextColor(217, 172, 60);
+    doc.text(cleanPdfText(title), marginX + 3, y + 4.6);
+    if (subtitle) {
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(7.2);
+      doc.setTextColor(224, 214, 198);
+      doc.text(cleanPdfText(subtitle), marginX + 3, y + 8.1);
+    }
+    y += (subtitle ? 9.5 : 6.8) + 1.5;
+  };
+
+  // Top Header Banner
+  doc.setFillColor(21, 12, 12);
+  doc.roundedRect(marginX, y, contentWidth, 24, 2.5, 2.5, 'F');
+  doc.setDrawColor(217, 172, 60);
+  doc.roundedRect(marginX, y, contentWidth, 24, 2.5, 2.5, 'S');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(13);
+  doc.setTextColor(217, 172, 60);
+  doc.text(cleanPdfText(store.name || 'Team John Consultorias').toUpperCase(), marginX + 4, y + 7.5);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9.5);
+  doc.setTextColor(242, 232, 210);
+  doc.text(
+    cleanPdfText(`Relatorio de Evolucao de Forca, Graficos e Progresso (${periodLabel})`),
+    marginX + 4,
+    y + 13.8
+  );
+  doc.setFontSize(7.8);
+  doc.setTextColor(185, 168, 150);
+  doc.text(
+    cleanPdfText(
+      `Atleta: ${student.name} (${student.mod}) | Peso Atual: ${currentBw || 0} kg | Emitido em ${formatDateBR(iso(new Date()))}`
+    ),
+    marginX + 4,
+    y + 19.8
+  );
+  y += 28;
+
+  // Section 1: Main Lifts (SBD) e1RM & Goals Table
+  drawSectionHeading(
+    '1. Resumo de Forca Maxima (e1RM) e Metas',
+    'Comparativo entre e1RM atual, metas definidas e variacao no periodo selecionado'
+  );
+
+  const drawLiftHeader = () => {
+    doc.setFillColor(48, 32, 28);
+    doc.rect(marginX, y, contentWidth, 6.5, 'F');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.5);
+    doc.setTextColor(242, 232, 210);
+    doc.text('LEVANTAMENTO', marginX + 3, y + 4.4);
+    doc.text('e1RM ATUAL', marginX + 58, y + 4.4);
+    doc.text('META ALVO', marginX + 92, y + 4.4);
+    doc.text('% DA META', marginX + 126, y + 4.4);
+    doc.text('VARIACAO', pageWidth - marginX - 3, y + 4.4, { align: 'right' });
+    y += 6.5;
+  };
+  drawLiftHeader();
+
+  let totalCurrentSbd = 0;
+  let totalTargetSbd = 0;
+  let totalDiffSbd = 0;
+
+  LIFTS.forEach((liftName, idx) => {
+    const seriesEntry = aggSeries.find((s) => s.name === liftName);
+    const valid = (seriesEntry?.values || []).filter((v): v is number => v !== null);
+    const current = valid.length ? valid[valid.length - 1] : latestRmByLift[liftName] || student.rm?.[liftName] || 0;
+    const diff = valid.length > 1 ? Math.round((current - valid[0]) * 10) / 10 : 0;
+    const target = student.rmTargets?.[liftName] ?? student.rmGoals?.[liftName]?.target ?? 0;
+    const pctTarget = target > 0 ? Math.min(999, Math.round((current / target) * 100)) : 0;
+
+    totalCurrentSbd += current;
+    totalTargetSbd += target;
+    totalDiffSbd += diff;
+
+    ensureSpace(7, drawLiftHeader);
+    if (idx % 2 === 1) {
+      doc.setFillColor(250, 247, 242);
+      doc.rect(marginX, y, contentWidth, 6.8, 'F');
+    }
+    doc.setDrawColor(230, 222, 210);
+    doc.line(marginX, y + 6.8, marginX + contentWidth, y + 6.8);
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8);
+    doc.setTextColor(28, 22, 20);
+    doc.text(cleanPdfText(liftName), marginX + 3, y + 4.6);
+    doc.text(cleanPdfText(current > 0 ? `${current} kg` : '-'), marginX + 58, y + 4.6);
+    doc.setFont('helvetica', 'normal');
+    doc.text(cleanPdfText(target > 0 ? `${target} kg` : 'Sem meta'), marginX + 92, y + 4.6);
+    doc.text(cleanPdfText(target > 0 ? `${pctTarget}%` : '-'), marginX + 126, y + 4.6);
+
+    doc.setFont('helvetica', 'bold');
+    if (diff > 0) doc.setTextColor(34, 139, 94);
+    else if (diff < 0) doc.setTextColor(192, 38, 28);
+    else doc.setTextColor(105, 92, 82);
+    doc.text(
+      cleanPdfText(`${diff > 0 ? '+' : ''}${diff} kg`),
+      pageWidth - marginX - 3,
+      y + 4.6,
+      { align: 'right' }
+    );
+    y += 6.8;
+  });
+
+  // Total SBD Row
+  ensureSpace(8);
+  const totalPctSbd = totalTargetSbd > 0 ? Math.min(999, Math.round((totalCurrentSbd / totalTargetSbd) * 100)) : 0;
+  doc.setFillColor(237, 228, 210);
+  doc.rect(marginX, y, contentWidth, 7, 'F');
+  doc.setDrawColor(184, 138, 34);
+  doc.line(marginX, y + 7, marginX + contentWidth, y + 7);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.2);
+  doc.setTextColor(28, 22, 20);
+  doc.text('Total SBD', marginX + 3, y + 4.8);
+  doc.text(cleanPdfText(`${Math.round(totalCurrentSbd)} kg`), marginX + 58, y + 4.8);
+  doc.text(cleanPdfText(totalTargetSbd > 0 ? `${Math.round(totalTargetSbd)} kg` : '-'), marginX + 92, y + 4.8);
+  doc.text(cleanPdfText(totalTargetSbd > 0 ? `${totalPctSbd}%` : '-'), marginX + 126, y + 4.8);
+  doc.text(
+    cleanPdfText(`${totalDiffSbd > 0 ? '+' : ''}${Math.round(totalDiffSbd * 10) / 10} kg`),
+    pageWidth - marginX - 3,
+    y + 4.8,
+    { align: 'right' }
+  );
+  y += 11;
+
+  // Section 2: Personal Records (PRs) Table
+  if (prItems.length > 0) {
+    drawSectionHeading(
+      '2. Recordes Pessoais (PRs) e Evolucao por Exercicio',
+      'Desempenho mais recente comparado ao registro anterior'
+    );
+    const drawPrHeader = () => {
+      doc.setFillColor(48, 32, 28);
+      doc.rect(marginX, y, contentWidth, 6.5, 'F');
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.4);
+      doc.setTextColor(242, 232, 210);
+      doc.text('EXERCICIO', marginX + 3, y + 4.4);
+      doc.text('CARGA ATUAL', marginX + 68, y + 4.4);
+      doc.text('ANTERIOR', marginX + 102, y + 4.4);
+      doc.text('EVOLUCAO', marginX + 128, y + 4.4);
+      doc.text('STATUS', pageWidth - marginX - 3, y + 4.4, { align: 'right' });
+      y += 6.5;
+    };
+    drawPrHeader();
+
+    prItems.slice(0, 18).forEach((item, idx) => {
+      ensureSpace(6.8, drawPrHeader);
+      if (idx % 2 === 1) {
+        doc.setFillColor(250, 247, 242);
+        doc.rect(marginX, y, contentWidth, 6.6, 'F');
+      }
+      doc.setDrawColor(230, 222, 210);
+      doc.line(marginX, y + 6.6, marginX + contentWidth, y + 6.6);
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.6);
+      doc.setTextColor(28, 22, 20);
+      doc.text(cleanPdfText(item.liftName).slice(0, 34), marginX + 3, y + 4.5);
+
+      doc.setFont('helvetica', 'normal');
+      doc.text(cleanPdfText(`${item.latestWeight} kg x ${item.latestReps}`), marginX + 68, y + 4.5);
+      doc.text(
+        cleanPdfText(item.previousWeight !== null ? `${item.previousWeight} kg` : '-'),
+        marginX + 102,
+        y + 4.5
+      );
+
+      const deltaStr =
+        item.deltaWeightKg !== null
+          ? `${item.deltaWeightKg > 0 ? '+' : ''}${item.deltaWeightKg} kg${
+              item.deltaWeightPct !== null ? ` (${item.deltaWeightPct > 0 ? '+' : ''}${item.deltaWeightPct}%)` : ''
+            }`
+          : `e1RM ${item.latestE1rm} kg`;
+      doc.setFont('helvetica', 'bold');
+      if (item.deltaWeightKg !== null && item.deltaWeightKg > 0) doc.setTextColor(34, 139, 94);
+      else if (item.deltaWeightKg !== null && item.deltaWeightKg < 0) doc.setTextColor(192, 38, 28);
+      else doc.setTextColor(105, 92, 82);
+      doc.text(cleanPdfText(deltaStr), marginX + 128, y + 4.5);
+
+      const statusLabel = item.isAllTimePR
+        ? 'Personal Record'
+        : item.hasSurpassedPrevious
+        ? 'Novo Avanco'
+        : 'Estavel';
+      if (item.hasSurpassedPrevious) doc.setTextColor(184, 138, 34);
+      else doc.setTextColor(105, 92, 82);
+      doc.text(cleanPdfText(statusLabel), pageWidth - marginX - 3, y + 4.5, { align: 'right' });
+
+      y += 6.6;
+    });
+    y += 4.5;
+  }
+
+  // Section 3: Weekly Volume Table
+  if (weeklyVolumeSummary.weeks.length > 0) {
+    drawSectionHeading(
+      '3. Volume Semanal (Prescrito vs Realizado)',
+      `Adesao Geral: ${weeklyVolumeSummary.adherencePct}% | Executado Total: ${weeklyVolumeSummary.totalExecutedTons} t`
+    );
+    const drawVolHeader = () => {
+      doc.setFillColor(48, 32, 28);
+      doc.rect(marginX, y, contentWidth, 6.5, 'F');
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.4);
+      doc.setTextColor(242, 232, 210);
+      doc.text('SEMANA', marginX + 3, y + 4.4);
+      doc.text('FASE', marginX + 44, y + 4.4);
+      doc.text('PRESCRITO', marginX + 88, y + 4.4);
+      doc.text('REALIZADO', marginX + 122, y + 4.4);
+      doc.text('ADESAO', pageWidth - marginX - 3, y + 4.4, { align: 'right' });
+      y += 6.5;
+    };
+    drawVolHeader();
+
+    weeklyVolumeSummary.weeks.slice(-12).forEach((wk, idx) => {
+      ensureSpace(6.8, drawVolHeader);
+      if (idx % 2 === 1) {
+        doc.setFillColor(250, 247, 242);
+        doc.rect(marginX, y, contentWidth, 6.5, 'F');
+      }
+      doc.setDrawColor(230, 222, 210);
+      doc.line(marginX, y + 6.5, marginX + contentWidth, y + 6.5);
+
+      const adherence =
+        wk.prescribedVolumeKg > 0
+          ? Math.round((wk.executedVolumeKg / wk.prescribedVolumeKg) * 100)
+          : wk.executedVolumeKg > 0
+          ? 100
+          : 0;
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.6);
+      doc.setTextColor(28, 22, 20);
+      doc.text(cleanPdfText(wk.weekLabel || `Sem ${wk.weekIndex + 1}`), marginX + 3, y + 4.4);
+      doc.setFont('helvetica', 'normal');
+      doc.text(cleanPdfText(wk.phase || 'Base'), marginX + 44, y + 4.4);
+      doc.text(cleanPdfText(`${wk.prescribedTons} t`), marginX + 88, y + 4.4);
+      doc.setFont('helvetica', 'bold');
+      doc.text(cleanPdfText(`${wk.executedTons} t`), marginX + 122, y + 4.4);
+
+      if (adherence >= 85) doc.setTextColor(34, 139, 94);
+      else if (adherence >= 50) doc.setTextColor(184, 138, 34);
+      else doc.setTextColor(105, 92, 82);
+      doc.text(cleanPdfText(`${adherence}%`), pageWidth - marginX - 3, y + 4.4, { align: 'right' });
+
+      y += 6.5;
+    });
+    y += 4.5;
+  }
+
+  // Section 4: Bodyweight History Table
+  const sortedBw = [...(student.bwLogs || [])].sort((a, b) => (a.d < b.d ? -1 : 1));
+  if (sortedBw.length > 0) {
+    drawSectionHeading(
+      '4. Historico de Peso Corporal',
+      'Ultimas pesagens registradas pelo atleta e treinador'
+    );
+    const drawBwHeader = () => {
+      doc.setFillColor(48, 32, 28);
+      doc.rect(marginX, y, contentWidth, 6.5, 'F');
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.4);
+      doc.setTextColor(242, 232, 210);
+      doc.text('DATA', marginX + 3, y + 4.4);
+      doc.text('PESO CORPORAL', marginX + 62, y + 4.4);
+      doc.text('VARIACAO', pageWidth - marginX - 3, y + 4.4, { align: 'right' });
+      y += 6.5;
+    };
+    drawBwHeader();
+
+    const recentBw = sortedBw.slice(-12).reverse();
+    recentBw.forEach((entry, idx) => {
+      ensureSpace(6.5, drawBwHeader);
+      if (idx % 2 === 1) {
+        doc.setFillColor(250, 247, 242);
+        doc.rect(marginX, y, contentWidth, 6.4, 'F');
+      }
+      doc.setDrawColor(230, 222, 210);
+      doc.line(marginX, y + 6.4, marginX + contentWidth, y + 6.4);
+
+      const prevEntry = recentBw[idx + 1];
+      const deltaBw = prevEntry ? Math.round((entry.bw - prevEntry.bw) * 10) / 10 : null;
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(7.6);
+      doc.setTextColor(28, 22, 20);
+      doc.text(cleanPdfText(formatDateBR(entry.d)), marginX + 3, y + 4.4);
+      doc.setFont('helvetica', 'bold');
+      doc.text(cleanPdfText(`${entry.bw} kg`), marginX + 62, y + 4.4);
+
+      doc.setFont('helvetica', 'normal');
+      if (deltaBw !== null && deltaBw > 0) doc.setTextColor(184, 138, 34);
+      else if (deltaBw !== null && deltaBw < 0) doc.setTextColor(34, 139, 94);
+      else doc.setTextColor(105, 92, 82);
+      doc.text(
+        cleanPdfText(deltaBw !== null ? `${deltaBw > 0 ? '+' : ''}${deltaBw} kg` : '-'),
+        pageWidth - marginX - 3,
+        y + 4.4,
+        { align: 'right' }
+      );
+      y += 6.4;
+    });
+    y += 4.5;
+  }
+
+  // Section 5: Consolidated Strength Sessions Table
+  if (unifiedSessions.length > 0) {
+    drawSectionHeading(
+      '5. Tabela de Registros de Carga (Treinos e Manuais)',
+      `Exibindo os ${Math.min(25, unifiedSessions.length)} registros mais recentes`
+    );
+    const drawLogHeader = () => {
+      doc.setFillColor(48, 32, 28);
+      doc.rect(marginX, y, contentWidth, 6.5, 'F');
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.4);
+      doc.setTextColor(242, 232, 210);
+      doc.text('DATA', marginX + 3, y + 4.4);
+      doc.text('EXERCICIO', marginX + 28, y + 4.4);
+      doc.text('ORIGEM', marginX + 104, y + 4.4);
+      doc.text('CARGA x REPS', marginX + 130, y + 4.4);
+      doc.text('e1RM', pageWidth - marginX - 3, y + 4.4, { align: 'right' });
+      y += 6.5;
+    };
+    drawLogHeader();
+
+    unifiedSessions
+      .slice(-25)
+      .reverse()
+      .forEach((sess, idx) => {
+        ensureSpace(6.5, drawLogHeader);
+        if (idx % 2 === 1) {
+          doc.setFillColor(250, 247, 242);
+          doc.rect(marginX, y, contentWidth, 6.4, 'F');
+        }
+        doc.setDrawColor(230, 222, 210);
+        doc.line(marginX, y + 6.4, marginX + contentWidth, y + 6.4);
+
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(7.5);
+        doc.setTextColor(28, 22, 20);
+        doc.text(cleanPdfText(formatDateBR(sess.dateISO)), marginX + 3, y + 4.3);
+        doc.setFont('helvetica', 'bold');
+        doc.text(cleanPdfText(sess.liftName).slice(0, 38), marginX + 28, y + 4.3);
+        doc.setFont('helvetica', 'normal');
+        doc.setTextColor(105, 92, 82);
+        doc.text(sess.source === 'workout' ? 'Treino' : 'Manual', marginX + 104, y + 4.3);
+        doc.setFont('helvetica', 'bold');
+        doc.setTextColor(28, 22, 20);
+        const setsStr = sess.sets > 1 ? ` (${sess.sets}s)` : '';
+        doc.text(cleanPdfText(`${sess.weight} kg x ${sess.reps}${setsStr}`), marginX + 130, y + 4.3);
+        doc.setTextColor(184, 138, 34);
+        const est = Math.round(sess.e1rm || e1(sess.weight, sess.reps));
+        doc.text(cleanPdfText(`${est} kg`), pageWidth - marginX - 3, y + 4.3, { align: 'right' });
+
+        y += 6.4;
+      });
+    y += 4.5;
+  }
+
+  // Section 6: Embedded High-Res Charts captured via html2canvas
+  if (chartsContainer) {
+    const rawCards = Array.from(
+      chartsContainer.querySelectorAll<HTMLElement>('[data-pdf-chart-card]')
+    );
+    const chartTargets = rawCards.length > 0 ? rawCards : [chartsContainer];
+
+    if (chartTargets.length > 0) {
+      doc.addPage();
+      y = 14;
+      drawSectionHeading(
+        '6. Graficos de Evolucao e Desempenho',
+        'Visualizacoes geradas a partir dos treinos prescritos e registros do atleta'
+      );
+
+      for (const cardEl of chartTargets) {
+        try {
+          const canvas = await captureSanitizedElementCanvas({
+            element: cardEl,
+            backgroundColor: '#080505',
+            windowWidth: 1040,
+            scale: 2,
+          });
+          if (canvas.width <= 0 || canvas.height <= 0) continue;
+
+          let drawWidthMm = contentWidth;
+          let drawHeightMm = (canvas.height * drawWidthMm) / canvas.width;
+          const maxPageCardHeight = bottomLimit - 18;
+          if (drawHeightMm > maxPageCardHeight) {
+            const ratio = maxPageCardHeight / drawHeightMm;
+            drawHeightMm = maxPageCardHeight;
+            drawWidthMm = drawWidthMm * ratio;
+          }
+
+          if (y + drawHeightMm > bottomLimit) {
+            doc.addPage();
+            y = 14;
+          }
+
+          const xOffset = marginX + (contentWidth - drawWidthMm) / 2;
+          const imgData = canvas.toDataURL('image/jpeg', 0.92);
+          doc.addImage(imgData, 'JPEG', xOffset, y, drawWidthMm, drawHeightMm);
+          y += drawHeightMm + 4;
+        } catch (cardErr) {
+          console.warn('Chart card skipped during PDF export:', cardErr);
+        }
+      }
+    }
+  }
+
+  // Page numbers & footer on all pages
+  const totalPages = doc.getNumberOfPages();
+  for (let p = 1; p <= totalPages; p++) {
+    doc.setPage(p);
+    doc.setDrawColor(224, 214, 198);
+    doc.line(marginX, pageHeight - 11, pageWidth - marginX, pageHeight - 11);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.5);
+    doc.setTextColor(105, 92, 82);
+    doc.text(
+      cleanPdfText(`${store.name || 'Team John'} · Evolucao de Forca de ${student.name}`),
+      marginX,
+      pageHeight - 6.5
+    );
+    doc.text(`Pagina ${p} de ${totalPages}`, pageWidth - marginX, pageHeight - 6.5, {
+      align: 'right',
+    });
+  }
+
+  const filename = `evolucao_forca_${slugifyFilename(student.name)}_${iso(new Date())}.pdf`;
   return deliverPDF(doc, filename);
 };

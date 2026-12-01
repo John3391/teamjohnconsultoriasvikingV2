@@ -29,10 +29,12 @@ import { PWAInstallButton } from '../components/PWAInstallButton';
 import { NotificationPreferencesPanel } from '../components/NotificationPreferencesPanel';
 import { MealNotificationsPanel } from '../components/MealNotificationsPanel';
 import { ReminderPreferencesPanel } from '../components/ReminderPreferencesPanel';
+import { WorkoutReminderPanel } from '../components/WorkoutReminderPanel';
 import { HealthDashboardSection } from '../components/HealthDashboardSection';
 import { AnamnesisScheduleSection } from '../components/AnamnesisScheduleSection';
 import { StudentPasswordResetModal } from '../components/StudentPasswordResetModal';
 import { FirebaseStorageBackupView } from '../components/FirebaseStorageBackupView';
+import { getStudentWorkoutReminderSettings } from '../utils/workoutReminder';
 import {
   Camera,
   LogOut,
@@ -60,6 +62,9 @@ import {
   KeyRound,
   ShieldCheck,
   Cloud,
+  SlidersHorizontal,
+  BellRing,
+  Clock,
 } from 'lucide-react';
 
 interface PerfilViewProps {
@@ -82,7 +87,13 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
   onLogout,
 }) => {
   const effectiveViewerRole: 'c' | 'a' = viewerRole ?? (readOnly ? 'a' : 'c');
-  const [activeProfileTab, setActiveProfileTab] = useState<'geral' | 'refeicoes' | 'macros' | 'backups'>('geral');
+  const [activeProfileTab, setActiveProfileTab] = useState<
+    'geral' | 'preferencias' | 'refeicoes' | 'macros' | 'backups'
+  >('geral');
+  const workoutReminderSettings = useMemo(
+    () => getStudentWorkoutReminderSettings(student),
+    [student]
+  );
   const [editingRmGoals, setEditingRmGoals] = useState(false);
   const [draftTargets, setDraftTargets] = useState<Record<string, number>>({});
   const [draftDeadlines, setDraftDeadlines] = useState<Record<string, string>>({});
@@ -407,7 +418,7 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
       {/* Profile Navigation Tabs */}
       <div
         className={`grid ${
-          effectiveViewerRole === 'c' ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3'
+          effectiveViewerRole === 'c' ? 'grid-cols-2 sm:grid-cols-5' : 'grid-cols-2 sm:grid-cols-4'
         } gap-1.5 sm:gap-2 p-1.5 rounded-2xl bg-[#150c0c] border border-[#3b1b18]`}
       >
         <button
@@ -421,6 +432,29 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
         >
           <User className="w-4 h-4 flex-none" />
           <span className="truncate">Perfil</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveProfileTab('preferencias')}
+          className={`min-h-[44px] py-2.5 px-2 sm:px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+            activeProfileTab === 'preferencias'
+              ? 'bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] shadow-md'
+              : 'text-[#ab9a86] hover:text-[#f2e8d2] hover:bg-[#211312]'
+          }`}
+        >
+          <SlidersHorizontal className="w-4 h-4 flex-none" />
+          <span className="truncate">Preferências</span>
+          {workoutReminderSettings.enabled && (
+            <span
+              className={`hidden sm:inline-block px-1.5 py-0.5 rounded text-[10px] tabular-nums ${
+                activeProfileTab === 'preferencias'
+                  ? 'bg-[#17130a]/15 text-[#17130a]'
+                  : 'bg-emerald-500/15 border border-emerald-500/40 text-emerald-300'
+              }`}
+            >
+              {workoutReminderSettings.time}
+            </span>
+          )}
         </button>
         <button
           type="button"
@@ -675,26 +709,46 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
             onUpdateStore={onUpdateStore}
           />
 
-          {/* Preferências de Notificações (Treino, Dieta, Chat e Financeiro · Push & E-mail) */}
-          <NotificationPreferencesPanel
-            student={student}
-            onUpdateStore={onUpdateStore}
-          />
-
-          {/* Configurações de Lembretes de Saúde (Hidratação & Suplementação · Push) */}
-          <ReminderPreferencesPanel
-            id="health-reminders-section"
-            student={student}
-            onUpdateStore={onUpdateStore}
-            readOnly={effectiveViewerRole === 'c' && readOnly}
-          />
-
-          {/* Notificações de Refeições (Horários diários de Push conforme plano do treinador) */}
-          <MealNotificationsPanel
-            student={student}
-            onUpdateStore={onUpdateStore}
-            onOpenMeals={() => setActiveProfileTab('refeicoes')}
-          />
+          {/* Quick Access Card to Preferences & Daily Workout Reminder */}
+          <div className="card-viking p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-start gap-2.5 min-w-0 flex-1">
+              <span className="p-2 rounded-xl bg-[#d9ac3c]/15 text-[#d9ac3c] border border-[#d9ac3c]/40 flex-none">
+                <BellRing className="w-4 h-4" />
+              </span>
+              <div className="min-w-0">
+                <h3 className="font-cinzel text-sm md:text-base font-bold text-[#d9ac3c]">
+                  Preferências &amp; Lembrete Diário de Treino
+                </h3>
+                <p className="text-xs text-[#ab9a86] mt-0.5 flex flex-wrap items-center gap-1.5">
+                  <Clock className="w-3.5 h-3.5 text-[#d9ac3c] shrink-0" />
+                  {workoutReminderSettings.enabled ? (
+                    <span>
+                      Notificação push do treino programada diariamente às{' '}
+                      <strong className="text-emerald-300 tabular-nums">
+                        {workoutReminderSettings.time}
+                      </strong>
+                      .
+                    </span>
+                  ) : (
+                    <span>
+                      Configure o horário do lembrete diário para o início do treino, hidratação, refeições e push no navegador.
+                    </span>
+                  )}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveProfileTab('preferencias');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              className="min-h-[42px] px-4 py-2 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-xs hover:brightness-110 flex items-center gap-1.5 shadow-sm cursor-pointer whitespace-nowrap"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              <span>Abrir Preferências</span>
+            </button>
+          </div>
 
           {/* 1RM Lift Cards */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -1294,6 +1348,34 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
         )}
       </div>
         </>
+      ) : activeProfileTab === 'preferencias' ? (
+        /* Dedicated Student Preferences Screen (Workout Start Reminder + Push + Health + Meal Reminders) */
+        <div className="animate-fade-in space-y-4">
+          <WorkoutReminderPanel
+            id="workout-reminder-section"
+            student={student}
+            onUpdateStore={onUpdateStore}
+            readOnly={effectiveViewerRole === 'c' && readOnly}
+          />
+
+          <NotificationPreferencesPanel
+            student={student}
+            onUpdateStore={onUpdateStore}
+          />
+
+          <ReminderPreferencesPanel
+            id="health-reminders-section"
+            student={student}
+            onUpdateStore={onUpdateStore}
+            readOnly={effectiveViewerRole === 'c' && readOnly}
+          />
+
+          <MealNotificationsPanel
+            student={student}
+            onUpdateStore={onUpdateStore}
+            onOpenMeals={() => setActiveProfileTab('refeicoes')}
+          />
+        </div>
       ) : activeProfileTab === 'refeicoes' ? (
         /* Meal Monitor Tab */
         <div className="animate-fade-in space-y-4">

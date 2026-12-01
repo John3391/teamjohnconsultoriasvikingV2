@@ -428,8 +428,16 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
     return Array.from(tagSet).sort((a, b) => a.localeCompare(b, 'pt-BR'));
   }, [store.students]);
 
+  const normalizeSearchText = (value: string) =>
+    value
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .trim();
+
   const filteredStudents = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const rawQ = normalizeSearchText(searchQuery);
+    const cleanQ = rawQ.replace(/^@+/, '');
     return store.students.filter((s) => {
       if (selectedModalityFilter !== 'all' && s.mod !== selectedModalityFilter) {
         return false;
@@ -443,20 +451,184 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
       ) {
         return false;
       }
-      if (q) {
-        return (
-          s.name.toLowerCase().includes(q) ||
-          s.mod.toLowerCase().includes(q) ||
-          s.user.toLowerCase().includes(q) ||
-          tags.some((t) => t.toLowerCase().includes(q))
-        );
+      if (cleanQ || rawQ) {
+        const nameNorm = normalizeSearchText(s.name || '');
+        const userNorm = normalizeSearchText(s.user || '');
+        const modNorm = normalizeSearchText(s.mod || '');
+        const matchesName = Boolean(cleanQ) && nameNorm.includes(cleanQ);
+        const matchesUser =
+          (Boolean(cleanQ) && userNorm.includes(cleanQ)) ||
+          (Boolean(rawQ) && `@${userNorm}`.includes(rawQ));
+        const matchesMod = Boolean(cleanQ) && modNorm.includes(cleanQ);
+        const matchesTag =
+          Boolean(cleanQ) && tags.some((t) => normalizeSearchText(t).includes(cleanQ));
+        return matchesName || matchesUser || matchesMod || matchesTag;
       }
       return true;
     });
   }, [store.students, selectedModalityFilter, selectedTagFilter, searchQuery]);
 
+  const hasActiveFilter =
+    searchQuery.trim().length > 0 ||
+    selectedModalityFilter !== 'all' ||
+    selectedTagFilter !== 'all';
+
   return (
-    <div className="space-y-6 animate-fade-in">
+    <div className="space-y-5 animate-fade-in">
+      {/* Top Real-Time Student Search Bar */}
+      <div className="card-viking p-3.5 sm:p-4 space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+          <div className="relative flex-1">
+            <Search className="w-4 h-4 text-[#d9ac3c] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Pesquisar aluno por nome ou @usuário..."
+              aria-label="Pesquisar aluno por nome ou nome de usuário"
+              className="w-full bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-xl pl-10 pr-24 py-2.5 text-sm text-[#f2e8d2] placeholder:text-[#ab9a86]/70 focus:outline-none transition-colors"
+            />
+            <div className="absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center gap-1.5">
+              <span className="text-[11px] font-medium text-[#ab9a86] tabular-nums select-none hidden xs:inline sm:inline">
+                {hasActiveFilter
+                  ? `${filteredStudents.length}/${store.students.length}`
+                  : `${store.students.length} aluno${store.students.length === 1 ? '' : 's'}`}
+              </span>
+              {searchQuery.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="Limpar pesquisa"
+                  title="Limpar pesquisa"
+                  className="p-1 rounded-lg text-[#ab9a86] hover:text-[#f2e8d2] hover:bg-[#3b1b18]/60 transition-colors cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Category / Training Modality filter dropdown */}
+          <select
+            value={selectedModalityFilter}
+            onChange={(e) => setSelectedModalityFilter(e.target.value)}
+            aria-label="Filtrar por categoria"
+            className="bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-xl px-3 py-2.5 text-xs text-[#f2e8d2] focus:outline-none cursor-pointer sm:w-48"
+          >
+            <option value="all">Todas as Categorias</option>
+            <option value="Powerlifting">Powerlifting</option>
+            <option value="Hipertrofia">Hipertrofia</option>
+            <option value="Funcional">Funcional</option>
+            <option value="Emagrecimento">Emagrecimento</option>
+            <option value="Crossfit">Crossfit</option>
+          </select>
+        </div>
+
+        {/* Action Buttons + Tag Filters */}
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pt-1 border-t border-[#3b1b18]/60">
+          {/* Tag Filter Bar */}
+          <div className="flex flex-wrap items-center gap-1.5 flex-1">
+            <span className="text-[11px] font-semibold text-[#ab9a86] flex items-center gap-1 mr-1">
+              <Tag className="w-3.5 h-3.5 text-[#d9ac3c]" /> Tags:
+            </span>
+            <button
+              type="button"
+              onClick={() => setSelectedTagFilter('all')}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
+                selectedTagFilter === 'all'
+                  ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
+                  : 'bg-[#150c0c] text-[#ab9a86] border-[#3b1b18] hover:text-[#f2e8d2]'
+              }`}
+            >
+              Todos ({store.students.length})
+            </button>
+            {usedTags.map((tag) => {
+              const count = store.students.filter((s) =>
+                (s.tags || []).some((t) => t.toLowerCase() === tag.toLowerCase())
+              ).length;
+              const active = selectedTagFilter.toLowerCase() === tag.toLowerCase();
+              return (
+                <button
+                  key={tag}
+                  type="button"
+                  onClick={() => setSelectedTagFilter(active ? 'all' : tag)}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
+                      : 'bg-[#150c0c] text-[#f2e8d2] border-[#3b1b18] hover:border-[#d9ac3c]/60'
+                  }`}
+                >
+                  {tag} ({count})
+                </button>
+              );
+            })}
+            {store.students.some((s) => !(s.tags && s.tags.length > 0)) && usedTags.length > 0 && (
+              <button
+                type="button"
+                onClick={() =>
+                  setSelectedTagFilter(selectedTagFilter === '__none__' ? 'all' : '__none__')
+                }
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
+                  selectedTagFilter === '__none__'
+                    ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
+                    : 'bg-[#150c0c] text-[#ab9a86] border-[#3b1b18] hover:text-[#f2e8d2]'
+                }`}
+              >
+                Sem tag
+              </button>
+            )}
+          </div>
+
+          {!readOnly && (
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => void handleSyncAllToFirebase()}
+                disabled={isSyncingAllFirebase}
+                className="px-3 py-2 rounded-xl bg-[#132c1d] border border-emerald-500/60 text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-60 font-bold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                title="Cadastrar e salvar todos os alunos no Firebase (Nuvem) e Servidor para acesso no PC e celular"
+              >
+                {isSyncingAllFirebase ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <CloudUpload className="w-3.5 h-3.5" />
+                )}
+                <span>
+                  {isSyncingAllFirebase
+                    ? 'Salvando...'
+                    : `Firebase (${store.students.length})`}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowMobileTransfer(true)}
+                className="px-3 py-2 rounded-xl bg-[#211312] border border-emerald-500/50 text-emerald-300 hover:bg-emerald-500/20 font-bold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                title="Salvar alunos na nuvem ou arquivo para abrir no navegador do celular"
+              >
+                <Smartphone className="w-3.5 h-3.5" />
+                <span>Passar p/ Celular</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowPasswordsDirectory(true)}
+                className="px-3 py-2 rounded-xl bg-[#211312] border border-[#d9ac3c]/60 text-[#d9ac3c] hover:bg-[#d9ac3c] hover:text-black font-bold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                title="Organizar usuários, status de senhas, observações e links dos alunos"
+              >
+                <KeyRound className="w-3.5 h-3.5" />
+                <span>Senhas</span>
+              </button>
+              <button
+                onClick={() => setShowCreateModal(true)}
+                className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-xs sm:text-sm hover:brightness-110 flex items-center justify-center gap-1.5 shadow-md cursor-pointer shrink-0"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Novo Aluno</span>
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+
       {inactiveStudents.length > 0 && (
         <div className="p-4 rounded-xl bg-amber-950/40 border border-amber-500/60 flex flex-wrap items-center justify-between gap-3 text-xs shadow-md">
           <div className="flex items-center gap-2.5">
@@ -468,143 +640,23 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
         </div>
       )}
 
-      {/* Search + Tag Filters + Create Button */}
-      <div className="space-y-3">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2 flex-1">
-            <div className="relative flex-1 min-w-[220px] max-w-sm">
-              <Search className="w-4 h-4 text-[#ab9a86] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Buscar aluno por nome, modalidade ou tag..."
-                className="w-full bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-xl pl-10 pr-4 py-2 text-xs text-[#f2e8d2] focus:outline-none"
-              />
-            </div>
-
-            {/* Category / Training Modality filter dropdown */}
-            <select
-              value={selectedModalityFilter}
-              onChange={(e) => setSelectedModalityFilter(e.target.value)}
-              className="bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-xl px-3 py-2 text-xs text-[#f2e8d2] focus:outline-none cursor-pointer"
-            >
-              <option value="all">Todas as Categorias</option>
-              <option value="Powerlifting">Powerlifting</option>
-              <option value="Hipertrofia">Hipertrofia</option>
-              <option value="Funcional">Funcional</option>
-              <option value="Emagrecimento">Emagrecimento</option>
-              <option value="Crossfit">Crossfit</option>
-            </select>
-          </div>
-
-          {!readOnly && (
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => void handleSyncAllToFirebase()}
-                disabled={isSyncingAllFirebase}
-                className="px-3.5 py-2.5 rounded-xl bg-[#132c1d] border border-emerald-500/60 text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-60 font-bold text-xs sm:text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
-                title="Cadastrar e salvar todos os alunos no Firebase (Nuvem) e Servidor para acesso no PC e celular"
-              >
-                {isSyncingAllFirebase ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <CloudUpload className="w-4 h-4" />
-                )}
-                <span>
-                  {isSyncingAllFirebase
-                    ? 'Salvando no Firebase...'
-                    : `Salvar no Firebase (${store.students.length})`}
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowMobileTransfer(true)}
-                className="px-3.5 py-2.5 rounded-xl bg-[#211312] border border-emerald-500/50 text-emerald-300 hover:bg-emerald-500/20 font-bold text-xs sm:text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
-                title="Salvar alunos na nuvem ou arquivo para abrir no navegador do celular"
-              >
-                <Smartphone className="w-4 h-4" />
-                <span>Passar p/ Celular</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowPasswordsDirectory(true)}
-                className="px-3.5 py-2.5 rounded-xl bg-[#211312] border border-[#d9ac3c]/60 text-[#d9ac3c] hover:bg-[#d9ac3c] hover:text-black font-bold text-xs sm:text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
-                title="Organizar usuários, status de senhas, observações e links dos alunos"
-              >
-                <KeyRound className="w-4 h-4" />
-                <span>Organizar Senhas</span>
-              </button>
-              <button
-                onClick={() => setShowCreateModal(true)}
-                className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-sm hover:brightness-110 flex items-center justify-center gap-2 shadow-md cursor-pointer shrink-0"
-              >
-                <Plus className="w-4 h-4" />
-                <span>Novo Aluno</span>
-              </button>
-            </div>
-          )}
-        </div>
-
-        {/* Tag Filter Bar */}
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-[11px] font-semibold text-[#ab9a86] flex items-center gap-1 mr-1">
-            <Tag className="w-3.5 h-3.5 text-[#d9ac3c]" /> Tags:
-          </span>
-          <button
-            type="button"
-            onClick={() => setSelectedTagFilter('all')}
-            className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
-              selectedTagFilter === 'all'
-                ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
-                : 'bg-[#150c0c] text-[#ab9a86] border-[#3b1b18] hover:text-[#f2e8d2]'
-            }`}
-          >
-            Todos ({store.students.length})
-          </button>
-          {usedTags.map((tag) => {
-            const count = store.students.filter((s) =>
-              (s.tags || []).some((t) => t.toLowerCase() === tag.toLowerCase())
-            ).length;
-            const active = selectedTagFilter.toLowerCase() === tag.toLowerCase();
-            return (
-              <button
-                key={tag}
-                type="button"
-                onClick={() => setSelectedTagFilter(active ? 'all' : tag)}
-                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
-                  active
-                    ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
-                    : 'bg-[#150c0c] text-[#f2e8d2] border-[#3b1b18] hover:border-[#d9ac3c]/60'
-                }`}
-              >
-                {tag} ({count})
-              </button>
-            );
-          })}
-          {store.students.some((s) => !(s.tags && s.tags.length > 0)) && usedTags.length > 0 && (
-            <button
-              type="button"
-              onClick={() =>
-                setSelectedTagFilter(selectedTagFilter === '__none__' ? 'all' : '__none__')
-              }
-              className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
-                selectedTagFilter === '__none__'
-                  ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
-                  : 'bg-[#150c0c] text-[#ab9a86] border-[#3b1b18] hover:text-[#f2e8d2]'
-              }`}
-            >
-              Sem tag
-            </button>
-          )}
-        </div>
-      </div>
-
       {/* Grid */}
       {filteredStudents.length === 0 ? (
-        <div className="card-viking p-8 text-center text-xs text-[#ab9a86]">
-          Nenhum aluno encontrado para o filtro selecionado.
+        <div className="card-viking p-8 text-center text-xs text-[#ab9a86] space-y-3">
+          <p>Nenhum aluno encontrado para a pesquisa ou filtro selecionado.</p>
+          {hasActiveFilter && (
+            <button
+              type="button"
+              onClick={() => {
+                setSearchQuery('');
+                setSelectedModalityFilter('all');
+                setSelectedTagFilter('all');
+              }}
+              className="px-3.5 py-1.5 rounded-lg bg-[#211312] border border-[#d9ac3c]/60 text-[#d9ac3c] hover:bg-[#d9ac3c] hover:text-black font-semibold text-xs transition-colors cursor-pointer"
+            >
+              Limpar filtros
+            </button>
+          )}
         </div>
       ) : (
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -644,10 +696,13 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
                       s.name[0] || '?'
                     )}
                   </div>
-                  <div>
-                    <h3 className="font-cinzel text-base font-bold text-[#f2e8d2] leading-tight">
+                  <div className="min-w-0">
+                    <h3 className="font-cinzel text-base font-bold text-[#f2e8d2] leading-tight truncate">
                       {s.name}
                     </h3>
+                    <span className="text-[11px] text-[#d9ac3c]/80 font-mono block truncate">
+                      @{s.user}
+                    </span>
                     <span className="text-xs text-[#ab9a86] block">
                       {s.mod}
                       {s.mod === 'Powerlifting' ? ` · ${getDivisionMeta(s.division).shortLabel}` : ''}

@@ -118,7 +118,14 @@ export const NotificationPreferencesPanel: React.FC<NotificationPreferencesPanel
     const updatedStore = updateStudentInStore(
       student.id,
       (s) => {
-        s.notificationPreferences = payload;
+        s.notificationPreferences = {
+          ...(s.notificationPreferences || {}),
+          ...payload,
+          waterReminders: s.notificationPreferences?.waterReminders ?? payload.waterReminders,
+          supplementReminders:
+            s.notificationPreferences?.supplementReminders ?? payload.supplementReminders,
+          workoutReminder: s.notificationPreferences?.workoutReminder ?? payload.workoutReminder,
+        };
         if (cleanEmail) {
           s.email = cleanEmail;
         } else {

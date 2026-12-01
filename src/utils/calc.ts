@@ -3742,6 +3742,7 @@ export const getStudentNotificationPreferences = (
     },
     waterReminders: saved?.waterReminders,
     supplementReminders: saved?.supplementReminders,
+    workoutReminder: saved?.workoutReminder,
     updatedAt: saved?.updatedAt,
   };
 };

@@ -22,6 +22,12 @@ import {
   isMealSlotLoggedOnDate,
   sendBrowserPushNotification,
 } from './utils/nutrition';
+import {
+  buildWorkoutReminderNotificationPayload,
+  getStudentWorkoutReminderSettings,
+  hasStudentTrainedOnDate,
+  isValidReminderHHmm,
+} from './utils/workoutReminder';
 import { compressImageToDataUrl } from './utils/imageUpload';
 import {
   loadStore,
@@ -1209,7 +1215,7 @@ export default function App() {
     }
   }, [session?.r, store.pending]);
 
-  // Scheduled daily meal, water & supplement push notifications
+  // Scheduled daily workout, meal, water & supplement push notifications
   useEffect(() => {
     if (session?.r !== 'a' || !currentStudent?.id || typeof window === 'undefined') {
       return;
@@ -1218,12 +1224,15 @@ export default function App() {
     const settings = getStudentMealNotificationSettings(currentStudent);
     const waterSettings = getStudentWaterReminderSettings(currentStudent);
     const suppSettings = getStudentSupplementReminderSettings(currentStudent);
+    const workoutReminderSettings = getStudentWorkoutReminderSettings(currentStudent);
 
     const hasAnyMeal = settings.enabled && settings.reminders.length > 0;
     const hasAnyWater = waterSettings.enabled && waterSettings.reminders.length > 0;
     const hasAnySupp = suppSettings.enabled && suppSettings.reminders.length > 0;
+    const hasWorkoutReminder =
+      workoutReminderSettings.enabled && isValidReminderHHmm(workoutReminderSettings.time);
 
-    if (!hasAnyMeal && !hasAnyWater && !hasAnySupp) {
+    if (!hasAnyMeal && !hasAnyWater && !hasAnySupp && !hasWorkoutReminder) {
       return;
     }
 
@@ -1312,6 +1321,28 @@ export default function App() {
           const payload = buildSupplementReminderNotificationPayload(currentStudent, slot, todayISO);
           dispatchDueNotification(storageKey, nowIso, payload);
         });
+      }
+
+      if (hasWorkoutReminder) {
+        const weekday = now.getDay();
+        const isAllowedDay = workoutReminderSettings.daysOfWeek.includes(weekday);
+        const alreadyTrained =
+          workoutReminderSettings.onlyIfNotTrainedToday !== false &&
+          hasStudentTrainedOnDate(currentStudent, todayISO);
+
+        if (
+          isAllowedDay &&
+          !alreadyTrained &&
+          isTimeDueNow(workoutReminderSettings.time, nowMinutes)
+        ) {
+          const storageKey = `jc_workout_daily_push_${currentStudent.id}_${todayISO}_${workoutReminderSettings.time}`;
+          const payload = buildWorkoutReminderNotificationPayload(
+            currentStudent,
+            workoutReminderSettings,
+            todayISO
+          );
+          dispatchDueNotification(storageKey, nowIso, payload);
+        }
       }
     };
 

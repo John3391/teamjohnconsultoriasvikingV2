@@ -2,7 +2,7 @@ import React, { useState, useRef, useMemo, useEffect } from 'react';
 import { Student, TeamStore } from '../types';
 import { LIFTS, e1, iso, formatDateBR } from '../utils/calc';
 import { updateStudentInStore } from '../utils/storage';
-import { exportHtmlElementToPDF } from '../utils/pdf';
+import { exportStrengthEvolutionPDF } from '../utils/pdf';
 import {
   calculateStudentVolumeSummary,
   extractUnifiedExerciseSessions,
@@ -644,27 +644,43 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
   const bwLogsList = [...(student.bwLogs || [])].sort((a, b) => (a.d < b.d ? -1 : 1));
   const currentBw = bwLogsList.length > 0 ? bwLogsList[bwLogsList.length - 1].bw : student.bw || 0;
 
-  // PDF Export Handler
+  // PDF Export Handler (exports structured progress tables + all evolution charts)
   const handleExportPDF = async () => {
-    if (!reportRef.current || isGeneratingPDF) return;
+    if (isGeneratingPDF) return;
     setIsGeneratingPDF(true);
 
     try {
-      const dateStr = iso(new Date());
-      const fileName = `relatorio_evolucao_${student.name.toLowerCase().replace(/\s+/g, '_')}_${dateStr}.pdf`;
-      const result = await exportHtmlElementToPDF({
-        element: reportRef.current,
-        filename: fileName,
-        backgroundColor: '#080505',
-        marginMm: 8,
-        windowWidth: 1100,
-        imageType: 'JPEG',
+      if (evolTab !== 'graficos') {
+        await new Promise<void>((resolve) => {
+          requestAnimationFrame(() => {
+            requestAnimationFrame(() => {
+              window.setTimeout(resolve, 350);
+            });
+          });
+        });
+      }
+
+      const periodLabel =
+        periodFilter === 'w' ? 'Semanal' : periodFilter === 'y' ? 'Anual' : 'Mensal';
+
+      const result = await exportStrengthEvolutionPDF({
+        store,
+        student,
+        chartsContainer: reportRef.current,
+        periodLabel,
+        currentBw,
+        unifiedSessions,
+        weeklyVolumeSummary,
+        prItems: prModel.orderedList,
+        aggSeries: aggData.series,
+        latestRmByLift,
       });
+
       if (result.method !== 'cancelled') {
         appToast(
           result.method === 'shared'
-            ? 'Relatório PDF pronto para salvar ou compartilhar!'
-            : 'Relatório PDF exportado com sucesso!',
+            ? 'PDF de gráficos e tabelas pronto para salvar ou compartilhar!'
+            : 'PDF de evolução (gráficos e tabelas) exportado com sucesso!',
           'success'
         );
       }
@@ -839,20 +855,22 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
           </button>
 
           <button
+            type="button"
             onClick={handleExportPDF}
             disabled={isGeneratingPDF}
-            className="min-h-[42px] px-3 sm:px-4 py-2 sm:py-2.5 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#f2e8d2] font-bold text-xs flex items-center justify-center gap-1.5 sm:gap-2 shadow-md disabled:opacity-50 transition-all flex-none cursor-pointer"
-            title="Gerar relatório PDF completo de evolução"
+            className="min-h-[42px] px-3 sm:px-4 py-2 sm:py-2.5 rounded-xl bg-[#211312] border border-[#d9ac3c]/60 hover:border-[#d9ac3c] hover:bg-[#2a1715] text-[#f2e8d2] font-bold text-xs flex items-center justify-center gap-1.5 sm:gap-2 shadow-md disabled:opacity-50 transition-all flex-none cursor-pointer"
+            title="Exportar gráficos de evolução e tabelas de progresso do aluno para PDF"
           >
             {isGeneratingPDF ? (
               <>
-                <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                <Loader2 className="w-4 h-4 animate-spin text-[#d9ac3c] shrink-0" />
                 <span className="truncate">Gerando PDF...</span>
               </>
             ) : (
               <>
                 <FileDown className="w-4 h-4 text-[#d9ac3c] shrink-0" />
-                <span className="truncate">Exportar PDF</span>
+                <span className="truncate sm:hidden">Exportar PDF</span>
+                <span className="truncate hidden sm:inline">Exportar Gráficos e Tabelas (PDF)</span>
               </>
             )}
           </button>
@@ -939,7 +957,13 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
       {/* Printable Report Wrapper Container (Tab 1: Resumo & Gráficos) */}
       <div
         ref={reportRef}
-        className={`${evolTab === 'graficos' ? 'block' : 'hidden'} space-y-5 p-2 rounded-2xl bg-[#080505]`}
+        className={`${
+          evolTab === 'graficos'
+            ? 'block'
+            : isGeneratingPDF
+            ? 'fixed -left-[99999px] top-0 w-[1100px] block pointer-events-none'
+            : 'hidden'
+        } space-y-5 p-2 rounded-2xl bg-[#080505]`}
       >
         {/* PDF Header Card */}
         <div className="card-viking p-4 sm:p-5 border-[#d9ac3c] flex flex-wrap items-center justify-between gap-3">
@@ -1145,23 +1169,31 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
         </div>
 
         {/* Interactive Recharts Line Chart - Last 12 Weeks SBD Load Progression */}
-        <Last12WeeksLoadChart
-          student={student}
-          lib={store.lib}
-          onLogFirstLoad={handleJumpToLoadLogger}
-        />
+        <div data-pdf-chart-card="true">
+          <Last12WeeksLoadChart
+            student={student}
+            lib={store.lib}
+            onLogFirstLoad={handleJumpToLoadLogger}
+          />
+        </div>
 
         {/* Interactive Recharts RM History Line Chart (All Lifts Chronological) */}
-        <RmHistoryChart student={student} lib={store.lib} onLogFirstLoad={handleJumpToLoadLogger} />
+        <div data-pdf-chart-card="true">
+          <RmHistoryChart student={student} lib={store.lib} onLogFirstLoad={handleJumpToLoadLogger} />
+        </div>
 
         {/* Recharts Scatter Chart - Load vs RPE Correlation */}
-        <WeightRpeScatterChart student={student} lib={store.lib} />
+        <div data-pdf-chart-card="true">
+          <WeightRpeScatterChart student={student} lib={store.lib} />
+        </div>
 
         {/* Recharts Line Chart - RPE Trend & Fatigue Peaks over Last 8 Weeks */}
-        <RpeTrendSection student={student} lib={store.lib} />
+        <div data-pdf-chart-card="true">
+          <RpeTrendSection student={student} lib={store.lib} />
+        </div>
 
         {/* Recharts Line Chart Card - Strength Evolution (Absolute 1RM + Target Line) */}
-        <div className="card-viking p-5 space-y-4">
+        <div data-pdf-chart-card="true" className="card-viking p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className="font-cinzel text-base md:text-lg font-bold text-[#d9ac3c] flex items-center gap-2">
@@ -1284,7 +1316,7 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
         </div>
 
         {/* Recharts Line Chart Card - Cumulative Load Gain Curve (RM Progression Delta) */}
-        <div className="card-viking p-5 space-y-4">
+        <div data-pdf-chart-card="true" className="card-viking p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className="font-cinzel text-base md:text-lg font-bold text-[#d9ac3c] flex items-center gap-2">
@@ -1449,7 +1481,7 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
         </div>
 
         {/* Side-by-Side Comparison Chart: Two Selected Exercises */}
-        <div className="card-viking p-5 space-y-4 border-[#3b1b18] hover:border-[#d9ac3c]/50 transition-all">
+        <div data-pdf-chart-card="true" className="card-viking p-5 space-y-4 border-[#3b1b18] hover:border-[#d9ac3c]/50 transition-all">
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
             <div>
               <h3 className="font-cinzel text-base md:text-lg font-bold text-[#d9ac3c] flex items-center gap-2">
@@ -1767,10 +1799,12 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
         </div>
 
         {/* Recharts Bodyweight (bwLogs) Line Chart Component */}
-        <BodyWeightChart student={student} onLogFirstBw={handleJumpToBwLogger} />
+        <div data-pdf-chart-card="true">
+          <BodyWeightChart student={student} onLogFirstBw={handleJumpToBwLogger} />
+        </div>
 
         {/* Recharts Line Chart - Volume Trend over Last 12 Weeks (Séries x Reps x Carga) */}
-        <div className="card-viking p-5 space-y-3">
+        <div data-pdf-chart-card="true" className="card-viking p-5 space-y-3">
           <div>
             <h3 className="font-cinzel text-base md:text-lg font-bold text-[#d9ac3c] flex items-center gap-2">
               <TrendingUp className="w-5 h-5 text-[#d9ac3c]" />
@@ -1844,7 +1878,7 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
         </div>
 
         {/* Weekly Prescribed vs Executed Tonnage Chart */}
-        <div className="card-viking p-5 space-y-3">
+        <div data-pdf-chart-card="true" className="card-viking p-5 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="font-cinzel text-base md:text-lg font-bold text-[#d9ac3c]">
@@ -1920,7 +1954,7 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
         </div>
 
         {/* Recharts Volume Tonnage Bar Chart */}
-        <div className="card-viking p-5 space-y-3">
+        <div data-pdf-chart-card="true" className="card-viking p-5 space-y-3">
           <h3 className="font-cinzel text-base md:text-lg font-bold text-[#d9ac3c]">
             Volume Total Levantado por Período (Toneladas)
           </h3>
@@ -1959,7 +1993,7 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
         </div>
 
         {/* Bi-Sets & Tri-Sets Completion Summary Card */}
-        <div className="card-viking p-5 space-y-4">
+        <div data-pdf-chart-card="true" className="card-viking p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">
               <div className="p-2 rounded-xl bg-[#d9ac3c]/15 text-[#d9ac3c] border border-[#d9ac3c]/30">
@@ -2526,7 +2560,7 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
         </div>
       )}
 
-      {/* Bottom Comprehensive PDF Export Banner (Load Gains, Volume Chart & Medals) */}
+      {/* Bottom Comprehensive PDF Export Banner (Charts & Progress Tables) */}
       <div className="pt-6 pb-4 flex justify-center">
         <button
           type="button"
@@ -2537,12 +2571,12 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
           {isGeneratingPDF ? (
             <>
               <Loader2 className="w-5 h-5 animate-spin" />
-              <span>Gerando Relatório PDF Completo...</span>
+              <span>Gerando PDF com Gráficos e Tabelas...</span>
             </>
           ) : (
             <>
               <FileDown className="w-5 h-5" />
-              <span>Exportar Relatório PDF (Ganhos de Carga, Volume de Treino e Medalhas)</span>
+              <span>Exportar Gráficos e Tabelas de Progresso (PDF)</span>
             </>
           )}
         </button>

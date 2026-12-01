@@ -601,6 +601,15 @@ export interface StudentSupplementReminderSettings {
   updatedAt?: string;
 }
 
+export interface StudentWorkoutReminderSettings {
+  enabled: boolean;
+  time: string; // HH:mm in student local time
+  daysOfWeek: number[]; // 0 (Domingo) .. 6 (Sábado)
+  onlyIfNotTrainedToday?: boolean;
+  customMessage?: string;
+  updatedAt?: string;
+}
+
 export interface StudentNotificationPreferences {
   emailAddress?: string;
   workout: NotificationChannelPrefs;
@@ -609,6 +618,7 @@ export interface StudentNotificationPreferences {
   financial: NotificationChannelPrefs;
   waterReminders?: StudentHydrationReminderSettings;
   supplementReminders?: StudentSupplementReminderSettings;
+  workoutReminder?: StudentWorkoutReminderSettings;
   updatedAt?: string;
 }
 
