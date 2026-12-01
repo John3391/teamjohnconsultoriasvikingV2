@@ -2248,6 +2248,9 @@ const buildSlimStudentSummaryForManifest = (st: Student): Student => ({
   mod: st.mod || 'Powerlifting',
   ...(st.division ? { division: st.division } : {}),
   ...(Array.isArray(st.tags) && st.tags.length > 0 ? { tags: st.tags.slice(0, 15) } : {}),
+  ...(Array.isArray(st.athleteNotes) && st.athleteNotes.length > 0
+    ? { athleteNotes: st.athleteNotes.slice(0, 30) }
+    : {}),
   bw: typeof st.bw === 'number' ? st.bw : 80,
   rm: st.rm && typeof st.rm === 'object' ? st.rm : { Agachamento: 0, Supino: 0, Terra: 0 },
   ...(st.rmTargets ? { rmTargets: st.rmTargets } : {}),
@@ -3377,6 +3380,8 @@ const buildMergedRemoteStore = (
           accessToken: remoteSt.accessToken || localSt.accessToken,
           blocked: remoteSt.blocked ?? localSt.blocked,
           overdueMessage: remoteSt.overdueMessage ?? localSt.overdueMessage,
+          pay: remoteSt.pay ?? localSt.pay,
+          athleteNotes: remoteSt.athleteNotes ?? localSt.athleteNotes,
         });
       } else {
         mergedStudentsMap.set(id, localSt);

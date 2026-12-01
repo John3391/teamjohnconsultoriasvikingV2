@@ -30,6 +30,8 @@ import { NotificationPreferencesPanel } from '../components/NotificationPreferen
 import { MealNotificationsPanel } from '../components/MealNotificationsPanel';
 import { ReminderPreferencesPanel } from '../components/ReminderPreferencesPanel';
 import { WorkoutReminderPanel } from '../components/WorkoutReminderPanel';
+import { AthleteNotesSection } from '../components/AthleteNotesSection';
+import { StudentPlanSummaryCard } from '../components/StudentPlanSummaryCard';
 import { HealthDashboardSection } from '../components/HealthDashboardSection';
 import { AnamnesisScheduleSection } from '../components/AnamnesisScheduleSection';
 import { StudentPasswordResetModal } from '../components/StudentPasswordResetModal';
@@ -749,6 +751,17 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
               <span>Abrir Preferências</span>
             </button>
           </div>
+
+          {/* Anotações em Cores do Atleta (Treinador edita; Atleta visualiza as compartilhadas) */}
+          <AthleteNotesSection
+            student={student}
+            viewerRole={effectiveViewerRole}
+            readOnly={readOnly}
+            onUpdateStore={onUpdateStore}
+          />
+
+          {/* Plano, Datas de Vencimento & Histórico de Pagamentos */}
+          <StudentPlanSummaryCard student={student} />
 
           {/* 1RM Lift Cards */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">

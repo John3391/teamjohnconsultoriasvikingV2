@@ -742,8 +742,22 @@ export interface Student {
   lastWorkoutEditedAt?: string; // ISO timestamp of last coach prescription edit on workout/weeks
   accessToken?: string; // Coach-generated direct access token for 1-tap student login links
   anamnesis?: StudentAnamnesis; // Coach-scheduled initial health anamnesis & responses
+  athleteNotes?: AthleteNote[]; // Color-coded coach annotations for athletes
   updatedAt?: string; // ISO timestamp of last update to this student document
   rosterSummaryOnly?: boolean; // True when loaded only from slim team_config/main_store manifest before full /students/{id} hydration
+}
+
+export type AthleteNoteColor = 'gold' | 'green' | 'blue' | 'amber' | 'red' | 'purple';
+
+export interface AthleteNote {
+  id: string;
+  title?: string;
+  text: string;
+  color: AthleteNoteColor;
+  pinned?: boolean;
+  visibleToStudent?: boolean;
+  createdAt: string;
+  updatedAt?: string;
 }
 
 export interface PendingStudent {

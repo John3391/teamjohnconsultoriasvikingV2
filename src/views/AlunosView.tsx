@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import { Student, Modality, TeamStore, PowerliftingDivision } from '../types';
-import { LIFTS, hashPassword, uid, genWeeks, instantiateTemplateWeeks, POWERLIFTING_DIVISIONS, getDivisionMeta, iso } from '../utils/calc';
+import { Student, Modality, TeamStore, PowerliftingDivision, AthleteNoteColor } from '../types';
+import { LIFTS, hashPassword, uid, genWeeks, instantiateTemplateWeeks, POWERLIFTING_DIVISIONS, getDivisionMeta, iso, formatDateBR, getPaymentStatus } from '../utils/calc';
 import {
   deleteStudentFromStore,
   getLatestStore,
@@ -12,11 +12,13 @@ import {
   flushPendingStoreSync,
 } from '../utils/storage';
 import { IMAGE_ACCEPT_ATTR, compressImageToDataUrl } from '../utils/imageUpload';
-import { Plus, Camera, Edit, Trash2, Calendar, TrendingUp, X, Target, Layers, AlertTriangle, Clock, Tag, Search, Link2, RefreshCw, ClipboardCheck, KeyRound, Phone, Check, Smartphone, CloudUpload, Loader2 } from 'lucide-react';
+import { Plus, Camera, Edit, Trash2, Calendar, TrendingUp, X, Target, Layers, AlertTriangle, Clock, Tag, Search, Link2, RefreshCw, ClipboardCheck, KeyRound, Phone, Check, Smartphone, CloudUpload, Loader2, StickyNote } from 'lucide-react';
 import { ApplyTemplateModal } from '../components/ApplyTemplateModal';
 import { StudentPasswordResetModal } from '../components/StudentPasswordResetModal';
 import { StudentPasswordsDirectoryModal } from '../components/StudentPasswordsDirectoryModal';
 import { MobileTransferModal } from '../components/MobileTransferModal';
+import { AthleteNotesSection } from '../components/AthleteNotesSection';
+import { ATHLETE_NOTE_COLOR_LIST, getAthleteNoteColorMeta, sortAthleteNotes } from '../utils/athleteNotes';
 import { appConfirm, appToast } from '../components/AppDialogHost';
 
 const PRESET_STUDENT_TAGS = [
@@ -49,6 +51,8 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedTagFilter, setSelectedTagFilter] = useState<string>('all');
   const [selectedModalityFilter, setSelectedModalityFilter] = useState<string>('all');
+  const [selectedNoteColorFilter, setSelectedNoteColorFilter] = useState<'all' | AthleteNoteColor>('all');
+  const [notesModalStudentId, setNotesModalStudentId] = useState<string | null>(null);
 
   // New Student state
   const [newName, setNewName] = useState('');
@@ -442,6 +446,12 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
       if (selectedModalityFilter !== 'all' && s.mod !== selectedModalityFilter) {
         return false;
       }
+      if (
+        selectedNoteColorFilter !== 'all' &&
+        !(s.athleteNotes || []).some((n) => n.color === selectedNoteColorFilter)
+      ) {
+        return false;
+      }
       const tags = s.tags || [];
       if (selectedTagFilter === '__none__' && tags.length > 0) return false;
       if (
@@ -455,6 +465,9 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
         const nameNorm = normalizeSearchText(s.name || '');
         const userNorm = normalizeSearchText(s.user || '');
         const modNorm = normalizeSearchText(s.mod || '');
+        const notesNorm = normalizeSearchText(
+          (s.athleteNotes || []).map((n) => `${n.title || ''} ${n.text}`).join(' ')
+        );
         const matchesName = Boolean(cleanQ) && nameNorm.includes(cleanQ);
         const matchesUser =
           (Boolean(cleanQ) && userNorm.includes(cleanQ)) ||
@@ -462,16 +475,27 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
         const matchesMod = Boolean(cleanQ) && modNorm.includes(cleanQ);
         const matchesTag =
           Boolean(cleanQ) && tags.some((t) => normalizeSearchText(t).includes(cleanQ));
-        return matchesName || matchesUser || matchesMod || matchesTag;
+        const matchesNotes = Boolean(cleanQ) && notesNorm.includes(cleanQ);
+        return matchesName || matchesUser || matchesMod || matchesTag || matchesNotes;
       }
       return true;
     });
-  }, [store.students, selectedModalityFilter, selectedTagFilter, searchQuery]);
+  }, [store.students, selectedModalityFilter, selectedTagFilter, selectedNoteColorFilter, searchQuery]);
 
   const hasActiveFilter =
     searchQuery.trim().length > 0 ||
     selectedModalityFilter !== 'all' ||
-    selectedTagFilter !== 'all';
+    selectedTagFilter !== 'all' ||
+    selectedNoteColorFilter !== 'all';
+
+  const hasAnyNotes = useMemo(
+    () => store.students.some((s) => (s.athleteNotes || []).length > 0),
+    [store.students]
+  );
+
+  const notesModalStudent = notesModalStudentId
+    ? store.students.find((s) => s.id === notesModalStudentId) || null
+    : null;
 
   return (
     <div className="space-y-5 animate-fade-in">
@@ -627,6 +651,50 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
             </div>
           )}
         </div>
+
+        {/* Colored Athlete Note Filter Bar */}
+        {hasAnyNotes && (
+          <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-[#3b1b18]/50">
+            <span className="text-[11px] font-semibold text-[#ab9a86] flex items-center gap-1 mr-1">
+              <StickyNote className="w-3.5 h-3.5 text-[#d9ac3c]" /> Cores de Notas:
+            </span>
+            <button
+              type="button"
+              onClick={() => setSelectedNoteColorFilter('all')}
+              className={`px-2 py-0.5 rounded-lg text-[10px] font-semibold border cursor-pointer transition-colors ${
+                selectedNoteColorFilter === 'all'
+                  ? 'bg-[#d9ac3c] text-black border-[#d9ac3c]'
+                  : 'bg-[#150c0c] text-[#ab9a86] border-[#3b1b18] hover:text-[#f2e8d2]'
+              }`}
+            >
+              Todas
+            </button>
+            {ATHLETE_NOTE_COLOR_LIST.map((c) => {
+              const count = store.students.filter((st) =>
+                (st.athleteNotes || []).some((n) => n.color === c.id)
+              ).length;
+              if (count === 0) return null;
+              const active = selectedNoteColorFilter === c.id;
+              return (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => setSelectedNoteColorFilter(active ? 'all' : c.id)}
+                  className={`px-2 py-0.5 rounded-lg text-[10px] font-semibold border flex items-center gap-1 cursor-pointer transition-colors ${
+                    active
+                      ? c.badgeClass
+                      : 'bg-[#150c0c] text-[#f2e8d2] border-[#3b1b18] hover:border-[#d9ac3c]/60'
+                  }`}
+                >
+                  <span className={`w-2 h-2 rounded-full ${c.dotClass}`} />
+                  <span>
+                    {c.label} ({count})
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {inactiveStudents.length > 0 && (
@@ -651,6 +719,7 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
                 setSearchQuery('');
                 setSelectedModalityFilter('all');
                 setSelectedTagFilter('all');
+                setSelectedNoteColorFilter('all');
               }}
               className="px-3.5 py-1.5 rounded-lg bg-[#211312] border border-[#d9ac3c]/60 text-[#d9ac3c] hover:bg-[#d9ac3c] hover:text-black font-semibold text-xs transition-colors cursor-pointer"
             >
@@ -736,6 +805,69 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
                   </div>
                 )}
 
+                {/* Color-coded Athlete Notes Preview */}
+                {(() => {
+                  const sortedNotes = sortAthleteNotes(s.athleteNotes || []);
+                  if (sortedNotes.length === 0) return null;
+                  const topNotes = sortedNotes.slice(0, 2);
+                  return (
+                    <div className="space-y-1.5 pt-1">
+                      {topNotes.map((note) => {
+                        const meta = getAthleteNoteColorMeta(note.color);
+                        return (
+                          <button
+                            key={note.id}
+                            type="button"
+                            onClick={() => setNotesModalStudentId(s.id)}
+                            className={`w-full text-left relative overflow-hidden rounded-lg border px-2.5 py-1.5 pl-3 text-[11px] transition-all hover:brightness-110 cursor-pointer ${meta.cardClass}`}
+                            title="Abrir anotações coloridas do atleta"
+                          >
+                            <span
+                              aria-hidden="true"
+                              className={`absolute left-0 top-0 bottom-0 w-1 ${meta.accentBarClass}`}
+                            />
+                            <div className="flex items-center justify-between gap-1.5">
+                              <span className="font-bold text-[#f2e8d2] truncate">
+                                {note.title || meta.label}
+                              </span>
+                              <span className={`w-2 h-2 rounded-full shrink-0 ${meta.dotClass}`} />
+                            </div>
+                            <p className="text-[10px] text-[#f2e8d2]/80 truncate">{note.text}</p>
+                          </button>
+                        );
+                      })}
+                      {sortedNotes.length > 2 && (
+                        <button
+                          type="button"
+                          onClick={() => setNotesModalStudentId(s.id)}
+                          className="text-[10px] font-semibold text-[#d9ac3c] hover:underline cursor-pointer"
+                        >
+                          +{sortedNotes.length - 2} anotação(ões)...
+                        </button>
+                      )}
+                    </div>
+                  );
+                })()}
+
+                {/* Plan & Due Date Mini Strip */}
+                {(() => {
+                  const pStat = getPaymentStatus(s);
+                  return (
+                    <div className="flex items-center justify-between gap-2 text-[11px] pt-1 text-[#ab9a86]">
+                      <span className="truncate">
+                        Plano: <strong className="text-[#f2e8d2]">{s.pay?.plan || 'Mensal'}</strong>
+                        {s.pay?.due ? ` · Venc. ${formatDateBR(s.pay.due)}` : ''}
+                      </span>
+                      <span
+                        className="px-2 py-0.5 rounded-full text-[10px] font-bold border shrink-0"
+                        style={{ color: s.blocked ? '#c0261c' : pStat.c, borderColor: s.blocked ? '#c0261c' : pStat.c }}
+                      >
+                        {s.blocked ? 'Bloqueado' : pStat.t}
+                      </span>
+                    </div>
+                  );
+                })()}
+
                 {/* RM Target Progress Mini Comparison */}
                 <div className="pt-2 border-t border-[#3b1b18]/60 space-y-1.5 text-xs">
                   <div className="flex items-center justify-between text-[#ab9a86]">
@@ -775,6 +907,17 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
                   title="Abrir perfil e agendamento de anamnese"
                 >
                   <ClipboardCheck className="w-3.5 h-3.5 text-[#d9ac3c]" /> Perfil & Anamnese
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setNotesModalStudentId(s.id)}
+                  className="px-3 py-1.5 rounded-lg border border-[#3b1b18] text-[#f2e8d2] font-semibold text-xs flex items-center gap-1 hover:border-[#d9ac3c] cursor-pointer"
+                  title="Adicionar ou visualizar anotações em cores deste atleta"
+                >
+                  <StickyNote className="w-3.5 h-3.5 text-[#d9ac3c]" />
+                  <span>
+                    Notas{(s.athleteNotes?.length || 0) > 0 ? ` (${s.athleteNotes?.length})` : ''}
+                  </span>
                 </button>
 
                 {!readOnly && (
@@ -1466,6 +1609,37 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
         onClose={() => setShowMobileTransfer(false)}
         onUpdateStore={onUpdateStore}
       />
+
+      {/* Quick Color-Coded Athlete Notes Modal */}
+      {notesModalStudent && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-[#150c0c] border border-[#d9ac3c] rounded-2xl w-full max-w-2xl max-h-[90dvh] overflow-y-auto p-5 space-y-4">
+            <div className="flex justify-between items-center pb-2 border-b border-[#3b1b18]">
+              <div>
+                <h2 className="font-cinzel text-lg font-bold text-[#d9ac3c]">
+                  Anotações · {notesModalStudent.name}
+                </h2>
+                <span className="text-xs text-[#ab9a86]">@{notesModalStudent.user}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setNotesModalStudentId(null)}
+                aria-label="Fechar janela de anotações"
+                className="text-[#ab9a86] hover:text-[#f2e8d2] cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <AthleteNotesSection
+              student={notesModalStudent}
+              viewerRole="c"
+              readOnly={readOnly}
+              onUpdateStore={onUpdateStore}
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 };

@@ -70,23 +70,23 @@ export const FinanceiroView: React.FC<FinanceiroViewProps> = ({ store, onUpdateS
         };
         const clonePay: StudentPayment = JSON.parse(JSON.stringify(pay));
         mutator(clonePay);
-        return { ...s, pay: clonePay };
+        return { ...s, pay: clonePay, updatedAt: new Date().toISOString() };
       }
       return s;
     });
 
     const updatedStore = { ...store, students: updatedStudents };
-    saveStore(updatedStore);
+    saveStore(updatedStore, { immediate: true });
     onUpdateStore(updatedStore);
   };
 
   const handleToggleBlockStudent = (student: Student) => {
     const nextBlocked = !student.blocked;
     const updatedStudents = store.students.map((s) =>
-      s.id === student.id ? { ...s, blocked: nextBlocked } : s
+      s.id === student.id ? { ...s, blocked: nextBlocked, updatedAt: new Date().toISOString() } : s
     );
     const updatedStore = { ...store, students: updatedStudents };
-    saveStore(updatedStore);
+    saveStore(updatedStore, { immediate: true });
     onUpdateStore(updatedStore);
     appToast(
       nextBlocked ? `Aluno ${student.name} bloqueado por inadimplência.` : `Aluno ${student.name} desbloqueado.`
@@ -113,10 +113,12 @@ export const FinanceiroView: React.FC<FinanceiroViewProps> = ({ store, onUpdateS
     if (!res || !res.msg) return;
 
     const updatedStudents = store.students.map((s) =>
-      s.id === student.id ? { ...s, overdueMessage: res.msg.trim() || undefined } : s
+      s.id === student.id
+        ? { ...s, overdueMessage: res.msg.trim() || undefined, updatedAt: new Date().toISOString() }
+        : s
     );
     const updatedStore = { ...store, students: updatedStudents };
-    saveStore(updatedStore);
+    saveStore(updatedStore, { immediate: true });
     onUpdateStore(updatedStore);
     appToast('Mensagem de alerta enviada e fixada no perfil do aluno!');
   };

@@ -29,6 +29,8 @@ import { appToast } from '../components/AppDialogHost';
 import { DiarioBordo } from '../components/DiarioBordo';
 import { StudentMacroProgressCard } from '../components/StudentMacroProgressCard';
 import { WeeklyCheckpointCard } from '../components/WeeklyCheckpointCard';
+import { StudentPlanSummaryCard } from '../components/StudentPlanSummaryCard';
+import { AthleteNotesSection } from '../components/AthleteNotesSection';
 import { PeriodizacaoView } from './PeriodizacaoView';
 import {
   Bell,
@@ -273,6 +275,14 @@ export const InicioView: React.FC<InicioViewProps> = ({
               <span aria-hidden="true" className="text-[#3b1b18]">·</span>
               <span className="text-[#d9ac3c] font-bold tabular-nums whitespace-nowrap">
                 1RM: {totalRm} kg
+              </span>
+              <span aria-hidden="true" className="text-[#3b1b18]">·</span>
+              <span
+                className="font-semibold whitespace-nowrap"
+                style={{ color: student.blocked ? '#c0261c' : paymentStat.c }}
+              >
+                {student.pay?.plan || 'Mensal'}
+                {student.pay?.due ? ` · Venc. ${formatDateBR(student.pay.due)}` : ''}
               </span>
             </div>
           </div>
@@ -749,6 +759,15 @@ export const InicioView: React.FC<InicioViewProps> = ({
             compact={true}
           />
 
+          {/* Anotações em cores compartilhadas pelo treinador */}
+          <AthleteNotesSection
+            student={student}
+            viewerRole="a"
+            readOnly={true}
+            onUpdateStore={onUpdateStore}
+            compact={true}
+          />
+
           {/* Active Workout (Embedded right at the top so student executes immediately on entry) */}
           {activeWeek ? (
             <PeriodizacaoView
@@ -790,28 +809,8 @@ export const InicioView: React.FC<InicioViewProps> = ({
             onOpenCalculator={onOpenDiet}
           />
 
-          {/* My Plan Card (Slim 1-row bar on mobile) */}
-          <div className="card-viking p-3 sm:p-4 flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <h3 className="font-cinzel text-xs sm:text-sm font-bold text-[#d9ac3c] shrink-0">
-                Meu Plano
-              </h3>
-              <span className="text-[11px] sm:text-xs text-[#f2e8d2] font-semibold truncate">
-                {student.pay?.plan || 'Mensal'} · {formatBRL(student.pay?.val || 0)}
-              </span>
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <span className="text-[11px] text-[#ab9a86]">
-                {student.pay?.due ? `Venc. ${formatDateBR(student.pay.due)}` : 'Sem vencimento'}
-              </span>
-              <span
-                className="px-2.5 py-0.5 rounded-full text-[10px] sm:text-xs font-bold border"
-                style={{ color: paymentStat.c, borderColor: paymentStat.c }}
-              >
-                {paymentStat.t}
-              </span>
-            </div>
-          </div>
+          {/* Plan, Due Dates & Payment History Card */}
+          <StudentPlanSummaryCard student={student} compact={true} />
         </>
       )}
     </div>

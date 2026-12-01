@@ -190,6 +190,9 @@
         "anamnesis": {
           "type": "object"
         },
+        "athleteNotes": {
+          "type": "array"
+        },
         "bwTarget": {
           "type": "number"
         },
