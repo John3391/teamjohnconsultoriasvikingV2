@@ -11,6 +11,7 @@ import { appConfirm, appPrompt, appToast } from '../components/AppDialogHost';
 import { DiarioBordo, isDiarioLogEntry } from '../components/DiarioBordo';
 import { RmHistoryChart } from '../components/RmHistoryChart';
 import { Last12WeeksLoadChart } from '../components/Last12WeeksLoadChart';
+import { WeeklySbdVolumeBarChart } from '../components/WeeklySbdVolumeBarChart';
 import { MonthlyProgressSummaryCard } from '../components/MonthlyProgressSummaryCard';
 import { WeightRpeScatterChart } from '../components/WeightRpeScatterChart';
 import { RpeTrendSection } from '../components/RpeTrendSection';
@@ -1249,6 +1250,15 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
               </div>
             </div>
           )}
+        </div>
+
+        {/* Comparative Grouped Bar Chart - Weekly Volume (Sets x Reps x Load) for Squat, Bench, Deadlift */}
+        <div data-pdf-chart-card="true">
+          <WeeklySbdVolumeBarChart
+            student={student}
+            lib={store.lib}
+            onLogFirstLoad={handleJumpToLoadLogger}
+          />
         </div>
 
         {/* Interactive Recharts Line Chart - Last 12 Weeks SBD Load Progression */}
