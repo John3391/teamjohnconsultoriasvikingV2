@@ -159,6 +159,7 @@ import {
   Download,
   Maximize2,
   GripVertical,
+  Type,
 } from 'lucide-react';
 
 const splitSrSetsReps = (sr?: string): { sets: string; reps: string } => {
@@ -1043,6 +1044,31 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
       } catch (e) {}
       return next;
     });
+  };
+  type WorkoutFontScale = 'normal' | 'large' | 'extra';
+  const [workoutFontScale, setWorkoutFontScale] = useState<WorkoutFontScale>(() => {
+    try {
+      const saved = localStorage.getItem('tj_workout_font_scale_v1');
+      if (saved === 'normal' || saved === 'large' || saved === 'extra') {
+        return saved;
+      }
+    } catch (e) {}
+    return 'normal';
+  });
+  const handleSetWorkoutFontScale = (scale: WorkoutFontScale) => {
+    setWorkoutFontScale(scale);
+    try {
+      localStorage.setItem('tj_workout_font_scale_v1', scale);
+    } catch (e) {}
+  };
+  const cycleWorkoutFontScale = () => {
+    const next: WorkoutFontScale =
+      workoutFontScale === 'normal'
+        ? 'large'
+        : workoutFontScale === 'large'
+        ? 'extra'
+        : 'normal';
+    handleSetWorkoutFontScale(next);
   };
   const toggleGlobalObsDetails = () => {
     setShowObsDetails((prev) => {
@@ -6774,14 +6800,14 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
           className={
             studentHomeEmbedded
               ? 'w-full'
-              : 'fixed inset-0 z-50 bg-black/85 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 md:p-6 lg:p-8'
+              : 'fixed inset-0 z-50 bg-black/85 backdrop-blur-xs flex items-center justify-center p-0 sm:p-4 md:p-6 lg:p-8'
           }
         >
           <div
             className={
               studentHomeEmbedded
                 ? 'card-viking border-[#d9ac3c]/60 rounded-2xl w-full flex flex-col shadow-xl overflow-hidden'
-                : 'bg-[#150c0c] border border-[#d9ac3c]/80 rounded-2xl w-full max-w-[96vw] sm:max-w-2xl md:max-w-4xl lg:max-w-5xl xl:max-w-6xl mx-auto h-[94dvh] sm:h-[90dvh] md:h-[88dvh] max-h-[860px] flex flex-col shadow-2xl overflow-hidden animate-slide-up'
+                : 'bg-[#150c0c] border-0 sm:border border-[#d9ac3c]/80 rounded-none sm:rounded-2xl w-full sm:max-w-2xl md:max-w-4xl lg:max-w-5xl xl:max-w-6xl mx-auto h-[100dvh] sm:h-[90dvh] md:h-[88dvh] sm:max-h-[860px] flex flex-col shadow-2xl overflow-hidden animate-slide-up pb-16 sm:pb-0'
             }
           >
             {/* Sheet Header with Live Session Progress */}
@@ -6993,6 +7019,33 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                       <span className="sm:hidden">Exportar</span>
                     </button>
                   )}
+                  <button
+                    type="button"
+                    onClick={cycleWorkoutFontScale}
+                    className={`min-h-[36px] px-2.5 py-1.5 rounded-xl border flex items-center justify-center gap-1 cursor-pointer transition-all whitespace-nowrap shadow-sm ${
+                      workoutFontScale === 'extra'
+                        ? 'bg-[#d9ac3c] text-black border-[#d9ac3c] font-black'
+                        : workoutFontScale === 'large'
+                        ? 'bg-[#2a2008] border-[#d9ac3c] text-[#d9ac3c] font-bold'
+                        : 'bg-[#150c0c] border-[#3b1b18] hover:border-[#d9ac3c]/60 text-[#d9ac3c] font-semibold'
+                    }`}
+                    title={`Tamanho das letras e números para toda idade: ${
+                      workoutFontScale === 'normal'
+                        ? 'Padrão (toque para aumentar)'
+                        : workoutFontScale === 'large'
+                        ? 'Grande (toque para extra)'
+                        : 'Toda Idade / Extra Grande (toque para voltar)'
+                    }`}
+                    aria-label="Aumentar ou diminuir tamanho das letras e números do treino"
+                  >
+                    <Type className="w-3.5 h-3.5 flex-none" />
+                    <span className="text-xs font-black">
+                      {workoutFontScale === 'normal' ? 'A' : workoutFontScale === 'large' ? 'A+' : 'A++'}
+                    </span>
+                    <span className="hidden sm:inline text-[10px] opacity-90">
+                      {workoutFontScale === 'normal' ? 'Tamanho' : workoutFontScale === 'large' ? 'Grande' : 'Toda Idade'}
+                    </span>
+                  </button>
                   {!studentHomeEmbedded && (
                     <button
                       type="button"
@@ -9560,13 +9613,25 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                             e.stopPropagation();
                                             openSwapExercisePicker(j);
                                           }}
-                                          className="text-base sm:text-lg text-[#f2e8d2] font-bold leading-tight break-words cursor-pointer hover:text-[#d9ac3c] transition-colors block"
+                                          className={`text-[#f2e8d2] font-bold leading-tight break-words cursor-pointer hover:text-[#d9ac3c] transition-colors block ${
+                                            workoutFontScale === 'extra'
+                                              ? 'text-xl sm:text-2xl text-amber-100'
+                                              : workoutFontScale === 'large'
+                                              ? 'text-lg sm:text-xl'
+                                              : 'text-base sm:text-lg'
+                                          }`}
                                           title={`Clique para trocar ${x.n} sem excluir`}
                                         >
                                           {x.n}
                                         </strong>
                                       ) : (
-                                        <strong className="text-base sm:text-lg text-[#f2e8d2] font-bold leading-tight break-words block">
+                                        <strong className={`text-[#f2e8d2] font-bold leading-tight break-words block ${
+                                          workoutFontScale === 'extra'
+                                            ? 'text-xl sm:text-2xl text-amber-100'
+                                            : workoutFontScale === 'large'
+                                            ? 'text-lg sm:text-xl'
+                                            : 'text-base sm:text-lg'
+                                        }`}>
                                           {x.n}
                                         </strong>
                                       )}
@@ -12481,7 +12546,9 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                       return (
                                         <div
                                           key={setKey}
-                                          className={`flex items-center justify-between gap-2 p-2 sm:p-2.5 rounded-lg text-xs transition-all duration-300 ${
+                                          className={`flex items-center justify-between gap-2 p-2.5 sm:p-3 rounded-xl transition-all duration-300 ${
+                                            workoutFontScale === 'extra' ? 'py-3.5' : ''
+                                          } ${
                                             isDone
                                               ? 'bg-[#2a2008] border border-[#d9ac3c]/50 text-[#f2e8d2]/70'
                                               : 'bg-[#211312] border border-[#3b1b18] text-[#f2e8d2]'
@@ -12489,20 +12556,42 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                         >
                                           <div className="min-w-0 flex-1 space-y-0.5">
                                             <div className="flex items-center gap-1.5">
-                                              <span className="text-[#ab9a86] font-medium">
+                                              <span className={`font-semibold ${
+                                                workoutFontScale === 'extra'
+                                                  ? 'text-sm sm:text-base text-[#e8c056]'
+                                                  : workoutFontScale === 'large'
+                                                  ? 'text-xs sm:text-sm text-[#d9ac3c]'
+                                                  : 'text-[11px] sm:text-xs text-[#ab9a86]'
+                                              }`}>
                                                 Aquec. {wIdx + 1}
                                               </span>
-                                              <span className="px-1.5 py-0.5 rounded bg-[#150c0c] border border-[#3b1b18] text-[10px] text-[#d9ac3c] font-semibold tabular-nums">
+                                              <span className={`px-1.5 py-0.5 rounded bg-[#150c0c] border border-[#3b1b18] text-[#d9ac3c] font-bold tabular-nums ${
+                                                workoutFontScale === 'extra'
+                                                  ? 'text-xs px-2 py-0.5'
+                                                  : workoutFontScale === 'large'
+                                                  ? 'text-[11px]'
+                                                  : 'text-[10px]'
+                                              }`}>
                                                 {ws.pct}%
                                               </span>
                                             </div>
                                             {readOnly ? (
                                               <div>
-                                                <b className="text-[#efe6d2] block tabular-nums truncate">
-                                                  {ws.kg ? `${ws.kg} kg` : 'Leve'} × {ws.reps} reps
+                                                <b className={`block tabular-nums truncate ${
+                                                  workoutFontScale === 'extra'
+                                                    ? 'text-xl sm:text-2xl text-[#f6d77c] font-black'
+                                                    : workoutFontScale === 'large'
+                                                    ? 'text-lg sm:text-xl text-[#f2e8d2] font-black'
+                                                    : 'text-base sm:text-lg text-[#f2e8d2] font-bold'
+                                                }`}>
+                                                  <span className="text-[#d9ac3c]">{ws.kg ? `${ws.kg} kg` : 'Leve'}</span>
+                                                  <span className="text-[#ab9a86] mx-1">×</span>
+                                                  <span>{ws.reps} reps</span>
                                                 </b>
                                                 {!isCardSetsOnly && (
-                                                  <span className="text-[10px] text-[#ab9a86] block truncate">
+                                                  <span className={`text-[#ab9a86] block truncate ${
+                                                    workoutFontScale === 'extra' ? 'text-xs' : 'text-[10px]'
+                                                  }`}>
                                                     {ws.cue} · Descanso {ws.restSec}s
                                                   </span>
                                                 )}
@@ -12570,13 +12659,21 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                             )}
                                           </div>
                                           {readOnly ? (
-                                            <div className="flex items-center gap-1.5 shrink-0">
+                                            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
                                               {(!isCardSetsOnly || setsOnlyShowRpeFailure) && (
                                                 <div
-                                                  className="flex items-center gap-1 bg-[#150c0c] border border-[#3b1b18] px-2 h-9 rounded-lg focus-within:border-[#d9ac3c]"
+                                                  className={`flex items-center gap-1 bg-[#150c0c] border border-[#3b1b18] rounded-xl focus-within:border-[#d9ac3c] ${
+                                                    workoutFontScale === 'extra'
+                                                      ? 'h-12 px-2.5'
+                                                      : workoutFontScale === 'large'
+                                                      ? 'h-11 px-2'
+                                                      : 'h-10 px-2'
+                                                  }`}
                                                   title="RPE Percebido nesta série"
                                                 >
-                                                  <span className="text-[10px] text-[#ab9a86] font-semibold uppercase">
+                                                  <span className={`text-[#ab9a86] font-bold uppercase ${
+                                                    workoutFontScale === 'extra' ? 'text-xs' : 'text-[10px]'
+                                                  }`}>
                                                     RPE
                                                   </span>
                                                   <input
@@ -12594,13 +12691,25 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                                         parseFloat(e.target.value)
                                                       )
                                                     }
-                                                    className="w-8 bg-transparent text-center text-xs font-bold text-[#d9ac3c] focus:outline-none tabular-nums"
+                                                    className={`bg-transparent text-center font-black text-[#d9ac3c] focus:outline-none tabular-nums ${
+                                                      workoutFontScale === 'extra'
+                                                        ? 'w-9 text-base'
+                                                        : workoutFontScale === 'large'
+                                                        ? 'w-8 text-sm'
+                                                        : 'w-8 text-xs'
+                                                    }`}
                                                   />
                                                 </div>
                                               )}
                                               <SetCheckButton
                                                 isDone={Boolean(isDone)}
-                                                size="sm"
+                                                size={
+                                                  workoutFontScale === 'extra'
+                                                    ? 'xl'
+                                                    : workoutFontScale === 'large'
+                                                    ? 'lg'
+                                                    : 'md'
+                                                }
                                                 ariaLabel={`Marcar aquecimento ${wIdx + 1} como concluído`}
                                                 onToggle={() =>
                                                   handleToggleSet(
@@ -12682,7 +12791,13 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
 
                                 {/* Main Working Sets Header (distinguish clearly from warm-up) */}
                                 {readOnly && effectiveSetsCount > 0 && (
-                                  <div className="flex flex-wrap items-center justify-between gap-2 px-1 pt-1 text-[10px] font-bold uppercase tracking-wider text-[#ab9a86]">
+                                  <div className={`flex flex-wrap items-center justify-between gap-2 px-1 pt-1 font-bold uppercase tracking-wider ${
+                                    workoutFontScale === 'extra'
+                                      ? 'text-xs sm:text-sm text-[#e8c056]'
+                                      : workoutFontScale === 'large'
+                                      ? 'text-[11px] text-[#d9ac3c]'
+                                      : 'text-[10px] text-[#ab9a86]'
+                                  }`}>
                                     <div className="flex items-center gap-2">
                                       <span>
                                         {parsedRx.unitLabel === 'min'
@@ -12823,7 +12938,9 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                             }
                                           : undefined
                                       }
-                                      className={`flex items-center justify-between gap-1.5 sm:gap-2 px-2 py-2 sm:px-3 sm:py-2.5 rounded-xl text-xs transition-all duration-300 ${
+                                      className={`flex items-center justify-between gap-1.5 sm:gap-2 px-2.5 py-2.5 sm:px-3 sm:py-3 rounded-xl transition-all duration-300 ${
+                                        workoutFontScale === 'extra' ? 'py-3.5 sm:py-4' : ''
+                                      } ${
                                         isFailedSet
                                           ? 'bg-[#2a0b09] border border-[#c0261c]/80 text-[#f2e8d2]'
                                           : isDone
@@ -12835,7 +12952,13 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                     >
                                       <div className="min-w-0 flex-1 flex flex-col sm:flex-row sm:items-center sm:gap-3">
                                         <div className="flex flex-wrap items-center gap-1.5">
-                                          <span className="text-[11px] sm:text-xs font-semibold text-[#ab9a86] sm:text-[#f2e8d2]">
+                                          <span className={`font-semibold ${
+                                            workoutFontScale === 'extra'
+                                              ? 'text-sm sm:text-base text-[#e8c056] font-bold'
+                                              : workoutFontScale === 'large'
+                                              ? 'text-xs sm:text-sm text-[#f2e8d2] font-semibold'
+                                              : 'text-[11px] sm:text-xs text-[#ab9a86] sm:text-[#f2e8d2]'
+                                          }`}>
                                             {parsedRx.unitLabel === 'min'
                                               ? setsCount === 1
                                                 ? 'Cardio'
@@ -12846,18 +12969,28 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                           </span>
                                           {methodSetBadge && (
                                             <span
-                                              className={`px-1.5 py-0.5 rounded border text-[9px] sm:text-[10px] font-extrabold uppercase tracking-wide whitespace-nowrap ${methodSetBadge.className}`}
+                                              className={`px-1.5 py-0.5 rounded border font-extrabold uppercase tracking-wide whitespace-nowrap ${
+                                                workoutFontScale === 'extra' ? 'text-xs' : 'text-[9px] sm:text-[10px]'
+                                              } ${methodSetBadge.className}`}
                                             >
                                               {methodSetBadge.label}
                                             </span>
                                           )}
                                           {isFailedSet && failure && (
-                                            <span className="text-[10px] font-bold text-[#ff8a80]">
+                                            <span className={`font-bold text-[#ff8a80] ${
+                                              workoutFontScale === 'extra' ? 'text-xs' : 'text-[10px]'
+                                            }`}>
                                               · Falhou ({failure.n}/{failure.t})
                                             </span>
                                           )}
                                         </div>
-                                        <b className="text-[#d9ac3c] text-[13px] sm:text-lg font-bold tabular-nums truncate">
+                                        <b className={`text-[#d9ac3c] font-black tabular-nums truncate ${
+                                          workoutFontScale === 'extra'
+                                            ? 'text-2xl sm:text-3xl text-[#f6d77c] drop-shadow-sm'
+                                            : workoutFontScale === 'large'
+                                            ? 'text-xl sm:text-2xl text-[#d9ac3c]'
+                                            : 'text-base sm:text-xl text-[#d9ac3c]'
+                                        }`}>
                                           {parsedRx.unitLabel === 'min'
                                             ? `${repsCount} min${displaySetLoad ? ` · ${displaySetLoad} kg` : ''}`
                                             : parsedRx.isIsometry
@@ -12868,7 +13001,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                         </b>
                                       </div>
                                       {readOnly ? (
-                                        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+                                        <div className="flex items-center gap-1 sm:gap-2 shrink-0">
                                           {(!isCardSetsOnly || setsOnlyShowRpeFailure) && (
                                             <div
                                               style={
@@ -12876,10 +13009,18 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                                   ? { borderColor: setRpeStyle.badgeBorder }
                                                   : undefined
                                               }
-                                              className="flex items-center gap-0.5 sm:gap-1 bg-[#150c0c] border border-[#3b1b18] px-1.5 sm:px-2 h-9 rounded-xl focus-within:border-[#d9ac3c]"
+                                              className={`flex items-center gap-0.5 sm:gap-1 bg-[#150c0c] border border-[#3b1b18] rounded-xl focus-within:border-[#d9ac3c] ${
+                                                workoutFontScale === 'extra'
+                                                  ? 'h-12 px-2.5'
+                                                  : workoutFontScale === 'large'
+                                                  ? 'h-11 px-2'
+                                                  : 'h-10 px-2'
+                                              }`}
                                               title="Registrar RPE percebido nesta série"
                                             >
-                                              <span className="text-[9px] sm:text-[10px] text-[#ab9a86] font-semibold uppercase">
+                                              <span className={`text-[#ab9a86] font-bold uppercase ${
+                                                workoutFontScale === 'extra' ? 'text-xs' : 'text-[9px] sm:text-[10px]'
+                                              }`}>
                                                 RPE
                                               </span>
                                               <input
@@ -12900,13 +13041,25 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                                 style={
                                                   setRpeStyle ? { color: setRpeStyle.color } : undefined
                                                 }
-                                                className="w-7 sm:w-10 bg-transparent text-center text-sm font-bold text-[#d9ac3c] focus:outline-none tabular-nums"
+                                                className={`bg-transparent text-center font-black text-[#d9ac3c] focus:outline-none tabular-nums ${
+                                                  workoutFontScale === 'extra'
+                                                    ? 'w-9 sm:w-12 text-base'
+                                                    : workoutFontScale === 'large'
+                                                    ? 'w-8 sm:w-11 text-sm'
+                                                    : 'w-7 sm:w-10 text-xs sm:text-sm'
+                                                }`}
                                               />
                                             </div>
                                           )}
                                           <SetCheckButton
                                             isDone={Boolean(isDone)}
-                                            size="sm"
+                                            size={
+                                              workoutFontScale === 'extra'
+                                                ? 'xl'
+                                                : workoutFontScale === 'large'
+                                                ? 'lg'
+                                                : 'md'
+                                            }
                                             ariaLabel={`Marcar série ${sIdx + 1} como concluída`}
                                             onToggle={() =>
                                               handleToggleSet(activeWeekIndex, j, setKey)
@@ -12923,7 +13076,13 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                                   { immediate: true }
                                                 )
                                               }
-                                              className="w-8 h-8 sm:w-9 sm:h-9 flex-none rounded-full flex items-center justify-center border border-[#c0261c]/80 text-[#c0261c] hover:bg-[#c0261c] hover:text-white text-xs font-bold cursor-pointer"
+                                              className={`flex-none rounded-full flex items-center justify-center border border-[#c0261c]/80 text-[#c0261c] hover:bg-[#c0261c] hover:text-white font-black cursor-pointer transition-colors ${
+                                                workoutFontScale === 'extra'
+                                                  ? 'w-12 h-12 text-base'
+                                                  : workoutFontScale === 'large'
+                                                  ? 'w-11 h-11 text-sm'
+                                                  : 'w-9 h-9 sm:w-10 sm:h-10 text-xs'
+                                              }`}
                                               title="Registrar falha nesta série"
                                               aria-label="Registrar falha nesta série"
                                             >
@@ -13447,6 +13606,8 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                         <div
                                           key={step.key}
                                           className={`flex items-center justify-between gap-2 px-2.5 py-2 sm:px-3 sm:py-2.5 rounded-xl text-xs border border-dashed ${accentBorder} transition-all duration-300 ${
+                                            workoutFontScale === 'extra' ? 'py-3.5 sm:py-4' : ''
+                                          } ${
                                             isDone
                                               ? 'bg-[#2a2008] text-[#f2e8d2]/80 shadow-[0_0_12px_rgba(217,172,60,0.12)]'
                                               : 'bg-[#1b100f] text-[#f2e8d2]'
@@ -13455,29 +13616,48 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                           <div className="min-w-0 flex-1 space-y-0.5">
                                             <div className="flex flex-wrap items-center gap-1.5 sm:gap-2.5">
                                               <span
-                                                className={`px-1.5 py-0.5 rounded border text-[10px] font-extrabold uppercase tracking-wide whitespace-nowrap ${accentBadgeClass}`}
+                                                className={`px-1.5 py-0.5 rounded border font-extrabold uppercase tracking-wide whitespace-nowrap ${
+                                                  workoutFontScale === 'extra' ? 'text-xs px-2 py-0.5' : 'text-[10px]'
+                                                } ${accentBadgeClass}`}
                                               >
                                                 {step.badge}
                                               </span>
-                                              <b className="text-sm sm:text-base text-[#f2e8d2] tabular-nums truncate">
-                                                {step.kg > 0 ? `${step.kg} kg` : 'Mesma carga'} ×{' '}
-                                                {step.repsLabel}
+                                              <b className={`tabular-nums truncate ${
+                                                workoutFontScale === 'extra'
+                                                  ? 'text-xl sm:text-2xl text-[#f6d77c] font-black'
+                                                  : workoutFontScale === 'large'
+                                                  ? 'text-lg sm:text-xl text-[#f2e8d2] font-black'
+                                                  : 'text-sm sm:text-base text-[#f2e8d2] font-bold'
+                                              }`}>
+                                                <span className="text-[#d9ac3c]">{step.kg > 0 ? `${step.kg} kg` : 'Mesma carga'}</span>
+                                                <span className="text-[#ab9a86] mx-1">×</span>
+                                                <span>{step.repsLabel}</span>
                                               </b>
                                             </div>
                                             {step.hint && (
-                                              <span className="block text-[10px] text-[#ab9a86] truncate">
+                                              <span className={`block text-[#ab9a86] truncate ${
+                                                workoutFontScale === 'extra' ? 'text-xs' : 'text-[10px]'
+                                              }`}>
                                                 {step.hint}
                                               </span>
                                             )}
                                           </div>
                                           {readOnly ? (
-                                            <div className="flex items-center gap-1.5 shrink-0">
+                                            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
                                               {(!isCardSetsOnly || setsOnlyShowRpeFailure) && (
                                                 <div
-                                                  className="flex items-center gap-1 bg-[#150c0c] border border-[#3b1b18] px-2 h-9 rounded-lg focus-within:border-[#d9ac3c]"
+                                                  className={`flex items-center gap-1 bg-[#150c0c] border border-[#3b1b18] rounded-xl focus-within:border-[#d9ac3c] ${
+                                                    workoutFontScale === 'extra'
+                                                      ? 'h-12 px-2.5'
+                                                      : workoutFontScale === 'large'
+                                                      ? 'h-11 px-2'
+                                                      : 'h-10 px-2'
+                                                  }`}
                                                   title="RPE Percebido nesta série"
                                                 >
-                                                  <span className="text-[10px] text-[#ab9a86] font-semibold uppercase">
+                                                  <span className={`text-[#ab9a86] font-bold uppercase ${
+                                                    workoutFontScale === 'extra' ? 'text-xs' : 'text-[10px]'
+                                                  }`}>
                                                     RPE
                                                   </span>
                                                   <input
@@ -13495,13 +13675,25 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                                         parseFloat(e.target.value)
                                                       )
                                                     }
-                                                    className="w-8 bg-transparent text-center text-xs font-bold text-[#d9ac3c] focus:outline-none tabular-nums"
+                                                    className={`bg-transparent text-center font-black text-[#d9ac3c] focus:outline-none tabular-nums ${
+                                                      workoutFontScale === 'extra'
+                                                        ? 'w-9 text-base'
+                                                        : workoutFontScale === 'large'
+                                                        ? 'w-8 text-sm'
+                                                        : 'w-8 text-xs'
+                                                    }`}
                                                   />
                                                 </div>
                                               )}
                                               <SetCheckButton
                                                 isDone={Boolean(isDone)}
-                                                size="sm"
+                                                size={
+                                                  workoutFontScale === 'extra'
+                                                    ? 'xl'
+                                                    : workoutFontScale === 'large'
+                                                    ? 'lg'
+                                                    : 'md'
+                                                }
                                                 ariaLabel={`Marcar ${step.badge} como concluído`}
                                                 onToggle={() =>
                                                   handleToggleSet(
@@ -14014,6 +14206,63 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                 )}
                               </div>
 
+                              <div className="space-y-1">
+                                <div className="flex items-center justify-between gap-2 px-0.5">
+                                  <span className="text-[10px] uppercase tracking-wider font-bold text-[#ab9a86] flex items-center gap-1">
+                                    <Type className="w-3 h-3 text-[#d9ac3c]" />
+                                    <span>Tamanho das Letras & Números (Toda Idade)</span>
+                                  </span>
+                                  <span className="text-[10px] text-[#d9ac3c] font-bold">
+                                    {workoutFontScale === 'normal'
+                                      ? 'Padrão'
+                                      : workoutFontScale === 'large'
+                                      ? 'Grande (A+)'
+                                      : 'Extra (A++ / Toda Idade)'}
+                                  </span>
+                                </div>
+                                <div className="grid grid-cols-3 gap-1 bg-[#120909] p-1 rounded-lg border border-[#3b1b18]">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleSetWorkoutFontScale('normal')}
+                                    className={`px-2 py-1.5 rounded-md text-[11px] font-bold flex items-center justify-center gap-1 transition-all cursor-pointer ${
+                                      workoutFontScale === 'normal'
+                                        ? 'bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] shadow-sm'
+                                        : 'text-[#ab9a86] hover:text-[#f2e8d2]'
+                                    }`}
+                                    title="Tamanho padrão de fonte e botões"
+                                  >
+                                    <span>A</span>
+                                    <span className="text-[10px] opacity-80">Padrão</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleSetWorkoutFontScale('large')}
+                                    className={`px-2 py-1.5 rounded-md text-[11px] font-bold flex items-center justify-center gap-1 transition-all cursor-pointer ${
+                                      workoutFontScale === 'large'
+                                        ? 'bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] shadow-sm'
+                                        : 'text-[#ab9a86] hover:text-[#f2e8d2]'
+                                    }`}
+                                    title="Tamanho grande para visualização facilitada"
+                                  >
+                                    <span className="text-xs font-black">A+</span>
+                                    <span className="text-[10px] opacity-80">Grande</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleSetWorkoutFontScale('extra')}
+                                    className={`px-2 py-1.5 rounded-md text-[11px] font-bold flex items-center justify-center gap-1 transition-all cursor-pointer ${
+                                      workoutFontScale === 'extra'
+                                        ? 'bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] shadow-sm'
+                                        : 'text-[#ab9a86] hover:text-[#f2e8d2]'
+                                    }`}
+                                    title="Tamanho extra grande para idosos ou pessoas com dificuldade de leitura"
+                                  >
+                                    <span className="text-sm font-black text-amber-200">A++</span>
+                                    <span className="text-[10px] font-bold">Toda Idade</span>
+                                  </button>
+                                </div>
+                              </div>
+
                               <div className="space-y-1.5 pt-1.5 border-t border-[#3b1b18]/80">
                                 {workoutViewMode === 'focus' &&
                                   nextPendingIndex !== -1 &&
@@ -14272,7 +14521,9 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                             ? { borderColor: itemRpeStyle.borderColor }
                                             : undefined
                                         }
-                                        className={`px-2.5 py-1.5 min-h-[36px] rounded-lg text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap transition-all cursor-pointer flex-none ${
+                                        className={`px-2.5 py-1.5 rounded-lg font-semibold flex items-center gap-1.5 whitespace-nowrap transition-all cursor-pointer flex-none ${
+                                          workoutFontScale === 'extra' ? 'min-h-[42px] text-sm font-bold' : 'min-h-[36px] text-xs'
+                                        } ${
                                           isActive
                                             ? 'bg-[#d9ac3c] text-black font-bold shadow-md ring-1 ring-[#d9ac3c]/60'
                                             : isDone

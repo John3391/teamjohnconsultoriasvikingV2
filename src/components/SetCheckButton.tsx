@@ -6,7 +6,7 @@ interface SetCheckButtonProps {
   isDone: boolean;
   onToggle: () => void;
   ariaLabel?: string;
-  size?: 'sm' | 'md';
+  size?: 'sm' | 'md' | 'lg' | 'xl';
   celebrationLabel?: string;
 }
 
@@ -41,11 +41,22 @@ export const SetCheckButton: React.FC<SetCheckButtonProps> = ({
   }, [isDone]);
 
   const sizeClasses =
-    size === 'sm'
-      ? 'w-9 h-9 text-sm'
-      : 'w-12 h-12 sm:w-10 sm:h-10 text-base';
+    size === 'xl'
+      ? 'w-14 h-14 text-xl'
+      : size === 'lg'
+      ? 'w-12 h-12 text-lg'
+      : size === 'md'
+      ? 'w-11 h-11 sm:w-10 sm:h-10 text-base'
+      : 'w-9 h-9 text-sm';
 
-  const iconSizeClasses = size === 'sm' ? 'w-4 h-4' : 'w-5 h-5 sm:w-4 sm:h-4';
+  const iconSizeClasses =
+    size === 'xl'
+      ? 'w-7 h-7 stroke-[3.5]'
+      : size === 'lg'
+      ? 'w-6 h-6 stroke-[3]'
+      : size === 'md'
+      ? 'w-5 h-5 stroke-[2.5]'
+      : 'w-4 h-4 stroke-[2.5]';
 
   return (
     <div className="relative inline-flex items-center justify-center flex-none">
@@ -121,9 +132,19 @@ export const SetCheckButton: React.FC<SetCheckButtonProps> = ({
               animate={{ scale: 1, opacity: 1 }}
               exit={prefersReducedMotion ? undefined : { scale: 0.6, opacity: 0 }}
               transition={{ duration: 0.14 }}
-              className="leading-none"
+              className="flex items-center justify-center leading-none"
             >
-              ○
+              <span
+                className={`rounded-full border-2 border-[#d9ac3c] ${
+                  size === 'xl'
+                    ? 'w-5 h-5'
+                    : size === 'lg'
+                    ? 'w-4 h-4'
+                    : size === 'md'
+                    ? 'w-3.5 h-3.5'
+                    : 'w-3 h-3'
+                }`}
+              />
             </motion.span>
           )}
         </AnimatePresence>
