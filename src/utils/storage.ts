@@ -5276,9 +5276,8 @@ const startStoreRestFallbackPolling = (onUpdate: (store: TeamStore) => void, fil
   storeFallbackPollTimer = window.setInterval(() => {
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
-    if (isRemoteSyncQuotaBlocked()) return;
     void refreshStoreFromServer(onUpdate, { filterStudentId });
-  }, 900_000);
+  }, 45_000);
 };
 
 const attachStoreListeners = (
@@ -6331,7 +6330,7 @@ const sanitizePendingStudentPayload = (p: PendingStudent): PendingStudent => {
   const payload: PendingStudent = {
     id: String(p.id || uid()).slice(0, 128),
     name: String(p.name || '').trim().slice(0, 100),
-    user: String(p.user || '').trim().toLowerCase().slice(0, 50),
+    user: String(p.user || '').trim().replace(/^@+/, '').toLowerCase().slice(0, 50),
     ph: String(p.ph || '').slice(0, 128),
     mod: (String(p.mod || 'Powerlifting').slice(0, 50) as PendingStudent['mod']),
     rm: cleanRm,

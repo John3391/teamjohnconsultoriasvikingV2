@@ -281,7 +281,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
     }
 
     const n = regName.trim();
-    const u = user.trim().toLowerCase();
+    const u = user.trim().replace(/^@+/, '').toLowerCase();
     const p = password;
 
     if (!n || !u || p.length < 4) {

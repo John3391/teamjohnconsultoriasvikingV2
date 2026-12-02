@@ -2069,6 +2069,7 @@ ${
     try {
       const fresh = String(req.query.fresh || '') === '1';
       const diskMainStore = readMainStoreCache();
+      const localStudents = readStudentsStore();
       const [pendingRes, mainRes] = await Promise.all([
         listCollectionWithCache<Record<string, any>>('pending_students', { bypassMemory: fresh }),
         diskMainStore
@@ -2078,12 +2079,39 @@ ${
       const resolvedMain = mainRes.data || diskMainStore || null;
       const localPendingMap = readPendingStudentsStore();
       const mergedPendingMap = new Map<string, any>();
+
+      const activeStudentUsernames = new Set<string>();
+      const activeStudentIds = new Set<string>();
+      if (resolvedMain && Array.isArray(resolvedMain.students)) {
+        resolvedMain.students.forEach((s: any) => {
+          if (s?.id) activeStudentIds.add(String(s.id));
+          if (s?.user) activeStudentUsernames.add(String(s.user).trim().toLowerCase());
+        });
+      }
+      Object.values(localStudents).forEach((rec: any) => {
+        const st = rec?.student;
+        if (st?.id) activeStudentIds.add(String(st.id));
+        if (st?.user) activeStudentUsernames.add(String(st.user).trim().toLowerCase());
+      });
+
+      if (resolvedMain && Array.isArray(resolvedMain.pending)) {
+        resolvedMain.pending.forEach((p: any) => {
+          if (p?.id && !activeStudentIds.has(String(p.id))) {
+            const u = String(p?.user || '').trim().toLowerCase();
+            if (!activeStudentUsernames.has(u)) mergedPendingMap.set(p.id, p);
+          }
+        });
+      }
       (pendingRes.data || []).forEach((p) => {
-        if (p?.id) mergedPendingMap.set(p.id, p);
+        if (p?.id && !activeStudentIds.has(String(p.id))) {
+          const u = String(p?.user || '').trim().toLowerCase();
+          if (!activeStudentUsernames.has(u)) mergedPendingMap.set(p.id, p);
+        }
       });
       Object.values(localPendingMap).forEach((p: any) => {
-        if (p?.id) {
-          mergedPendingMap.set(p.id, p);
+        if (p?.id && !activeStudentIds.has(String(p.id))) {
+          const u = String(p?.user || '').trim().toLowerCase();
+          if (!activeStudentUsernames.has(u)) mergedPendingMap.set(p.id, p);
         }
       });
       res.json({
