@@ -66,6 +66,7 @@ import { StudentInviteTableSection } from '../components/StudentInviteTableSecti
 import { MobileTransferModal } from '../components/MobileTransferModal';
 import { FiveDayInactivityAlertSection } from '../components/FiveDayInactivityAlertSection';
 import { SyncDiagnosticsModal } from '../components/SyncDiagnosticsModal';
+import { CoachPendingTasksWidget } from '../components/CoachPendingTasksWidget';
 
 export type PainelTab = 'geral' | 'dieta';
 
@@ -889,6 +890,16 @@ export const PainelView: React.FC<PainelViewProps> = ({
           </div>
         </div>
       </section>
+
+      {/* 0b. Consolidated Pending Tasks Widget (Anamnese, Financeiro & Novos Treinos Enviados) */}
+      <CoachPendingTasksWidget
+        store={store}
+        students={students}
+        onUpdateStore={onUpdateStore}
+        onSelectStudent={onSelectStudent}
+        onOpenWorkoutSheet={onOpenWorkoutSheet}
+        onNavigateToFinancial={onNavigateToFinancial}
+      />
 
       {/* Sub-Tabs Navigation Bar ("Abas do Painel Técnico") */}
       <div className="p-1.5 rounded-2xl bg-[#110909] border border-[#3b1b18] grid grid-cols-3 gap-1.5">

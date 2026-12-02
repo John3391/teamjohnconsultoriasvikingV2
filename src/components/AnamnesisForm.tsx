@@ -172,6 +172,7 @@ export const AnamnesisForm: React.FC<AnamnesisFormProps> = ({
             ...(prevAnam || {}),
             status: 'concluida',
             submittedAt: prevAnam?.submittedAt || nowIso,
+            ...(standalone ? { reviewedByCoachAt: undefined } : {}),
             updatedAt: nowIso,
             data: cleanedData,
           };

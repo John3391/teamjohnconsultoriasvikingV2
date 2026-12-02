@@ -506,12 +506,19 @@ export const AnamnesisScheduleSection: React.FC<AnamnesisScheduleSectionProps> =
               <HeartPulse className="w-4 h-4 text-[#d9ac3c]" />
               <span>Resumo Centralizado de Saúde Inicial</span>
             </h4>
-            {anamnesis.submittedAt && (
-              <span className="text-[11px] text-emerald-400 font-semibold flex items-center gap-1 tabular-nums">
-                <CheckCircle2 className="w-3.5 h-3.5" />
-                <span>Enviada em {formatDateBR(anamnesis.submittedAt.slice(0, 10))}</span>
-              </span>
-            )}
+            <div className="flex flex-wrap items-center gap-2">
+              {anamnesis.submittedAt && (
+                <span className="text-[11px] text-emerald-400 font-semibold flex items-center gap-1 tabular-nums">
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>Enviada em {formatDateBR(anamnesis.submittedAt.slice(0, 10))}</span>
+                </span>
+              )}
+              {anamnesis.reviewedByCoachAt && (
+                <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/45 text-[10px] font-bold text-emerald-300 tabular-nums">
+                  Aprovada em {formatDateBR(anamnesis.reviewedByCoachAt.slice(0, 10))}
+                </span>
+              )}
+            </div>
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">

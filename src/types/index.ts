@@ -673,6 +673,7 @@ export interface StudentAnamnesis {
   linkGeneratedAt?: string; // ISO
   sentViaChatAt?: string; // ISO
   submittedAt?: string; // ISO
+  reviewedByCoachAt?: string; // ISO timestamp when coach approved/reviewed submitted anamnesis
   updatedAt?: string; // ISO
   data?: StudentAnamnesisData;
 }
