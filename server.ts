@@ -2284,6 +2284,8 @@ ${
       let deletedChanged = false;
       const localStore = readStudentsStore();
       let localStoreChanged = false;
+      const pendingMap = readPendingStudentsStore();
+      let pendingMapChanged = false;
       const syncedStudentIds: string[] = [];
       const syncedExerciseIds: string[] = [];
       const syncedTemplateIds: string[] = [];
@@ -2300,6 +2302,13 @@ ${
           delete localStore[delId];
           localStoreChanged = true;
         }
+        if (pendingMap[delId]) {
+          delete pendingMap[delId];
+          pendingMapChanged = true;
+        }
+      }
+      if (pendingMapChanged) {
+        writePendingStudentsStore(pendingMap);
       }
 
       const skipFirestore = Boolean(req.body?.skipFirestore);

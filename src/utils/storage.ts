@@ -3299,11 +3299,32 @@ const buildMergedRemoteStore = (
   const baseNormalized = normalizeStore(baseSource);
   const localById = new Map(localCurrent.students.map((s) => [s.id, s]));
   const mergedStudentsMap = new Map<string, Student>();
+  const seenUsernames = new Set<string>();
+
+  const addUniqueStudent = (st: Student) => {
+    if (!st || !st.id || isStudentDeleted(st.id)) return;
+    const u = String(st.user || '').trim().toLowerCase();
+    // If username already claimed by another student ID, keep the one with newer updatedAt or existing
+    if (u && seenUsernames.has(u)) {
+      const existingIdWithUser = Array.from(mergedStudentsMap.entries()).find(
+        ([_, s]) => String(s.user || '').trim().toLowerCase() === u
+      )?.[0];
+      if (existingIdWithUser && existingIdWithUser !== st.id) {
+        const existingSt = mergedStudentsMap.get(existingIdWithUser);
+        if (existingSt && (existingSt.updatedAt || '') >= (st.updatedAt || '')) {
+          return; // Skip duplicate ghost student with same username
+        } else {
+          mergedStudentsMap.delete(existingIdWithUser);
+        }
+      }
+    }
+    if (u) seenUsernames.add(u);
+    mergedStudentsMap.set(st.id, st);
+  };
 
   // 1. Preserve all students from main_store (legacy or migrated)
   baseNormalized.students.forEach((s) => {
-    if (isStudentDeleted(s.id)) return;
-    mergedStudentsMap.set(s.id, s);
+    addUniqueStudent(s);
   });
 
   // 2. Overlay per-student isolated docs whenever full, newer, or replacing a slim manifest summary
@@ -3316,7 +3337,7 @@ const buildMergedRemoteStore = (
     }
     const existing = mergedStudentsMap.get(id);
     if (!existing) {
-      mergedStudentsMap.set(id, normalizedDoc);
+      addUniqueStudent(normalizedDoc);
       return;
     }
     if (existing.rosterSummaryOnly && !normalizedDoc.rosterSummaryOnly) {
@@ -3339,7 +3360,7 @@ const buildMergedRemoteStore = (
     if (isStudentDeleted(id)) return;
     const pendingStudent = pendingStudentMap.get(id);
     if (pendingStudent) {
-      mergedStudentsMap.set(id, pendingStudent);
+      addUniqueStudent(pendingStudent);
       return;
     }
     const remoteSt = mergedStudentsMap.get(id);
@@ -3351,7 +3372,7 @@ const buildMergedRemoteStore = (
         (localSt.user === 'ragnar' || localSt.user === 'freya') &&
         (localSt.name === 'Ragnar Lima' || localSt.name === 'Freya Santos');
       if (!isUneditedStarterSeed) {
-        mergedStudentsMap.set(id, localSt);
+        addUniqueStudent(localSt);
       }
       return;
     }
@@ -6305,6 +6326,7 @@ export const deleteStudentFromStore = (studentId: string): TeamStore => {
 
   storeMutationSeq += 1;
   pendingStudentMap.delete(studentId);
+  remoteStudentDocsMap.delete(studentId);
   pendingDeletedStudentIds.add(studentId);
   recentlyDeletedStudentIds.set(studentId, Date.now());
   pendingMainConfigSync = true;
