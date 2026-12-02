@@ -35,7 +35,7 @@ function sanitizeStudentForFirestore(
   const nowIso = new Date().toISOString();
   const name = String(clean.name || '').trim().slice(0, 100) || 'Aluno';
   const user =
-    String(clean.user || '').trim().toLowerCase().slice(0, 50) ||
+    String(clean.user || '').trim().replace(/^@+/, '').toLowerCase().slice(0, 50) ||
     name.split(' ')[0].toLowerCase().slice(0, 50) ||
     studentId.slice(0, 50);
   const mod = String(clean.mod || 'Powerlifting').trim().slice(0, 50) || 'Powerlifting';

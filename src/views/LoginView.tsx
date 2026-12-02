@@ -19,6 +19,8 @@ import {
   refreshStoreFromServer,
   fetchStudentDocFromServer,
   getLatestStore,
+  normalizeStudentUsername,
+  normalizePersonName,
 } from '../utils/storage';
 import { IMAGE_ACCEPT_ATTR, compressImageToDataUrl } from '../utils/imageUpload';
 import { PWAInstallButton } from '../components/PWAInstallButton';
@@ -68,6 +70,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
   const [message, setMessage] = useState(initialMessage || '');
   const [showForgotPasswordHelp, setShowForgotPasswordHelp] = useState(false);
   const studentPassInputRef = useRef<HTMLInputElement>(null);
+  const registerLockRef = useRef(false);
   const allowSelfRegistration = store.allowSelfRegistration !== false;
 
   useEffect(() => {
@@ -272,7 +275,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isRegistering) return;
+    if (isRegistering || registerLockRef.current) return;
     setMessage('');
 
     if (!allowSelfRegistration) {
@@ -281,7 +284,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
     }
 
     const n = regName.trim();
-    const u = user.trim().replace(/^@+/, '').toLowerCase();
+    const u = normalizeStudentUsername(user);
+    const nNorm = normalizePersonName(n);
     const p = password;
 
     if (!n || !u || p.length < 4) {
@@ -294,11 +298,42 @@ export const LoginView: React.FC<LoginViewProps> = ({
       return;
     }
 
-    const existsInStudents = store.students.some((s) => s.user.trim().toLowerCase() === u);
-    const existsInPending = store.pending.some((item) => item.user.trim().toLowerCase() === u);
+    const latestStore = getLatestStore();
+    const allStudents = [...store.students, ...latestStore.students];
+    const allPending = [...store.pending, ...latestStore.pending];
 
-    if (existsInStudents || existsInPending) {
-      setMessage('Este nome de usuário já está cadastrado.');
+    const studentByUser = allStudents.find((s) => normalizeStudentUsername(s.user) === u);
+    if (studentByUser) {
+      setMessage(`O usuário @${u} já está cadastrado. Acesse pela aba "Aluno" em vez de cadastrar novamente.`);
+      return;
+    }
+
+    const studentByName = nNorm
+      ? allStudents.find((s) => normalizePersonName(s.name) === nNorm)
+      : undefined;
+    if (studentByName) {
+      const existingUser = normalizeStudentUsername(studentByName.user);
+      setMessage(
+        existingUser
+          ? `O aluno "${studentByName.name}" já está cadastrado (usuário: @${existingUser}). Entre pela aba "Aluno" sem duplicar o cadastro.`
+          : `O aluno "${studentByName.name}" já está cadastrado. Entre pela aba "Aluno".`
+      );
+      return;
+    }
+
+    const pendingByUser = allPending.find((item) => normalizeStudentUsername(item.user) === u);
+    if (pendingByUser) {
+      setMessage(`O usuário @${u} já enviou solicitação de cadastro e aguarda aprovação do treinador.`);
+      return;
+    }
+
+    const pendingByName = nNorm
+      ? allPending.find((item) => normalizePersonName(item.name) === nNorm)
+      : undefined;
+    if (pendingByName) {
+      setMessage(
+        `Já existe uma solicitação de cadastro pendente para "${pendingByName.name}" (@${normalizeStudentUsername(pendingByName.user)}). Aguarde a aprovação do treinador.`
+      );
       return;
     }
 
@@ -314,6 +349,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
       createdAt: new Date().toISOString(),
     };
 
+    registerLockRef.current = true;
     setIsRegistering(true);
     try {
       const result = await registerPendingStudent(newPending);
@@ -325,11 +361,13 @@ export const LoginView: React.FC<LoginViewProps> = ({
       }
 
       setTab('a');
+      setUser(u);
       setMessage('✔ Cadastro enviado! O treinador foi notificado e aprovará seu acesso em breve.');
       setPassword('');
       setRegName('');
       setRegPhoto(null);
     } finally {
+      registerLockRef.current = false;
       setIsRegistering(false);
     }
   };

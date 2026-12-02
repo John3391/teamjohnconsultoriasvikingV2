@@ -1470,6 +1470,169 @@ ${
     return null;
   };
 
+  const normalizeUserKey = (raw: unknown): string =>
+    String(raw ?? '')
+      .trim()
+      .replace(/^@+/, '')
+      .toLowerCase();
+
+  const normalizeNameKey = (raw: unknown): string =>
+    String(raw ?? '')
+      .trim()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/\s+/g, ' ')
+      .toLowerCase();
+
+  const scoreStudentRichnessServer = (st: Record<string, any> | null | undefined): number => {
+    if (!st || typeof st !== 'object') return -1;
+    let score = st.rosterSummaryOnly ? 0 : 1_000_000;
+    const logsCount = Array.isArray(st.logs) ? Math.min(st.logs.length, 5000) : 0;
+    const weeksCount = Array.isArray(st.weeks) ? Math.min(st.weeks.length, 200) : 0;
+    const pubWeeksCount = Array.isArray(st.weeks) ? st.weeks.filter((w: any) => w?.pub).length : 0;
+    const payHistCount = Array.isArray(st.pay?.hist) ? Math.min(st.pay.hist.length, 500) : 0;
+    const notesCount = Array.isArray(st.athleteNotes) ? Math.min(st.athleteNotes.length, 100) : 0;
+    score += logsCount * 100;
+    score += pubWeeksCount * 20;
+    score += weeksCount * 10;
+    score += payHistCount * 8;
+    score += notesCount * 4;
+    if (st.anamnesis?.status) score += 6;
+    if (st.dietPlan) score += 6;
+    if (Array.isArray(st.tags) && st.tags.length > 0) score += 3;
+    if (st.photo) score += 2;
+    return score;
+  };
+
+  const pickCanonicalStudentServer = (
+    a: Record<string, any>,
+    b: Record<string, any>
+  ): Record<string, any> => {
+    const scoreA = scoreStudentRichnessServer(a);
+    const scoreB = scoreStudentRichnessServer(b);
+    let winner = a;
+    let loser = b;
+    if (scoreB > scoreA) {
+      winner = b;
+      loser = a;
+    } else if (scoreB === scoreA && String(b.updatedAt || '') > String(a.updatedAt || '')) {
+      winner = b;
+      loser = a;
+    }
+    const cleanUser = normalizeUserKey(winner.user) || normalizeUserKey(loser.user);
+    if (cleanUser !== winner.user || (!winner.photo && loser.photo)) {
+      return {
+        ...winner,
+        user: cleanUser || winner.user,
+        ...(!winner.photo && loser.photo ? { photo: loser.photo } : {}),
+      };
+    }
+    return winner;
+  };
+
+  const dedupeStudentsServer = (
+    students: Record<string, any>[],
+    deletedSet?: Set<string>
+  ): { students: Record<string, any>[]; droppedIds: string[] } => {
+    const byId = new Map<string, Record<string, any>>();
+    const idByUser = new Map<string, string>();
+    const droppedIds: string[] = [];
+
+    for (const rawSt of students) {
+      if (!rawSt || !rawSt.id) continue;
+      const sid = String(rawSt.id).trim();
+      if (!sid || deletedSet?.has(sid)) continue;
+      const u = normalizeUserKey(rawSt.user);
+      const st = u && rawSt.user !== u ? { ...rawSt, id: sid, user: u } : { ...rawSt, id: sid };
+
+      const existingSameId = byId.get(sid);
+      if (existingSameId) {
+        const winner = pickCanonicalStudentServer(existingSameId, st);
+        const prevU = normalizeUserKey(existingSameId.user);
+        const nextU = normalizeUserKey(winner.user);
+        if (prevU && prevU !== nextU && idByUser.get(prevU) === sid) {
+          idByUser.delete(prevU);
+        }
+        if (nextU) idByUser.set(nextU, sid);
+        byId.set(sid, winner);
+        continue;
+      }
+
+      if (u && idByUser.has(u)) {
+        const conflictId = idByUser.get(u)!;
+        const conflictSt = byId.get(conflictId);
+        if (conflictSt && conflictId !== sid) {
+          const winner = pickCanonicalStudentServer(conflictSt, st);
+          const loserId = winner.id === conflictSt.id ? sid : conflictId;
+          droppedIds.push(loserId);
+          byId.delete(conflictId);
+          byId.set(String(winner.id), winner);
+          const winnerUser = normalizeUserKey(winner.user) || u;
+          idByUser.set(winnerUser, String(winner.id));
+          continue;
+        }
+      }
+
+      byId.set(sid, st);
+      if (u) idByUser.set(u, sid);
+    }
+
+    return { students: Array.from(byId.values()), droppedIds };
+  };
+
+  const dedupePendingServer = (
+    pendingList: Record<string, any>[],
+    activeStudents: Record<string, any>[] = [],
+    deletedSet?: Set<string>
+  ): { pending: Record<string, any>[]; droppedIds: string[] } => {
+    const activeIds = new Set(activeStudents.map((s) => String(s?.id || '')).filter(Boolean));
+    const activeUsers = new Set(activeStudents.map((s) => normalizeUserKey(s?.user)).filter(Boolean));
+    const byKey = new Map<string, Record<string, any>>();
+    const droppedIds: string[] = [];
+
+    for (const rawP of pendingList) {
+      if (!rawP || !rawP.id) continue;
+      const pid = String(rawP.id).trim();
+      if (!pid || deletedSet?.has(pid)) continue;
+      const u = normalizeUserKey(rawP.user);
+      const nKey = normalizeNameKey(rawP.name);
+      if (activeIds.has(pid) || (u && activeUsers.has(u))) {
+        droppedIds.push(pid);
+        continue;
+      }
+      const cleanP: Record<string, any> =
+        u && rawP.user !== u ? { ...rawP, id: pid, user: u } : { ...rawP, id: pid };
+      const dedupeKey = u ? `u:${u}` : nKey ? `n:${nKey}` : `id:${pid}`;
+      const existing =
+        byKey.get(dedupeKey) ||
+        (nKey ? Array.from(byKey.values()).find((x) => normalizeNameKey(x.name) === nKey) : undefined);
+
+      if (existing) {
+        const incomingNewer = String(cleanP.createdAt || '') >= String(existing.createdAt || '');
+        if (incomingNewer) {
+          if (existing.id !== pid) droppedIds.push(String(existing.id));
+          Array.from(byKey.entries()).forEach(([k, v]) => {
+            if (v.id === existing.id) byKey.delete(k);
+          });
+          byKey.set(dedupeKey, cleanP);
+        } else {
+          droppedIds.push(pid);
+        }
+        continue;
+      }
+      byKey.set(dedupeKey, cleanP);
+    }
+
+    return { pending: Array.from(byKey.values()), droppedIds };
+  };
+
+  let pendingRegistrationQueue: Promise<unknown> = Promise.resolve();
+  const serializePendingRegistration = <T>(task: () => Promise<T>): Promise<T> => {
+    const run = pendingRegistrationQueue.then(task, task);
+    pendingRegistrationQueue = run.catch(() => undefined);
+    return run;
+  };
+
   const bootstrapLocalCachesFromBackup = () => {
     const deletedSet = readDeletedStudentIds();
     const diskMain = readMainStoreCache();
@@ -1483,27 +1646,39 @@ ${
       ? diskMain!.students.filter((s: any) => s?.id && !deletedSet.has(String(s.id)))
       : [];
 
-    const mergedMap = new Map<string, any>();
-    const upsertIfNewer = (st: any) => {
-      if (!st?.id || deletedSet.has(String(st.id))) return;
-      const existing = mergedMap.get(st.id);
-      if (!existing || String(st.updatedAt || '') >= String(existing.updatedAt || '')) {
-        mergedMap.set(st.id, st);
-      }
-    };
+    const combinedCandidates: any[] = [
+      ...backupStudents,
+      ...diskMainStudents,
+      ...Object.values(localStore).map((rec) => rec?.student).filter(Boolean),
+    ];
 
-    backupStudents.forEach(upsertIfNewer);
-    diskMainStudents.forEach(upsertIfNewer);
-    Object.values(localStore).forEach((rec) => upsertIfNewer(rec?.student));
-
-    if (mergedMap.size === 0 && !latestBackup) {
+    if (combinedCandidates.length === 0 && !latestBackup) {
       return;
+    }
+
+    const { students: dedupedStudents, droppedIds } = dedupeStudentsServer(combinedCandidates, deletedSet);
+    const mergedMap = new Map(dedupedStudents.map((s) => [String(s.id), s]));
+
+    let deletedChanged = false;
+    droppedIds.forEach((dropId) => {
+      if (!deletedSet.has(dropId)) {
+        deletedSet.add(dropId);
+        deletedChanged = true;
+      }
+    });
+    if (deletedChanged) {
+      writeDeletedStudentIds(deletedSet);
     }
 
     let studentsCacheChanged = false;
     mergedMap.forEach((st, id) => {
       const existingRec = localStore[id]?.student;
-      if (!existingRec || String(st.updatedAt || '') > String(existingRec.updatedAt || '')) {
+      if (
+        !existingRec ||
+        scoreStudentRichnessServer(st) > scoreStudentRichnessServer(existingRec) ||
+        String(st.updatedAt || '') > String(existingRec.updatedAt || '') ||
+        st.user !== existingRec.user
+      ) {
         localStore[id] = {
           student: st,
           updatedAt: st.updatedAt || new Date().toISOString(),
@@ -1523,13 +1698,34 @@ ${
 
     const diskIds = new Set(diskMainStudents.map((s) => s.id));
     const missingInMain = Array.from(mergedMap.keys()).some((id) => !diskIds.has(id));
-    if ((!diskMain && (latestBackup || mergedMap.size > 0)) || missingInMain) {
+    const hadDuplicateInMain =
+      diskMainStudents.length !== dedupedStudents.length || droppedIds.length > 0;
+    if ((!diskMain && (latestBackup || mergedMap.size > 0)) || missingInMain || hadDuplicateInMain) {
       const baseMain = diskMain || latestBackup || {};
+      const nextPending = Array.isArray(baseMain.pending)
+        ? dedupePendingServer(baseMain.pending, dedupedStudents, deletedSet).pending
+        : [];
       const hydratedMain = {
         ...baseMain,
-        students: Array.from(mergedMap.values()),
+        studentIds: dedupedStudents.map((s) => String(s.id)),
+        students: dedupedStudents,
+        pending: nextPending,
       };
       writeMainStoreCache(hydratedMain);
+    }
+
+    const localPendingMap = readPendingStudentsStore();
+    const { pending: cleanedLocalPending, droppedIds: droppedPendingIds } = dedupePendingServer(
+      Object.values(localPendingMap),
+      dedupedStudents,
+      deletedSet
+    );
+    if (droppedPendingIds.length > 0 || cleanedLocalPending.length !== Object.keys(localPendingMap).length) {
+      const nextPendingMap: Record<string, any> = {};
+      cleanedLocalPending.forEach((p) => {
+        nextPendingMap[String(p.id)] = p;
+      });
+      writePendingStudentsStore(nextPendingMap);
     }
   };
 
@@ -1735,8 +1931,8 @@ ${
     }
     const name = String(clean.name || '').trim().slice(0, 100) || 'Aluno';
     const user =
-      String(clean.user || '').trim().toLowerCase().slice(0, 50) ||
-      name.split(' ')[0].toLowerCase().slice(0, 50) ||
+      normalizeUserKey(clean.user).slice(0, 50) ||
+      normalizeNameKey(name).split(' ')[0].slice(0, 50) ||
       id.slice(0, 50);
     const mod = String(clean.mod || 'Powerlifting').trim().slice(0, 50) || 'Powerlifting';
     const out: Record<string, any> = {
@@ -1929,38 +2125,28 @@ ${
         }),
       ]);
 
-      const mergedMap = new Map<string, any>();
       const latestBackup = readLatestAutoBackup();
-      const backupStudents = Array.isArray(latestBackup?.students) ? latestBackup.students : [];
+      const candidateStudents: any[] = [
+        ...(Array.isArray(latestBackup?.students) ? latestBackup.students : []),
+        ...(Array.isArray(remoteMainData?.students) ? remoteMainData.students : []),
+        ...(Array.isArray(resolvedMainRaw?.students) ? resolvedMainRaw.students : []),
+        ...(studentsRes.data || []),
+        ...Object.values(localStore).map((rec) => rec?.student).filter(Boolean),
+      ];
 
-      const upsertStudent = (st: any) => {
-        if (!st?.id || deletedSet.has(String(st.id))) return;
-        const sid = String(st.id);
-        const existing = mergedMap.get(sid);
-        const incomingIsSummary = Boolean(st.rosterSummaryOnly);
-        const existingIsFull = Boolean(existing && !existing.rosterSummaryOnly);
-        // Never overwrite a full student record with a lightweight rosterSummaryOnly entry
-        if (existingIsFull && incomingIsSummary) return;
-        if (!existing || (!existingIsFull && !incomingIsSummary) || String(st.updatedAt || '') >= String(existing.updatedAt || '')) {
-          mergedMap.set(sid, st);
-        }
-      };
-
-      backupStudents.forEach(upsertStudent);
-      if (Array.isArray(remoteMainData?.students)) {
-        remoteMainData!.students.forEach(upsertStudent);
-      }
-      if (Array.isArray(resolvedMainRaw?.students)) {
-        resolvedMainRaw!.students.forEach(upsertStudent);
-      }
-      (studentsRes.data || []).forEach(upsertStudent);
-      Object.values(localStore).forEach((rec) => upsertStudent(rec?.student));
+      let { students: consolidatedStudents, droppedIds: syncDroppedIds } = dedupeStudentsServer(
+        candidateStudents,
+        deletedSet
+      );
+      const mergedMap = new Map<string, any>(
+        consolidatedStudents.map((s) => [String(s.id), s])
+      );
 
       // Hydrate any missing or rosterSummaryOnly student IDs directly via single-doc Firestore GET /students/{id}
       const idsToHydrate = Array.from(
         new Set([...combinedStudentIds, ...Array.from(mergedMap.keys())])
       ).filter((id) => {
-        if (!id || deletedSet.has(id)) return false;
+        if (!id || deletedSet.has(id) || syncDroppedIds.includes(id)) return false;
         const cur = mergedMap.get(id);
         return !cur || Boolean(cur.rosterSummaryOnly);
       });
@@ -1970,14 +2156,30 @@ ${
           id,
           res: await readDocWithCache<Record<string, any>>('students', id, { bypassMemory: fresh }),
         }));
+        const hydratedDocs: any[] = [];
         for (const item of fetchedDocs) {
           if (item.res.ok && item.res.data && !item.res.data.rosterSummaryOnly) {
-            upsertStudent(item.res.data);
+            hydratedDocs.push(item.res.data);
           }
+        }
+        if (hydratedDocs.length > 0) {
+          const remerged = dedupeStudentsServer(
+            [...Array.from(mergedMap.values()), ...hydratedDocs],
+            deletedSet
+          );
+          consolidatedStudents = remerged.students;
+          syncDroppedIds = Array.from(new Set([...syncDroppedIds, ...remerged.droppedIds]));
+          mergedMap.clear();
+          consolidatedStudents.forEach((s) => mergedMap.set(String(s.id), s));
         }
       }
 
-      const finalStudentsList = Array.from(mergedMap.values());
+      if (syncDroppedIds.length > 0) {
+        syncDroppedIds.forEach((did) => deletedSet.add(did));
+        writeDeletedStudentIds(deletedSet);
+      }
+
+      const finalStudentsList = consolidatedStudents;
       const finalStudentIds = finalStudentsList.map((s) => String(s.id));
 
       const combinedRemovedLib = Array.from(
@@ -2002,33 +2204,31 @@ ${
         combinedRemovedTemplates
       );
 
+      const localPendingMap = readPendingStudentsStore();
+      const pendingCandidates: any[] = [
+        ...(Array.isArray(remoteMainData?.pending) ? remoteMainData.pending : []),
+        ...(Array.isArray(diskMainStore?.pending) ? diskMainStore.pending : []),
+        ...(pendingRes.data || []),
+        ...Object.values(localPendingMap),
+      ];
+      const { pending: finalPendingList } = dedupePendingServer(
+        pendingCandidates,
+        finalStudentsList,
+        deletedSet
+      );
+
       const mergedMainStore = resolvedMainRaw
         ? {
             ...resolvedMainRaw,
             studentIds: finalStudentIds,
             students: finalStudentsList,
+            pending: finalPendingList,
             lib: finalExerciseLib,
             removedLibNames: combinedRemovedLib,
             ...(finalTemplates.length > 0 ? { templates: finalTemplates } : {}),
             removedTemplateIds: combinedRemovedTemplates,
           }
         : null;
-
-      const localPendingMap = readPendingStudentsStore();
-      const mergedPendingMap = new Map<string, any>();
-      if (Array.isArray(remoteMainData?.pending)) {
-        remoteMainData.pending.forEach((p: any) => {
-          if (p?.id && !mergedMap.has(p.id)) mergedPendingMap.set(p.id, p);
-        });
-      }
-      (pendingRes.data || []).forEach((p) => {
-        if (p?.id && !mergedMap.has(p.id)) mergedPendingMap.set(p.id, p);
-      });
-      Object.values(localPendingMap).forEach((p: any) => {
-        if (p?.id && !mergedMap.has(p.id)) {
-          mergedPendingMap.set(p.id, p);
-        }
-      });
 
       return res.json({
         ok: Boolean(
@@ -2038,13 +2238,13 @@ ${
             exerciseLibRes.ok ||
             templatesRes.ok ||
             mergedMap.size > 0 ||
-            mergedPendingMap.size > 0 ||
+            finalPendingList.length > 0 ||
             finalExerciseLib.length > 0 ||
             finalTemplates.length > 0
         ),
         mainStore: mergedMainStore,
         students: finalStudentsList,
-        pendingStudents: Array.from(mergedPendingMap.values()),
+        pendingStudents: finalPendingList,
         exerciseLibrary: finalExerciseLib,
         workoutTemplates: finalTemplates,
         deletedStudentIds: Array.from(deletedSet),
@@ -2068,6 +2268,7 @@ ${
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     try {
       const fresh = String(req.query.fresh || '') === '1';
+      const deletedSet = readDeletedStudentIds();
       const diskMainStore = readMainStoreCache();
       const localStudents = readStudentsStore();
       const [pendingRes, mainRes] = await Promise.all([
@@ -2078,45 +2279,25 @@ ${
       ]);
       const resolvedMain = mainRes.data || diskMainStore || null;
       const localPendingMap = readPendingStudentsStore();
-      const mergedPendingMap = new Map<string, any>();
 
-      const activeStudentUsernames = new Set<string>();
-      const activeStudentIds = new Set<string>();
-      if (resolvedMain && Array.isArray(resolvedMain.students)) {
-        resolvedMain.students.forEach((s: any) => {
-          if (s?.id) activeStudentIds.add(String(s.id));
-          if (s?.user) activeStudentUsernames.add(String(s.user).trim().toLowerCase());
-        });
-      }
-      Object.values(localStudents).forEach((rec: any) => {
-        const st = rec?.student;
-        if (st?.id) activeStudentIds.add(String(st.id));
-        if (st?.user) activeStudentUsernames.add(String(st.user).trim().toLowerCase());
-      });
+      const activeStudentsList: any[] = [
+        ...(Array.isArray(resolvedMain?.students) ? resolvedMain.students : []),
+        ...Object.values(localStudents).map((rec: any) => rec?.student).filter(Boolean),
+      ];
+      const pendingCandidates: any[] = [
+        ...(Array.isArray(resolvedMain?.pending) ? resolvedMain.pending : []),
+        ...(pendingRes.data || []),
+        ...Object.values(localPendingMap),
+      ];
+      const { pending: dedupedPending } = dedupePendingServer(
+        pendingCandidates,
+        activeStudentsList,
+        deletedSet
+      );
 
-      if (resolvedMain && Array.isArray(resolvedMain.pending)) {
-        resolvedMain.pending.forEach((p: any) => {
-          if (p?.id && !activeStudentIds.has(String(p.id))) {
-            const u = String(p?.user || '').trim().toLowerCase();
-            if (!activeStudentUsernames.has(u)) mergedPendingMap.set(p.id, p);
-          }
-        });
-      }
-      (pendingRes.data || []).forEach((p) => {
-        if (p?.id && !activeStudentIds.has(String(p.id))) {
-          const u = String(p?.user || '').trim().toLowerCase();
-          if (!activeStudentUsernames.has(u)) mergedPendingMap.set(p.id, p);
-        }
-      });
-      Object.values(localPendingMap).forEach((p: any) => {
-        if (p?.id && !activeStudentIds.has(String(p.id))) {
-          const u = String(p?.user || '').trim().toLowerCase();
-          if (!activeStudentUsernames.has(u)) mergedPendingMap.set(p.id, p);
-        }
-      });
       res.json({
-        ok: Boolean(pendingRes.ok || mainRes.ok || mergedPendingMap.size > 0 || resolvedMain),
-        pendingStudents: Array.from(mergedPendingMap.values()),
+        ok: Boolean(pendingRes.ok || mainRes.ok || dedupedPending.length > 0 || resolvedMain),
+        pendingStudents: dedupedPending,
         allowSelfRegistration: resolvedMain?.allowSelfRegistration !== false,
         quotaExceeded: Boolean(pendingRes.quotaExceeded || mainRes.quotaExceeded),
       });
@@ -2138,85 +2319,182 @@ ${
         return res.status(400).json({ error: 'Dados de cadastro inválidos.' });
       }
       const skipFirestore = Boolean(req.body?.skipFirestore);
-      const diskMainStore = readMainStoreCache();
-      const localStudents = readStudentsStore();
-      const localPendingMap = readPendingStudentsStore();
+      const outcome = await serializePendingRegistration(async () => {
+        const diskMainStore = readMainStoreCache();
+        const localStudents = readStudentsStore();
+        const localPendingMap = readPendingStudentsStore();
+        const deletedSet = readDeletedStudentIds();
 
-      const [mainRes, studentsRes, pendingRes] = skipFirestore
-        ? [
-            { data: diskMainStore },
-            { data: [] as Record<string, any>[] },
-            { data: [] as Record<string, any>[] },
-          ]
-        : await Promise.all([
-            readDocWithCache<Record<string, any>>('team_config', 'main_store', { bypassMemory: true }),
-            listCollectionWithCache<Record<string, any>>('students', { bypassMemory: true }),
-            listCollectionWithCache<Record<string, any>>('pending_students', { bypassMemory: true }),
-          ]);
+        const [mainRes, studentsRes, pendingRes] = skipFirestore
+          ? [
+              { data: diskMainStore },
+              { data: [] as Record<string, any>[] },
+              { data: [] as Record<string, any>[] },
+            ]
+          : await Promise.all([
+              readDocWithCache<Record<string, any>>('team_config', 'main_store', { bypassMemory: true }),
+              listCollectionWithCache<Record<string, any>>('students', { bypassMemory: true }),
+              listCollectionWithCache<Record<string, any>>('pending_students', { bypassMemory: true }),
+            ]);
 
-      const resolvedMain = mainRes.data || diskMainStore;
-      if (resolvedMain?.allowSelfRegistration === false) {
-        return res.status(403).json({
-          ok: false,
-          blocked: true,
-          error: 'O treinador desativou novos cadastros no momento. Entre em contato diretamente com ele.',
-        });
-      }
+        const resolvedMain = mainRes.data || diskMainStore;
+        if (resolvedMain?.allowSelfRegistration === false) {
+          return {
+            status: 403,
+            body: {
+              ok: false,
+              blocked: true,
+              error: 'O treinador desativou novos cadastros no momento. Entre em contato diretamente com ele.',
+            },
+          };
+        }
 
-      const usernameLower = String(pending.user).trim().toLowerCase();
-      if (usernameLower === 'treinador') {
-        return res.status(409).json({
-          ok: false,
-          duplicate: true,
-          error: 'Este nome de usuário é reservado ao treinador.',
-        });
-      }
-      const takenInStudents =
-        Object.values(localStudents).some(
-          (rec) => String(rec?.student?.user || '').trim().toLowerCase() === usernameLower
-        ) ||
-        (studentsRes.data || []).some((s) => String(s?.user || '').trim().toLowerCase() === usernameLower) ||
-        (Array.isArray(resolvedMain?.students) &&
-          resolvedMain.students.some((s: any) => String(s?.user || '').trim().toLowerCase() === usernameLower));
-      const takenInPending =
-        Object.values(localPendingMap).some(
-          (p: any) => p?.id !== pending.id && String(p?.user || '').trim().toLowerCase() === usernameLower
-        ) ||
-        (pendingRes.data || []).some(
-          (p) => p?.id !== pending.id && String(p?.user || '').trim().toLowerCase() === usernameLower
-        ) ||
-        (Array.isArray(resolvedMain?.pending) &&
-          resolvedMain.pending.some(
-            (p: any) => p?.id !== pending.id && String(p?.user || '').trim().toLowerCase() === usernameLower
-          ));
-      if (takenInStudents || takenInPending) {
-        return res.status(409).json({
-          ok: false,
-          duplicate: true,
-          error: 'Este nome de usuário já está cadastrado.',
-        });
-      }
+        const pendingId = String(pending.id).trim().slice(0, 128);
+        const usernameLower = normalizeUserKey(pending.user).slice(0, 50);
+        const cleanName = String(pending.name || '').trim().slice(0, 100);
+        const nameKey = normalizeNameKey(cleanName);
 
-      const payload = {
-        ...pending,
-        id: String(pending.id).trim().slice(0, 128),
-        name: String(pending.name || '').trim().slice(0, 100),
-        user: usernameLower.slice(0, 50),
-        ph: String(pending.ph || '').slice(0, 128),
-        mod: String(pending.mod || 'Powerlifting').slice(0, 50),
-        createdAt: String(pending.createdAt || new Date().toISOString()).slice(0, 64),
-      };
-      localPendingMap[payload.id] = payload;
-      writePendingStudentsStore(localPendingMap);
-      const writeRes = await writeDocWithCache('pending_students', payload.id, payload, { skipFirestore });
-      res.json({
-        ok: true,
-        pending: payload,
-        firestoreSynced: writeRes.firestoreSynced,
-        kvSynced: true,
-        quotaExceeded: Boolean(writeRes.quotaExceeded),
-        error: writeRes.error,
+        if (!usernameLower) {
+          return {
+            status: 400,
+            body: { ok: false, error: 'Nome de usuário inválido.' },
+          };
+        }
+
+        if (usernameLower === 'treinador') {
+          return {
+            status: 409,
+            body: {
+              ok: false,
+              duplicate: true,
+              error: 'Este nome de usuário é reservado ao treinador.',
+            },
+          };
+        }
+
+        const allKnownStudents: any[] = [
+          ...Object.values(localStudents).map((rec) => rec?.student).filter(Boolean),
+          ...(studentsRes.data || []),
+          ...(Array.isArray(resolvedMain?.students) ? resolvedMain.students : []),
+        ].filter((s) => s?.id && !deletedSet.has(String(s.id)));
+
+        const studentMatchByUser = allKnownStudents.find(
+          (s) => normalizeUserKey(s?.user) === usernameLower
+        );
+        if (studentMatchByUser) {
+          return {
+            status: 409,
+            body: {
+              ok: false,
+              duplicate: true,
+              error: `O usuário @${usernameLower} já está cadastrado. Acesse pela aba "Aluno" sem duplicar o cadastro.`,
+            },
+          };
+        }
+
+        const studentMatchByName = nameKey
+          ? allKnownStudents.find((s) => normalizeNameKey(s?.name) === nameKey)
+          : null;
+        if (studentMatchByName) {
+          const existingUser = normalizeUserKey(studentMatchByName.user);
+          return {
+            status: 409,
+            body: {
+              ok: false,
+              duplicate: true,
+              error: existingUser
+                ? `O aluno "${studentMatchByName.name}" já está cadastrado (usuário: @${existingUser}). Entre pela aba "Aluno" sem duplicar.`
+                : `O aluno "${studentMatchByName.name}" já está cadastrado.`,
+            },
+          };
+        }
+
+        const existingSamePending =
+          localPendingMap[pendingId] ||
+          (pendingRes.data || []).find((p) => p?.id === pendingId) ||
+          (Array.isArray(resolvedMain?.pending)
+            ? resolvedMain.pending.find((p: any) => p?.id === pendingId)
+            : null);
+        if (existingSamePending) {
+          return {
+            status: 200,
+            body: {
+              ok: true,
+              pending: existingSamePending,
+              firestoreSynced: false,
+              kvSynced: true,
+              idempotent: true,
+            },
+          };
+        }
+
+        const allKnownPending: any[] = [
+          ...Object.values(localPendingMap),
+          ...(pendingRes.data || []),
+          ...(Array.isArray(resolvedMain?.pending) ? resolvedMain.pending : []),
+        ].filter((p) => p?.id && !deletedSet.has(String(p.id)));
+
+        const pendingMatch = allKnownPending.find(
+          (p) =>
+            p?.id !== pendingId &&
+            (normalizeUserKey(p?.user) === usernameLower ||
+              Boolean(nameKey && normalizeNameKey(p?.name) === nameKey))
+        );
+        if (pendingMatch) {
+          return {
+            status: 409,
+            body: {
+              ok: false,
+              duplicate: true,
+              error: `Já existe uma solicitação de cadastro pendente para "${pendingMatch.name || pendingMatch.user}" (@${normalizeUserKey(pendingMatch.user)}). Aguarde a aprovação do treinador.`,
+            },
+          };
+        }
+
+        const cleanRm: Record<string, number> = {};
+        if (pending.rm && typeof pending.rm === 'object') {
+          Object.entries(pending.rm).forEach(([k, v]) => {
+            const num = Number(v);
+            if (Number.isFinite(num) && num >= 0) {
+              cleanRm[String(k).slice(0, 40)] = num;
+            }
+          });
+        }
+
+        const payload: Record<string, any> = {
+          id: pendingId,
+          name: cleanName || usernameLower,
+          user: usernameLower,
+          ph: String(pending.ph || '').slice(0, 128),
+          mod: String(pending.mod || 'Powerlifting').slice(0, 50),
+          rm: cleanRm,
+          photo: typeof pending.photo === 'string' && pending.photo.length <= 340000 ? pending.photo : null,
+          createdAt: String(pending.createdAt || new Date().toISOString()).slice(0, 64),
+        };
+        if (pending.division) {
+          payload.division = String(pending.division).slice(0, 30);
+        }
+        if (Array.isArray(pending.tags) && pending.tags.length > 0) {
+          payload.tags = pending.tags.slice(0, 30).map((t: any) => String(t).slice(0, 32));
+        }
+
+        localPendingMap[payload.id] = payload;
+        writePendingStudentsStore(localPendingMap);
+        const writeRes = await writeDocWithCache('pending_students', payload.id, payload, { skipFirestore });
+        return {
+          status: 200,
+          body: {
+            ok: true,
+            pending: payload,
+            firestoreSynced: writeRes.firestoreSynced,
+            kvSynced: true,
+            quotaExceeded: Boolean(writeRes.quotaExceeded),
+            error: writeRes.error,
+          },
+        };
       });
+
+      res.status(outcome.status).json(outcome.body);
     } catch (err: any) {
       res.status(500).json({ ok: false, error: err?.message || 'Erro ao salvar cadastro pendente.' });
     }
@@ -2341,48 +2619,68 @@ ${
       const existingMain = readMainStoreCache();
 
       if (mainStore) {
-        const mainStudentsMap = new Map<string, any>();
-
-        // Start from non-deleted localStore records & existing mainStore so partial payloads never wipe students
-        if (Array.isArray(existingMain?.students)) {
-          existingMain!.students.forEach((st: any) => {
-            if (st?.id && !deletedSet.has(String(st.id))) {
-              mainStudentsMap.set(st.id, st);
-            }
-          });
-        }
-        Object.values(localStore).forEach((rec) => {
-          const st = rec?.student;
-          if (!st?.id || deletedSet.has(String(st.id))) return;
-          const prev = mainStudentsMap.get(st.id);
-          if (!prev || String(st.updatedAt || '') >= String(prev.updatedAt || '')) {
-            mainStudentsMap.set(st.id, st);
+        const candidateMainStudents: Record<string, any>[] = [
+          ...(Array.isArray(existingMain?.students) ? existingMain!.students : []),
+          ...Object.values(localStore).map((rec) => rec?.student).filter(Boolean),
+          ...(Array.isArray(mainStore.students)
+            ? mainStore.students
+                .filter((st: any) => st?.id && !deletedSet.has(String(st.id)) && !st.rosterSummaryOnly)
+                .map((st: any) => sanitizeStudentDoc(st, String(st.id)))
+                .filter((st): st is Record<string, any> => Boolean(st))
+            : []),
+        ];
+        const { students: consolidatedStudents, droppedIds: dedupDroppedIds } = dedupeStudentsServer(
+          candidateMainStudents,
+          deletedSet
+        );
+        consolidatedStudents.forEach((cleanSt) => {
+          const sid = String(cleanSt.id);
+          const cachedRec = localStore[sid]?.student;
+          if (
+            !cachedRec ||
+            scoreStudentRichnessServer(cleanSt) > scoreStudentRichnessServer(cachedRec) ||
+            String(cleanSt.updatedAt || '') >= String(cachedRec.updatedAt || '') ||
+            cachedRec.user !== cleanSt.user
+          ) {
+            localStore[sid] = {
+              student: cleanSt,
+              updatedAt: cleanSt.updatedAt,
+            };
+            localStoreChanged = true;
           }
         });
-        if (Array.isArray(mainStore.students)) {
-          mainStore.students.forEach((st: any) => {
-            if (!st?.id) return;
-            const sid = String(st.id);
-            if (deletedSet.has(sid)) return;
-            if (st.rosterSummaryOnly) return; // Never overwrite full student records with slim manifest summaries
-            const cleanSt = sanitizeStudentDoc(st, sid);
-            if (!cleanSt) return;
-            const prev = mainStudentsMap.get(sid);
-            if (!prev || prev.rosterSummaryOnly || String(cleanSt.updatedAt || '') >= String(prev.updatedAt || '')) {
-              mainStudentsMap.set(sid, cleanSt);
-            }
-            const cachedRec = localStore[sid]?.student;
-            if (!cachedRec || String(cleanSt.updatedAt || '') >= String(cachedRec.updatedAt || '')) {
-              localStore[sid] = {
-                student: cleanSt,
-                updatedAt: cleanSt.updatedAt,
-              };
-              localStoreChanged = true;
+        dedupDroppedIds.forEach((dropId) => {
+          if (!deletedSet.has(dropId)) {
+            deletedSet.add(dropId);
+            deletedChanged = true;
+          }
+          if (localStore[dropId]) {
+            delete localStore[dropId];
+            localStoreChanged = true;
+          }
+          if (pendingMap[dropId]) {
+            delete pendingMap[dropId];
+            pendingMapChanged = true;
+          }
+        });
+
+        const { pending: consolidatedPending, droppedIds: droppedPendingIds } = dedupePendingServer(
+          Array.isArray(mainStore.pending) ? mainStore.pending : Object.values(pendingMap),
+          consolidatedStudents,
+          deletedSet
+        );
+        if (droppedPendingIds.length > 0) {
+          droppedPendingIds.forEach((pid) => {
+            if (pendingMap[pid]) {
+              delete pendingMap[pid];
+              pendingMapChanged = true;
             }
           });
         }
+        if (pendingMapChanged) {
+          writePendingStudentsStore(pendingMap);
+        }
 
-        const consolidatedStudents = Array.from(mainStudentsMap.values());
         const removedLibArr = Array.isArray(mainStore.removedLibNames)
           ? mainStore.removedLibNames
           : Array.isArray(existingMain?.removedLibNames)
@@ -2422,6 +2720,7 @@ ${
           ...mainStore,
           studentIds: consolidatedStudents.map((st: any) => String(st.id)),
           students: consolidatedStudents,
+          pending: consolidatedPending,
           lib: mergedLib,
           removedLibNames: removedLibArr,
           ...(mergedTemplates.length > 0 ? { templates: mergedTemplates } : {}),
@@ -2751,6 +3050,32 @@ ${
         writeDeletedStudentIds(deletedSet);
       }
       const store = readStudentsStore();
+      const diskMain = readMainStoreCache();
+      const targetUserKey = normalizeUserKey(payload.user);
+      const duplicateInStore = Object.values(store).some(
+        (rec) =>
+          rec?.student?.id &&
+          rec.student.id !== studentId &&
+          !deletedSet.has(String(rec.student.id)) &&
+          normalizeUserKey(rec.student.user) === targetUserKey
+      );
+      const duplicateInMain = Array.isArray(diskMain?.students)
+        ? diskMain!.students.some(
+            (s: any) =>
+              s?.id &&
+              s.id !== studentId &&
+              !deletedSet.has(String(s.id)) &&
+              normalizeUserKey(s.user) === targetUserKey
+          )
+        : false;
+      if (targetUserKey && (duplicateInStore || duplicateInMain)) {
+        return res.status(409).json({
+          ok: false,
+          duplicate: true,
+          error: 'Este nome de usuário já está em uso por outro aluno.',
+        });
+      }
+
       const existingCached = store[studentId]?.student;
       const incomingTs = String(payload.updatedAt || '');
       const existingTs = String(existingCached?.updatedAt || '');
@@ -2771,7 +3096,6 @@ ${
       };
       writeStudentsStore(store);
 
-      const diskMain = readMainStoreCache();
       if (diskMain) {
         const prevStudents = Array.isArray(diskMain.students) ? diskMain.students : [];
         const idx = prevStudents.findIndex((s: any) => s?.id === studentId);
@@ -2779,7 +3103,7 @@ ${
           idx >= 0
             ? prevStudents.map((s: any, i: number) => (i === idx ? payload : s))
             : [...prevStudents, payload];
-        writeMainStoreCache({ ...diskMain, students: nextStudents });
+        writeMainStoreCache({ ...diskMain, students: dedupeStudentsServer(nextStudents, deletedSet).students });
       }
 
       const skipFirestore = Boolean(req.body?.skipFirestore);
@@ -2814,11 +3138,20 @@ ${
         writeStudentsStore(store);
       }
 
+      const pendingMap = readPendingStudentsStore();
+      if (pendingMap[studentId]) {
+        delete pendingMap[studentId];
+        writePendingStudentsStore(pendingMap);
+      }
+
       const diskMain = readMainStoreCache();
-      if (diskMain && Array.isArray(diskMain.students)) {
-        const nextStudents = diskMain.students.filter((s: any) => s?.id !== studentId);
-        if (nextStudents.length !== diskMain.students.length) {
-          writeMainStoreCache({ ...diskMain, students: nextStudents });
+      if (diskMain) {
+        const prevStudents = Array.isArray(diskMain.students) ? diskMain.students : [];
+        const prevPending = Array.isArray(diskMain.pending) ? diskMain.pending : [];
+        const nextStudents = prevStudents.filter((s: any) => s?.id !== studentId);
+        const nextPending = prevPending.filter((p: any) => p?.id !== studentId);
+        if (nextStudents.length !== prevStudents.length || nextPending.length !== prevPending.length) {
+          writeMainStoreCache({ ...diskMain, students: nextStudents, pending: nextPending });
         }
       }
 

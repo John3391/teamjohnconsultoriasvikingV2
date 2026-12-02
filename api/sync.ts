@@ -80,7 +80,7 @@ function sanitizeStudentDoc(st: Record<string, any>): Record<string, any> | null
   }
   const name = String(clean.name || '').trim().slice(0, 100) || 'Aluno';
   const user =
-    String(clean.user || '').trim().toLowerCase().slice(0, 50) ||
+    String(clean.user || '').trim().replace(/^@+/, '').toLowerCase().slice(0, 50) ||
     name.split(' ')[0].toLowerCase().slice(0, 50) ||
     id.slice(0, 50);
   const mod = String(clean.mod || 'Powerlifting').trim().slice(0, 50) || 'Powerlifting';
@@ -253,17 +253,50 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         }),
       ]);
 
+      const normalizeUser = (raw: unknown) => String(raw ?? '').trim().replace(/^@+/, '').toLowerCase();
+      const scoreRichness = (st: Record<string, any> | null | undefined): number => {
+        if (!st) return -1;
+        let s = st.rosterSummaryOnly ? 0 : 1_000_000;
+        s += (Array.isArray(st.logs) ? Math.min(st.logs.length, 5000) : 0) * 100;
+        s += (Array.isArray(st.weeks) ? Math.min(st.weeks.length, 200) : 0) * 10;
+        return s;
+      };
       const mergedMap = new Map<string, Record<string, any>>();
+      const idByUser = new Map<string, string>();
       const upsertStudent = (st: Record<string, any> | null | undefined) => {
         if (!st?.id) return;
         const sid = String(st.id);
+        const u = normalizeUser(st.user);
+        const normSt = u && st.user !== u ? { ...st, user: u } : st;
         const existing = mergedMap.get(sid);
-        const incomingIsSummary = Boolean(st.rosterSummaryOnly);
-        const existingIsFull = Boolean(existing && !existing.rosterSummaryOnly);
-        if (existingIsFull && incomingIsSummary) return;
-        if (!existing || (!existingIsFull && !incomingIsSummary) || String(st.updatedAt || '') >= String(existing.updatedAt || '')) {
-          mergedMap.set(sid, st);
+        if (existing) {
+          const incomingIsSummary = Boolean(normSt.rosterSummaryOnly);
+          const existingIsFull = Boolean(!existing.rosterSummaryOnly);
+          if (existingIsFull && incomingIsSummary) return;
+          if (
+            (!existingIsFull && !incomingIsSummary) ||
+            scoreRichness(normSt) > scoreRichness(existing) ||
+            String(normSt.updatedAt || '') >= String(existing.updatedAt || '')
+          ) {
+            mergedMap.set(sid, normSt);
+            if (u) idByUser.set(u, sid);
+          }
+          return;
         }
+        if (u && idByUser.has(u)) {
+          const otherId = idByUser.get(u)!;
+          const otherSt = mergedMap.get(otherId);
+          if (otherSt && otherId !== sid) {
+            const otherScore = scoreRichness(otherSt);
+            const newScore = scoreRichness(normSt);
+            if (otherScore > newScore || (otherScore === newScore && String(otherSt.updatedAt || '') >= String(normSt.updatedAt || ''))) {
+              return;
+            }
+            mergedMap.delete(otherId);
+          }
+        }
+        mergedMap.set(sid, normSt);
+        if (u) idByUser.set(u, sid);
       };
 
       if (Array.isArray(mainRes.data?.students)) {
@@ -297,12 +330,17 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       }
 
       const finalStudents = Array.from(mergedMap.values());
-      const finalPending =
+      const activeIdSet = new Set(finalStudents.map((s) => String(s.id)));
+      const activeUserSet = new Set(finalStudents.map((s) => normalizeUser(s.user)).filter(Boolean));
+      const rawPending =
         (pendingRes.data && pendingRes.data.length > 0)
           ? pendingRes.data
           : Array.isArray(mainRes.data?.pending)
           ? mainRes.data.pending
           : [];
+      const finalPending = rawPending.filter(
+        (p: any) => p?.id && !activeIdSet.has(String(p.id)) && !activeUserSet.has(normalizeUser(p.user))
+      );
 
       const removedLibSet = new Set<string>(
         Array.isArray(mainRes.data?.removedLibNames)

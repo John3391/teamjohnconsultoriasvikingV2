@@ -959,7 +959,12 @@ export default function App() {
     void acceptPendingStudentInStore(id).then((res) => {
       setStore(res.store);
       if (res.ok && res.student) {
-        appToast(`Aluno "${res.student.name}" aprovado e adicionado ao time!`, 'success');
+        appToast(
+          res.alreadyExists
+            ? `Aluno "${res.student.name}" já estava cadastrado (solicitação removida sem duplicar).`
+            : `Aluno "${res.student.name}" aprovado e adicionado ao time!`,
+          'success'
+        );
       }
     });
   };

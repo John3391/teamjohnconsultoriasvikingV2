@@ -10,6 +10,8 @@ import {
   buildStudentDirectAccessUrl,
   syncAllStudentsForTransfer,
   flushPendingStoreSync,
+  normalizeStudentUsername,
+  normalizePersonName,
 } from '../utils/storage';
 import { IMAGE_ACCEPT_ATTR, compressImageToDataUrl } from '../utils/imageUpload';
 import { Plus, Camera, Edit, Trash2, Calendar, TrendingUp, X, Target, Layers, AlertTriangle, Clock, Tag, Search, Link2, RefreshCw, ClipboardCheck, KeyRound, Phone, Check, Smartphone, CloudUpload, Loader2, StickyNote } from 'lucide-react';
@@ -72,6 +74,7 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
   const [showPasswordsDirectory, setShowPasswordsDirectory] = useState(false);
   const [showMobileTransfer, setShowMobileTransfer] = useState(false);
   const [isSyncingAllFirebase, setIsSyncingAllFirebase] = useState(false);
+  const [isCreatingStudent, setIsCreatingStudent] = useState(false);
 
   // Edit Student state
   const [editName, setEditName] = useState('');
@@ -122,83 +125,119 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
     }
   };
 
-  const handleCreateStudent = (e: React.FormEvent) => {
+  const handleCreateStudent = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newName.trim()) return;
+    if (isCreatingStudent || !newName.trim()) return;
 
-    const baseUser =
-      newName
-        .trim()
-        .split(/\s+/)[0]
-        .toLowerCase()
-        .replace(/[^a-z0-9._-]/g, '') || 'atleta';
+    setIsCreatingStudent(true);
+    try {
+      const cleanName = newName.trim();
+      const normalizedNewName = normalizePersonName(cleanName);
+      const latestBefore = getLatestStore();
 
-    const takenUsers = new Set([
-      'treinador',
-      ...store.students.map((s) => s.user.toLowerCase()),
-      ...store.pending.map((p) => p.user.toLowerCase()),
-    ]);
-    let username = baseUser;
-    let suffix = 2;
-    while (takenUsers.has(username)) {
-      username = `${baseUser}${suffix}`;
-      suffix++;
+      const pendingWithSameName = latestBefore.pending.find(
+        (p) => normalizedNewName && normalizePersonName(p.name) === normalizedNewName
+      );
+      if (pendingWithSameName) {
+        appToast(
+          `Já existe uma solicitação pendente para "${pendingWithSameName.name}" (@${normalizeStudentUsername(pendingWithSameName.user)}). Aprove a solicitação nas notificações em vez de duplicar.`,
+          'error'
+        );
+        return;
+      }
+
+      const existingWithSameName = latestBefore.students.find(
+        (s) => normalizedNewName && normalizePersonName(s.name) === normalizedNewName
+      );
+      if (existingWithSameName) {
+        const proceedHomonym = await appConfirm(
+          `Já existe um aluno cadastrado como "${existingWithSameName.name}" (@${normalizeStudentUsername(existingWithSameName.user)}). Deseja criar outro cadastro mesmo assim?`,
+          {
+            title: 'Aluno já cadastrado',
+            confirmLabel: 'Criar Mesmo Assim',
+            cancelLabel: 'Cancelar (Não Duplicar)',
+          }
+        );
+        if (!proceedHomonym) return;
+      }
+
+      const latest = getLatestStore();
+      const baseUser =
+        cleanName
+          .split(/\s+/)[0]
+          .toLowerCase()
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .replace(/[^a-z0-9._-]/g, '') || 'atleta';
+
+      const takenUsers = new Set([
+        'treinador',
+        ...latest.students.map((s) => normalizeStudentUsername(s.user)).filter(Boolean),
+        ...latest.pending.map((p) => normalizeStudentUsername(p.user)).filter(Boolean),
+      ]);
+      let username = baseUser;
+      let suffix = 2;
+      while (takenUsers.has(username)) {
+        username = `${baseUser}${suffix}`;
+        suffix++;
+      }
+
+      const selectedTpl =
+        newTemplateId !== 'default'
+          ? (latest.templates || []).find((t) => t.id === newTemplateId)
+          : undefined;
+
+      const starterWeeks = selectedTpl
+        ? instantiateTemplateWeeks(selectedTpl, newRm, {
+            cycleName: selectedTpl.name,
+            autoPublish: true,
+          })
+        : genWeeks(4, newRm, 0, newMod === 'Powerlifting' ? newDivision : 'raw_joelheira');
+
+      const cleanRm: Record<string, number> = { ...newRm };
+      const newStudent: Student = {
+        id: uid(),
+        name: cleanName,
+        user: username,
+        ph: hashPassword('1234'),
+        photo: newPhoto,
+        mod: newMod,
+        ...(newMod === 'Powerlifting' ? { division: newDivision } : {}),
+        tags: newTags,
+        bw: 80,
+        rm: cleanRm,
+        weeks: starterWeeks,
+        logs: [],
+        ps: iso(),
+        accessToken: generateStudentAccessToken(),
+        comps: [],
+        updatedAt: new Date().toISOString(),
+        pay: {
+          plan: 'Mensal',
+          val: 200,
+          due: iso(),
+          start: iso(),
+          hist: [],
+        },
+      };
+
+      const updatedStore = {
+        ...latest,
+        students: [...latest.students, newStudent],
+      };
+
+      const committed = saveStore(updatedStore, { immediate: true });
+      onUpdateStore(committed);
+      setShowCreateModal(false);
+      setNewName('');
+      setNewPhoto(null);
+      setNewTemplateId('default');
+      setNewTags([]);
+      setNewTagInput('');
+      appToast(`Aluno "${newStudent.name}" criado (login: @${username}, senha padrão: 1234).`, 'success');
+    } finally {
+      setIsCreatingStudent(false);
     }
-
-    const selectedTpl =
-      newTemplateId !== 'default'
-        ? (store.templates || []).find((t) => t.id === newTemplateId)
-        : undefined;
-
-    const starterWeeks = selectedTpl
-      ? instantiateTemplateWeeks(selectedTpl, newRm, {
-          cycleName: selectedTpl.name,
-          autoPublish: true,
-        })
-      : genWeeks(4, newRm, 0, newMod === 'Powerlifting' ? newDivision : 'raw_joelheira');
-
-    const cleanRm: Record<string, number> = { ...newRm };
-    const newStudent: Student = {
-      id: uid(),
-      name: newName.trim(),
-      user: username,
-      ph: hashPassword('1234'),
-      photo: newPhoto,
-      mod: newMod,
-      ...(newMod === 'Powerlifting' ? { division: newDivision } : {}),
-      tags: newTags,
-      bw: 80,
-      rm: cleanRm,
-      weeks: starterWeeks,
-      logs: [],
-      ps: iso(),
-      accessToken: generateStudentAccessToken(),
-      comps: [],
-      updatedAt: new Date().toISOString(),
-      pay: {
-        plan: 'Mensal',
-        val: 200,
-        due: iso(),
-        start: iso(),
-        hist: [],
-      },
-    };
-
-    const latest = getLatestStore();
-    const updatedStore = {
-      ...latest,
-      students: [...latest.students, newStudent],
-    };
-
-    saveStore(updatedStore, { immediate: true });
-    onUpdateStore(updatedStore);
-    setShowCreateModal(false);
-    setNewName('');
-    setNewPhoto(null);
-    setNewTemplateId('default');
-    setNewTags([]);
-    setNewTagInput('');
-    appToast(`Aluno "${newStudent.name}" criado (login: @${username}, senha padrão: 1234).`, 'success');
   };
 
   const openEditModal = (student: Student) => {
@@ -230,13 +269,23 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
     e.preventDefault();
     if (!editingStudent || !editName.trim() || !editUser.trim()) return;
 
-    const u = editUser.trim().toLowerCase();
+    const u = normalizeStudentUsername(editUser);
+    if (!u) {
+      appToast('Informe um nome de usuário válido.', 'error');
+      return;
+    }
     if (u === 'treinador') {
       appToast('O usuário "treinador" é reservado ao treinador.', 'error');
       return;
     }
-    const exists = store.students.some((s) => s.id !== editingStudent.id && s.user === u);
-    if (exists) {
+    const latest = getLatestStore();
+    const existsInStudents = latest.students.some(
+      (s) => s.id !== editingStudent.id && normalizeStudentUsername(s.user) === u
+    );
+    const existsInPending = latest.pending.some(
+      (p) => normalizeStudentUsername(p.user) === u
+    );
+    if (existsInStudents || existsInPending) {
       appToast('Este nome de usuário já está sendo usado por outro aluno.', 'error');
       return;
     }
