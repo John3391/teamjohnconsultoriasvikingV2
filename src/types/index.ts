@@ -682,6 +682,7 @@ export interface Student {
   id: string;
   name: string;
   user: string;
+  allowDuplicateName?: boolean;
   ph: string; // Password hash
   mustChangePassword?: boolean; // Forces student to set a new personal password after entering with coach-issued temporary password
   tempPasswordUpdatedAt?: string; // ISO timestamp when coach created/reset temporary password

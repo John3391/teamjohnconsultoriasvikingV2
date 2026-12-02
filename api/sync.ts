@@ -254,19 +254,49 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       ]);
 
       const normalizeUser = (raw: unknown) => String(raw ?? '').trim().replace(/^@+/, '').toLowerCase();
+      const normalizeName = (raw: unknown) =>
+        String(raw ?? '')
+          .trim()
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .replace(/\s+/g, ' ')
+          .toLowerCase();
       const scoreRichness = (st: Record<string, any> | null | undefined): number => {
         if (!st) return -1;
         let s = st.rosterSummaryOnly ? 0 : 1_000_000;
         s += (Array.isArray(st.logs) ? Math.min(st.logs.length, 5000) : 0) * 100;
+        s += (Array.isArray(st.weeks) ? st.weeks.filter((w: any) => w?.pub).length : 0) * 20;
         s += (Array.isArray(st.weeks) ? Math.min(st.weeks.length, 200) : 0) * 10;
+        s += (Array.isArray(st.pay?.hist) ? Math.min(st.pay.hist.length, 500) : 0) * 8;
+        s += (Array.isArray(st.athleteNotes) ? Math.min(st.athleteNotes.length, 100) : 0) * 4;
+        if (st.anamnesis?.status) s += 6;
+        if (st.dietPlan) s += 6;
+        if (Array.isArray(st.tags) && st.tags.length > 0) s += 3;
+        if (st.photo) s += 2;
         return s;
       };
       const mergedMap = new Map<string, Record<string, any>>();
       const idByUser = new Map<string, string>();
+      const idByName = new Map<string, string>();
+      const registerApiKeys = (st: Record<string, any>) => {
+        const sid = String(st.id);
+        const u = normalizeUser(st.user);
+        const n = normalizeName(st.name);
+        if (u) idByUser.set(u, sid);
+        if (n.length >= 3 && !st.allowDuplicateName) idByName.set(n, sid);
+      };
+      const unregisterApiKeys = (st: Record<string, any>) => {
+        const sid = String(st.id);
+        const u = normalizeUser(st.user);
+        const n = normalizeName(st.name);
+        if (u && idByUser.get(u) === sid) idByUser.delete(u);
+        if (n && idByName.get(n) === sid) idByName.delete(n);
+      };
       const upsertStudent = (st: Record<string, any> | null | undefined) => {
         if (!st?.id) return;
         const sid = String(st.id);
         const u = normalizeUser(st.user);
+        const n = normalizeName(st.name);
         const normSt = u && st.user !== u ? { ...st, user: u } : st;
         const existing = mergedMap.get(sid);
         if (existing) {
@@ -278,25 +308,32 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
             scoreRichness(normSt) > scoreRichness(existing) ||
             String(normSt.updatedAt || '') >= String(existing.updatedAt || '')
           ) {
+            unregisterApiKeys(existing);
             mergedMap.set(sid, normSt);
-            if (u) idByUser.set(u, sid);
+            registerApiKeys(normSt);
           }
           return;
         }
-        if (u && idByUser.has(u)) {
-          const otherId = idByUser.get(u)!;
+        const conflictByUserId = u ? idByUser.get(u) : undefined;
+        const conflictByNameId =
+          !conflictByUserId && n.length >= 3 && !normSt.allowDuplicateName
+            ? idByName.get(n)
+            : undefined;
+        const otherId = conflictByUserId || conflictByNameId;
+        if (otherId && otherId !== sid) {
           const otherSt = mergedMap.get(otherId);
-          if (otherSt && otherId !== sid) {
+          if (otherSt && (conflictByUserId || !otherSt.allowDuplicateName)) {
             const otherScore = scoreRichness(otherSt);
             const newScore = scoreRichness(normSt);
             if (otherScore > newScore || (otherScore === newScore && String(otherSt.updatedAt || '') >= String(normSt.updatedAt || ''))) {
               return;
             }
+            unregisterApiKeys(otherSt);
             mergedMap.delete(otherId);
           }
         }
         mergedMap.set(sid, normSt);
-        if (u) idByUser.set(u, sid);
+        registerApiKeys(normSt);
       };
 
       if (Array.isArray(mainRes.data?.students)) {
@@ -332,6 +369,12 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       const finalStudents = Array.from(mergedMap.values());
       const activeIdSet = new Set(finalStudents.map((s) => String(s.id)));
       const activeUserSet = new Set(finalStudents.map((s) => normalizeUser(s.user)).filter(Boolean));
+      const activeNameSet = new Set(
+        finalStudents
+          .filter((s) => !s?.allowDuplicateName)
+          .map((s) => normalizeName(s.name))
+          .filter((n) => n.length >= 3)
+      );
       const rawPending =
         (pendingRes.data && pendingRes.data.length > 0)
           ? pendingRes.data
@@ -339,7 +382,11 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
           ? mainRes.data.pending
           : [];
       const finalPending = rawPending.filter(
-        (p: any) => p?.id && !activeIdSet.has(String(p.id)) && !activeUserSet.has(normalizeUser(p.user))
+        (p: any) =>
+          p?.id &&
+          !activeIdSet.has(String(p.id)) &&
+          !activeUserSet.has(normalizeUser(p.user)) &&
+          !activeNameSet.has(normalizeName(p.name))
       );
 
       const removedLibSet = new Set<string>(

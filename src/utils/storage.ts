@@ -74,6 +74,53 @@ const SESSION_KEY = 'teamjohn_v1_s';
 const SAVED_STUDENTS_KEY = 'teamjohn_v1_saved_students';
 const LOGIN_TAB_KEY = 'teamjohn_v1_login_tab';
 const COLLAPSED_KEY = 'teamjohn_v1_c';
+const DELETED_STUDENTS_KEY = 'tj_deleted_students_v1';
+const DELETED_STUDENT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+const readPersistedDeletedStudentMap = (): Record<string, number> => {
+  try {
+    const raw = localStorage.getItem(DELETED_STUDENTS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const now = Date.now();
+    const clean: Record<string, number> = {};
+    for (const [id, ts] of Object.entries(parsed)) {
+      if (id && typeof ts === 'number' && now - ts < DELETED_STUDENT_TTL_MS) {
+        clean[id] = ts;
+      }
+    }
+    return clean;
+  } catch {
+    return {};
+  }
+};
+
+const readPersistedDeletedStudentIds = (): Set<string> =>
+  new Set(Object.keys(readPersistedDeletedStudentMap()));
+
+const recordPersistedDeletedStudentIds = (ids: string[]) => {
+  if (!ids || ids.length === 0) return;
+  try {
+    const cur = readPersistedDeletedStudentMap();
+    const now = Date.now();
+    ids.forEach((id) => {
+      if (id) cur[id] = now;
+    });
+    localStorage.setItem(DELETED_STUDENTS_KEY, JSON.stringify(cur));
+  } catch {}
+};
+
+const clearPersistedDeletedStudentId = (id: string) => {
+  if (!id) return;
+  try {
+    const cur = readPersistedDeletedStudentMap();
+    if (id in cur) {
+      delete cur[id];
+      localStorage.setItem(DELETED_STUDENTS_KEY, JSON.stringify(cur));
+    }
+  } catch {}
+};
 
 export const DEFAULT_HABIT_PILLARS: HabitPillar[] = [
   {
@@ -1515,14 +1562,18 @@ const makeStudent = (
   };
 };
 
-export const createSeedData = (): TeamStore => {
-  const a = makeStudent('Ragnar Lima', 'Powerlifting', [120, 80, 140], [1, 0.7, 1.2], 'ragnar');
-  const b = makeStudent('Freya Santos', 'Hipertrofia', [70, 45, 80], [0.6, 0.3, 0.7], 'freya');
+export const createSeedData = (includeDemoStudents = false): TeamStore => {
+  const students = includeDemoStudents
+    ? [
+        makeStudent('Ragnar Lima', 'Powerlifting', [120, 80, 140], [1, 0.7, 1.2], 'ragnar'),
+        makeStudent('Freya Santos', 'Hipertrofia', [70, 45, 80], [0.6, 0.3, 0.7], 'freya'),
+      ]
+    : [];
 
   return {
     name: 'Team John Consultorias',
     logo: null,
-    students: [a, b],
+    students,
     pending: [],
     lib: DEFAULT_LIBRARY,
     templates: DEFAULT_TEMPLATES,
@@ -1708,43 +1759,63 @@ export const dedupeStudentsList = (
 ): { students: Student[]; droppedIds: string[] } => {
   const byId = new Map<string, Student>();
   const idByUsername = new Map<string, string>();
+  const idByFullName = new Map<string, string>();
   const droppedIds: string[] = [];
+
+  const registerKeys = (st: Student) => {
+    const u = normalizeStudentUsername(st.user);
+    const n = normalizePersonName(st.name);
+    if (u) idByUsername.set(u, st.id);
+    if (n.length >= 3 && !st.allowDuplicateName) {
+      idByFullName.set(n, st.id);
+    }
+  };
+
+  const unregisterStudentKeys = (st: Student) => {
+    const u = normalizeStudentUsername(st.user);
+    const n = normalizePersonName(st.name);
+    if (u && idByUsername.get(u) === st.id) idByUsername.delete(u);
+    if (n && idByFullName.get(n) === st.id) idByFullName.delete(n);
+  };
 
   for (const rawSt of students) {
     if (!rawSt || !rawSt.id) continue;
     const u = normalizeStudentUsername(rawSt.user);
+    const n = normalizePersonName(rawSt.name);
     const st = u && rawSt.user !== u ? { ...rawSt, user: u } : rawSt;
 
     const existingSameId = byId.get(st.id);
     if (existingSameId) {
       const winner = pickCanonicalStudent(existingSameId, st);
-      const prevUser = normalizeStudentUsername(existingSameId.user);
-      const nextUser = normalizeStudentUsername(winner.user);
-      if (prevUser && prevUser !== nextUser && idByUsername.get(prevUser) === existingSameId.id) {
-        idByUsername.delete(prevUser);
-      }
-      if (nextUser) idByUsername.set(nextUser, winner.id);
+      unregisterStudentKeys(existingSameId);
       byId.set(winner.id, winner);
+      registerKeys(winner);
       continue;
     }
 
-    if (u && idByUsername.has(u)) {
-      const conflictId = idByUsername.get(u)!;
+    const conflictByUserId = u ? idByUsername.get(u) : undefined;
+    const conflictByNameId =
+      !conflictByUserId && n.length >= 3 && !st.allowDuplicateName
+        ? idByFullName.get(n)
+        : undefined;
+    const conflictId = conflictByUserId || conflictByNameId;
+
+    if (conflictId && conflictId !== st.id) {
       const conflictSt = byId.get(conflictId);
-      if (conflictSt && conflictId !== st.id) {
+      if (conflictSt && (conflictByUserId || !conflictSt.allowDuplicateName)) {
         const winner = pickCanonicalStudent(conflictSt, st);
         const loserId = winner.id === conflictSt.id ? st.id : conflictSt.id;
         droppedIds.push(loserId);
+        unregisterStudentKeys(conflictSt);
         byId.delete(conflictId);
         byId.set(winner.id, winner);
-        const winnerUser = normalizeStudentUsername(winner.user) || u;
-        idByUsername.set(winnerUser, winner.id);
+        registerKeys(winner);
         continue;
       }
     }
 
     byId.set(st.id, st);
-    if (u) idByUsername.set(u, st.id);
+    registerKeys(st);
   }
 
   return { students: Array.from(byId.values()), droppedIds };
@@ -1758,6 +1829,12 @@ export const dedupePendingList = (
   const activeUsers = new Set(
     activeStudents.map((s) => normalizeStudentUsername(s?.user)).filter(Boolean)
   );
+  const activeNames = new Set(
+    activeStudents
+      .filter((s) => !s?.allowDuplicateName)
+      .map((s) => normalizePersonName(s?.name))
+      .filter((n) => n.length >= 3)
+  );
   const byKey = new Map<string, PendingStudent>();
   const droppedIds: string[] = [];
 
@@ -1765,7 +1842,11 @@ export const dedupePendingList = (
     if (!rawP || !rawP.id) continue;
     const u = normalizeStudentUsername(rawP.user);
     const nKey = normalizePersonName(rawP.name);
-    if (activeIds.has(rawP.id) || (u && activeUsers.has(u))) {
+    if (
+      activeIds.has(rawP.id) ||
+      (u && activeUsers.has(u)) ||
+      (nKey.length >= 3 && activeNames.has(nKey))
+    ) {
       droppedIds.push(rawP.id);
       continue;
     }
@@ -1949,9 +2030,7 @@ const normalizeStudentRecord = (
   s.bwLogs = s.bwLogs || [];
   s.goals = s.goals || [];
   if (!Array.isArray(s.tags)) {
-    if (s.name.includes('Ragnar')) s.tags = ['Powerlifting', 'Força', 'Competidor'];
-    else if (s.name.includes('Freya')) s.tags = ['Hipertrofia', 'Recomposição'];
-    else s.tags = [];
+    s.tags = [];
   }
   if (s.goals.length === 0) {
     const endOfMonth = new Date(Date.UTC(baseDateObj.getUTCFullYear(), baseDateObj.getUTCMonth() + 1, 0))
@@ -2014,12 +2093,13 @@ const normalizeStudentRecord = (
     }
   });
 
-  if (!s.lastWorkoutTime) {
-    const isRagnar = s.name.toLowerCase().includes('ragnar');
-    s.lastWorkoutTime = isRagnar
-      ? new Date(baseMs - 2 * 3600 * 1000).toISOString()
-      : new Date(baseMs - 5 * 864e5).toISOString();
-    s.lastWorkoutDate = s.lastWorkoutTime.slice(0, 10);
+  if (!s.lastWorkoutTime && Array.isArray(s.logs) && s.logs.length > 0) {
+    const workoutLogs = s.logs.filter((l) => l.kind !== 'diario' && l.l !== 'Diário de Bordo' && l.k > 0);
+    if (workoutLogs.length > 0) {
+      const latestLog = [...workoutLogs].sort((a, b) => (a.d > b.d ? -1 : 1))[0];
+      s.lastWorkoutDate = latestLog.d;
+      s.lastWorkoutTime = `${latestLog.d}T12:00:00.000Z`;
+    }
   }
   s.pay = s.pay || {
     plan: 'Mensal',
@@ -2029,41 +2109,21 @@ const normalizeStudentRecord = (
     hist: [],
   };
 
-  if (!s.activityDates) {
-    s.activityDates = s.name.toLowerCase().includes('ragnar')
-      ? Array.from({ length: 7 }).map((_, idx) =>
-          new Date(baseMs - (6 - idx) * 864e5).toISOString().slice(0, 10)
-        )
-      : s.lastWorkoutDate
-      ? [s.lastWorkoutDate]
-      : [];
+  if (!Array.isArray(s.activityDates)) {
+    s.activityDates = s.lastWorkoutDate ? [s.lastWorkoutDate] : [];
   }
   s.badges = s.badges || [];
   if (!Array.isArray(s.habitPillars) || s.habitPillars.length === 0) {
     s.habitPillars = DEFAULT_HABIT_PILLARS.map((p) => ({ ...p }));
   }
   if (!Array.isArray(s.habitLogs)) {
-    s.habitLogs =
-      s.name.includes('Ragnar') || s.name.includes('Freya')
-        ? createSeedHabitLogs(s.name.includes('Ragnar'))
-        : [];
+    s.habitLogs = [];
   }
 
   if (!s.techniqueNotes) {
-    s.techniqueNotes =
-      s.name.includes('Ragnar') || s.name.includes('Freya')
-        ? {
-            Agachamento: 'Foco em profundidade abaixo da paralela e bracing abdominal forte.',
-            Supino: 'Travar escápulas no banco, peito alto e leg drive firme.',
-            Terra: 'Dorsais travadas antes de tirar a barra do chão; manter barra rente à canela.',
-            'Tríceps corda': 'Cotovelos fixos ao lado do tronco e extensão completa no final.',
-          }
-        : {};
+    s.techniqueNotes = {};
   }
 
-  let hasAnyRpe = false;
-  let hasAnyMethod = false;
-  let hasTricepsExample = false;
   s.weeks.forEach((w) => {
     w.tr = w.tr || ['A', 'B', 'C'];
     w.ex = w.ex || [];
@@ -2074,90 +2134,9 @@ const normalizeStudentRecord = (
     }
     w.ex.forEach((x) => {
       if (x.wu == null) x.wu = isPowerliftingExercise(x.n) ? 1 : 0;
-      if (x.rpe && Object.keys(x.rpe).length > 0) hasAnyRpe = true;
-      if (x.method && x.method !== 'Tradicional') hasAnyMethod = true;
-      if (x.n === 'Tríceps corda') hasTricepsExample = true;
     });
   });
 
-  if (
-    !hasAnyMethod &&
-    !hasTricepsExample &&
-    !s.updatedAt &&
-    s.weeks.length >= 8 &&
-    (s.name.includes('Ragnar') || s.name.includes('Freya'))
-  ) {
-    s.weeks.forEach((w) => {
-      w.ex.forEach((x) => {
-        if (x.n === 'Remada curvada' && !x.method) {
-          x.k = x.k || 60;
-          x.r = x.r || 8;
-          x.method = 'Cluster Set';
-          x.methodDetail = 'Blocos de 4+3+3 reps com 15s de pausa intra-série.';
-        }
-      });
-      if (w.tr.includes('A') && !w.ex.some((x) => x.d === 'A' && x.n === 'Tríceps corda')) {
-        w.ex.push({
-          d: 'A',
-          n: 'Tríceps corda',
-          sr: '3x12',
-          p: 0,
-          k: 25,
-          r: 8.5,
-          wu: 0,
-          method: 'Drop Set',
-          methodDetail: 'Última série com 2 reduções de -20% na carga até a falha sem descanso.',
-        });
-      }
-      if (w.tr.includes('C') && !w.ex.some((x) => x.d === 'C' && x.n === 'Tríceps corda')) {
-        w.ex.push(
-          {
-            d: 'C',
-            n: 'Rosca direta',
-            sr: '3x12',
-            p: 0,
-            k: 25,
-            r: 8,
-            wu: 0,
-            method: 'Bi-Set / Super-Set',
-            methodPair: 'Tríceps corda',
-            methodDetail: 'Executar em sequência direta com Tríceps corda sem descanso entre eles.',
-          },
-          {
-            d: 'C',
-            n: 'Tríceps corda',
-            sr: '3x12',
-            p: 0,
-            k: 25,
-            r: 8.5,
-            wu: 0,
-            method: 'Bi-Set / Super-Set',
-            methodPair: 'Rosca direta',
-            methodDetail: 'Super-set antagonista imediatamente após Rosca direta; descansar 90s ao fim.',
-          }
-        );
-      }
-    });
-  }
-
-  // Keep seed RPE auto-fill only on unedited starter students if none present (never on real student workouts)
-  if (!hasAnyRpe && !s.updatedAt && s.weeks.length >= 8 && (s.name.includes('Ragnar') || s.name.includes('Freya'))) {
-    s.weeks.slice(0, 2).forEach((w, wIdx) => {
-      w.ex.forEach((x, exIdx) => {
-        const numSets = getExerciseSetsCount(x);
-        x.dn = x.dn || {};
-        x.rpe = x.rpe || {};
-        for (let st = 0; st < numSets; st++) {
-          x.dn[`s${st}`] = true;
-          const rpeVal = Math.min(10, Math.max(6.5, (x.r || 8) + (st * 0.5) - (exIdx % 2 === 0 ? 0 : 0.5)));
-          x.rpe[`s${st}`] = Math.round(rpeVal * 2) / 2;
-        }
-        if (!x.ku) {
-          x.ku = new Date(baseMs - (2 - wIdx) * 864e5 * 7 + (exIdx % 3) * 864e5).toISOString().slice(0, 10);
-        }
-      });
-    });
-  }
   return s;
 };
 
@@ -3440,9 +3419,11 @@ const buildMergedRemoteStore = (
     }
   })();
   const unsyncedStudentIds = readUnsyncedStudentIds();
+  const persistedDeletedIds = readPersistedDeletedStudentIds();
   const isStudentDeleted = (id: string) =>
     pendingDeletedStudentIds.has(id) ||
     recentlyDeletedStudentIds.has(id) ||
+    persistedDeletedIds.has(id) ||
     Boolean(serverDeletedStudentIds?.has(id));
 
   // Base non-student config comes from server main_store unless local main config has unsynced edits
@@ -3457,51 +3438,76 @@ const buildMergedRemoteStore = (
   const localById = new Map(localCurrent.students.map((s) => [s.id, s]));
   const mergedStudentsMap = new Map<string, Student>();
   const idByUsername = new Map<string, string>();
+  const idByFullName = new Map<string, string>();
   const seenUsernames = new Set<string>();
+
+  const unregisterMergedKeys = (st: Student) => {
+    const prevU = normalizeStudentUsername(st.user);
+    const prevN = normalizePersonName(st.name);
+    if (prevU && idByUsername.get(prevU) === st.id) {
+      idByUsername.delete(prevU);
+      seenUsernames.delete(prevU);
+    }
+    if (prevN && idByFullName.get(prevN) === st.id) {
+      idByFullName.delete(prevN);
+    }
+  };
+
+  const registerMergedKeys = (st: Student) => {
+    const nextU = normalizeStudentUsername(st.user);
+    const nextN = normalizePersonName(st.name);
+    if (nextU) {
+      idByUsername.set(nextU, st.id);
+      seenUsernames.add(nextU);
+    }
+    if (nextN.length >= 3 && !st.allowDuplicateName) {
+      idByFullName.set(nextN, st.id);
+    }
+  };
 
   const setMergedStudent = (rawSt: Student) => {
     if (!rawSt || !rawSt.id || isStudentDeleted(rawSt.id)) return;
     const u = normalizeStudentUsername(rawSt.user);
+    const n = normalizePersonName(rawSt.name);
     const st = u && rawSt.user !== u ? { ...rawSt, user: u } : rawSt;
 
     // Resolve same-id overwrite first
     const existingById = mergedStudentsMap.get(st.id);
     if (existingById) {
       const winner = pickCanonicalStudent(existingById, st);
-      const prevU = normalizeStudentUsername(existingById.user);
-      const nextU = normalizeStudentUsername(winner.user);
-      if (prevU && prevU !== nextU && idByUsername.get(prevU) === existingById.id) {
-        idByUsername.delete(prevU);
-        seenUsernames.delete(prevU);
-      }
-      if (nextU) {
-        idByUsername.set(nextU, winner.id);
-        seenUsernames.add(nextU);
-      }
+      unregisterMergedKeys(existingById);
       mergedStudentsMap.set(winner.id, winner);
+      registerMergedKeys(winner);
       return;
     }
 
-    // Resolve cross-id duplicate sharing normalized username
-    if (u && idByUsername.has(u)) {
-      const existingIdWithUser = idByUsername.get(u)!;
-      const existingSt = mergedStudentsMap.get(existingIdWithUser);
-      if (existingSt && existingIdWithUser !== st.id) {
+    // Resolve cross-id duplicate sharing normalized username or normalized full name
+    const conflictByUserId = u ? idByUsername.get(u) : undefined;
+    const conflictByNameId =
+      !conflictByUserId && n.length >= 3 && !st.allowDuplicateName
+        ? idByFullName.get(n)
+        : undefined;
+    const existingConflictId = conflictByUserId || conflictByNameId;
+
+    if (existingConflictId && existingConflictId !== st.id) {
+      const existingSt = mergedStudentsMap.get(existingConflictId);
+      if (existingSt && (conflictByUserId || !existingSt.allowDuplicateName)) {
         const winner = pickCanonicalStudent(existingSt, st);
         const loserId = winner.id === existingSt.id ? st.id : existingSt.id;
         recentlyDeletedStudentIds.set(loserId, Date.now());
         if (winner.id === existingSt.id) {
           return;
         }
-        mergedStudentsMap.delete(existingIdWithUser);
+        unregisterMergedKeys(existingSt);
+        mergedStudentsMap.delete(existingConflictId);
+        mergedStudentsMap.set(winner.id, winner);
+        registerMergedKeys(winner);
+        return;
       }
     }
 
-    if (u) {
-      idByUsername.set(u, st.id);
-      seenUsernames.add(u);
-    }
     mergedStudentsMap.set(st.id, st);
+    registerMergedKeys(st);
   };
 
   // 1. Preserve all students from main_store (legacy or migrated)
@@ -3547,13 +3553,14 @@ const buildMergedRemoteStore = (
     }
     const remoteSt = mergedStudentsMap.get(id);
     if (!remoteSt) {
-      const isUneditedStarterSeed =
+      const localU = normalizeStudentUsername(localSt.user);
+      const localN = normalizePersonName(localSt.name);
+      const isAppCreatedDemoSeed =
         hasRemoteStudents &&
-        !localSt.updatedAt &&
         !unsyncedStudentIds.has(id) &&
-        (localSt.user === 'ragnar' || localSt.user === 'freya') &&
-        (localSt.name === 'Ragnar Lima' || localSt.name === 'Freya Santos');
-      if (!isUneditedStarterSeed) {
+        ((localU === 'ragnar' && localN === 'ragnar lima') ||
+          (localU === 'freya' && localN === 'freya santos'));
+      if (!isAppCreatedDemoSeed) {
         setMergedStudent(localSt);
       }
       return;
@@ -4146,7 +4153,12 @@ const syncPendingToExpressCacheOnly = async (): Promise<boolean> => {
               ...(includeMain && mainCompactedPayload
                 ? {
                     mainStore: mainCompactedPayload,
-                    deletedStudentIds: Array.from(recentlyDeletedStudentIds.keys()),
+                    deletedStudentIds: Array.from(
+                      new Set([
+                        ...recentlyDeletedStudentIds.keys(),
+                        ...readPersistedDeletedStudentIds(),
+                      ])
+                    ),
                   }
                 : {}),
               skipFirestore: true,
@@ -4190,7 +4202,12 @@ const syncPendingToExpressCacheOnly = async (): Promise<boolean> => {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             mainStore: mainCompactedPayload,
-            deletedStudentIds: Array.from(recentlyDeletedStudentIds.keys()),
+            deletedStudentIds: Array.from(
+              new Set([
+                ...recentlyDeletedStudentIds.keys(),
+                ...readPersistedDeletedStudentIds(),
+              ])
+            ),
             skipFirestore: true,
           }),
         },
@@ -4811,7 +4828,12 @@ export const syncStoreToFirebase = async (_store: TeamStore): Promise<boolean> =
                 ...(includeMain && mainCompactedExpress
                   ? {
                       mainStore: mainCompactedExpress,
-                      deletedStudentIds: Array.from(recentlyDeletedStudentIds.keys()),
+                      deletedStudentIds: Array.from(
+                        new Set([
+                          ...recentlyDeletedStudentIds.keys(),
+                          ...readPersistedDeletedStudentIds(),
+                        ])
+                      ),
                     }
                   : {}),
                 skipFirestore: isRemoteSyncQuotaBlocked(),
@@ -6520,6 +6542,7 @@ export const deleteStudentFromStore = (studentId: string): TeamStore => {
   remoteStudentDocsMap.delete(studentId);
   pendingDeletedStudentIds.add(studentId);
   recentlyDeletedStudentIds.set(studentId, Date.now());
+  recordPersistedDeletedStudentIds([studentId]);
   pendingMainConfigSync = true;
   pendingRemoteStore = nextStore;
 
@@ -6528,6 +6551,10 @@ export const deleteStudentFromStore = (studentId: string): TeamStore => {
   writeUnsyncedStudentIds(unsynced);
 
   persistLocalStoreSnapshot(nextStore, true);
+  void safeFetchApiJson(
+    `/api/students/${encodeURIComponent(studentId)}?skipFirestore=${isRemoteSyncQuotaBlocked() ? '1' : '0'}`,
+    { method: 'DELETE', keepalive: true }
+  );
   scheduleRemoteFlush(true);
   return nextStore;
 };
@@ -7049,12 +7076,16 @@ export const saveStore = (store: TeamStore, options?: { immediate?: boolean }): 
   storeMutationSeq += 1;
   modifiedStudents.forEach((st, id) => {
     pendingStudentMap.set(id, st);
+    clearPersistedDeletedStudentId(id);
   });
-  removedIds.forEach((id) => {
-    pendingStudentMap.delete(id);
-    pendingDeletedStudentIds.add(id);
-    recentlyDeletedStudentIds.set(id, Date.now());
-  });
+  if (removedIds.length > 0) {
+    recordPersistedDeletedStudentIds(removedIds);
+    removedIds.forEach((id) => {
+      pendingStudentMap.delete(id);
+      pendingDeletedStudentIds.add(id);
+      recentlyDeletedStudentIds.set(id, Date.now());
+    });
+  }
 
   if (needsMainSync) {
     pendingMainConfigSync = true;

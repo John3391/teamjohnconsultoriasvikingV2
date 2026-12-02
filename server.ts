@@ -1449,14 +1449,30 @@ ${
     }
   };
 
+  const extractBackupSortScore = (filename: string, fullPath: string): string => {
+    const m = filename.match(/(\d{4}-\d{2}-\d{2})(?:[_T](\d{2}-\d{2}-\d{2}))?/);
+    if (m) {
+      return `${m[1]}_${m[2] || '00-00-00'}`;
+    }
+    try {
+      const mtime = fs.statSync(fullPath).mtimeMs;
+      return `0000-00-00_${String(Math.floor(mtime)).padStart(15, '0')}`;
+    } catch {
+      return '0000-00-00_00-00-00';
+    }
+  };
+
   const readLatestAutoBackup = (): Record<string, any> | null => {
     try {
       if (!fs.existsSync(UPLOADS_BACKUPS_DIR)) return null;
       const files = fs
         .readdirSync(UPLOADS_BACKUPS_DIR)
         .filter((f) => f.endsWith('.json'))
-        .sort()
-        .reverse();
+        .sort((a, b) => {
+          const sa = extractBackupSortScore(a, path.resolve(UPLOADS_BACKUPS_DIR, a));
+          const sb = extractBackupSortScore(b, path.resolve(UPLOADS_BACKUPS_DIR, b));
+          return sb.localeCompare(sa);
+        });
       for (const file of files) {
         try {
           const raw = fs.readFileSync(path.resolve(UPLOADS_BACKUPS_DIR, file), 'utf-8');
@@ -1536,45 +1552,66 @@ ${
   ): { students: Record<string, any>[]; droppedIds: string[] } => {
     const byId = new Map<string, Record<string, any>>();
     const idByUser = new Map<string, string>();
+    const idByName = new Map<string, string>();
     const droppedIds: string[] = [];
+
+    const registerServerKeys = (st: Record<string, any>) => {
+      const sid = String(st.id);
+      const u = normalizeUserKey(st.user);
+      const n = normalizeNameKey(st.name);
+      if (u) idByUser.set(u, sid);
+      if (n.length >= 3 && !st.allowDuplicateName) idByName.set(n, sid);
+    };
+
+    const unregisterServerKeys = (st: Record<string, any>) => {
+      const sid = String(st.id);
+      const u = normalizeUserKey(st.user);
+      const n = normalizeNameKey(st.name);
+      if (u && idByUser.get(u) === sid) idByUser.delete(u);
+      if (n && idByName.get(n) === sid) idByName.delete(n);
+    };
 
     for (const rawSt of students) {
       if (!rawSt || !rawSt.id) continue;
       const sid = String(rawSt.id).trim();
       if (!sid || deletedSet?.has(sid)) continue;
       const u = normalizeUserKey(rawSt.user);
-      const st = u && rawSt.user !== u ? { ...rawSt, id: sid, user: u } : { ...rawSt, id: sid };
+      const n = normalizeNameKey(rawSt.name);
+      const st: Record<string, any> =
+        u && rawSt.user !== u ? { ...rawSt, id: sid, user: u } : { ...rawSt, id: sid };
 
       const existingSameId = byId.get(sid);
       if (existingSameId) {
         const winner = pickCanonicalStudentServer(existingSameId, st);
-        const prevU = normalizeUserKey(existingSameId.user);
-        const nextU = normalizeUserKey(winner.user);
-        if (prevU && prevU !== nextU && idByUser.get(prevU) === sid) {
-          idByUser.delete(prevU);
-        }
-        if (nextU) idByUser.set(nextU, sid);
+        unregisterServerKeys(existingSameId);
         byId.set(sid, winner);
+        registerServerKeys(winner);
         continue;
       }
 
-      if (u && idByUser.has(u)) {
-        const conflictId = idByUser.get(u)!;
+      const conflictByUserId = u ? idByUser.get(u) : undefined;
+      const conflictByNameId =
+        !conflictByUserId && n.length >= 3 && !st.allowDuplicateName
+          ? idByName.get(n)
+          : undefined;
+      const conflictId = conflictByUserId || conflictByNameId;
+
+      if (conflictId && conflictId !== sid) {
         const conflictSt = byId.get(conflictId);
-        if (conflictSt && conflictId !== sid) {
+        if (conflictSt && (conflictByUserId || !conflictSt.allowDuplicateName)) {
           const winner = pickCanonicalStudentServer(conflictSt, st);
-          const loserId = winner.id === conflictSt.id ? sid : conflictId;
+          const loserId = String(winner.id) === String(conflictSt.id) ? sid : conflictId;
           droppedIds.push(loserId);
+          unregisterServerKeys(conflictSt);
           byId.delete(conflictId);
           byId.set(String(winner.id), winner);
-          const winnerUser = normalizeUserKey(winner.user) || u;
-          idByUser.set(winnerUser, String(winner.id));
+          registerServerKeys(winner);
           continue;
         }
       }
 
       byId.set(sid, st);
-      if (u) idByUser.set(u, sid);
+      registerServerKeys(st);
     }
 
     return { students: Array.from(byId.values()), droppedIds };
@@ -1587,6 +1624,12 @@ ${
   ): { pending: Record<string, any>[]; droppedIds: string[] } => {
     const activeIds = new Set(activeStudents.map((s) => String(s?.id || '')).filter(Boolean));
     const activeUsers = new Set(activeStudents.map((s) => normalizeUserKey(s?.user)).filter(Boolean));
+    const activeNames = new Set(
+      activeStudents
+        .filter((s) => !s?.allowDuplicateName)
+        .map((s) => normalizeNameKey(s?.name))
+        .filter((n) => n.length >= 3)
+    );
     const byKey = new Map<string, Record<string, any>>();
     const droppedIds: string[] = [];
 
@@ -1596,7 +1639,11 @@ ${
       if (!pid || deletedSet?.has(pid)) continue;
       const u = normalizeUserKey(rawP.user);
       const nKey = normalizeNameKey(rawP.name);
-      if (activeIds.has(pid) || (u && activeUsers.has(u))) {
+      if (
+        activeIds.has(pid) ||
+        (u && activeUsers.has(u)) ||
+        (nKey.length >= 3 && activeNames.has(nKey))
+      ) {
         droppedIds.push(pid);
         continue;
       }
@@ -1633,18 +1680,55 @@ ${
     return run;
   };
 
+  const DEMO_SEED_CLEANUP_MARKER = path.resolve(process.cwd(), 'uploads', '.demo_seed_cleaned_v1');
+  const LEGACY_APP_DEMO_STUDENT_IDS = ['uc5lziz', 'fhjhth0', '8a3e4hf'];
+
+  const isLegacyAppDemoStudent = (st: Record<string, any> | null | undefined): boolean => {
+    if (!st || typeof st !== 'object') return false;
+    const sid = String(st.id || '').trim();
+    if (LEGACY_APP_DEMO_STUDENT_IDS.includes(sid)) return true;
+    const u = normalizeUserKey(st.user);
+    const n = normalizeNameKey(st.name);
+    return (u === 'ragnar' && n === 'ragnar lima') || (u === 'freya' && n === 'freya santos');
+  };
+
   const bootstrapLocalCachesFromBackup = () => {
     const deletedSet = readDeletedStudentIds();
     const diskMain = readMainStoreCache();
     const localStore = readStudentsStore();
     const latestBackup = readLatestAutoBackup();
 
+    let deletedChanged = false;
+    if (!fs.existsSync(DEMO_SEED_CLEANUP_MARKER)) {
+      const demoSeedsToRemove = new Set<string>(LEGACY_APP_DEMO_STUDENT_IDS);
+      [
+        ...(Array.isArray(latestBackup?.students) ? latestBackup!.students : []),
+        ...(Array.isArray(diskMain?.students) ? diskMain!.students : []),
+        ...Object.values(localStore).map((rec) => rec?.student).filter(Boolean),
+      ].forEach((st: any) => {
+        if (st?.id && isLegacyAppDemoStudent(st)) {
+          demoSeedsToRemove.add(String(st.id).trim());
+        }
+      });
+      demoSeedsToRemove.forEach((did) => {
+        if (did && !deletedSet.has(did)) {
+          deletedSet.add(did);
+          deletedChanged = true;
+        }
+      });
+      try {
+        fs.mkdirSync(path.dirname(DEMO_SEED_CLEANUP_MARKER), { recursive: true });
+        fs.writeFileSync(DEMO_SEED_CLEANUP_MARKER, new Date().toISOString(), 'utf-8');
+      } catch {}
+    }
+
+    const rawDiskMainStudents: any[] = Array.isArray(diskMain?.students) ? diskMain!.students : [];
     const backupStudents: any[] = Array.isArray(latestBackup?.students)
       ? latestBackup!.students.filter((s: any) => s?.id && !deletedSet.has(String(s.id)))
       : [];
-    const diskMainStudents: any[] = Array.isArray(diskMain?.students)
-      ? diskMain!.students.filter((s: any) => s?.id && !deletedSet.has(String(s.id)))
-      : [];
+    const diskMainStudents: any[] = rawDiskMainStudents.filter(
+      (s: any) => s?.id && !deletedSet.has(String(s.id))
+    );
 
     const combinedCandidates: any[] = [
       ...backupStudents,
@@ -1653,13 +1737,15 @@ ${
     ];
 
     if (combinedCandidates.length === 0 && !latestBackup) {
+      if (deletedChanged) {
+        writeDeletedStudentIds(deletedSet);
+      }
       return;
     }
 
     const { students: dedupedStudents, droppedIds } = dedupeStudentsServer(combinedCandidates, deletedSet);
     const mergedMap = new Map(dedupedStudents.map((s) => [String(s.id), s]));
 
-    let deletedChanged = false;
     droppedIds.forEach((dropId) => {
       if (!deletedSet.has(dropId)) {
         deletedSet.add(dropId);
@@ -1698,9 +1784,11 @@ ${
 
     const diskIds = new Set(diskMainStudents.map((s) => s.id));
     const missingInMain = Array.from(mergedMap.keys()).some((id) => !diskIds.has(id));
-    const hadDuplicateInMain =
-      diskMainStudents.length !== dedupedStudents.length || droppedIds.length > 0;
-    if ((!diskMain && (latestBackup || mergedMap.size > 0)) || missingInMain || hadDuplicateInMain) {
+    const hadDuplicateOrRemovedInMain =
+      rawDiskMainStudents.length !== dedupedStudents.length ||
+      diskMainStudents.length !== dedupedStudents.length ||
+      droppedIds.length > 0;
+    if ((!diskMain && (latestBackup || mergedMap.size > 0)) || missingInMain || hadDuplicateOrRemovedInMain) {
       const baseMain = diskMain || latestBackup || {};
       const nextPending = Array.isArray(baseMain.pending)
         ? dedupePendingServer(baseMain.pending, dedupedStudents, deletedSet).pending

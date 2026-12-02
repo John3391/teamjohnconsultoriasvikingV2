@@ -79,7 +79,7 @@ export const MarcaView: React.FC<MarcaViewProps> = ({ store, onUpdateStore }) =>
         { title: 'Restaurar Exemplo Inicial', confirmLabel: 'Restaurar', danger: true }
       )
     ) {
-      const seed = createSeedData();
+      const seed = createSeedData(true);
       saveStore(seed);
       onUpdateStore(seed);
       appToast('Dados restaurados com sucesso!', 'success');

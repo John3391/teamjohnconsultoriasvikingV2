@@ -149,6 +149,7 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
       const existingWithSameName = latestBefore.students.find(
         (s) => normalizedNewName && normalizePersonName(s.name) === normalizedNewName
       );
+      let confirmedHomonym = false;
       if (existingWithSameName) {
         const proceedHomonym = await appConfirm(
           `Já existe um aluno cadastrado como "${existingWithSameName.name}" (@${normalizeStudentUsername(existingWithSameName.user)}). Deseja criar outro cadastro mesmo assim?`,
@@ -159,6 +160,7 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
           }
         );
         if (!proceedHomonym) return;
+        confirmedHomonym = true;
       }
 
       const latest = getLatestStore();
@@ -199,6 +201,7 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
         id: uid(),
         name: cleanName,
         user: username,
+        ...(confirmedHomonym ? { allowDuplicateName: true } : {}),
         ph: hashPassword('1234'),
         photo: newPhoto,
         mod: newMod,
