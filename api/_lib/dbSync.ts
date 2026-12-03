@@ -211,10 +211,12 @@ interface MemoryEntry {
   updatedAt: number;
 }
 const memoryCache = new Map<string, MemoryEntry>();
+const negativeDocCache = new Map<string, number>();
 const lastConfirmedFirestoreDocJson = new Map<string, string>();
 const inFlightReadPromises = new Map<string, Promise<FirestoreReadResult<any>>>();
 const inFlightListPromises = new Map<string, Promise<FirestoreReadResult<any[]>>>();
-const MEMORY_TTL_MS = 120_000;
+const MEMORY_TTL_MS = 600_000;
+const NEGATIVE_DOC_TTL_MS = 5 * 60 * 1000;
 const INITIAL_SERVER_QUOTA_COOLDOWN_MS = 5 * 60 * 1000;
 const MAX_SERVER_QUOTA_COOLDOWN_MS = 30 * 60 * 1000;
 let serverFirestoreQuotaBlockedUntil = 0;
@@ -222,11 +224,7 @@ let serverFirestoreQuotaCooldownMs = INITIAL_SERVER_QUOTA_COOLDOWN_MS;
 
 function docDedupSignature(data: unknown): string {
   try {
-    if (data && typeof data === 'object' && !Array.isArray(data)) {
-      const { updatedAt: _omitUpdatedAt, ...rest } = data as Record<string, unknown>;
-      return JSON.stringify(rest);
-    }
-    return JSON.stringify(data);
+    return JSON.stringify(data, (key, value) => (key === 'updatedAt' ? undefined : value));
   } catch {
     return '';
   }
@@ -335,11 +333,15 @@ export async function readDocWithCache<T = Record<string, any>>(
 ): Promise<FirestoreReadResult<T>> {
   const cacheKey = `doc:${collectionName}:${docId}`;
 
-  // 1. Check warm-instance memory cache unless forced bypass
+  // 1. Check warm-instance memory cache and negative 404 cache unless forced bypass
   if (!options?.bypassMemory) {
     const mem = getFreshMemory<T>(cacheKey);
     if (mem) {
       return { ok: true, data: mem, source: 'memory-cache' };
+    }
+    const negAt = negativeDocCache.get(cacheKey);
+    if (negAt && Date.now() - negAt < NEGATIVE_DOC_TTL_MS) {
+      return { ok: true, data: null, source: 'memory-cache' };
     }
   }
 
@@ -392,6 +394,7 @@ export async function readDocWithCache<T = Record<string, any>>(
       recordServerFirestoreOp('read', 1);
       const res = await fetchWithTimeout(url, { cache: 'no-store' }, 8000);
       if (res.status === 404) {
+        negativeDocCache.set(cacheKey, Date.now());
         return { ok: true, data: null, source: 'firestore' };
       }
       if (res.status === 429) {
@@ -596,6 +599,7 @@ export async function writeDocWithCache(
   options?: { skipFirestore?: boolean }
 ): Promise<FirestoreWriteResult> {
   const cacheKey = `doc:${collectionName}:${docId}`;
+  negativeDocCache.delete(cacheKey);
   setMemory(cacheKey, data);
 
   let kvSynced = false;

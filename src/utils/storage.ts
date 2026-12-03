@@ -2158,6 +2158,12 @@ const UNSYNCED_LIB_KEY = 'tj_local_unsynced_lib_v1';
 const UNSYNCED_TEMPLATES_KEY = 'tj_local_unsynced_templates_v1';
 const CHAT_OUTBOX_KEY = 'tj_chat_outbox_v1';
 const REMOTE_SYNC_DEBOUNCE_MS = 4500; // Coalesces rapid workout/water taps during active sessions
+const IMMEDIATE_SYNC_COALESCE_MS = 1200; // Coalesces rapid back-to-back immediate edits into 1 write
+const FOLLOWUP_FLUSH_DELAY_MS = 2500; // Prevents 250ms chained write storms during active editing
+const HYDRATION_NEGATIVE_TTL_MS = 10 * 60 * 1000; // 10 min negative cache for missing/ghost student docs
+const WRITE_LOOP_WINDOW_MS = 30 * 1000;
+const WRITE_LOOP_MAX_OPS = 5;
+const WRITE_LOOP_COOLDOWN_MS = 12 * 1000;
 const INITIAL_QUOTA_COOLDOWN_MS = 15 * 60 * 1000;
 const MAX_QUOTA_COOLDOWN_MS = 60 * 60 * 1000;
 const QUOTA_BACKOFF_STORAGE_KEY = 'tj_firestore_quota_backoff_ms';
@@ -2318,6 +2324,53 @@ let activeFlushStartSeq = 0;
 let followupFlushNeeded = false;
 let followupFlushTimer: number | null = null;
 let quotaToastShown = false;
+let lastLifecycleFlushAt = 0;
+const failedStudentHydrationAt = new Map<string, number>();
+const lastConfirmedStudentWriteSig = new Map<string, string>();
+const recentDocWriteTimestamps = new Map<string, number[]>();
+
+const recordDocWriteAndCheckLoop = (docKey: string): boolean => {
+  const now = Date.now();
+  const prev = recentDocWriteTimestamps.get(docKey) || [];
+  const filtered = prev.filter((ts) => now - ts < WRITE_LOOP_WINDOW_MS);
+  filtered.push(now);
+  recentDocWriteTimestamps.set(docKey, filtered);
+  return filtered.length > WRITE_LOOP_MAX_OPS;
+};
+
+const isAnyDocInWriteLoopCooldown = (): boolean => {
+  const now = Date.now();
+  for (const [, stamps] of recentDocWriteTimestamps.entries()) {
+    const recent = stamps.filter((ts) => now - ts < WRITE_LOOP_WINDOW_MS);
+    if (recent.length >= WRITE_LOOP_MAX_OPS) return true;
+  }
+  return false;
+};
+
+const mainManifestSignatureWithoutTimestamps = (manifest: TeamStore): string => {
+  try {
+    const normalized = {
+      ...manifest,
+      students: Array.isArray(manifest.students)
+        ? manifest.students.map((s) => {
+            if (!s || typeof s !== 'object') return s;
+            const { updatedAt: _u, ...rest } = s as any;
+            return rest;
+          })
+        : [],
+      templates: Array.isArray(manifest.templates)
+        ? manifest.templates.map((t) => {
+            if (!t || typeof t !== 'object') return t;
+            const { updatedAt: _u, ...rest } = t as any;
+            return rest;
+          })
+        : undefined,
+    };
+    return JSON.stringify(normalized);
+  } catch {
+    return JSON.stringify(manifest);
+  }
+};
 let lastServerRefreshAt = 0;
 let lastSnapshotSuccessAt = 0;
 let lastChatSnapshotAt = 0;
@@ -4172,7 +4225,7 @@ const withWriteTimeout = async <T>(promise: Promise<T>, timeoutMs = 15_000): Pro
 };
 
 const shouldBypassSdkWrites = (): boolean =>
-  isFirestoreSdkUnavailable() || sdkWriteDegradedUntil > Date.now();
+  isFirestoreSdkUnavailable() || isQuotaSaverModeEnabled() || sdkWriteDegradedUntil > Date.now();
 
 const markSdkWriteDegradedIfTimeoutOrNetwork = (err: unknown): boolean => {
   const msg = err instanceof Error ? err.message.toLowerCase() : String(err || '').toLowerCase();
@@ -4312,6 +4365,8 @@ const applySyncedStudentToLocalState = (
   syncedStudentIds: string[]
 ) => {
   remoteStudentDocsMap.set(id, syncedStudent);
+  lastConfirmedStudentWriteSig.set(id, studentSignatureWithoutTimestamp(syncedStudent));
+  failedStudentHydrationAt.delete(id);
   if (pendingStudentMap.get(id) === originalRef) {
     pendingStudentMap.delete(id);
     syncedStudentIds.push(id);
@@ -4687,11 +4742,12 @@ const syncPendingToExpressCacheOnly = async (): Promise<boolean> => {
 };
 
 export const syncStoreToFirebase = async (_store: TeamStore): Promise<boolean> => {
-  if (isRemoteSyncQuotaBlocked()) {
+  if (isRemoteSyncQuotaBlocked() || isQuotaSaverModeEnabled()) {
     void pauseFirestoreNetwork();
     updateSyncStatus({
-      phase: 'quota',
+      phase: isRemoteSyncQuotaBlocked() ? 'quota' : 'synced',
       hasPending: Boolean(pendingRemoteStore || pendingStudentMap.size > 0 || pendingMainConfigSync),
+      connectionSource: 'server-fallback',
     });
     return false;
   }
@@ -5162,13 +5218,15 @@ export const syncStoreToFirebase = async (_store: TeamStore): Promise<boolean> =
     // Prepare main_store manifest if needed so batch relay can coalesce it in 1 round-trip
     let mainCompactedExpress: TeamStore | null = null;
     let mainFirestoreManifestJson: string | null = null;
+    let mainFirestoreManifestSig: string | null = null;
     let mainSyncedViaBatch = false;
     if (pendingMainConfigSync) {
       const authoritative = getLatestStore();
       const compacted = compactStoreForRemote(authoritative);
       const firestoreManifest = compactMainStoreForFirestore(authoritative);
       mainFirestoreManifestJson = JSON.stringify(firestoreManifest);
-      if (mainFirestoreManifestJson !== lastSyncedRemoteJson) {
+      mainFirestoreManifestSig = mainManifestSignatureWithoutTimestamps(firestoreManifest);
+      if (mainFirestoreManifestSig !== lastSyncedRemoteJson) {
         mainCompactedExpress = JSON.parse(JSON.stringify(compacted)) as TeamStore;
       } else {
         pendingMainConfigSync = false;
@@ -5186,16 +5244,26 @@ export const syncStoreToFirebase = async (_store: TeamStore): Promise<boolean> =
       const preparedEntries: { id: string; original: Student; payload: Student }[] = [];
       Array.from(pendingStudentMap.entries()).forEach(([id, st]) => {
         const payload = prepareOutgoingStudentPayload(st);
+        const payloadSig = studentSignatureWithoutTimestamp(payload);
         const knownRemote = remoteStudentDocsMap.get(id);
+        const lastWrittenSig = lastConfirmedStudentWriteSig.get(id);
+        const isPendingDelivery = st.lastWorkoutDelivery?.status === 'pending_cloud';
         if (
-          knownRemote &&
-          !knownRemote.rosterSummaryOnly &&
-          st.lastWorkoutDelivery?.status !== 'pending_cloud' &&
-          studentSignatureWithoutTimestamp(prepareOutgoingStudentPayload(knownRemote)) ===
-            studentSignatureWithoutTimestamp(payload)
+          !isPendingDelivery &&
+          ((lastWrittenSig && lastWrittenSig === payloadSig) ||
+            (knownRemote &&
+              !knownRemote.rosterSummaryOnly &&
+              studentSignatureWithoutTimestamp(prepareOutgoingStudentPayload(knownRemote)) === payloadSig))
         ) {
           applySyncedStudentToLocalState(id, st, payload, syncedStudentIds);
           return;
+        }
+        if (recordDocWriteAndCheckLoop(`student:${id}`)) {
+          addSyncLog({
+            type: 'warn',
+            source: 'writeLoopGuard',
+            message: `Proteção anti-loop ativada para aluno ${st.name || id}; agrupando salvamentos repetidos.`,
+          });
         }
         preparedEntries.push({ id, original: st, payload });
       });
@@ -5278,7 +5346,7 @@ export const syncStoreToFirebase = async (_store: TeamStore): Promise<boolean> =
                       ),
                     }
                   : {}),
-                skipFirestore: isRemoteSyncQuotaBlocked(),
+                skipFirestore: isRemoteSyncQuotaBlocked() || isQuotaSaverModeEnabled(),
               }),
             },
             20_000
@@ -5288,9 +5356,9 @@ export const syncStoreToFirebase = async (_store: TeamStore): Promise<boolean> =
             if (batchRes.data?.kvSynced) {
               tripQuotaCircuitBreaker();
               chunk.forEach((c) => applySyncedStudentToLocalState(c.id, c.original, c.payload, syncedStudentIds));
-              if (includeMain && mainFirestoreManifestJson) {
+              if (includeMain && mainFirestoreManifestSig) {
                 mainSyncedViaBatch = true;
-                lastSyncedRemoteJson = mainFirestoreManifestJson;
+                lastSyncedRemoteJson = mainFirestoreManifestSig;
                 pendingMainConfigSync = false;
                 pendingRemoteStore = null;
                 try {
@@ -5315,9 +5383,9 @@ export const syncStoreToFirebase = async (_store: TeamStore): Promise<boolean> =
                 hadPartialFailure = true;
               }
             });
-            if (includeMain && (batchRes.data?.mainSynced || batchRes.data?.ok) && mainFirestoreManifestJson) {
+            if (includeMain && (batchRes.data?.mainSynced || batchRes.data?.ok) && mainFirestoreManifestSig) {
               mainSyncedViaBatch = true;
-              lastSyncedRemoteJson = mainFirestoreManifestJson;
+              lastSyncedRemoteJson = mainFirestoreManifestSig;
               pendingMainConfigSync = false;
               pendingRemoteStore = null;
               try {
@@ -5376,7 +5444,10 @@ export const syncStoreToFirebase = async (_store: TeamStore): Promise<boolean> =
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ mainStore: mainCompactedExpress }),
+            body: JSON.stringify({
+              mainStore: mainCompactedExpress,
+              skipFirestore: isRemoteSyncQuotaBlocked() || isQuotaSaverModeEnabled(),
+            }),
           },
           20_000
         );
@@ -5398,7 +5469,14 @@ export const syncStoreToFirebase = async (_store: TeamStore): Promise<boolean> =
       }
 
       if (!hadPartialFailure) {
-        lastSyncedRemoteJson = mainFirestoreManifestJson;
+        if (recordDocWriteAndCheckLoop('main_store')) {
+          addSyncLog({
+            type: 'warn',
+            source: 'writeLoopGuard',
+            message: 'Proteção anti-loop ativada para configurações principais; agrupando salvamentos.',
+          });
+        }
+        lastSyncedRemoteJson = mainFirestoreManifestSig || mainFirestoreManifestJson;
         pendingMainConfigSync = false;
         pendingRemoteStore = null;
         try {
@@ -5543,7 +5621,7 @@ const flushPendingStoreSyncInternal = async (allowFollowup: boolean): Promise<bo
       return true;
     }
 
-    if (isRemoteSyncQuotaBlocked()) {
+    if (isRemoteSyncQuotaBlocked() || isQuotaSaverModeEnabled()) {
       const cacheOk = await syncPendingToExpressCacheOnly();
       if (!cacheOk) {
         scheduleRetryBackoffIfOnline();
@@ -5554,7 +5632,7 @@ const flushPendingStoreSyncInternal = async (allowFollowup: boolean): Promise<bo
     // Single unified pass: Firestore SDK (concurrent) + batched REST fallback (no double loops)
     const ok = await syncStoreToFirebase(latest);
     if (!ok) {
-      if (isRemoteSyncQuotaBlocked() && hasPendingStoreWork()) {
+      if ((isRemoteSyncQuotaBlocked() || isQuotaSaverModeEnabled()) && hasPendingStoreWork()) {
         const cacheOk = await syncPendingToExpressCacheOnly();
         if (!cacheOk) {
           scheduleRetryBackoffIfOnline();
@@ -5582,12 +5660,13 @@ const flushPendingStoreSyncInternal = async (allowFollowup: boolean): Promise<bo
         if (followupFlushTimer !== null) {
           window.clearTimeout(followupFlushTimer);
         }
+        const delayMs = isAnyDocInWriteLoopCooldown() ? WRITE_LOOP_COOLDOWN_MS : FOLLOWUP_FLUSH_DELAY_MS;
         followupFlushTimer = window.setTimeout(() => {
           followupFlushTimer = null;
           if (!inFlightSyncPromise && hasPendingStoreWork()) {
             void flushPendingStoreSyncInternal(false);
           }
-        }, 250);
+        }, delayMs);
       }
     }
   });
@@ -5879,23 +5958,20 @@ export const refreshStoreFromServer = async (
 let activeStoreListenerCallback: ((store: TeamStore) => void) | null = null;
 
 if (typeof window !== 'undefined') {
+  const flushOnLifecycleExit = () => {
+    if (!hasPendingSyncWork()) return;
+    const now = Date.now();
+    if (now - lastLifecycleFlushAt < 3000) return;
+    lastLifecycleFlushAt = now;
+    void flushPendingStoreSync();
+  };
   window.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') {
-      if (hasPendingSyncWork()) {
-        void flushPendingStoreSync();
-      }
+      flushOnLifecycleExit();
     }
   });
-  window.addEventListener('pagehide', () => {
-    if (hasPendingSyncWork()) {
-      void flushPendingStoreSync();
-    }
-  });
-  window.addEventListener('beforeunload', () => {
-    if (hasPendingSyncWork()) {
-      void flushPendingStoreSync();
-    }
-  });
+  window.addEventListener('pagehide', flushOnLifecycleExit);
+  window.addEventListener('beforeunload', flushOnLifecycleExit);
   window.addEventListener('offline', () => {
     updateSyncStatus({ phase: 'offline', connectionSource: 'local' });
   });
@@ -6015,10 +6091,13 @@ const attachStoreListeners = (
 
   const hydrateMissingStudentsFromFirestore = async (candidateIds: string[]) => {
     if (token !== storeSubToken || filterStudentId) return;
-    if (isRemoteSyncQuotaBlocked() || isFirestoreSdkUnavailable()) return;
+    if (isRemoteSyncQuotaBlocked() || isFirestoreSdkUnavailable() || isQuotaSaverModeEnabled()) return;
+    const now = Date.now();
     const missingIds = candidateIds.filter((id) => {
       if (!id || inFlightStudentHydrations.has(id)) return false;
       if (pendingDeletedStudentIds.has(id) || recentlyDeletedStudentIds.has(id)) return false;
+      const failedAt = failedStudentHydrationAt.get(id);
+      if (failedAt && now - failedAt < HYDRATION_NEGATIVE_TTL_MS) return false;
       const existing = remoteStudentDocsMap.get(id);
       return !existing || Boolean(existing.rosterSummaryOnly);
     });
@@ -6032,6 +6111,7 @@ const attachStoreListeners = (
         const batchIds = missingIds.slice(i, i + 4);
         await Promise.all(
           batchIds.map(async (id) => {
+            let confirmedMissingInFirestore = false;
             try {
               recordClientFirestoreOp('read', 1, 'students');
               const snap = await getDoc(doc(getDb(), 'students', id));
@@ -6039,9 +6119,12 @@ const attachStoreListeners = (
                 const stData = snap.data() as Student;
                 if (stData?.id && !stData.rosterSummaryOnly) {
                   remoteStudentDocsMap.set(stData.id, stData);
+                  failedStudentHydrationAt.delete(id);
                   anyHydrated = true;
                   return;
                 }
+              } else {
+                confirmedMissingInFirestore = true;
               }
             } catch (err) {
               if (isQuotaExceededError(err)) {
@@ -6049,13 +6132,17 @@ const attachStoreListeners = (
                 return;
               }
             }
-            // Fallback to single-student Express/Firestore REST endpoint
+            // Fallback to single-student Express cache endpoint (skip Firestore re-read if SDK already confirmed 404)
             const apiRes = await safeFetchApiJson<{ ok?: boolean; student?: Student }>(
-              `/api/students/${encodeURIComponent(id)}`
+              `/api/students/${encodeURIComponent(id)}${confirmedMissingInFirestore ? '?cacheOnly=1' : ''}`
             );
             if (apiRes.ok && apiRes.data?.student && !apiRes.data.student.rosterSummaryOnly) {
               remoteStudentDocsMap.set(apiRes.data.student.id, apiRes.data.student);
+              failedStudentHydrationAt.delete(id);
               anyHydrated = true;
+            } else {
+              // Negative cache: stop endlessly re-querying ghost/unhydratable student IDs on every snapshot
+              failedStudentHydrationAt.set(id, Date.now());
             }
           })
         );
@@ -6081,7 +6168,9 @@ const attachStoreListeners = (
       lastRemoteMainStoreRaw = snapshot.data() as Partial<TeamStore>;
       try {
         const normalizedMain = normalizeStore(lastRemoteMainStoreRaw);
-        lastSyncedRemoteJson = JSON.stringify(compactMainStoreForFirestore(normalizedMain));
+        lastSyncedRemoteJson = mainManifestSignatureWithoutTimestamps(
+          compactMainStoreForFirestore(normalizedMain)
+        );
       } catch {}
 
       const manifestIds = Array.from(
@@ -6434,17 +6523,14 @@ export const subscribeToFirebaseStore = (
 
 const scheduleRemoteFlush = (immediate?: boolean) => {
   const quotaBlocked = isRemoteSyncQuotaBlocked();
+  const quotaSaver = isQuotaSaverModeEnabled();
   updateSyncStatus({
     hasPending: true,
-    ...(quotaBlocked ? { connectionSource: 'server-fallback' } : {}),
+    ...(quotaBlocked || quotaSaver ? { connectionSource: 'server-fallback' } : {}),
   });
 
-  if (immediate || typeof window === 'undefined') {
-    immediateSyncRequested = true;
-    if (typeof window !== 'undefined' && remoteSyncTimer !== null) {
-      window.clearTimeout(remoteSyncTimer);
-      remoteSyncTimer = null;
-    }
+  if (typeof window === 'undefined') {
+    immediateSyncRequested = Boolean(immediate);
     if (inFlightSyncPromise) {
       if (storeMutationSeq !== activeFlushStartSeq) {
         followupFlushNeeded = true;
@@ -6454,6 +6540,23 @@ const scheduleRemoteFlush = (immediate?: boolean) => {
     void flushPendingStoreSync();
     return;
   }
+
+  if (immediate) {
+    immediateSyncRequested = true;
+  }
+
+  const loopCooldownActive = isAnyDocInWriteLoopCooldown();
+  const delayMs = loopCooldownActive
+    ? WRITE_LOOP_COOLDOWN_MS
+    : immediate
+      ? quotaSaver
+        ? 2500
+        : IMMEDIATE_SYNC_COALESCE_MS
+      : quotaBlocked
+        ? 1800
+        : quotaSaver
+          ? 8000
+          : REMOTE_SYNC_DEBOUNCE_MS;
 
   if (remoteSyncTimer !== null) {
     window.clearTimeout(remoteSyncTimer);
@@ -6467,7 +6570,7 @@ const scheduleRemoteFlush = (immediate?: boolean) => {
       return;
     }
     void flushPendingStoreSync();
-  }, quotaBlocked ? 1800 : isQuotaSaverModeEnabled() ? 8000 : REMOTE_SYNC_DEBOUNCE_MS);
+  }, delayMs);
 };
 
 // Atomic single-student updater: guarantees no cross-student overwriting and writes ONLY /students/{studentId}
@@ -9648,7 +9751,8 @@ export const syncExerciseLibraryToCloud = async (
         ...(deletedExIds.length > 0 ? { deletedExerciseIds: deletedExIds } : {}),
         skipFirestore:
           (mainWrittenToFirestore && fallbackExercises.length === 0) ||
-          isRemoteSyncQuotaBlocked(),
+          isRemoteSyncQuotaBlocked() ||
+          isQuotaSaverModeEnabled(),
       }),
     },
     20_000
@@ -9701,7 +9805,7 @@ export const syncExerciseLibraryToCloud = async (
   }
 
   lastRemoteMainStoreRaw = compacted;
-  lastSyncedRemoteJson = JSON.stringify(cleanFirestoreManifest);
+  lastSyncedRemoteJson = mainManifestSignatureWithoutTimestamps(cleanFirestoreManifest);
   pendingMainConfigSync = false;
   pendingRemoteStore = null;
   try {
@@ -9823,7 +9927,7 @@ export const syncAllStudentsForTransfer = async (
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             students: batch,
-            skipFirestore: isRemoteSyncQuotaBlocked(),
+            skipFirestore: isRemoteSyncQuotaBlocked() || isQuotaSaverModeEnabled(),
           }),
         },
         20_000
@@ -9965,7 +10069,7 @@ export const syncAllStudentsForTransfer = async (
   }
 
   lastRemoteMainStoreRaw = compacted;
-  lastSyncedRemoteJson = JSON.stringify(cleanFirestoreManifest);
+  lastSyncedRemoteJson = mainManifestSignatureWithoutTimestamps(cleanFirestoreManifest);
   pendingMainConfigSync = false;
   pendingRemoteStore = null;
   pendingStudentMap.clear();
@@ -10170,9 +10274,13 @@ export const fetchStudentDietFromServer = async (
       const dietDiffers =
         JSON.stringify(st.dietPlan || null) !== JSON.stringify(res.data.dietPlan);
       if (dietDiffers && (serverUpdated > localUpdated || !st.dietPlan?.published)) {
-        updateStudentInStore(studentId, (draft) => {
-          draft.dietPlan = res.data!.dietPlan!;
-        });
+        updateStudentInStore(
+          studentId,
+          (draft) => {
+            draft.dietPlan = res.data!.dietPlan!;
+          },
+          { skipRemoteSync: true, skipUpdatedAt: true }
+        );
         return res.data.dietPlan;
       }
     }

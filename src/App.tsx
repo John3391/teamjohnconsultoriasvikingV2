@@ -1021,13 +1021,30 @@ export default function App() {
     : [];
 
   // Automatic receipt acknowledgement when student device receives a newly delivered workout
-  const ackedDeliveryIdsRef = useRef<Set<string>>(new Set());
+  const ackedDeliveryIdsRef = useRef<Set<string>>(
+    (() => {
+      try {
+        const raw = sessionStorage.getItem('tj_acked_delivery_ids_v1');
+        if (raw) {
+          const arr = JSON.parse(raw);
+          if (Array.isArray(arr)) return new Set<string>(arr.filter((x) => typeof x === 'string'));
+        }
+      } catch {}
+      return new Set<string>();
+    })()
+  );
   useEffect(() => {
     if (session?.r !== 'a' || !currentStudent?.id) return;
     const latestDelivery = currentStudent.lastWorkoutDelivery;
     if (!latestDelivery?.id || latestDelivery.studentReceivedAt) return;
     if (ackedDeliveryIdsRef.current.has(latestDelivery.id)) return;
     ackedDeliveryIdsRef.current.add(latestDelivery.id);
+    try {
+      sessionStorage.setItem(
+        'tj_acked_delivery_ids_v1',
+        JSON.stringify(Array.from(ackedDeliveryIdsRef.current).slice(-50))
+      );
+    } catch {}
     void acknowledgeStudentWorkoutDelivery(currentStudent.id, latestDelivery.id)
       .then((committed) => {
         setStore((prev) => (prev === committed ? prev : committed));

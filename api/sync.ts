@@ -288,7 +288,7 @@ function buildCompactMainForFirestore(mainStore: Record<string, any>): Record<st
 
 let cachedFullSyncAt = 0;
 let cachedFullSyncBody: Record<string, any> | null = null;
-const FULL_SYNC_MEMORY_TTL_MS = 60_000;
+const FULL_SYNC_MEMORY_TTL_MS = 300_000;
 
 export default async function handler(req: ApiRequest, res: ApiResponse) {
   if (handlePreflight(req, res)) return;

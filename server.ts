@@ -2304,11 +2304,18 @@ ${
         });
       }
 
+      const FULL_SYNC_FIRESTORE_TTL_MS = 1_800_000;
       const shouldQueryFirestoreCollections =
         fresh ||
         !diskMainStore ||
         Object.keys(localStore).length === 0 ||
-        Date.now() - lastFullSyncFirestoreReadAt > 300_000;
+        Date.now() - lastFullSyncFirestoreReadAt > FULL_SYNC_FIRESTORE_TTL_MS;
+
+      const prevFullSyncReadAt = lastFullSyncFirestoreReadAt;
+      if (shouldQueryFirestoreCollections) {
+        // Set BEFORE launching concurrent reads to prevent multi-tab/multi-device stampedes
+        lastFullSyncFirestoreReadAt = Date.now();
+      }
 
       const emptyCacheColRes = {
         ok: true,
@@ -2336,12 +2343,12 @@ ${
 
       if (
         shouldQueryFirestoreCollections &&
-        !studentsRes.quotaExceeded &&
-        !pendingRes.quotaExceeded &&
-        !exerciseLibRes.quotaExceeded &&
-        !templatesRes.quotaExceeded
+        (studentsRes.quotaExceeded ||
+          pendingRes.quotaExceeded ||
+          exerciseLibRes.quotaExceeded ||
+          templatesRes.quotaExceeded)
       ) {
-        lastFullSyncFirestoreReadAt = Date.now();
+        lastFullSyncFirestoreReadAt = prevFullSyncReadAt;
       }
 
       const latestBackup = readLatestAutoBackup();
@@ -2492,6 +2499,9 @@ ${
     });
   });
 
+  let lastPendingFirestoreReadAt = 0;
+  const PENDING_FIRESTORE_TTL_MS = 900_000;
+
   app.get('/api/pending-students', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     try {
@@ -2499,8 +2509,15 @@ ${
       const deletedSet = readDeletedStudentIds();
       const diskMainStore = readMainStoreCache();
       const localStudents = readStudentsStore();
+      const shouldQueryPendingRemote =
+        fresh || !diskMainStore || Date.now() - lastPendingFirestoreReadAt > PENDING_FIRESTORE_TTL_MS;
+      if (shouldQueryPendingRemote) {
+        lastPendingFirestoreReadAt = Date.now();
+      }
       const [pendingRes, mainRes] = await Promise.all([
-        listCollectionWithCache<Record<string, any>>('pending_students', { bypassMemory: fresh }),
+        shouldQueryPendingRemote
+          ? listCollectionWithCache<Record<string, any>>('pending_students', { bypassMemory: fresh })
+          : Promise.resolve({ ok: true, data: [] as Record<string, any>[], quotaExceeded: false }),
         diskMainStore
           ? Promise.resolve({ ok: true, data: diskMainStore, quotaExceeded: false })
           : readDocWithCache<Record<string, any>>('team_config', 'main_store', { bypassMemory: fresh }),
@@ -2818,6 +2835,14 @@ ${
       }
 
       const skipFirestore = Boolean(req.body?.skipFirestore);
+      const studentContentSig = (obj: Record<string, any> | null | undefined): string => {
+        if (!obj || typeof obj !== 'object') return '';
+        try {
+          return JSON.stringify(obj, (key, value) => (key === 'updatedAt' ? undefined : value));
+        } catch {
+          return '';
+        }
+      };
       const validStudentEntries: { sid: string; st: Record<string, any> }[] = [];
       for (const rawSt of students) {
         const cleanSt = sanitizeStudentDoc(rawSt);
@@ -2830,7 +2855,11 @@ ${
         const existingRec = localStore[sid]?.student;
         const existingTs = String(existingRec?.updatedAt || '');
         const incomingTs = String(cleanSt.updatedAt || '');
-        if (!existingRec || existingRec.rosterSummaryOnly || incomingTs >= existingTs) {
+        const isUnchangedFullDoc =
+          Boolean(existingRec && !existingRec.rosterSummaryOnly) &&
+          cleanSt.lastWorkoutDelivery?.status !== 'pending_cloud' &&
+          studentContentSig(existingRec) === studentContentSig(cleanSt);
+        if (!isUnchangedFullDoc && (!existingRec || existingRec.rosterSummaryOnly || incomingTs >= existingTs)) {
           localStore[sid] = {
             student: cleanSt,
             updatedAt: cleanSt.updatedAt,
@@ -3206,7 +3235,7 @@ ${
   });
 
   const studentLastRemoteReadAt = new Map<string, number>();
-  const STUDENT_REMOTE_READ_TTL_MS = 300_000;
+  const STUDENT_REMOTE_READ_TTL_MS = 1_800_000;
 
   app.get('/api/students/:studentId', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
@@ -3214,6 +3243,7 @@ ${
       let studentId = String(req.params.studentId || '').trim();
       if (!isSafeEntityId(studentId)) return res.status(400).json({ error: 'studentId inválido.' });
       const fresh = String(req.query.fresh || '') === '1';
+      const cacheOnly = String(req.query.cacheOnly || '') === '1';
       const store = readStudentsStore();
       let localRecord = store[studentId] || null;
 
@@ -3247,7 +3277,7 @@ ${
       const lastReadAt = studentLastRemoteReadAt.get(studentId) || 0;
       const hasFullLocal = Boolean(localRecord?.student && !localRecord.student.rosterSummaryOnly);
       const shouldQueryFirestore =
-        fresh || !hasFullLocal || Date.now() - lastReadAt > STUDENT_REMOTE_READ_TTL_MS;
+        !cacheOnly && (fresh || !hasFullLocal || Date.now() - lastReadAt > STUDENT_REMOTE_READ_TTL_MS);
 
       const remoteRes = shouldQueryFirestore
         ? await readDocWithCache<Record<string, any>>('students', studentId, { bypassMemory: fresh })
