@@ -126,7 +126,7 @@ async function withTransientRetry<T>(fn: () => Promise<T>, maxAttempts = 3): Pro
   throw lastErr || new Error('Falha temporária ao consultar a IA.');
 }
 
-function createGeminiClient(): GoogleGenAI {
+function createGeminiClient(apiVersion?: string): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
     const err = new Error(
@@ -137,6 +137,7 @@ function createGeminiClient(): GoogleGenAI {
   }
   return new GoogleGenAI({
     apiKey,
+    ...(apiVersion ? { apiVersion } : {}),
     httpOptions: {
       headers: {
         'User-Agent': 'aistudio-build',
@@ -167,10 +168,12 @@ export async function processAiMealLog(input: AiMealRequestInput): Promise<AiMea
     : 'almoco';
 
   const ai = createGeminiClient();
+  const betaAi = createGeminiClient('v1beta');
 
   let transcript = String(input.text || '').trim();
 
-  // 1. Transcribe recorded voice clip using gemini-3.5-transcribe when audioBase64 is provided
+  // 1. Transcribe recorded voice clip using gemini-3.5-transcribe on v1beta (SDK 3.x defaults to v1),
+  //    falling back to multimodal gemini-4-hydrogen if the model is unavailable for this key/version.
   if (input.audioBase64 && typeof input.audioBase64 === 'string' && input.audioBase64.trim()) {
     const cleanBase64 = input.audioBase64.replace(/^data:[^;]+;base64,/, '').trim();
     if (cleanBase64.length > 16_000_000) {
@@ -181,24 +184,46 @@ export async function processAiMealLog(input: AiMealRequestInput): Promise<AiMea
       throw err;
     }
     const mimeType = normalizeAudioMimeType(input.audioMimeType);
-    const transcribeRes = await withTransientRetry(() =>
-      ai.models.generateContent({
-        model: 'gemini-3.5-transcribe',
-        contents: {
-          parts: [
-            {
-              inlineData: {
-                mimeType,
-                data: cleanBase64,
-              },
-            },
-            {
-              text: 'Transcreva exatamente em Português do Brasil o que o aluno disse ter comido ou bebido, preservando quantidades, gramas, medidas caseiras e o período da refeição. Retorne apenas a transcrição limpa, sem comentários.',
-            },
-          ],
+    const transcribeContents = {
+      parts: [
+        {
+          inlineData: {
+            mimeType,
+            data: cleanBase64,
+          },
         },
-      })
-    );
+        {
+          text: 'Transcreva exatamente em Português do Brasil o que o aluno disse ter comido ou bebido, preservando quantidades, gramas, medidas caseiras e o período da refeição. Retorne apenas a transcrição limpa, sem comentários.',
+        },
+      ],
+    };
+
+    let transcribeRes;
+    try {
+      transcribeRes = await withTransientRetry(() =>
+        betaAi.models.generateContent({
+          model: 'gemini-3.5-transcribe',
+          contents: transcribeContents,
+        })
+      );
+    } catch (transcribeErr: any) {
+      const status = transcribeErr?.status;
+      const msg = String(transcribeErr?.message || '');
+      const isModelNotFound =
+        status === 404 || msg.includes('NOT_FOUND') || msg.includes('not found');
+      if (!isModelNotFound) {
+        throw transcribeErr;
+      }
+      transcribeRes = await withTransientRetry(() =>
+        ai.models.generateContent({
+          model: 'gemini-4-hydrogen',
+          contents: transcribeContents,
+          config: {
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          },
+        })
+      );
+    }
     const heard = (transcribeRes.text || '').trim();
     if (!heard && !transcript) {
       const err = new Error(
