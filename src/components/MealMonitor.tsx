@@ -155,9 +155,13 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
         serverDiet.published &&
         JSON.stringify(student.dietPlan || null) !== JSON.stringify(serverDiet)
       ) {
-        const committed = updateStudentInStore(student.id, (st) => {
-          st.dietPlan = serverDiet;
-        });
+        const committed = updateStudentInStore(
+          student.id,
+          (st) => {
+            st.dietPlan = serverDiet;
+          },
+          { skipRemoteSync: true, skipUpdatedAt: true }
+        );
         onUpdateStore(committed);
       }
     });
@@ -261,18 +265,14 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
   const handleAddWater = (deltaMl: number) => {
     if (readOnly) return;
     const nextConsumed = Math.max(0, consumedWaterMl + deltaMl);
-    const committed = updateStudentInStore(
-      student.id,
-      (s) => {
-        s.waterLogs = s.waterLogs || {};
-        if (nextConsumed > 0) {
-          s.waterLogs[selectedDate] = nextConsumed;
-        } else {
-          delete s.waterLogs[selectedDate];
-        }
-      },
-      { immediate: true }
-    );
+    const committed = updateStudentInStore(student.id, (s) => {
+      s.waterLogs = s.waterLogs || {};
+      if (nextConsumed > 0) {
+        s.waterLogs[selectedDate] = nextConsumed;
+      } else {
+        delete s.waterLogs[selectedDate];
+      }
+    });
     onUpdateStore(committed);
     if (deltaMl > 0) {
       appToast(`+${deltaMl} ml de água registrados! 💧`, 'success');
@@ -286,13 +286,9 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
       appToast('Informe uma meta diária válida entre 500 ml e 10.000 ml.', 'error');
       return;
     }
-    const committed = updateStudentInStore(
-      student.id,
-      (s) => {
-        s.waterTargetMl = val;
-      },
-      { immediate: true }
-    );
+    const committed = updateStudentInStore(student.id, (s) => {
+      s.waterTargetMl = val;
+    });
     onUpdateStore(committed);
     setIsEditingWaterGoal(false);
     appToast('Meta diária de água atualizada!', 'success');

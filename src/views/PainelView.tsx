@@ -67,6 +67,7 @@ import { MobileTransferModal } from '../components/MobileTransferModal';
 import { FiveDayInactivityAlertSection } from '../components/FiveDayInactivityAlertSection';
 import { SyncDiagnosticsModal } from '../components/SyncDiagnosticsModal';
 import { CoachPendingTasksWidget } from '../components/CoachPendingTasksWidget';
+import { StudentWeeklyVolumeBarChart } from '../components/StudentWeeklyVolumeBarChart';
 
 export type PainelTab = 'geral' | 'dieta';
 
@@ -899,6 +900,13 @@ export const PainelView: React.FC<PainelViewProps> = ({
         onSelectStudent={onSelectStudent}
         onOpenWorkoutSheet={onOpenWorkoutSheet}
         onNavigateToFinancial={onNavigateToFinancial}
+      />
+
+      {/* 0c. Recharts Bar Chart: Evolução Semanal de Volume por Aluno */}
+      <StudentWeeklyVolumeBarChart
+        store={filteredStore}
+        students={students}
+        onSelectStudent={onSelectStudent}
       />
 
       {/* Sub-Tabs Navigation Bar ("Abas do Painel Técnico") */}

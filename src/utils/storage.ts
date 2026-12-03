@@ -2145,8 +2145,11 @@ const UNSYNCED_STUDENTS_KEY = 'tj_local_unsynced_students_v1';
 const UNSYNCED_LIB_KEY = 'tj_local_unsynced_lib_v1';
 const UNSYNCED_TEMPLATES_KEY = 'tj_local_unsynced_templates_v1';
 const CHAT_OUTBOX_KEY = 'tj_chat_outbox_v1';
-const REMOTE_SYNC_DEBOUNCE_MS = 4000; // Throttles write spikes during active typing & prescribing
-let quotaCooldownMs = 45 * 1000; // Progressive soft cooldown starting at 45 seconds (not 30 minutes)
+const REMOTE_SYNC_DEBOUNCE_MS = 4500; // Coalesces rapid workout/water taps during active sessions
+const INITIAL_QUOTA_COOLDOWN_MS = 5 * 60 * 1000;
+const MAX_QUOTA_COOLDOWN_MS = 30 * 60 * 1000;
+let quotaCooldownMs = INITIAL_QUOTA_COOLDOWN_MS;
+let quotaProbeTimer: number | null = null;
 const SDK_WRITE_DEGRADED_COOLDOWN_MS = 60_000;
 let sdkWriteDegradedUntil = 0;
 
@@ -2162,6 +2165,7 @@ export interface SyncStatus {
 let latestAuthoritativeStore: TeamStore | null = null;
 let lastPersistedStoreJson: string | null = null;
 let lastSyncedRemoteJson: string | null = null;
+let lastSyncedExpressMainJson: string | null = null;
 let pendingRemoteStore: TeamStore | null = null;
 let pendingMainConfigSync = false;
 const pendingStudentMap = new Map<string, Student>();
@@ -2328,16 +2332,46 @@ export const isConnectionError = (err: unknown): boolean => {
 export const isRemoteSyncQuotaBlocked = (): boolean => isQuotaStorageFlagActive();
 
 export const clearQuotaCircuitBreaker = () => {
-  quotaCooldownMs = 45 * 1000;
+  quotaCooldownMs = INITIAL_QUOTA_COOLDOWN_MS;
+  if (quotaProbeTimer !== null && typeof window !== 'undefined') {
+    window.clearTimeout(quotaProbeTimer);
+    quotaProbeTimer = null;
+  }
   clearQuotaStorageFlag();
   quotaToastShown = false;
   void ensureFirestoreNetwork();
 };
 
+const scheduleQuotaProbe = (delayMs: number) => {
+  if (typeof window === 'undefined' || quotaProbeTimer !== null) return;
+  quotaProbeTimer = window.setTimeout(() => {
+    quotaProbeTimer = null;
+    if (
+      (typeof document !== 'undefined' && document.visibilityState === 'hidden') ||
+      (typeof navigator !== 'undefined' && navigator.onLine === false)
+    ) {
+      scheduleQuotaProbe(60_000);
+      return;
+    }
+    clearQuotaStorageFlag();
+    quotaToastShown = false;
+    void ensureFirestoreNetwork();
+    if (activeStoreListenerCallback) {
+      attachStoreListeners(storeSubToken, activeStoreListenerCallback, activeFilterStudentId);
+    }
+    if (hasPendingStoreWork()) {
+      void flushPendingStoreSync();
+    }
+  }, delayMs);
+};
+
 const tripQuotaCircuitBreaker = () => {
-  setQuotaStorageFlag(quotaCooldownMs);
+  const alreadyBlocked = isQuotaStorageFlagActive();
   const activeCooldown = quotaCooldownMs;
-  quotaCooldownMs = Math.min(quotaCooldownMs * 1.5, 90 * 1000);
+  if (!alreadyBlocked) {
+    setQuotaStorageFlag(activeCooldown);
+    quotaCooldownMs = Math.min(quotaCooldownMs * 2, MAX_QUOTA_COOLDOWN_MS);
+  }
   void pauseFirestoreNetwork();
   if (remoteSyncTimer !== null) {
     window.clearTimeout(remoteSyncTimer);
@@ -2358,13 +2392,8 @@ const tripQuotaCircuitBreaker = () => {
       readUnsyncedStudentIds().size > 0,
   });
 
-  // Auto-schedule self-healing probe to clear quota lockout and resume sync
-  if (typeof window !== 'undefined') {
-    window.setTimeout(() => {
-      clearQuotaCircuitBreaker();
-      void reconnectAndSyncNow(undefined, { manual: false });
-    }, activeCooldown + 1500);
-  }
+  // Schedule a single deduplicated probe without forcing full-collection REST scans
+  scheduleQuotaProbe(activeCooldown + 2000);
 
   if (!quotaToastShown) {
     quotaToastShown = true;
@@ -4120,7 +4149,7 @@ const syncPendingToExpressCacheOnly = async (): Promise<boolean> => {
       const authoritative = getLatestStore();
       const compacted = compactStoreForRemote(authoritative);
       mainCompactedJson = JSON.stringify(compacted);
-      if (mainCompactedJson !== lastSyncedRemoteJson) {
+      if (mainCompactedJson !== lastSyncedExpressMainJson) {
         mainCompactedPayload = JSON.parse(mainCompactedJson) as TeamStore;
       } else {
         pendingMainConfigSync = false;
@@ -4181,7 +4210,7 @@ const syncPendingToExpressCacheOnly = async (): Promise<boolean> => {
           });
           if (includeMain && mainCompactedJson) {
             mainStoreHandledInBatch = true;
-            lastSyncedRemoteJson = mainCompactedJson;
+            lastSyncedExpressMainJson = mainCompactedJson;
             pendingMainConfigSync = false;
             pendingRemoteStore = null;
             try {
@@ -4214,7 +4243,7 @@ const syncPendingToExpressCacheOnly = async (): Promise<boolean> => {
         20_000
       );
       if (relayMain.ok) {
-        if (mainCompactedJson) lastSyncedRemoteJson = mainCompactedJson;
+        if (mainCompactedJson) lastSyncedExpressMainJson = mainCompactedJson;
         pendingMainConfigSync = false;
         pendingRemoteStore = null;
         try {
@@ -4468,12 +4497,32 @@ export const syncStoreToFirebase = async (_store: TeamStore): Promise<boolean> =
 
     // 1d. Write dirty custom/modified exercises to isolated /exercise_library/{docId} docs
     if (pendingExerciseMap.size > 0) {
-      const exEntries = Array.from(pendingExerciseMap.entries());
+      const stripUpdatedAtJson = (obj: Record<string, any>) => {
+        const { updatedAt: _omit, ...rest } = obj;
+        return JSON.stringify(rest);
+      };
+      const exEntries = Array.from(pendingExerciseMap.entries()).filter(([docId, ex]) => {
+        const known = remoteExerciseDocsMap.get(ex.n);
+        if (
+          known &&
+          stripUpdatedAtJson(sanitizeExerciseForFirestore(known)) ===
+            stripUpdatedAtJson(sanitizeExerciseForFirestore(ex))
+        ) {
+          remoteExerciseDocsMap.set(ex.n, ex);
+          if (pendingExerciseMap.get(docId) === ex) {
+            pendingExerciseMap.delete(docId);
+          }
+          return false;
+        }
+        return true;
+      });
       const sdkSyncedExercises: Record<string, any>[] = [];
       const fallbackExercises: { docId: string; original: ExerciseLibraryItem; payload: Record<string, any> }[] = [];
       let quotaAbortedEx = false;
 
-      if (!shouldBypassSdkWrites()) {
+      if (exEntries.length === 0) {
+        // All queued exercises matched existing remote documents
+      } else if (!shouldBypassSdkWrites()) {
         await runTasksWithConcurrency(exEntries, 4, async ([docId, ex]) => {
           const payload = sanitizeExerciseForFirestore(ex);
           if (quotaAbortedEx || shouldBypassSdkWrites()) {
@@ -4629,12 +4678,33 @@ export const syncStoreToFirebase = async (_store: TeamStore): Promise<boolean> =
 
     // 1f. Write dirty custom/modified workout templates to isolated /workout_templates/{id} docs
     if (pendingTemplateMap.size > 0) {
-      const tplEntries = Array.from(pendingTemplateMap.entries());
+      const stripUpdatedAtJson = (obj: Record<string, any>) => {
+        const { updatedAt: _omit, ...rest } = obj;
+        return JSON.stringify(rest);
+      };
+      const tplEntries = Array.from(pendingTemplateMap.entries()).filter(([tplId, tpl]) => {
+        const known = remoteTemplateDocsMap.get(tplId);
+        if (
+          known &&
+          !(known as any).templateSummaryOnly &&
+          stripUpdatedAtJson(sanitizeTemplateForFirestore(known)) ===
+            stripUpdatedAtJson(sanitizeTemplateForFirestore(tpl))
+        ) {
+          remoteTemplateDocsMap.set(tplId, tpl);
+          if (pendingTemplateMap.get(tplId) === tpl) {
+            pendingTemplateMap.delete(tplId);
+          }
+          return false;
+        }
+        return true;
+      });
       const sdkSyncedTemplates: Record<string, any>[] = [];
       const fallbackTemplates: { id: string; original: WorkoutTemplate; payload: Record<string, any> }[] = [];
       let quotaAbortedTpl = false;
 
-      if (!shouldBypassSdkWrites()) {
+      if (tplEntries.length === 0) {
+        // All queued templates matched existing remote documents
+      } else if (!shouldBypassSdkWrites()) {
         await runTasksWithConcurrency(tplEntries, 4, async ([tplId, tpl]) => {
           const payload = sanitizeTemplateForFirestore(tpl);
           if (quotaAbortedTpl || shouldBypassSdkWrites()) {
@@ -4759,14 +4829,31 @@ export const syncStoreToFirebase = async (_store: TeamStore): Promise<boolean> =
 
     // 2. Write ONLY dirty students to isolated /students/{studentId} docs with bounded concurrency + single batch fallback
     if (pendingStudentMap.size > 0) {
-      const entries = Array.from(pendingStudentMap.entries());
+      const preparedEntries: { id: string; original: Student; payload: Student }[] = [];
+      Array.from(pendingStudentMap.entries()).forEach(([id, st]) => {
+        const payload = prepareOutgoingStudentPayload(st);
+        const knownRemote = remoteStudentDocsMap.get(id);
+        if (
+          knownRemote &&
+          !knownRemote.rosterSummaryOnly &&
+          st.lastWorkoutDelivery?.status !== 'pending_cloud' &&
+          studentSignatureWithoutTimestamp(prepareOutgoingStudentPayload(knownRemote)) ===
+            studentSignatureWithoutTimestamp(payload)
+        ) {
+          applySyncedStudentToLocalState(id, st, payload, syncedStudentIds);
+          return;
+        }
+        preparedEntries.push({ id, original: st, payload });
+      });
+
       const sdkSucceededPayloads: Student[] = [];
       const fallbackEntries: { id: string; original: Student; payload: Student }[] = [];
       let quotaAborted = false;
 
-      if (!shouldBypassSdkWrites()) {
-        await runTasksWithConcurrency(entries, 4, async ([id, st]) => {
-          const payload = prepareOutgoingStudentPayload(st);
+      if (preparedEntries.length === 0) {
+        // All queued student changes matched existing remote documents
+      } else if (!shouldBypassSdkWrites()) {
+        await runTasksWithConcurrency(preparedEntries, 4, async ({ id, original: st, payload }) => {
           if (quotaAborted || shouldBypassSdkWrites()) {
             fallbackEntries.push({ id, original: st, payload });
             return;
@@ -4799,8 +4886,8 @@ export const syncStoreToFirebase = async (_store: TeamStore): Promise<boolean> =
           });
         }
       } else {
-        for (const [id, st] of entries) {
-          fallbackEntries.push({ id, original: st, payload: prepareOutgoingStudentPayload(st) });
+        for (const item of preparedEntries) {
+          fallbackEntries.push(item);
         }
       }
 
@@ -5214,9 +5301,10 @@ export const refreshStoreFromServer = async (
       flushedLocal = await flushPendingStoreSync();
     }
 
+    const isForced = Boolean(options?.force && !isRemoteSyncQuotaBlocked());
     const url = scopedId
-      ? `/api/sync?studentId=${encodeURIComponent(scopedId)}&fresh=1`
-      : '/api/sync?fresh=1';
+      ? `/api/sync?studentId=${encodeURIComponent(scopedId)}${isForced ? '&fresh=1' : ''}`
+      : `/api/sync${isForced ? '?fresh=1' : ''}`;
     const res = await safeFetchApiJson<{
       ok?: boolean;
       mainStore?: Partial<TeamStore> | null;
@@ -5328,7 +5416,8 @@ export const refreshStoreFromServer = async (
 
     const merged = buildMergedRemoteStore(lastRemoteMainStoreRaw, remoteStudentDocsMap, serverDeletedIds);
 
-    // If the client had registered local students or workout templates missing/newer than server, push them back up cleanly
+    // Warm Express cache only (skipFirestore: true) when Express missed local records;
+    // never perform read-triggered Firestore write-backs from a GET refresh.
     if (!scopedId && (merged.students.length > 0 || (merged.templates || []).length > 0)) {
       const serverIds = new Set<string>();
       (serverMain?.students || []).forEach((s) => {
@@ -5337,31 +5426,19 @@ export const refreshStoreFromServer = async (
       serverStudents.forEach((s) => {
         if (s?.id) serverIds.add(s.id);
       });
-      const dirtyOrMissingOnServer = merged.students.filter((s) => {
-        if (!s?.id || serverDeletedIds.has(s.id) || pendingDeletedStudentIds.has(s.id)) return false;
-        if (!serverIds.has(s.id)) return true;
-        const serverSt = remoteStudentDocsMap.get(s.id);
-        const serverTs = serverSt?.updatedAt || '';
-        const localTs = s.updatedAt || '';
-        if (!(localTs > serverTs)) return false;
-        if (serverSt && !serverSt.rosterSummaryOnly) {
-          return studentSignatureWithoutTimestamp(s) !== studentSignatureWithoutTimestamp(serverSt);
-        }
-        return true;
-      });
+      const missingOnServer = merged.students.filter(
+        (s) => s?.id && !serverIds.has(s.id) && !serverDeletedIds.has(s.id) && !pendingDeletedStudentIds.has(s.id)
+      );
       const serverTemplateIds = new Set(
         serverWorkoutTemplates.map((t) => t?.id).filter((id): id is string => Boolean(id))
       );
-      const dirtyOrMissingTemplates = getCustomOrModifiedTemplates(merged).filter((tpl) => {
-        if (!tpl?.id || pendingDeletedTemplateIds.has(tpl.id)) return false;
-        if (!serverTemplateIds.has(tpl.id)) return true;
-        const serverTpl = remoteTemplateDocsMap.get(tpl.id);
-        return !serverTpl || (tpl.updatedAt || '') > (serverTpl.updatedAt || '');
-      });
-      if (dirtyOrMissingOnServer.length > 0 || dirtyOrMissingTemplates.length > 0) {
+      const missingTemplates = getCustomOrModifiedTemplates(merged).filter(
+        (tpl) => tpl?.id && !serverTemplateIds.has(tpl.id) && !pendingDeletedTemplateIds.has(tpl.id)
+      );
+      if (missingOnServer.length > 0 || missingTemplates.length > 0) {
         const compacted = compactStoreForRemote(merged);
-        const compactedMissing = dirtyOrMissingOnServer.map((st) => prepareOutgoingStudentPayload(st));
-        const missingTemplatePayloads = dirtyOrMissingTemplates.map(sanitizeTemplateForFirestore);
+        const compactedMissing = missingOnServer.map((st) => prepareOutgoingStudentPayload(st));
+        const missingTemplatePayloads = missingTemplates.map(sanitizeTemplateForFirestore);
         const pushRes = await safeFetchApiJson<{ ok?: boolean }>('/api/sync', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -5369,26 +5446,14 @@ export const refreshStoreFromServer = async (
             mainStore: compacted,
             ...(compactedMissing.length > 0 ? { students: compactedMissing } : {}),
             ...(missingTemplatePayloads.length > 0 ? { workoutTemplates: missingTemplatePayloads } : {}),
-            skipFirestore: isRemoteSyncQuotaBlocked(),
+            skipFirestore: true,
           }),
         });
         if (pushRes.ok) {
           lastRemoteMainStoreRaw = compacted;
-          lastSyncedRemoteJson = JSON.stringify(compacted);
+          lastSyncedExpressMainJson = JSON.stringify(compacted);
           compactedMissing.forEach((st) => remoteStudentDocsMap.set(st.id, st));
-          dirtyOrMissingTemplates.forEach((tpl) => remoteTemplateDocsMap.set(tpl.id, tpl));
-        } else if (!isRemoteSyncQuotaBlocked()) {
-          // Ensure missing students/templates also get queued for Firestore retry
-          const unsyncedIds = readUnsyncedStudentIds();
-          dirtyOrMissingOnServer.forEach((st) => {
-            pendingStudentMap.set(st.id, st);
-            unsyncedIds.add(st.id);
-          });
-          writeUnsyncedStudentIds(unsyncedIds);
-          dirtyOrMissingTemplates.forEach((tpl) => pendingTemplateMap.set(tpl.id, tpl));
-          if (dirtyOrMissingOnServer.length > 0 || dirtyOrMissingTemplates.length > 0) {
-            scheduleRemoteFlush(false);
-          }
+          missingTemplates.forEach((tpl) => remoteTemplateDocsMap.set(tpl.id, tpl));
         }
       }
     }
@@ -5506,12 +5571,15 @@ const startStoreRestFallbackPolling = (onUpdate: (store: TeamStore) => void, fil
   if (storeFallbackPollTimer !== null) {
     window.clearInterval(storeFallbackPollTimer);
   }
-  void refreshStoreFromServer(onUpdate, { force: true, filterStudentId });
+  if (!isRemoteSyncQuotaBlocked()) {
+    void refreshStoreFromServer(onUpdate, { force: false, filterStudentId });
+  }
   storeFallbackPollTimer = window.setInterval(() => {
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
-    void refreshStoreFromServer(onUpdate, { filterStudentId });
-  }, 45_000);
+    if (isRemoteSyncQuotaBlocked()) return;
+    void refreshStoreFromServer(onUpdate, { force: false, filterStudentId });
+  }, 120_000);
 };
 
 const attachStoreListeners = (
@@ -5625,11 +5693,7 @@ const attachStoreListeners = (
       lastRemoteMainStoreRaw = snapshot.data() as Partial<TeamStore>;
       try {
         const normalizedMain = normalizeStore(lastRemoteMainStoreRaw);
-        if (typeof lastRemoteMainStoreRaw?.pubm === 'number' && lastRemoteMainStoreRaw.pubm >= 2) {
-          lastSyncedRemoteJson = JSON.stringify(compactMainStoreForFirestore(normalizedMain));
-        } else {
-          lastSyncedRemoteJson = null;
-        }
+        lastSyncedRemoteJson = JSON.stringify(compactMainStoreForFirestore(normalizedMain));
       } catch {}
 
       const manifestIds = Array.from(
@@ -5989,7 +6053,7 @@ const scheduleRemoteFlush = (immediate?: boolean) => {
 export const updateStudentInStore = (
   studentId: string,
   mutator: (draft: Student) => Student | void,
-  options?: { immediate?: boolean; force?: boolean }
+  options?: { immediate?: boolean; force?: boolean; skipRemoteSync?: boolean; skipUpdatedAt?: boolean }
 ): TeamStore => {
   const prevStore = getLatestStore();
   const nowIso = new Date().toISOString();
@@ -6003,7 +6067,9 @@ export const updateStudentInStore = (
     if (!options?.force && studentSignatureWithoutTimestamp(s) === studentSignatureWithoutTimestamp(finalStudent)) {
       return s;
     }
-    finalStudent.updatedAt = nowIso;
+    if (!options?.skipUpdatedAt) {
+      finalStudent.updatedAt = nowIso;
+    }
     updatedStudent = finalStudent;
     return finalStudent;
   });
@@ -6014,6 +6080,11 @@ export const updateStudentInStore = (
     ...prevStore,
     students: updatedStudents,
   };
+
+  if (options?.skipRemoteSync) {
+    persistLocalStoreSnapshot(nextStore, false);
+    return nextStore;
+  }
 
   storeMutationSeq += 1;
   pendingStudentMap.set(studentId, updatedStudent);
@@ -8629,7 +8700,7 @@ export const fetchStudentDocFromServer = async (studentIdOrUser: string): Promis
       ...current,
       students: updatedStudents,
     });
-    persistLocalStoreSnapshot(latestAuthoritativeStore, false, [data.id]);
+    persistLocalStoreSnapshot(latestAuthoritativeStore, false);
     return latestAuthoritativeStore.students.find((s) => s.id === data.id) || data;
   };
 

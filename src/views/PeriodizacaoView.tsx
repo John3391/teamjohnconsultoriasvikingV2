@@ -1594,7 +1594,11 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
     const updatedStore = updateStudentInStore(
       student.id,
       (st) => {
+        const beforeJson = JSON.stringify(st);
         mutator(st);
+        if (JSON.stringify(st) === beforeJson) {
+          return;
+        }
         if (!readOnly && !options?.skipEditStamp) {
           st.lastWorkoutEditedAt = nowIso;
           if (activeWeekIndex !== null && st.weeks[activeWeekIndex]) {
@@ -1935,25 +1939,22 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
   const handleChangeWeekBasePct = (weekIndex: number, rawPct: number) => {
     if (readOnly || Number.isNaN(rawPct)) return;
     const nextPct = Math.min(110, Math.max(40, Math.round(rawPct * 10) / 10));
-    updateStudent(
-      (st) => {
-        const w = st.weeks[weekIndex];
-        if (!w) return;
-        const prevBase = Number(w.p) || 0;
-        const delta = nextPct - prevBase;
-        w.p = nextPct;
-        if (delta !== 0) {
-          w.ex.forEach((x) => {
-            if ((Number(x.p) || 0) > 0) {
-              x.p = Math.min(110, Math.max(40, Math.round((Number(x.p) + delta) * 10) / 10));
-              if (!x.wlCustom) delete x.wl;
-            }
-          });
-        }
-        recordWeekActivity(w, 'edited', `Intensidade ajustada para ${nextPct}% 1RM`, 'c');
-      },
-      { immediate: true }
-    );
+    updateStudent((st) => {
+      const w = st.weeks[weekIndex];
+      if (!w) return;
+      const prevBase = Number(w.p) || 0;
+      const delta = nextPct - prevBase;
+      w.p = nextPct;
+      if (delta !== 0) {
+        w.ex.forEach((x) => {
+          if ((Number(x.p) || 0) > 0) {
+            x.p = Math.min(110, Math.max(40, Math.round((Number(x.p) + delta) * 10) / 10));
+            if (!x.wlCustom) delete x.wl;
+          }
+        });
+      }
+      recordWeekActivity(w, 'edited', `Intensidade ajustada para ${nextPct}% 1RM`, 'c');
+    });
   };
 
   const handleFinishWeek = async (weekIndex: number) => {
@@ -2701,44 +2702,41 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
 
     let completedTabNow: string | null = null;
 
-    updateStudent(
-      (st) => {
-        const week = st.weeks[weekIdx];
-        const x = week?.ex[exIdx];
-        if (!week || !x) return;
+    updateStudent((st) => {
+      const week = st.weeks[weekIdx];
+      const x = week?.ex[exIdx];
+      if (!week || !x) return;
 
-        const tabLabel = x.d;
-        const wasAllDoneBefore = isSessionAllExercisesDone(week.ex, tabLabel);
+      const tabLabel = x.d;
+      const wasAllDoneBefore = isSessionAllExercisesDone(week.ex, tabLabel);
 
-        x.dn = x.dn || {};
-        x.dn[setKey] = !x.dn[setKey];
-        if (x.dn[setKey]) {
-          const now = new Date();
-          const todayIso = iso(now);
-          st.lastWorkoutDate = todayIso;
-          st.lastWorkoutTime = now.toISOString();
-          st.activityDates = st.activityDates || [];
-          if (!st.activityDates.includes(todayIso)) {
-            st.activityDates.push(todayIso);
-          }
-          x.ku = now.toISOString();
-          const typeChar = (setKey[0] as 'w' | 'b' | 's') || 's';
-          if (customRestSec !== 0) {
-            const timerSeconds =
-              customRestSec && customRestSec > 0
-                ? customRestSec
-                : getRecommendedRestSeconds(x, getLibItem(x.n), st.defaultRestSec, typeChar);
-            onTriggerRestTimer(timerSeconds);
-          }
-
-          const isAllDoneAfter = isSessionAllExercisesDone(week.ex, tabLabel);
-          if (!wasAllDoneBefore && isAllDoneAfter) {
-            completedTabNow = tabLabel;
-          }
+      x.dn = x.dn || {};
+      x.dn[setKey] = !x.dn[setKey];
+      if (x.dn[setKey]) {
+        const now = new Date();
+        const todayIso = iso(now);
+        st.lastWorkoutDate = todayIso;
+        st.lastWorkoutTime = now.toISOString();
+        st.activityDates = st.activityDates || [];
+        if (!st.activityDates.includes(todayIso)) {
+          st.activityDates.push(todayIso);
         }
-      },
-      { immediate: true }
-    );
+        x.ku = now.toISOString();
+        const typeChar = (setKey[0] as 'w' | 'b' | 's') || 's';
+        if (customRestSec !== 0) {
+          const timerSeconds =
+            customRestSec && customRestSec > 0
+              ? customRestSec
+              : getRecommendedRestSeconds(x, getLibItem(x.n), st.defaultRestSec, typeChar);
+          onTriggerRestTimer(timerSeconds);
+        }
+
+        const isAllDoneAfter = isSessionAllExercisesDone(week.ex, tabLabel);
+        if (!wasAllDoneBefore && isAllDoneAfter) {
+          completedTabNow = tabLabel;
+        }
+      }
+    });
 
     if (completedTabNow) {
       triggerWorkoutConfetti(`${student.id}:${weekIdx}:${completedTabNow}`, true);
@@ -2776,52 +2774,49 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
 
     let completedTabNow: string | null = null;
 
-    updateStudent(
-      (st) => {
-        const week = st.weeks[weekIdx];
-        const x = week?.ex[exIdx];
-        if (!week || !x) return;
+    updateStudent((st) => {
+      const week = st.weeks[weekIdx];
+      const x = week?.ex[exIdx];
+      if (!week || !x) return;
 
-        const tabLabel = x.d;
-        const wasAllDoneBefore = isSessionAllExercisesDone(week.ex, tabLabel);
+      const tabLabel = x.d;
+      const wasAllDoneBefore = isSessionAllExercisesDone(week.ex, tabLabel);
 
-        x.dnPairs = x.dnPairs || {};
-        const compoundKey = `p${pairIndex}_${setKey}`;
-        const wasDone = Boolean(x.dnPairs[compoundKey]);
-        x.dnPairs[compoundKey] = !wasDone;
+      x.dnPairs = x.dnPairs || {};
+      const compoundKey = `p${pairIndex}_${setKey}`;
+      const wasDone = Boolean(x.dnPairs[compoundKey]);
+      x.dnPairs[compoundKey] = !wasDone;
 
-        if (!wasDone) {
-          const nowTime = Date.now();
-          x.actualRestSec = x.actualRestSec || {};
-          const lastTs = x.lastSetTimestamp || (x.ku ? new Date(x.ku).getTime() : 0);
-          if (lastTs > 0) {
-            const elapsed = Math.round((nowTime - lastTs) / 1000);
-            if (elapsed > 0 && elapsed < 3600) {
-              x.actualRestSec[compoundKey] = elapsed;
-            }
-          }
-          x.lastSetTimestamp = nowTime;
-
-          const now = new Date();
-          const todayIso = iso(now);
-          st.lastWorkoutDate = todayIso;
-          st.lastWorkoutTime = now.toISOString();
-          st.activityDates = st.activityDates || [];
-          if (!st.activityDates.includes(todayIso)) {
-            st.activityDates.push(todayIso);
-          }
-          x.ku = now.toISOString();
-          const timerSeconds = customRestSec || getRecommendedRestSeconds(x, getLibItem(x.n), st.defaultRestSec, 's');
-          onTriggerRestTimer(timerSeconds);
-
-          const isAllDoneAfter = isSessionAllExercisesDone(week.ex, tabLabel);
-          if (!wasAllDoneBefore && isAllDoneAfter) {
-            completedTabNow = tabLabel;
+      if (!wasDone) {
+        const nowTime = Date.now();
+        x.actualRestSec = x.actualRestSec || {};
+        const lastTs = x.lastSetTimestamp || (x.ku ? new Date(x.ku).getTime() : 0);
+        if (lastTs > 0) {
+          const elapsed = Math.round((nowTime - lastTs) / 1000);
+          if (elapsed > 0 && elapsed < 3600) {
+            x.actualRestSec[compoundKey] = elapsed;
           }
         }
-      },
-      { immediate: true }
-    );
+        x.lastSetTimestamp = nowTime;
+
+        const now = new Date();
+        const todayIso = iso(now);
+        st.lastWorkoutDate = todayIso;
+        st.lastWorkoutTime = now.toISOString();
+        st.activityDates = st.activityDates || [];
+        if (!st.activityDates.includes(todayIso)) {
+          st.activityDates.push(todayIso);
+        }
+        x.ku = now.toISOString();
+        const timerSeconds = customRestSec || getRecommendedRestSeconds(x, getLibItem(x.n), st.defaultRestSec, 's');
+        onTriggerRestTimer(timerSeconds);
+
+        const isAllDoneAfter = isSessionAllExercisesDone(week.ex, tabLabel);
+        if (!wasAllDoneBefore && isAllDoneAfter) {
+          completedTabNow = tabLabel;
+        }
+      }
+    });
 
     if (completedTabNow) {
       triggerWorkoutConfetti(`${student.id}:${weekIdx}:${completedTabNow}`, true);
@@ -2831,13 +2826,10 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
 
   const handleAdjustExerciseRest = (weekIdx: number, exIdx: number, nextSeconds: number) => {
     const clamped = Math.min(600, Math.max(15, Math.round(nextSeconds)));
-    updateStudent(
-      (st) => {
-        const x = st.weeks[weekIdx].ex[exIdx];
-        x.restSec = clamped;
-      },
-      { immediate: true }
-    );
+    updateStudent((st) => {
+      const x = st.weeks[weekIdx].ex[exIdx];
+      x.restSec = clamped;
+    });
   };
 
   const handleSetRPE = (weekIdx: number, exIdx: number, setKey: string, val: number) => {
@@ -2855,64 +2847,55 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
 
   const handleSetFailureReps = (weekIdx: number, exIdx: number, setIndex: number, repsDone: number) => {
     if (!readOnly) return;
-    updateStudent(
-      (st) => {
-        const x = st.weeks[weekIdx].ex[exIdx];
-        const targetLoad = getExerciseLoad(st, x);
-        const targetReps = parseExercisePrescription(
-          x.sr,
-          isCardioExercise(x.n, store.lib)
-        ).repsOrMinutes || 5;
-        const estimated1RM = targetLoad > 0 ? Math.round(e1(targetLoad, repsDone)) : 0;
+    updateStudent((st) => {
+      const x = st.weeks[weekIdx].ex[exIdx];
+      const targetLoad = getExerciseLoad(st, x);
+      const targetReps = parseExercisePrescription(
+        x.sr,
+        isCardioExercise(x.n, store.lib)
+      ).repsOrMinutes || 5;
+      const estimated1RM = targetLoad > 0 ? Math.round(e1(targetLoad, repsDone)) : 0;
 
-        x.fl = {
-          n: repsDone,
-          k: targetLoad,
-          e: estimated1RM,
-          t: targetReps,
-          setIndex,
-          date: iso(new Date()),
-        };
-        x.rpe = x.rpe || {};
-        if (!x.rpe[`s${setIndex}`]) {
-          x.rpe[`s${setIndex}`] = 10;
-        }
-        x.fp = null;
-      },
-      { immediate: true }
-    );
+      x.fl = {
+        n: repsDone,
+        k: targetLoad,
+        e: estimated1RM,
+        t: targetReps,
+        setIndex,
+        date: iso(new Date()),
+      };
+      x.rpe = x.rpe || {};
+      if (!x.rpe[`s${setIndex}`]) {
+        x.rpe[`s${setIndex}`] = 10;
+      }
+      x.fp = null;
+    });
   };
 
   const handleClearFailure = (weekIdx: number, exIdx: number) => {
-    updateStudent(
-      (st) => {
-        const x = st.weeks[weekIdx].ex[exIdx];
-        x.fl = null;
-        x.fp = null;
-      },
-      { immediate: true }
-    );
+    updateStudent((st) => {
+      const x = st.weeks[weekIdx].ex[exIdx];
+      x.fl = null;
+      x.fp = null;
+    });
   };
 
   const handleAddBackOff = (weekIdx: number, exIdx: number, customKg?: number) => {
-    updateStudent(
-      (st) => {
-        const x = st.weeks[weekIdx].ex[exIdx];
-        const step = getStudentLoadRoundingStep(st);
-        if (x.fl) {
-          const dropKg =
-            customKg && customKg > 0 ? customKg : Math.max(step, roundToStep(x.fl.k * 0.9, step));
-          x.bo = {
-            k: dropKg,
-            n: x.fl.t,
-            sets: 2,
-            dropPct:
-              x.fl.k > 0 ? Math.max(1, Math.round((1 - dropKg / x.fl.k) * 100)) : 10,
-          };
-        }
-      },
-      { immediate: true }
-    );
+    updateStudent((st) => {
+      const x = st.weeks[weekIdx].ex[exIdx];
+      const step = getStudentLoadRoundingStep(st);
+      if (x.fl) {
+        const dropKg =
+          customKg && customKg > 0 ? customKg : Math.max(step, roundToStep(x.fl.k * 0.9, step));
+        x.bo = {
+          k: dropKg,
+          n: x.fl.t,
+          sets: 2,
+          dropPct:
+            x.fl.k > 0 ? Math.max(1, Math.round((1 - dropKg / x.fl.k) * 100)) : 10,
+        };
+      }
+    });
   };
 
   const syncExBackOffIfAuto = (st: Student, ex: ExerciseSetItem) => {
@@ -2931,37 +2914,34 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
   };
 
   const handleAdjustAccessoryLoad = (weekIdx: number, exIdx: number, newKg: number) => {
-    updateStudent(
-      (st) => {
-        const x = st.weeks[weekIdx].ex[exIdx];
-        const step = getStudentLoadRoundingStep(st);
-        const cleanKg = Math.max(0, Math.round(newKg * 10) / 10);
-        x.k = cleanKg;
-        x.ku = new Date().toISOString();
-        const parsed = parseExercisePrescription(x.sr, false);
-        const effectiveSets = Math.max(1, x.actualSets || parsed.setsCount || 1);
-        const effectiveReps = Math.max(1, x.actualReps || parsed.repsOrMinutes || 1);
-        upsertAccessorySessionLog(st, {
-          exerciseName: x.n,
-          loadKg: cleanKg,
-          reps: effectiveReps,
-          sets: effectiveSets,
-          notes: x.studentNotes,
-          weekIndex: weekIdx,
-          tab: x.d,
-        });
-        if (x.wu && !isCardioExercise(x.n, store.lib) && !isMobilityExercise(x.n, store.lib)) {
-          if (!x.wlCustom) {
-            const load = getExerciseLoad(st, x);
-            x.wl = generateWarmupRoutine(load, x.n, effectiveReps, step).sets.map((s) => [s.kg, s.reps]);
-          }
-        } else {
-          delete x.wl;
-          delete x.wlCustom;
+    updateStudent((st) => {
+      const x = st.weeks[weekIdx].ex[exIdx];
+      const step = getStudentLoadRoundingStep(st);
+      const cleanKg = Math.max(0, Math.round(newKg * 10) / 10);
+      x.k = cleanKg;
+      x.ku = new Date().toISOString();
+      const parsed = parseExercisePrescription(x.sr, false);
+      const effectiveSets = Math.max(1, x.actualSets || parsed.setsCount || 1);
+      const effectiveReps = Math.max(1, x.actualReps || parsed.repsOrMinutes || 1);
+      upsertAccessorySessionLog(st, {
+        exerciseName: x.n,
+        loadKg: cleanKg,
+        reps: effectiveReps,
+        sets: effectiveSets,
+        notes: x.studentNotes,
+        weekIndex: weekIdx,
+        tab: x.d,
+      });
+      if (x.wu && !isCardioExercise(x.n, store.lib) && !isMobilityExercise(x.n, store.lib)) {
+        if (!x.wlCustom) {
+          const load = getExerciseLoad(st, x);
+          x.wl = generateWarmupRoutine(load, x.n, effectiveReps, step).sets.map((s) => [s.kg, s.reps]);
         }
-      },
-      { immediate: true }
-    );
+      } else {
+        delete x.wl;
+        delete x.wlCustom;
+      }
+    });
   };
 
   const handleUpdateAccessoryDetails = (
@@ -3002,19 +2982,16 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
     exIdx: number,
     goalKg: number | undefined
   ) => {
-    updateStudent(
-      (st) => {
-        const x = st.weeks[weekIdx]?.ex[exIdx];
-        if (!x) return;
-        if (goalKg !== undefined && Number.isFinite(goalKg) && goalKg > 0) {
-          x.targetLoadGoal = Math.round(goalKg * 10) / 10;
-        } else {
-          delete x.targetLoadGoal;
-        }
-        x.ku = new Date().toISOString();
-      },
-      { immediate: true }
-    );
+    updateStudent((st) => {
+      const x = st.weeks[weekIdx]?.ex[exIdx];
+      if (!x) return;
+      if (goalKg !== undefined && Number.isFinite(goalKg) && goalKg > 0) {
+        x.targetLoadGoal = Math.round(goalKg * 10) / 10;
+      } else {
+        delete x.targetLoadGoal;
+      }
+      x.ku = new Date().toISOString();
+    });
   };
 
   const handleUpdateExerciseTrainingNotes = (
@@ -3046,53 +3023,47 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
   };
 
   const handleSetStudentRoundingStep = (step: LoadRoundingStep) => {
-    updateStudent(
-      (st) => {
-        st.loadRoundingStep = step;
-        (st.weeks || []).forEach((wk) => {
-          (wk.ex || []).forEach((ex) => {
-            if (
-              ex.wu &&
-              !ex.wlCustom &&
-              !isCardioExercise(ex.n, store.lib) &&
-              !isMobilityExercise(ex.n, store.lib)
-            ) {
-              const load = getExerciseLoad(st, ex);
-              const reps = parseExercisePrescription(ex.sr, false).repsOrMinutes || 5;
-              ex.wl = generateWarmupRoutine(load, ex.n, reps, step).sets.map((s) => [s.kg, s.reps]);
-            }
-          });
+    updateStudent((st) => {
+      st.loadRoundingStep = step;
+      (st.weeks || []).forEach((wk) => {
+        (wk.ex || []).forEach((ex) => {
+          if (
+            ex.wu &&
+            !ex.wlCustom &&
+            !isCardioExercise(ex.n, store.lib) &&
+            !isMobilityExercise(ex.n, store.lib)
+          ) {
+            const load = getExerciseLoad(st, ex);
+            const reps = parseExercisePrescription(ex.sr, false).repsOrMinutes || 5;
+            ex.wl = generateWarmupRoutine(load, ex.n, reps, step).sets.map((s) => [s.kg, s.reps]);
+          }
         });
-      },
-      { immediate: true }
-    );
+      });
+    });
     const meta = LOAD_ROUNDING_OPTIONS.find((o) => o.step === step);
     appToast(`Arredondamento ajustado para ${meta?.label || `${step} kg`}.`, 'success');
   };
 
   const handleGenerateExerciseWarmup = (weekIdx: number, exIdx: number, enable: boolean = true) => {
-    updateStudent(
-      (st) => {
-        const x = st.weeks[weekIdx].ex[exIdx];
-        const step = getStudentLoadRoundingStep(st);
-        if (isCardioExercise(x.n, store.lib) || isMobilityExercise(x.n, store.lib)) {
-          x.wu = 0;
-          delete x.wl;
-          delete x.wlCustom;
-          return;
-        }
-        x.wu = enable ? 1 : 0;
+    updateStudent((st) => {
+      const x = st.weeks[weekIdx].ex[exIdx];
+      const step = getStudentLoadRoundingStep(st);
+      if (isCardioExercise(x.n, store.lib) || isMobilityExercise(x.n, store.lib)) {
+        x.wu = 0;
+        delete x.wl;
         delete x.wlCustom;
-        if (enable) {
-          const load = getExerciseLoad(st, x);
-          const reps = parseExercisePrescription(x.sr, false).repsOrMinutes || 5;
-          x.wl = generateWarmupRoutine(load, x.n, reps, step).sets.map((s) => [s.kg, s.reps]);
-        } else {
-          delete x.wl;
-        }
-      },
-      { immediate: true }
-    );
+        return;
+      }
+      x.wu = enable ? 1 : 0;
+      delete x.wlCustom;
+      if (enable) {
+        const load = getExerciseLoad(st, x);
+        const reps = parseExercisePrescription(x.sr, false).repsOrMinutes || 5;
+        x.wl = generateWarmupRoutine(load, x.n, reps, step).sets.map((s) => [s.kg, s.reps]);
+      } else {
+        delete x.wl;
+      }
+    });
   };
 
   const ensureMaterializedWarmup = (st: Student, x: ExerciseSetItem): [number, number][] => {
@@ -3126,111 +3097,96 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
   };
 
   const handleAddWarmupSet = (weekIdx: number, exIdx: number) => {
-    updateStudent(
-      (st) => {
-        const x = st.weeks[weekIdx].ex[exIdx];
-        const step = getStudentLoadRoundingStep(st);
-        const load = getExerciseLoad(st, x);
-        const list = x.wu ? ensureMaterializedWarmup(st, x) : [];
-        const last = list[list.length - 1];
-        let suggestedKg = 20;
-        let suggestedReps = 5;
-        if (last) {
-          const candidate = roundToStep(last[0] + step, step);
-          suggestedKg = load > 0 ? Math.min(load, candidate) : Math.max(0, candidate);
-          suggestedReps = Math.max(1, Math.min(last[1], 5));
-        } else if (load > 0) {
-          suggestedKg = Math.max(step, roundToStep(load * 0.5, step));
-          suggestedReps = 5;
-        }
-        list.push([suggestedKg, suggestedReps]);
-        x.wu = 1;
-        x.wl = list;
-        x.wlCustom = true;
-      },
-      { immediate: true }
-    );
+    updateStudent((st) => {
+      const x = st.weeks[weekIdx].ex[exIdx];
+      const step = getStudentLoadRoundingStep(st);
+      const load = getExerciseLoad(st, x);
+      const list = x.wu ? ensureMaterializedWarmup(st, x) : [];
+      const last = list[list.length - 1];
+      let suggestedKg = 20;
+      let suggestedReps = 5;
+      if (last) {
+        const candidate = roundToStep(last[0] + step, step);
+        suggestedKg = load > 0 ? Math.min(load, candidate) : Math.max(0, candidate);
+        suggestedReps = Math.max(1, Math.min(last[1], 5));
+      } else if (load > 0) {
+        suggestedKg = Math.max(step, roundToStep(load * 0.5, step));
+        suggestedReps = 5;
+      }
+      list.push([suggestedKg, suggestedReps]);
+      x.wu = 1;
+      x.wl = list;
+      x.wlCustom = true;
+    });
   };
 
   const handleRemoveWarmupSet = (weekIdx: number, exIdx: number, wIdx: number) => {
-    updateStudent(
-      (st) => {
-        const x = st.weeks[weekIdx].ex[exIdx];
-        const list = ensureMaterializedWarmup(st, x);
-        const filtered = list.filter((_, idx) => idx !== wIdx);
-        if (filtered.length === 0) {
-          x.wu = 0;
-          delete x.wl;
-          delete x.wlCustom;
-        } else {
-          x.wl = filtered;
-          x.wlCustom = true;
-        }
-      },
-      { immediate: true }
-    );
+    updateStudent((st) => {
+      const x = st.weeks[weekIdx].ex[exIdx];
+      const list = ensureMaterializedWarmup(st, x);
+      const filtered = list.filter((_, idx) => idx !== wIdx);
+      if (filtered.length === 0) {
+        x.wu = 0;
+        delete x.wl;
+        delete x.wlCustom;
+      } else {
+        x.wl = filtered;
+        x.wlCustom = true;
+      }
+    });
   };
 
   const handleGenerateDayWarmups = (weekIdx: number, tab: string) => {
-    updateStudent(
-      (st) => {
-        const w = st.weeks[weekIdx];
-        const step = getStudentLoadRoundingStep(st);
-        w.ex.forEach((x) => {
-          if (x.d === tab && !isCardioExercise(x.n, store.lib) && !isMobilityExercise(x.n, store.lib)) {
-            const load = getExerciseLoad(st, x);
-            const reps = parseExercisePrescription(x.sr, false).repsOrMinutes || 5;
-            x.wu = 1;
-            delete x.wlCustom;
-            x.wl = generateWarmupRoutine(load, x.n, reps, step).sets.map((s) => [s.kg, s.reps]);
-          }
-        });
-      },
-      { immediate: true }
-    );
+    updateStudent((st) => {
+      const w = st.weeks[weekIdx];
+      const step = getStudentLoadRoundingStep(st);
+      w.ex.forEach((x) => {
+        if (x.d === tab && !isCardioExercise(x.n, store.lib) && !isMobilityExercise(x.n, store.lib)) {
+          const load = getExerciseLoad(st, x);
+          const reps = parseExercisePrescription(x.sr, false).repsOrMinutes || 5;
+          x.wu = 1;
+          delete x.wlCustom;
+          x.wl = generateWarmupRoutine(load, x.n, reps, step).sets.map((s) => [s.kg, s.reps]);
+        }
+      });
+    });
   };
 
   const handleApplySmartAdjustments = (
     adjustments: { exerciseIndex: number; newLoadKg: number; newPct?: number }[]
   ) => {
     if (activeWeekIndex === null) return;
-    updateStudent(
-      (st) => {
-        const w = st.weeks[activeWeekIndex];
-        if (!w || !w.ex) return;
-        adjustments.forEach((adj) => {
-          const exItem = w.ex[adj.exerciseIndex];
-          if (exItem) {
-            exItem.k = adj.newLoadKg;
-            if (adj.newPct !== undefined && adj.newPct > 0) {
-              exItem.p = adj.newPct;
-            }
-            exItem.ku = iso(new Date());
+    updateStudent((st) => {
+      const w = st.weeks[activeWeekIndex];
+      if (!w || !w.ex) return;
+      adjustments.forEach((adj) => {
+        const exItem = w.ex[adj.exerciseIndex];
+        if (exItem) {
+          exItem.k = adj.newLoadKg;
+          if (adj.newPct !== undefined && adj.newPct > 0) {
+            exItem.p = adj.newPct;
           }
-        });
-      },
-      { immediate: true }
-    );
+          exItem.ku = iso(new Date());
+        }
+      });
+    });
   };
 
   const handleApplyRecalculated1RM = (weekIdx: number, exIdx: number, targetLiftKey?: string | null) => {
-    updateStudent(
-      (st) => {
-        const x = st.weeks[weekIdx].ex[exIdx];
-        if (x.fl && x.fl.e > 0) {
-          const key = targetLiftKey || x.n;
-          st.rm[key] = x.fl.e;
-          st.logs.push({
-            d: iso(new Date()),
-            l: key,
-            k: x.fl.k,
-            r: x.fl.n,
-          });
-          x.fl.ap = 1;
-        }
-      },
-      { immediate: true }
-    );
+    updateStudent((st) => {
+      const x = st.weeks[weekIdx].ex[exIdx];
+      if (x.fl && x.fl.e > 0) {
+        const key = targetLiftKey || x.n;
+        st.rm[key] = x.fl.e;
+        st.logs.push({
+          d: iso(new Date()),
+          l: key,
+          k: x.fl.k,
+          r: x.fl.n,
+        });
+        x.fl.ap = 1;
+      }
+    });
   };
 
   const handleAddExerciseToWorkout = (
@@ -10195,16 +10151,13 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                             <button
                                               type="button"
                                               onClick={() =>
-                                                updateStudent(
-                                                  (st) => {
-                                                    const ex = st.weeks[activeWeekIndex].ex[j];
-                                                    ex.mobilityMode = 'reps';
-                                                    if (/s$/i.test((ex.sr || '').trim())) {
-                                                      ex.sr = '3x10';
-                                                    }
-                                                  },
-                                                  { immediate: true }
-                                                )
+                                                updateStudent((st) => {
+                                                  const ex = st.weeks[activeWeekIndex].ex[j];
+                                                  ex.mobilityMode = 'reps';
+                                                  if (/s$/i.test((ex.sr || '').trim())) {
+                                                    ex.sr = '3x10';
+                                                  }
+                                                })
                                               }
                                               className={`min-h-[36px] px-2.5 py-1 rounded-lg border font-semibold cursor-pointer ${
                                                 !isIsoMobility
@@ -10217,16 +10170,13 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                             <button
                                               type="button"
                                               onClick={() =>
-                                                updateStudent(
-                                                  (st) => {
-                                                    const ex = st.weeks[activeWeekIndex].ex[j];
-                                                    ex.mobilityMode = 'isometria';
-                                                    if (!/s$/i.test((ex.sr || '').trim())) {
-                                                      ex.sr = '3x30s';
-                                                    }
-                                                  },
-                                                  { immediate: true }
-                                                )
+                                                updateStudent((st) => {
+                                                  const ex = st.weeks[activeWeekIndex].ex[j];
+                                                  ex.mobilityMode = 'isometria';
+                                                  if (!/s$/i.test((ex.sr || '').trim())) {
+                                                    ex.sr = '3x30s';
+                                                  }
+                                                })
                                               }
                                               className={`min-h-[36px] px-2.5 py-1 rounded-lg border font-semibold cursor-pointer ${
                                                 isIsoMobility
@@ -10247,13 +10197,10 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                             <button
                                               type="button"
                                               onClick={() =>
-                                                updateStudent(
-                                                  (st) => {
-                                                    st.weeks[activeWeekIndex].ex[j].stretchType =
-                                                      'dinamico';
-                                                  },
-                                                  { immediate: true }
-                                                )
+                                                updateStudent((st) => {
+                                                  st.weeks[activeWeekIndex].ex[j].stretchType =
+                                                    'dinamico';
+                                                })
                                               }
                                               className={`min-h-[36px] px-2.5 py-1 rounded-lg border font-semibold cursor-pointer ${
                                                 effectiveStretchType === 'dinamico'
@@ -10266,13 +10213,10 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                             <button
                                               type="button"
                                               onClick={() =>
-                                                updateStudent(
-                                                  (st) => {
-                                                    st.weeks[activeWeekIndex].ex[j].stretchType =
-                                                      'estatico';
-                                                  },
-                                                  { immediate: true }
-                                                )
+                                                updateStudent((st) => {
+                                                  st.weeks[activeWeekIndex].ex[j].stretchType =
+                                                    'estatico';
+                                                })
                                               }
                                               className={`min-h-[36px] px-2.5 py-1 rounded-lg border font-semibold cursor-pointer ${
                                                 effectiveStretchType === 'estatico'
@@ -10305,17 +10249,14 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                               <button
                                                 type="button"
                                                 onClick={() =>
-                                                  updateStudent(
-                                                    (st) => {
-                                                      const cur = parseExercisePrescription(
-                                                        st.weeks[activeWeekIndex].ex[j].sr,
-                                                        true
-                                                      ).repsOrMinutes || 20;
-                                                      const next = Math.max(5, cur - 5);
-                                                      st.weeks[activeWeekIndex].ex[j].sr = `${next}min`;
-                                                    },
-                                                    { immediate: true }
-                                                  )
+                                                  updateStudent((st) => {
+                                                    const cur = parseExercisePrescription(
+                                                      st.weeks[activeWeekIndex].ex[j].sr,
+                                                      true
+                                                    ).repsOrMinutes || 20;
+                                                    const next = Math.max(5, cur - 5);
+                                                    st.weeks[activeWeekIndex].ex[j].sr = `${next}min`;
+                                                  })
                                                 }
                                                 className="min-w-[42px] min-h-[40px] sm:min-w-[36px] sm:min-h-[34px] px-2 rounded-lg bg-[#150c0c] border border-[#3b1b18] text-[#ab9a86] hover:text-[#d9ac3c] hover:border-[#d9ac3c] font-bold cursor-pointer flex items-center justify-center tabular-nums whitespace-nowrap"
                                                 title="Diminuir 5 minutos"
@@ -10344,17 +10285,14 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                               <button
                                                 type="button"
                                                 onClick={() =>
-                                                  updateStudent(
-                                                    (st) => {
-                                                      const cur = parseExercisePrescription(
-                                                        st.weeks[activeWeekIndex].ex[j].sr,
-                                                        true
-                                                      ).repsOrMinutes || 20;
-                                                      const next = Math.min(180, cur + 5);
-                                                      st.weeks[activeWeekIndex].ex[j].sr = `${next}min`;
-                                                    },
-                                                    { immediate: true }
-                                                  )
+                                                  updateStudent((st) => {
+                                                    const cur = parseExercisePrescription(
+                                                      st.weeks[activeWeekIndex].ex[j].sr,
+                                                      true
+                                                    ).repsOrMinutes || 20;
+                                                    const next = Math.min(180, cur + 5);
+                                                    st.weeks[activeWeekIndex].ex[j].sr = `${next}min`;
+                                                  })
                                                 }
                                                 className="min-w-[42px] min-h-[40px] sm:min-w-[36px] sm:min-h-[34px] px-2 rounded-lg bg-[#150c0c] border border-[#3b1b18] text-[#ab9a86] hover:text-[#d9ac3c] hover:border-[#d9ac3c] font-bold cursor-pointer flex items-center justify-center tabular-nums whitespace-nowrap"
                                                 title="Aumentar 5 minutos"
@@ -10372,12 +10310,9 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                                     key={minPreset}
                                                     type="button"
                                                     onClick={() =>
-                                                      updateStudent(
-                                                        (st) => {
-                                                          st.weeks[activeWeekIndex].ex[j].sr = minPreset;
-                                                        },
-                                                        { immediate: true }
-                                                      )
+                                                      updateStudent((st) => {
+                                                        st.weeks[activeWeekIndex].ex[j].sr = minPreset;
+                                                      })
                                                     }
                                                     className={`min-h-[34px] sm:min-h-0 px-2.5 py-1 sm:px-2 sm:py-0.5 rounded-md text-[11px] sm:text-[10px] font-semibold border cursor-pointer tabular-nums whitespace-nowrap ${
                                                       isPresetActive
@@ -10458,14 +10393,11 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                                   key={srPreset}
                                                   type="button"
                                                   onClick={() =>
-                                                    updateStudent(
-                                                      (st) => {
-                                                        const ex = st.weeks[activeWeekIndex].ex[j];
-                                                        ex.sr = srPreset;
-                                                        syncExBackOffIfAuto(st, ex);
-                                                      },
-                                                      { immediate: true }
-                                                    )
+                                                    updateStudent((st) => {
+                                                      const ex = st.weeks[activeWeekIndex].ex[j];
+                                                      ex.sr = srPreset;
+                                                      syncExBackOffIfAuto(st, ex);
+                                                    })
                                                   }
                                                   className={`min-h-[30px] sm:min-h-0 px-2 py-1 sm:px-1.5 sm:py-0.5 rounded-md text-[11px] sm:text-[10px] font-semibold border cursor-pointer tabular-nums whitespace-nowrap ${
                                                     (x.sr || '').replace(/\s+/g, '').toLowerCase() === srPreset
@@ -10494,16 +10426,13 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                           <button
                                             type="button"
                                             onClick={() =>
-                                              updateStudent(
-                                                (st) => {
-                                                  const cur = st.weeks[activeWeekIndex].ex[j].r || (isCardio || isMobility ? 7 : 8);
-                                                  st.weeks[activeWeekIndex].ex[j].r = Math.max(
-                                                    5,
-                                                    Math.round((cur - 0.5) * 2) / 2
-                                                  );
-                                                },
-                                                { immediate: true }
-                                              )
+                                              updateStudent((st) => {
+                                                const cur = st.weeks[activeWeekIndex].ex[j].r || (isCardio || isMobility ? 7 : 8);
+                                                st.weeks[activeWeekIndex].ex[j].r = Math.max(
+                                                  5,
+                                                  Math.round((cur - 0.5) * 2) / 2
+                                                );
+                                              })
                                             }
                                             className="min-w-[40px] min-h-[40px] sm:min-w-[32px] sm:min-h-[34px] rounded-lg bg-[#150c0c] border border-[#3b1b18] text-[#ab9a86] hover:text-[#d9ac3c] hover:border-[#d9ac3c] font-bold cursor-pointer flex items-center justify-center"
                                             title="Diminuir 0.5 RPE"
@@ -10530,16 +10459,13 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                           <button
                                             type="button"
                                             onClick={() =>
-                                              updateStudent(
-                                                (st) => {
-                                                  const cur = st.weeks[activeWeekIndex].ex[j].r || (isCardio || isMobility ? 7 : 8);
-                                                  st.weeks[activeWeekIndex].ex[j].r = Math.min(
-                                                    10,
-                                                    Math.round((cur + 0.5) * 2) / 2
-                                                  );
-                                                },
-                                                { immediate: true }
-                                              )
+                                              updateStudent((st) => {
+                                                const cur = st.weeks[activeWeekIndex].ex[j].r || (isCardio || isMobility ? 7 : 8);
+                                                st.weeks[activeWeekIndex].ex[j].r = Math.min(
+                                                  10,
+                                                  Math.round((cur + 0.5) * 2) / 2
+                                                );
+                                              })
                                             }
                                             className="min-w-[40px] min-h-[40px] sm:min-w-[32px] sm:min-h-[34px] rounded-lg bg-[#150c0c] border border-[#3b1b18] text-[#ab9a86] hover:text-[#d9ac3c] hover:border-[#d9ac3c] font-bold cursor-pointer flex items-center justify-center"
                                             title="Aumentar 0.5 RPE"
@@ -10553,12 +10479,9 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                               key={rPreset}
                                               type="button"
                                               onClick={() =>
-                                                updateStudent(
-                                                  (st) => {
-                                                    st.weeks[activeWeekIndex].ex[j].r = rPreset;
-                                                  },
-                                                  { immediate: true }
-                                                )
+                                                updateStudent((st) => {
+                                                  st.weeks[activeWeekIndex].ex[j].r = rPreset;
+                                                })
                                               }
                                               className={`min-h-[30px] sm:min-h-0 px-2 py-1 sm:px-1.5 sm:py-0.5 rounded-md text-[11px] sm:text-[10px] font-semibold border cursor-pointer tabular-nums ${
                                                 x.r === rPreset
@@ -10593,18 +10516,15 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                                   <button
                                                     type="button"
                                                     onClick={() =>
-                                                      updateStudent(
-                                                        (st) => {
-                                                          const ex = st.weeks[activeWeekIndex].ex[j];
-                                                          ex.k = Math.max(
-                                                            studentRoundingStep,
-                                                            roundToStep(ex.k, studentRoundingStep)
-                                                          );
-                                                          if (!ex.wlCustom) delete ex.wl;
-                                                          syncExBackOffIfAuto(st, ex);
-                                                        },
-                                                        { immediate: true }
-                                                      )
+                                                      updateStudent((st) => {
+                                                        const ex = st.weeks[activeWeekIndex].ex[j];
+                                                        ex.k = Math.max(
+                                                          studentRoundingStep,
+                                                          roundToStep(ex.k, studentRoundingStep)
+                                                        );
+                                                        if (!ex.wlCustom) delete ex.wl;
+                                                        syncExBackOffIfAuto(st, ex);
+                                                      })
                                                     }
                                                     className="px-1.5 py-0.5 rounded bg-[#150c0c] border border-[#d9ac3c]/50 text-[10px] font-bold text-[#d9ac3c] hover:bg-[#d9ac3c] hover:text-black cursor-pointer transition-colors tabular-nums"
                                                   >
@@ -10614,20 +10534,17 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                               <button
                                                 type="button"
                                                 onClick={() =>
-                                                  updateStudent(
-                                                    (st) => {
-                                                      const ex = st.weeks[activeWeekIndex].ex[j];
-                                                      if (ex.p > 0) {
-                                                        ex.k = targetLoad || ex.k || 40;
-                                                        ex.p = 0;
-                                                      } else {
-                                                        ex.p = activeWeek.p || 75;
-                                                      }
-                                                      if (!ex.wlCustom) delete ex.wl;
-                                                      syncExBackOffIfAuto(st, ex);
-                                                    },
-                                                    { immediate: true }
-                                                  )
+                                                  updateStudent((st) => {
+                                                    const ex = st.weeks[activeWeekIndex].ex[j];
+                                                    if (ex.p > 0) {
+                                                      ex.k = targetLoad || ex.k || 40;
+                                                      ex.p = 0;
+                                                    } else {
+                                                      ex.p = activeWeek.p || 75;
+                                                    }
+                                                    if (!ex.wlCustom) delete ex.wl;
+                                                    syncExBackOffIfAuto(st, ex);
+                                                  })
                                                 }
                                                 className="text-[10px] font-bold text-[#d9ac3c] underline cursor-pointer"
                                               >
@@ -10665,15 +10582,12 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                                   <button
                                                     type="button"
                                                     onClick={() =>
-                                                      updateStudent(
-                                                        (st) => {
-                                                          const ex = st.weeks[activeWeekIndex].ex[j];
-                                                          delete ex.rmRef;
-                                                          if (!ex.wlCustom) delete ex.wl;
-                                                          syncExBackOffIfAuto(st, ex);
-                                                        },
-                                                        { immediate: true }
-                                                      )
+                                                      updateStudent((st) => {
+                                                        const ex = st.weeks[activeWeekIndex].ex[j];
+                                                        delete ex.rmRef;
+                                                        if (!ex.wlCustom) delete ex.wl;
+                                                        syncExBackOffIfAuto(st, ex);
+                                                      })
                                                     }
                                                     className={`px-2 py-0.5 rounded text-[10px] font-semibold border cursor-pointer ${
                                                       !x.rmRef
@@ -10694,19 +10608,16 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                                         key={opt.id}
                                                         type="button"
                                                         onClick={() =>
-                                                          updateStudent(
-                                                            (st) => {
-                                                              const ex =
-                                                                st.weeks[activeWeekIndex].ex[j];
-                                                              ex.rmRef = opt.id;
-                                                              if (ex.p <= 0) {
-                                                                ex.p = activeWeek.p || 75;
-                                                              }
-                                                              if (!ex.wlCustom) delete ex.wl;
-                                                              syncExBackOffIfAuto(st, ex);
-                                                            },
-                                                            { immediate: true }
-                                                          )
+                                                          updateStudent((st) => {
+                                                            const ex =
+                                                              st.weeks[activeWeekIndex].ex[j];
+                                                            ex.rmRef = opt.id;
+                                                            if (ex.p <= 0) {
+                                                              ex.p = activeWeek.p || 75;
+                                                            }
+                                                            if (!ex.wlCustom) delete ex.wl;
+                                                            syncExBackOffIfAuto(st, ex);
+                                                          })
                                                         }
                                                         className={`px-2 py-0.5 rounded text-[10px] font-semibold border cursor-pointer tabular-nums ${
                                                           active
@@ -10764,12 +10675,9 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                         <button
                                           type="button"
                                           onClick={() =>
-                                            updateStudent(
-                                              (st) => {
-                                                delete st.weeks[activeWeekIndex].ex[j].restSec;
-                                              },
-                                              { immediate: true }
-                                            )
+                                            updateStudent((st) => {
+                                              delete st.weeks[activeWeekIndex].ex[j].restSec;
+                                            })
                                           }
                                           className={`min-h-[30px] px-2 py-0.5 rounded-md text-[11px] sm:text-[10px] font-semibold border cursor-pointer ${
                                             !x.restSec
@@ -11112,13 +11020,10 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                                   key={preset.label}
                                                   type="button"
                                                   onClick={() =>
-                                                    updateStudent(
-                                                      (st) => {
-                                                        st.weeks[activeWeekIndex].ex[j].progression =
-                                                          preset.text;
-                                                      },
-                                                      { immediate: true }
-                                                    )
+                                                    updateStudent((st) => {
+                                                      st.weeks[activeWeekIndex].ex[j].progression =
+                                                        preset.text;
+                                                    })
                                                   }
                                                   className={`min-h-[30px] px-2 py-1 rounded-md text-[10px] font-semibold border cursor-pointer transition-colors ${
                                                     x.progression === preset.text
@@ -11156,14 +11061,11 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                               <button
                                                 type="button"
                                                 onClick={() =>
-                                                  updateStudent(
-                                                    (st) => {
-                                                      if (st.techniqueNotes) {
-                                                        delete st.techniqueNotes[x.n];
-                                                      }
-                                                    },
-                                                    { immediate: true }
-                                                  )
+                                                  updateStudent((st) => {
+                                                    if (st.techniqueNotes) {
+                                                      delete st.techniqueNotes[x.n];
+                                                    }
+                                                  })
                                                 }
                                                 className="text-[10px] text-[#c0261c] hover:underline font-semibold cursor-pointer"
                                               >
@@ -11181,18 +11083,15 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                                   key={cue}
                                                   type="button"
                                                   onClick={() =>
-                                                    updateStudent(
-                                                      (st) => {
-                                                        st.techniqueNotes = st.techniqueNotes || {};
-                                                        const cur = (st.techniqueNotes[x.n] || '').trim();
-                                                        if (!cur) {
-                                                          st.techniqueNotes[x.n] = cue;
-                                                        } else if (!isIncluded) {
-                                                          st.techniqueNotes[x.n] = `${cur} · ${cue}`;
-                                                        }
-                                                      },
-                                                      { immediate: true }
-                                                    )
+                                                    updateStudent((st) => {
+                                                      st.techniqueNotes = st.techniqueNotes || {};
+                                                      const cur = (st.techniqueNotes[x.n] || '').trim();
+                                                      if (!cur) {
+                                                        st.techniqueNotes[x.n] = cue;
+                                                      } else if (!isIncluded) {
+                                                        st.techniqueNotes[x.n] = `${cur} · ${cue}`;
+                                                      }
+                                                    })
                                                   }
                                                   className={`min-h-[30px] px-2 py-1 rounded-md text-[10px] font-semibold border cursor-pointer transition-colors ${
                                                     isIncluded
@@ -13069,12 +12968,9 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                             <button
                                               type="button"
                                               onClick={() =>
-                                                updateStudent(
-                                                  (st) => {
-                                                    st.weeks[activeWeekIndex].ex[j].fp = sIdx;
-                                                  },
-                                                  { immediate: true }
-                                                )
+                                                updateStudent((st) => {
+                                                  st.weeks[activeWeekIndex].ex[j].fp = sIdx;
+                                                })
                                               }
                                               className={`flex-none rounded-full flex items-center justify-center border border-[#c0261c]/80 text-[#c0261c] hover:bg-[#c0261c] hover:text-white font-black cursor-pointer transition-colors ${
                                                 workoutFontScale === 'extra'
@@ -13173,28 +13069,25 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                                 key={pct}
                                                 type="button"
                                                 onClick={() =>
-                                                  updateStudent(
-                                                    (st) => {
-                                                      const ex = st.weeks[activeWeekIndex].ex[j];
-                                                      const nextKg =
-                                                        targetLoad > 0
-                                                          ? Math.max(
-                                                              studentRoundingStep,
-                                                              roundToStep(
-                                                                targetLoad * (1 - pct / 100),
-                                                                studentRoundingStep
-                                                              )
+                                                  updateStudent((st) => {
+                                                    const ex = st.weeks[activeWeekIndex].ex[j];
+                                                    const nextKg =
+                                                      targetLoad > 0
+                                                        ? Math.max(
+                                                            studentRoundingStep,
+                                                            roundToStep(
+                                                              targetLoad * (1 - pct / 100),
+                                                              studentRoundingStep
                                                             )
-                                                          : boCfg.kg;
-                                                      ex.bo = {
-                                                        k: nextKg,
-                                                        n: boCfg.reps,
-                                                        sets: boCfg.sets,
-                                                        dropPct: pct,
-                                                      };
-                                                    },
-                                                    { immediate: true }
-                                                  )
+                                                          )
+                                                        : boCfg.kg;
+                                                    ex.bo = {
+                                                      k: nextKg,
+                                                      n: boCfg.reps,
+                                                      sets: boCfg.sets,
+                                                      dropPct: pct,
+                                                    };
+                                                  })
                                                 }
                                                 className={`px-2 py-1 rounded-md border font-bold text-[10px] cursor-pointer tabular-nums transition-colors ${
                                                   !boCfg.isManualKg && boCfg.dropPct === pct
@@ -13220,19 +13113,16 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                               <button
                                                 type="button"
                                                 onClick={() =>
-                                                  updateStudent(
-                                                    (st) => {
-                                                      const ex = st.weeks[activeWeekIndex].ex[j];
-                                                      ex.bo = {
-                                                        k: boCfg.kg,
-                                                        n: boCfg.reps,
-                                                        sets: Math.max(1, boCfg.sets - 1),
-                                                        dropPct: boCfg.dropPct,
-                                                        ...(boCfg.isManualKg ? { manualKg: true } : {}),
-                                                      };
-                                                    },
-                                                    { immediate: true }
-                                                  )
+                                                  updateStudent((st) => {
+                                                    const ex = st.weeks[activeWeekIndex].ex[j];
+                                                    ex.bo = {
+                                                      k: boCfg.kg,
+                                                      n: boCfg.reps,
+                                                      sets: Math.max(1, boCfg.sets - 1),
+                                                      dropPct: boCfg.dropPct,
+                                                      ...(boCfg.isManualKg ? { manualKg: true } : {}),
+                                                    };
+                                                  })
                                                 }
                                                 className="w-5 h-5 rounded bg-[#211312] text-[#f2e8d2] font-bold hover:text-[#d9ac3c] cursor-pointer"
                                               >
@@ -13244,19 +13134,16 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                               <button
                                                 type="button"
                                                 onClick={() =>
-                                                  updateStudent(
-                                                    (st) => {
-                                                      const ex = st.weeks[activeWeekIndex].ex[j];
-                                                      ex.bo = {
-                                                        k: boCfg.kg,
-                                                        n: boCfg.reps,
-                                                        sets: Math.min(6, boCfg.sets + 1),
-                                                        dropPct: boCfg.dropPct,
-                                                        ...(boCfg.isManualKg ? { manualKg: true } : {}),
-                                                      };
-                                                    },
-                                                    { immediate: true }
-                                                  )
+                                                  updateStudent((st) => {
+                                                    const ex = st.weeks[activeWeekIndex].ex[j];
+                                                    ex.bo = {
+                                                      k: boCfg.kg,
+                                                      n: boCfg.reps,
+                                                      sets: Math.min(6, boCfg.sets + 1),
+                                                      dropPct: boCfg.dropPct,
+                                                      ...(boCfg.isManualKg ? { manualKg: true } : {}),
+                                                    };
+                                                  })
                                                 }
                                                 className="w-5 h-5 rounded bg-[#211312] text-[#f2e8d2] font-bold hover:text-[#d9ac3c] cursor-pointer"
                                               >
@@ -13269,19 +13156,16 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                               <button
                                                 type="button"
                                                 onClick={() =>
-                                                  updateStudent(
-                                                    (st) => {
-                                                      const ex = st.weeks[activeWeekIndex].ex[j];
-                                                      ex.bo = {
-                                                        k: boCfg.kg,
-                                                        n: Math.max(1, boCfg.reps - 1),
-                                                        sets: boCfg.sets,
-                                                        dropPct: boCfg.dropPct,
-                                                        ...(boCfg.isManualKg ? { manualKg: true } : {}),
-                                                      };
-                                                    },
-                                                    { immediate: true }
-                                                  )
+                                                  updateStudent((st) => {
+                                                    const ex = st.weeks[activeWeekIndex].ex[j];
+                                                    ex.bo = {
+                                                      k: boCfg.kg,
+                                                      n: Math.max(1, boCfg.reps - 1),
+                                                      sets: boCfg.sets,
+                                                      dropPct: boCfg.dropPct,
+                                                      ...(boCfg.isManualKg ? { manualKg: true } : {}),
+                                                    };
+                                                  })
                                                 }
                                                 className="w-5 h-5 rounded bg-[#211312] text-[#f2e8d2] font-bold hover:text-[#d9ac3c] cursor-pointer"
                                               >
@@ -13293,19 +13177,16 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                               <button
                                                 type="button"
                                                 onClick={() =>
-                                                  updateStudent(
-                                                    (st) => {
-                                                      const ex = st.weeks[activeWeekIndex].ex[j];
-                                                      ex.bo = {
-                                                        k: boCfg.kg,
-                                                        n: Math.min(30, boCfg.reps + 1),
-                                                        sets: boCfg.sets,
-                                                        dropPct: boCfg.dropPct,
-                                                        ...(boCfg.isManualKg ? { manualKg: true } : {}),
-                                                      };
-                                                    },
-                                                    { immediate: true }
-                                                  )
+                                                  updateStudent((st) => {
+                                                    const ex = st.weeks[activeWeekIndex].ex[j];
+                                                    ex.bo = {
+                                                      k: boCfg.kg,
+                                                      n: Math.min(30, boCfg.reps + 1),
+                                                      sets: boCfg.sets,
+                                                      dropPct: boCfg.dropPct,
+                                                      ...(boCfg.isManualKg ? { manualKg: true } : {}),
+                                                    };
+                                                  })
                                                 }
                                                 className="w-5 h-5 rounded bg-[#211312] text-[#f2e8d2] font-bold hover:text-[#d9ac3c] cursor-pointer"
                                               >
@@ -13351,12 +13232,9 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                               <button
                                                 type="button"
                                                 onClick={() =>
-                                                  updateStudent(
-                                                    (st) => {
-                                                      delete st.weeks[activeWeekIndex].ex[j].bo;
-                                                    },
-                                                    { immediate: true }
-                                                  )
+                                                  updateStudent((st) => {
+                                                    delete st.weeks[activeWeekIndex].ex[j].bo;
+                                                  })
                                                 }
                                                 className="ml-auto px-2 py-1 rounded-md bg-[#210b0a] border border-[#c0261c]/40 text-[#f87171] text-[10px] font-semibold cursor-pointer"
                                               >
@@ -13391,13 +13269,10 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                                 key={opt.label}
                                                 type="button"
                                                 onClick={() =>
-                                                  updateStudent(
-                                                    (st) => {
-                                                      st.weeks[activeWeekIndex].ex[j].methodDetail =
-                                                        opt.detail;
-                                                    },
-                                                    { immediate: true }
-                                                  )
+                                                  updateStudent((st) => {
+                                                    st.weeks[activeWeekIndex].ex[j].methodDetail =
+                                                      opt.detail;
+                                                  })
                                                 }
                                                 className={`px-2 py-1 rounded-md border text-[10px] font-bold cursor-pointer transition-colors ${
                                                   x.methodDetail === opt.detail
@@ -13437,13 +13312,10 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                                 key={opt.label}
                                                 type="button"
                                                 onClick={() =>
-                                                  updateStudent(
-                                                    (st) => {
-                                                      st.weeks[activeWeekIndex].ex[j].methodDetail =
-                                                        opt.detail;
-                                                    },
-                                                    { immediate: true }
-                                                  )
+                                                  updateStudent((st) => {
+                                                    st.weeks[activeWeekIndex].ex[j].methodDetail =
+                                                      opt.detail;
+                                                  })
                                                 }
                                                 className={`px-2 py-1 rounded-md border text-[10px] font-bold cursor-pointer transition-colors ${
                                                   x.methodDetail === opt.detail
@@ -13478,13 +13350,10 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                                 key={opt.label}
                                                 type="button"
                                                 onClick={() =>
-                                                  updateStudent(
-                                                    (st) => {
-                                                      st.weeks[activeWeekIndex].ex[j].methodDetail =
-                                                        opt.detail;
-                                                    },
-                                                    { immediate: true }
-                                                  )
+                                                  updateStudent((st) => {
+                                                    st.weeks[activeWeekIndex].ex[j].methodDetail =
+                                                      opt.detail;
+                                                  })
                                                 }
                                                 className={`px-2 py-1 rounded-md border text-[10px] font-bold cursor-pointer transition-colors ${
                                                   x.methodDetail === opt.detail
@@ -13519,13 +13388,10 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                                 key={opt.label}
                                                 type="button"
                                                 onClick={() =>
-                                                  updateStudent(
-                                                    (st) => {
-                                                      st.weeks[activeWeekIndex].ex[j].methodDetail =
-                                                        opt.detail;
-                                                    },
-                                                    { immediate: true }
-                                                  )
+                                                  updateStudent((st) => {
+                                                    st.weeks[activeWeekIndex].ex[j].methodDetail =
+                                                      opt.detail;
+                                                  })
                                                 }
                                                 className={`px-2 py-1 rounded-md border text-[10px] font-bold cursor-pointer transition-colors ${
                                                   x.methodDetail === opt.detail
@@ -13560,13 +13426,10 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                                 key={opt.label}
                                                 type="button"
                                                 onClick={() =>
-                                                  updateStudent(
-                                                    (st) => {
-                                                      st.weeks[activeWeekIndex].ex[j].methodDetail =
-                                                        opt.detail;
-                                                    },
-                                                    { immediate: true }
-                                                  )
+                                                  updateStudent((st) => {
+                                                    st.weeks[activeWeekIndex].ex[j].methodDetail =
+                                                      opt.detail;
+                                                  })
                                                 }
                                                 className={`px-2 py-1 rounded-md border text-[10px] font-bold cursor-pointer transition-colors ${
                                                   x.methodDetail === opt.detail
@@ -13743,12 +13606,9 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                     <button
                                       type="button"
                                       onClick={() =>
-                                        updateStudent(
-                                          (st) => {
-                                            st.weeks[activeWeekIndex].ex[j].fp = null;
-                                          },
-                                          { immediate: true }
-                                        )
+                                        updateStudent((st) => {
+                                          st.weeks[activeWeekIndex].ex[j].fp = null;
+                                        })
                                       }
                                       className="px-2 py-1 rounded border border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2] text-[11px] cursor-pointer"
                                     >

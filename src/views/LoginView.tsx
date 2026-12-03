@@ -79,10 +79,6 @@ export const LoginView: React.FC<LoginViewProps> = ({
     }
   }, [initialMessage]);
 
-  useEffect(() => {
-    void refreshStoreFromServer(onUpdateStore, { force: true });
-  }, [onUpdateStore]);
-
   // Keep only saved accounts whose student record still exists in store (once loaded)
   const validSavedAccounts = savedAccounts.filter((saved) =>
     store.students.some((s) => s.id === saved.id)

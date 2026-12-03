@@ -371,7 +371,7 @@ export default function App() {
       (remoteStore) => {
         setStore(remoteStore);
       },
-      { force: true, filterStudentId }
+      { force: false, filterStudentId }
     ).finally(() => {
       setHasSyncedServer(true);
     });

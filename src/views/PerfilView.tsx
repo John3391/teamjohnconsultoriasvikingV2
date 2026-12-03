@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Student, TeamStore } from '../types';
 import {
   LIFTS,
@@ -204,12 +204,20 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
     setDraftNotes(n);
   }, [student]);
 
-  // Persist newly unlocked automatic badges onto the student profile
+  // Persist newly unlocked automatic badges onto the student profile (idempotent per student/badge set)
+  const lastPersistedBadgeKeyRef = useRef<string>('');
+  const onUpdateStoreRef = useRef(onUpdateStore);
+  onUpdateStoreRef.current = onUpdateStore;
+
   useEffect(() => {
-    if (!store.students.some((s) => s.id === student.id)) return;
     const existingIds = new Set((student.badges || []).map((b) => b.id));
     const newlyUnlocked = achievementSummary.badges.filter((b) => b.unlocked && !existingIds.has(b.id));
     if (newlyUnlocked.length === 0) return;
+
+    const badgeBatchKey = `${student.id}:${newlyUnlocked.map((b) => b.id).sort().join(',')}`;
+    if (lastPersistedBadgeKeyRef.current === badgeBatchKey) return;
+    if (!store.students.some((s) => s.id === student.id)) return;
+    lastPersistedBadgeKeyRef.current = badgeBatchKey;
 
     const updatedStore = updateStudentInStore(student.id, (s) => {
       const merged = [...(s.badges || [])];
@@ -220,8 +228,8 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
       });
       s.badges = merged;
     });
-    if (updatedStore) onUpdateStore(updatedStore);
-  }, [achievementSummary, student.id, student.badges, store.students, onUpdateStore]);
+    if (updatedStore) onUpdateStoreRef.current(updatedStore);
+  }, [achievementSummary, student.id, student.badges, store.students]);
 
   const processImage = async (file: File, callback: (url: string) => void) => {
     try {

@@ -2099,6 +2099,8 @@ ${
     return Array.from(map.values());
   };
 
+  let lastFullSyncFirestoreReadAt = 0;
+
   app.get('/api/sync', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     try {
@@ -2198,20 +2200,45 @@ ${
         });
       }
 
-      const [studentsRes, pendingRes, exerciseLibRes, templatesRes] = await Promise.all([
-        listCollectionWithCache<Record<string, any>>('students', {
-          bypassMemory: fresh,
-        }),
-        listCollectionWithCache<Record<string, any>>('pending_students', {
-          bypassMemory: fresh,
-        }),
-        listCollectionWithCache<Record<string, any>>('exercise_library', {
-          bypassMemory: fresh,
-        }),
-        listCollectionWithCache<Record<string, any>>('workout_templates', {
-          bypassMemory: fresh,
-        }),
-      ]);
+      const shouldQueryFirestoreCollections =
+        fresh ||
+        !diskMainStore ||
+        Object.keys(localStore).length === 0 ||
+        Date.now() - lastFullSyncFirestoreReadAt > 300_000;
+
+      const emptyCacheColRes = {
+        ok: true,
+        data: [] as Record<string, any>[],
+        source: 'memory-cache' as const,
+        quotaExceeded: false,
+      };
+
+      const [studentsRes, pendingRes, exerciseLibRes, templatesRes] = shouldQueryFirestoreCollections
+        ? await Promise.all([
+            listCollectionWithCache<Record<string, any>>('students', {
+              bypassMemory: fresh,
+            }),
+            listCollectionWithCache<Record<string, any>>('pending_students', {
+              bypassMemory: fresh,
+            }),
+            listCollectionWithCache<Record<string, any>>('exercise_library', {
+              bypassMemory: fresh,
+            }),
+            listCollectionWithCache<Record<string, any>>('workout_templates', {
+              bypassMemory: fresh,
+            }),
+          ])
+        : [emptyCacheColRes, emptyCacheColRes, emptyCacheColRes, emptyCacheColRes];
+
+      if (
+        shouldQueryFirestoreCollections &&
+        !studentsRes.quotaExceeded &&
+        !pendingRes.quotaExceeded &&
+        !exerciseLibRes.quotaExceeded &&
+        !templatesRes.quotaExceeded
+      ) {
+        lastFullSyncFirestoreReadAt = Date.now();
+      }
 
       const latestBackup = readLatestAutoBackup();
       const candidateStudents: any[] = [
@@ -2239,7 +2266,7 @@ ${
         return !cur || Boolean(cur.rosterSummaryOnly);
       });
 
-      if (idsToHydrate.length > 0 && !remoteMainRes.quotaExceeded) {
+      if (shouldQueryFirestoreCollections && idsToHydrate.length > 0 && !remoteMainRes.quotaExceeded) {
         const fetchedDocs = await runWithConcurrency(idsToHydrate, 8, async (id) => ({
           id,
           res: await readDocWithCache<Record<string, any>>('students', id, { bypassMemory: fresh }),
@@ -2420,9 +2447,9 @@ ${
               { data: [] as Record<string, any>[] },
             ]
           : await Promise.all([
-              readDocWithCache<Record<string, any>>('team_config', 'main_store', { bypassMemory: true }),
-              listCollectionWithCache<Record<string, any>>('students', { bypassMemory: true }),
-              listCollectionWithCache<Record<string, any>>('pending_students', { bypassMemory: true }),
+              readDocWithCache<Record<string, any>>('team_config', 'main_store', { bypassMemory: false }),
+              listCollectionWithCache<Record<string, any>>('students', { bypassMemory: false }),
+              listCollectionWithCache<Record<string, any>>('pending_students', { bypassMemory: false }),
             ]);
 
         const resolvedMain = mainRes.data || diskMainStore;

@@ -211,24 +211,43 @@ interface MemoryEntry {
   updatedAt: number;
 }
 const memoryCache = new Map<string, MemoryEntry>();
+const lastConfirmedFirestoreDocJson = new Map<string, string>();
 const inFlightReadPromises = new Map<string, Promise<FirestoreReadResult<any>>>();
 const inFlightListPromises = new Map<string, Promise<FirestoreReadResult<any[]>>>();
-const MEMORY_TTL_MS = 12_000;
+const MEMORY_TTL_MS = 120_000;
+const INITIAL_SERVER_QUOTA_COOLDOWN_MS = 5 * 60 * 1000;
+const MAX_SERVER_QUOTA_COOLDOWN_MS = 30 * 60 * 1000;
 let serverFirestoreQuotaBlockedUntil = 0;
-let serverFirestoreQuotaCooldownMs = 45 * 1000;
+let serverFirestoreQuotaCooldownMs = INITIAL_SERVER_QUOTA_COOLDOWN_MS;
+
+function docDedupSignature(data: unknown): string {
+  try {
+    if (data && typeof data === 'object' && !Array.isArray(data)) {
+      const { updatedAt: _omitUpdatedAt, ...rest } = data as Record<string, unknown>;
+      return JSON.stringify(rest);
+    }
+    return JSON.stringify(data);
+  } catch {
+    return '';
+  }
+}
 
 export function isServerFirestoreQuotaBlocked(): boolean {
   return serverFirestoreQuotaBlockedUntil > Date.now();
 }
 
 export function markServerFirestoreQuotaBlocked() {
+  if (isServerFirestoreQuotaBlocked()) return;
   serverFirestoreQuotaBlockedUntil = Date.now() + serverFirestoreQuotaCooldownMs;
-  serverFirestoreQuotaCooldownMs = Math.min(serverFirestoreQuotaCooldownMs * 1.5, 90 * 1000);
+  serverFirestoreQuotaCooldownMs = Math.min(
+    serverFirestoreQuotaCooldownMs * 2,
+    MAX_SERVER_QUOTA_COOLDOWN_MS
+  );
 }
 
 export function resetServerFirestoreQuota() {
   serverFirestoreQuotaBlockedUntil = 0;
-  serverFirestoreQuotaCooldownMs = 45 * 1000;
+  serverFirestoreQuotaCooldownMs = INITIAL_SERVER_QUOTA_COOLDOWN_MS;
 }
 
 function getFreshMemory<T = any>(key: string): T | null {
@@ -351,6 +370,8 @@ export async function readDocWithCache<T = Record<string, any>>(
       resetServerFirestoreQuota();
       if (decoded) {
         setMemory(cacheKey, decoded);
+        const sig = docDedupSignature(decoded);
+        if (sig) lastConfirmedFirestoreDocJson.set(cacheKey, sig);
         if (hasKvConfigured()) {
           void kvSetJson(cacheKey, decoded);
         }
@@ -464,7 +485,18 @@ export async function listCollectionWithCache<T = Record<string, any>>(
         if (Array.isArray(json?.documents)) {
           for (const d of json.documents) {
             const parsed = fromFirestoreDocument(d) as T | null;
-            if (parsed) docs.push(parsed);
+            if (parsed) {
+              docs.push(parsed);
+              const parsedId =
+                (parsed as Record<string, any>)?.id ||
+                (typeof d?.name === 'string' ? d.name.split('/').pop() : '');
+              if (parsedId) {
+                const sig = docDedupSignature(parsed);
+                if (sig) {
+                  lastConfirmedFirestoreDocJson.set(`doc:${collectionName}:${parsedId}`, sig);
+                }
+              }
+            }
           }
         }
         if (!json?.nextPageToken) break;
@@ -555,6 +587,15 @@ export async function writeDocWithCache(
     };
   }
 
+  const incomingSig = docDedupSignature(data);
+  if (incomingSig && lastConfirmedFirestoreDocJson.get(cacheKey) === incomingSig) {
+    return {
+      ok: true,
+      firestoreSynced: true,
+      kvSynced,
+    };
+  }
+
   if (isServerFirestoreQuotaBlocked()) {
     return {
       ok: kvSynced,
@@ -616,6 +657,9 @@ export async function writeDocWithCache(
       };
     }
     resetServerFirestoreQuota();
+    if (incomingSig) {
+      lastConfirmedFirestoreDocJson.set(cacheKey, incomingSig);
+    }
     return {
       ok: true,
       firestoreSynced: true,
@@ -638,6 +682,7 @@ export async function deleteDocWithCache(
 ): Promise<FirestoreWriteResult> {
   const cacheKey = `doc:${collectionName}:${docId}`;
   memoryCache.delete(cacheKey);
+  lastConfirmedFirestoreDocJson.delete(cacheKey);
 
   if (
     collectionName === 'students' ||
