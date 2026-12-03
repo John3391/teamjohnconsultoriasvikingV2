@@ -20,12 +20,14 @@ import { DietaryRestrictionTag, FoodItem, MealEntry, MealPeriod, StudentDietPlan
 import {
   deleteDocWithCache,
   getFirebaseRestConfig,
+  getServerFirestoreQuotaUsage,
   hasKvConfigured,
   listCollectionWithCache,
   readDocWithCache,
   runWithConcurrency,
   writeDocWithCache,
 } from './api/_lib/dbSync';
+import { processAiMealLog } from './api/_lib/aiMealParser';
 
 const execFileAsync = promisify(execFile);
 
@@ -874,6 +876,28 @@ ${studentData ? JSON.stringify(studentData, null, 2) : 'Nenhum perfil específic
       }
       const status = typeof err?.status === 'number' && err.status >= 400 ? err.status : 500;
       res.status(status).json({ error: friendlyMessage });
+    }
+  });
+
+  // AI Voice & Natural Language Meal Logger + Daily Goal Calculator
+  app.post('/api/ai-meal-log', async (req, res) => {
+    try {
+      const result = await processAiMealLog(req.body || {});
+      res.json({ ok: true, ...result });
+    } catch (err: any) {
+      console.error('Error in /api/ai-meal-log:', err);
+      const rawMessage = err?.message || 'Erro ao analisar refeição com a IA.';
+      let friendlyMessage = rawMessage;
+      try {
+        const parsed = JSON.parse(rawMessage);
+        if (parsed?.error?.message) {
+          friendlyMessage = parsed.error.message;
+        }
+      } catch {
+        // Keep rawMessage
+      }
+      const status = typeof err?.status === 'number' && err.status >= 400 ? err.status : 500;
+      res.status(status).json({ ok: false, error: friendlyMessage });
     }
   });
 
@@ -2275,6 +2299,7 @@ ${
           scopedStudentId: studentId,
           source: picked ? 'express-cache' : mainRes.source,
           quotaExceeded: Boolean(mainRes.quotaExceeded || stRes.quotaExceeded),
+          quotaUsage: getServerFirestoreQuotaUsage(),
           syncedAt: new Date().toISOString(),
         });
       }
@@ -2451,11 +2476,20 @@ ${
         quotaExceeded: Boolean(
           mainRes.quotaExceeded || studentsRes.quotaExceeded || pendingRes.quotaExceeded || exerciseLibRes.quotaExceeded || templatesRes.quotaExceeded
         ),
+        quotaUsage: getServerFirestoreQuotaUsage(),
         syncedAt: new Date().toISOString(),
       });
     } catch (err: any) {
       res.status(500).json({ ok: false, error: err?.message || 'Erro ao sincronizar dados.' });
     }
+  });
+
+  app.get('/api/firebase-quota', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    res.json({
+      ok: true,
+      quotaUsage: getServerFirestoreQuotaUsage(),
+    });
   });
 
   app.get('/api/pending-students', async (req, res) => {
@@ -3054,6 +3088,7 @@ ${
           syncedTemplateIds.length > 0 ||
           mainSynced,
         quotaExceeded,
+        quotaUsage: getServerFirestoreQuotaUsage(),
         syncedAt: new Date().toISOString(),
       });
     } catch (err: any) {

@@ -28,8 +28,10 @@ import {
   WorkoutDeliveryNotice,
 } from '../types';
 import { SyncStatusPhase } from '../utils/storage';
+import { StoreSyncFootprint } from '../utils/firebaseQuota';
 import { appConfirm } from './AppDialogHost';
 import { PWAInstallButton } from './PWAInstallButton';
+import { FirebaseQuotaWidget } from './FirebaseQuotaWidget';
 
 interface HeaderProps {
   title: string;
@@ -48,6 +50,8 @@ interface HeaderProps {
   pendingSyncCount?: number;
   lastSyncedAt?: string | null;
   syncPhase?: SyncStatusPhase;
+  syncConnectionSource?: 'firestore' | 'server-fallback' | 'local';
+  quotaFootprint?: StoreSyncFootprint;
   updateAvailable?: boolean;
   applyingUpdate?: boolean;
   onToggleSidebar: () => void;
@@ -61,6 +65,7 @@ interface HeaderProps {
   onOpenMacroDiet?: () => void;
   onOpenCoachDiet?: () => void;
   onRefreshSync?: () => void;
+  onOpenSyncDiagnostics?: () => void;
   onApplyAppUpdate?: () => void;
   onAcceptPending: (id: string) => void;
   onRejectPending: (id: string) => void;
@@ -99,6 +104,8 @@ export const Header: React.FC<HeaderProps> = ({
   pendingSyncCount = 0,
   lastSyncedAt = null,
   syncPhase = 'synced',
+  syncConnectionSource = 'firestore',
+  quotaFootprint,
   updateAvailable = false,
   applyingUpdate = false,
   onToggleSidebar,
@@ -111,6 +118,7 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenMacroDiet,
   onOpenCoachDiet,
   onRefreshSync,
+  onOpenSyncDiagnostics,
   onApplyAppUpdate,
   onAcceptPending,
   onRejectPending,
@@ -122,6 +130,7 @@ export const Header: React.FC<HeaderProps> = ({
   const isStudent = session?.r === 'a';
   const [showNotifications, setShowNotifications] = useState(false);
   const [showToolsMenu, setShowToolsMenu] = useState(false);
+  const [showQuotaPopover, setShowQuotaPopover] = useState(false);
   const [browserNotifPerm, setBrowserNotifPerm] = useState<NotificationPermission | 'unsupported'>(() => {
     if (typeof Notification === 'undefined') return 'unsupported';
     return Notification.permission;
@@ -214,12 +223,34 @@ export const Header: React.FC<HeaderProps> = ({
         {title}
       </h1>
 
+      {/* Firebase Daily Quota Status & Smart Alerts (Coach only) */}
+      {!isStudent && quotaFootprint && (
+        <FirebaseQuotaWidget
+          open={showQuotaPopover}
+          onOpenChange={(nextOpen) => {
+            if (nextOpen) {
+              setShowNotifications(false);
+              setShowToolsMenu(false);
+            }
+            setShowQuotaPopover(nextOpen);
+          }}
+          footprint={quotaFootprint}
+          connectionSource={syncConnectionSource}
+          isSyncing={isSyncing}
+          pendingSyncCount={pendingSyncCount}
+          lastSyncedAt={lastSyncedAt}
+          onRefreshSync={onRefreshSync}
+          onOpenDiagnostics={onOpenSyncDiagnostics}
+        />
+      )}
+
       {/* Notification Bell Dropdown (For both Coach & Student) */}
       <div className="sm:relative shrink-0" ref={popoverRef}>
         <button
           type="button"
           onClick={() => {
             setShowToolsMenu(false);
+            setShowQuotaPopover(false);
             setShowNotifications(!showNotifications);
           }}
           className={`relative flex items-center justify-center w-10 h-10 rounded-xl bg-[#211312] border transition-all cursor-pointer ${
@@ -746,6 +777,7 @@ export const Header: React.FC<HeaderProps> = ({
           type="button"
           onClick={() => {
             setShowNotifications(false);
+            setShowQuotaPopover(false);
             setShowToolsMenu((prev) => !prev);
           }}
           className={`relative flex items-center justify-center gap-1.5 px-2.5 h-10 rounded-xl border transition-colors text-xs font-semibold cursor-pointer ${

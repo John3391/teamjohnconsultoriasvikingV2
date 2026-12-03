@@ -66,11 +66,13 @@ import {
   Edit3,
   FileText,
   History,
+  Mic,
   Minus,
   PlayCircle,
   Plus,
   RotateCcw,
   Search,
+  Sparkles,
   Star,
   Target,
   Trash2,
@@ -78,6 +80,7 @@ import {
   X,
 } from 'lucide-react';
 import { WeeklyNutritionBarChart } from './WeeklyNutritionBarChart';
+import { AIMealLoggerCard } from './AIMealLoggerCard';
 
 interface MealMonitorProps {
   store: TeamStore;
@@ -192,6 +195,7 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
   const [extraMealModalOpen, setExtraMealModalOpen] = useState(false);
   const [extraMealName, setExtraMealName] = useState('Pré-treino');
   const [extraMealTime, setExtraMealTime] = useState('18:00');
+  const [aiLoggerFocusNonce, setAiLoggerFocusNonce] = useState(0);
 
   // Student-side day-level food swap overrides (persisted locally for the student, applied when logging)
   const swapStorageKey = `teamjohn_diet_swaps_v1_${student.id}`;
@@ -868,6 +872,72 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
         `${slot.title}${optionSuffix} registrada em ${
           selectedDate === todayISO ? 'Hoje' : formatDateBR(selectedDate)
         } (+${slotTotals.kcal} kcal)!`,
+        'success'
+      );
+    }
+  };
+
+  const handleCommitAIMeal = (period: MealPeriod, title: string, items: MealFoodItem[]) => {
+    if (readOnly || !items || items.length === 0) return;
+
+    let syncedMeal: MealEntry | null = null;
+    let syncMethod: 'POST' | 'PUT' = 'POST';
+
+    const committed = updateStudentInStore(
+      student.id,
+      (s) => {
+        const logs = [...(s.mealLogs || [])];
+        const nowIso = new Date().toISOString();
+        const existingIdx =
+          period !== 'extra'
+            ? logs.findIndex((m) => m.date === selectedDate && m.period === period)
+            : -1;
+
+        if (existingIdx >= 0) {
+          const updated: MealEntry = {
+            ...logs[existingIdx],
+            items: [...(logs[existingIdx].items || []), ...items],
+            updatedAt: nowIso,
+          };
+          logs[existingIdx] = updated;
+          syncedMeal = updated;
+          syncMethod = 'PUT';
+        } else {
+          const newMeal: MealEntry = {
+            id: `meal_${uid()}`,
+            date: selectedDate,
+            period,
+            title: title || MEAL_PERIOD_META[period].label,
+            time: MEAL_PERIOD_META[period].defaultTime,
+            items,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          };
+          logs.push(newMeal);
+          syncedMeal = newMeal;
+          syncMethod = 'POST';
+        }
+
+        s.mealLogs = logs;
+      },
+      { immediate: true }
+    );
+
+    if (committed) {
+      onUpdateStore(committed);
+      if (syncedMeal) syncMealEndpointBestEffort(syncMethod, syncedMeal);
+      const addedTotals = sumMealItems(items);
+      const projectedKcal = daySummary.totals.kcal + addedTotals.kcal;
+      const goalNote =
+        macroGoal && macroGoal.calories > 0
+          ? projectedKcal >= macroGoal.calories
+            ? ' Meta calórica atingida!'
+            : ` Faltam ${macroGoal.calories - projectedKcal} kcal para a meta.`
+          : '';
+      appToast(
+        `IA registrou ${items.length} ${items.length === 1 ? 'item' : 'itens'} em ${
+          title || MEAL_PERIOD_META[period].label
+        } (+${addedTotals.kcal} kcal).${goalNote}`,
         'success'
       );
     }
@@ -1915,6 +1985,21 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
             </div>
           </div>
 
+          {/* AI Voice & Natural Text Meal Logger + Goal Calculator */}
+          {!readOnly && (
+            <AIMealLoggerCard
+              studentName={student.name}
+              studentWeightKg={student.bw}
+              currentTotals={daySummary.totals}
+              macroGoal={macroGoal}
+              fiberGoal={fiberGoal}
+              defaultPeriod={getDefaultPeriodByTime()}
+              selectedDateLabel={selectedDate === todayISO ? 'Hoje' : formatDateBR(selectedDate)}
+              focusNonce={aiLoggerFocusNonce}
+              onCommitMeal={handleCommitAIMeal}
+            />
+          )}
+
           {/* Standard Meal Period Cards */}
           <div className="space-y-3">
             {MEAL_PERIOD_ORDER.map((periodKey) => {
@@ -2231,9 +2316,19 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
             )}
           </div>
 
-          {/* Floating "+ Refeição" Action Button */}
+          {/* Floating AI Voice + "+ Refeição" Action Buttons */}
           {!readOnly && (
-            <div className="sticky bottom-3 z-20 flex justify-end pointer-events-none pt-2">
+            <div className="sticky bottom-3 z-20 flex items-center justify-end gap-2 pointer-events-none pt-2">
+              <button
+                type="button"
+                onClick={() => setAiLoggerFocusNonce((n) => n + 1)}
+                className="pointer-events-auto min-h-[48px] px-4 py-3 rounded-full bg-gradient-to-r from-[#34d399] to-[#059669] text-[#071810] font-bold text-xs sm:text-sm shadow-xl border border-emerald-200/70 hover:brightness-110 flex items-center gap-1.5 cursor-pointer"
+                title="Falar ou escrever o que comeu com a IA nutricional"
+              >
+                <Mic className="w-4 h-4 shrink-0" />
+                <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                <span>Falar / IA</span>
+              </button>
               <button
                 type="button"
                 onClick={() => {

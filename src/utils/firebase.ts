@@ -37,6 +37,27 @@ export function isQuotaStorageFlagActive(): boolean {
   }
 }
 
+export function getRemainingQuotaBlockMs(): number {
+  try {
+    const raw =
+      (typeof localStorage !== 'undefined' && localStorage.getItem(FIRESTORE_QUOTA_BLOCK_KEY)) ||
+      (typeof sessionStorage !== 'undefined' && sessionStorage.getItem(FIRESTORE_QUOTA_BLOCK_KEY));
+    if (!raw) return 0;
+    const until = Number(raw);
+    if (!Number.isFinite(until) || until <= Date.now()) return 0;
+    return until - Date.now();
+  } catch {
+    return 0;
+  }
+}
+
+function emitFirebaseTelemetry(name: string, detail?: Record<string, unknown>): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.dispatchEvent(new CustomEvent(name, { detail }));
+  } catch {}
+}
+
 export function setQuotaStorageFlag(cooldownMs: number): void {
   const until = Date.now() + cooldownMs;
   try {
@@ -45,6 +66,7 @@ export function setQuotaStorageFlag(cooldownMs: number): void {
   try {
     sessionStorage.setItem(FIRESTORE_QUOTA_BLOCK_KEY, String(until));
   } catch {}
+  emitFirebaseTelemetry('tj:firebase-quota-flag', { blocked: true, until });
 }
 
 export function clearQuotaStorageFlag(): void {
@@ -54,6 +76,7 @@ export function clearQuotaStorageFlag(): void {
   try {
     sessionStorage.removeItem(FIRESTORE_QUOTA_BLOCK_KEY);
   } catch {}
+  emitFirebaseTelemetry('tj:firebase-quota-flag', { blocked: false, until: 0 });
 }
 
 // Clean up any stale Firestore IndexedDB write queues left by previous persistentLocalCache sessions
@@ -459,6 +482,7 @@ export async function checkFirestoreConnectivity(): Promise<{ ok: boolean; reaso
     return { ok: false, reason: 'error' };
   }
   try {
+    emitFirebaseTelemetry('tj:firebase-op', { op: 'read', count: 1, category: 'main' });
     await withConnectivityTimeout(getDocFromServer(doc(getDb(), 'team_config', 'main_store')));
     return { ok: true };
   } catch (error) {
@@ -504,6 +528,7 @@ export async function probeFirestoreRecovery(): Promise<{ ok: boolean; reason?: 
         }
       }
     });
+    emitFirebaseTelemetry('tj:firebase-op', { op: 'read', count: 1, category: 'main' });
     await withConnectivityTimeout(getDocFromServer(doc(getDb(), 'team_config', 'main_store')), 6500);
     clearQuotaStorageFlag();
     return { ok: true };
@@ -541,6 +566,7 @@ export async function testConnection() {
     return;
   }
   try {
+    emitFirebaseTelemetry('tj:firebase-op', { op: 'read', count: 1, category: 'other' });
     await withConnectivityTimeout(getDocFromServer(doc(getDb(), 'test', 'connection')), 4000);
     console.log('Firebase Firestore connection active.');
   } catch (error) {

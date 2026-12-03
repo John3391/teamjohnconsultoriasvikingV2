@@ -3,6 +3,7 @@ import {
   ApiResponse,
   deleteDocWithCache,
   getQueryParam,
+  getServerFirestoreQuotaUsage,
   handlePreflight,
   listCollectionWithCache,
   readDocWithCache,
@@ -314,12 +315,16 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
           scopedStudentId: studentId,
           source: stRes.source !== 'none' ? stRes.source : mainRes.source,
           quotaExceeded: Boolean(mainRes.quotaExceeded || stRes.quotaExceeded),
+          quotaUsage: getServerFirestoreQuotaUsage(),
           syncedAt: new Date().toISOString(),
         });
       }
 
       if (!fresh && cachedFullSyncBody && Date.now() - cachedFullSyncAt < FULL_SYNC_MEMORY_TTL_MS) {
-        return sendJson(res, 200, cachedFullSyncBody);
+        return sendJson(res, 200, {
+          ...cachedFullSyncBody,
+          quotaUsage: getServerFirestoreQuotaUsage(),
+        });
       }
 
       const [mainRes, studentsRes, pendingRes, exerciseLibRes, templatesRes] = await Promise.all([
@@ -552,6 +557,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         quotaExceeded: Boolean(
           mainRes.quotaExceeded || studentsRes.quotaExceeded || pendingRes.quotaExceeded || exerciseLibRes.quotaExceeded || templatesRes.quotaExceeded
         ),
+        quotaUsage: getServerFirestoreQuotaUsage(),
         syncedAt: new Date().toISOString(),
       };
       if (hasOk) {
@@ -692,6 +698,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       return sendJson(res, overallOk ? 200 : 503, {
         ok: overallOk,
         ...results,
+        quotaUsage: getServerFirestoreQuotaUsage(),
         syncedAt: new Date().toISOString(),
       });
     }

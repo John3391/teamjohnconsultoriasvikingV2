@@ -37,6 +37,13 @@ import {
 } from './firebase';
 import { appToast } from '../components/AppDialogHost';
 import firebaseConfig from '../../firebase-applet-config.json';
+import {
+  absorbServerQuotaUsage,
+  isQuotaSaverModeEnabled,
+  recordClientFirestoreOp,
+  setQuotaSaverModeFlag,
+  type ServerQuotaUsagePayload,
+} from './firebaseQuota';
 
 async function safeFetchApiJson<T = any>(
   url: string,
@@ -60,6 +67,9 @@ async function safeFetchApiJson<T = any>(
       return { ok: false, status: res.status, data: null };
     }
     const data = (await res.json()) as T;
+    if (data && typeof data === 'object' && 'quotaUsage' in (data as Record<string, unknown>)) {
+      absorbServerQuotaUsage((data as Record<string, unknown>).quotaUsage as ServerQuotaUsagePayload);
+    }
     return { ok: res.ok, status: res.status, data };
   } catch {
     return { ok: false, status: 0, data: null };
@@ -2452,6 +2462,70 @@ export const clearQuotaCircuitBreaker = () => {
   void ensureFirestoreNetwork();
 };
 
+export const getFirestoreBackfillPendingCount = (): { students: number; mainConfig: boolean; total: number } => {
+  const state = readFirestoreBackfillState();
+  const students = state.studentIds.length;
+  const mainConfig = Boolean(state.mainConfig);
+  return { students, mainConfig, total: students + (mainConfig ? 1 : 0) };
+};
+
+export const fetchServerQuotaUsage = async (): Promise<void> => {
+  await safeFetchApiJson<{ ok?: boolean; quotaUsage?: ServerQuotaUsagePayload }>('/api/firebase-quota', undefined, 5000);
+};
+
+export const setQuotaSaverMode = (enabled: boolean): boolean => {
+  setQuotaSaverModeFlag(enabled);
+  if (typeof window === 'undefined') return enabled;
+  if (enabled) {
+    detachStoreSdkListeners(true);
+    detachChatSdkListener(true);
+    void pauseFirestoreNetwork();
+    if (activeStoreListenerCallback) {
+      startStoreRestFallbackPolling(activeStoreListenerCallback, activeFilterStudentId, { skipImmediate: true });
+    }
+    updateSyncStatus({
+      connectionSource: 'server-fallback',
+    });
+  } else {
+    if (!isRemoteSyncQuotaBlocked()) {
+      void ensureFirestoreNetwork();
+      if (activeStoreListenerCallback) {
+        attachStoreListeners(storeSubToken, activeStoreListenerCallback, activeFilterStudentId);
+      }
+      if (activeChatListenerCallback) {
+        attachChatListener(chatSubToken, activeChatListenerCallback, activeChatFilterStudentId);
+      }
+      if (hasPendingStoreWork()) {
+        void flushPendingStoreSync();
+      }
+    }
+  }
+  return enabled;
+};
+
+export const retryFirestoreQuotaRecovery = async (): Promise<{ ok: boolean; reason?: 'offline' | 'quota' | 'error' }> => {
+  const probe = await probeFirestoreRecovery();
+  if (probe.ok) {
+    quotaCooldownMs = INITIAL_QUOTA_COOLDOWN_MS;
+    clearPersistedQuotaBackoffMs();
+    quotaToastShown = false;
+    const hasBackfill = requeueFirestoreBackfillIfNeeded();
+    if (activeStoreListenerCallback && !isQuotaSaverModeEnabled()) {
+      attachStoreListeners(storeSubToken, activeStoreListenerCallback, activeFilterStudentId);
+    }
+    if (hasPendingStoreWork() || hasBackfill) {
+      void flushPendingStoreSync();
+    }
+    updateSyncStatus({
+      phase: hasPendingSyncWork() ? 'syncing' : 'synced',
+      connectionSource: isQuotaSaverModeEnabled() ? 'server-fallback' : 'firestore',
+    });
+  } else if (probe.reason === 'quota') {
+    setQuotaStorageFlag(Math.max(quotaCooldownMs, INITIAL_QUOTA_COOLDOWN_MS));
+  }
+  return probe;
+};
+
 const requeueFirestoreBackfillIfNeeded = () => {
   const backfill = readFirestoreBackfillState();
   if (backfill.studentIds.length === 0 && !backfill.mainConfig) return false;
@@ -4636,6 +4710,7 @@ export const syncStoreToFirebase = async (_store: TeamStore): Promise<boolean> =
         let deleted = false;
         if (!shouldBypassSdkWrites()) {
           try {
+            recordClientFirestoreOp('delete', 1, 'students');
             await withWriteTimeout(deleteDoc(doc(getDb(), 'students', delId)));
             void safeFetchApiJson(`/api/students/${encodeURIComponent(delId)}?skipFirestore=1`, {
               method: 'DELETE',
@@ -4677,6 +4752,7 @@ export const syncStoreToFirebase = async (_store: TeamStore): Promise<boolean> =
         let deletedPending = false;
         if (!shouldBypassSdkWrites()) {
           try {
+            recordClientFirestoreOp('delete', 1, 'pending');
             await withWriteTimeout(deleteDoc(doc(getDb(), 'pending_students', delPendingId)));
             void safeFetchApiJson(`/api/pending-students?id=${encodeURIComponent(delPendingId)}&skipFirestore=1`, {
               method: 'DELETE',
@@ -4719,6 +4795,7 @@ export const syncStoreToFirebase = async (_store: TeamStore): Promise<boolean> =
         let deletedEx = false;
         if (!shouldBypassSdkWrites()) {
           try {
+            recordClientFirestoreOp('delete', 1, 'library');
             await withWriteTimeout(deleteDoc(doc(getDb(), 'exercise_library', delExId)));
             deletedEx = true;
             deletedExIdsToRelay.push(delExId);
@@ -4804,6 +4881,7 @@ export const syncStoreToFirebase = async (_store: TeamStore): Promise<boolean> =
             return;
           }
           try {
+            recordClientFirestoreOp('write', 1, 'library');
             await withWriteTimeout(setDoc(doc(getDb(), 'exercise_library', docId), payload));
             sdkWriteDegradedUntil = 0;
             sdkSyncedExercises.push(payload);
@@ -4904,6 +4982,7 @@ export const syncStoreToFirebase = async (_store: TeamStore): Promise<boolean> =
         let deletedTpl = false;
         if (!shouldBypassSdkWrites()) {
           try {
+            recordClientFirestoreOp('delete', 1, 'templates');
             await withWriteTimeout(deleteDoc(doc(getDb(), 'workout_templates', delTplId)));
             deletedTpl = true;
             deletedTplIdsToRelay.push(delTplId);
@@ -4986,6 +5065,7 @@ export const syncStoreToFirebase = async (_store: TeamStore): Promise<boolean> =
             return;
           }
           try {
+            recordClientFirestoreOp('write', 1, 'templates');
             await withWriteTimeout(setDoc(doc(getDb(), 'workout_templates', tplId), payload));
             sdkWriteDegradedUntil = 0;
             sdkSyncedTemplates.push(payload);
@@ -5133,6 +5213,7 @@ export const syncStoreToFirebase = async (_store: TeamStore): Promise<boolean> =
             return;
           }
           try {
+            recordClientFirestoreOp('write', 1, 'students');
             await withWriteTimeout(setDoc(doc(getDb(), 'students', id), payload));
             sdkWriteDegradedUntil = 0;
             sdkSucceededPayloads.push(payload);
@@ -5256,6 +5337,7 @@ export const syncStoreToFirebase = async (_store: TeamStore): Promise<boolean> =
       let mainWrittenDirectly = false;
       if (!shouldBypassSdkWrites()) {
         try {
+          recordClientFirestoreOp('write', 1, 'main');
           await withWriteTimeout(setDoc(doc(getDb(), 'team_config', 'main_store'), cleanFirestorePayload));
           sdkWriteDegradedUntil = 0;
           mainWrittenDirectly = true;
@@ -5878,7 +5960,7 @@ const startStoreRestFallbackPolling = (
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
     void refreshStoreFromServer(onUpdate, { force: false, filterStudentId });
-  }, 120_000);
+  }, isQuotaSaverModeEnabled() ? 180_000 : 120_000);
 };
 
 const attachStoreListeners = (
@@ -5889,8 +5971,11 @@ const attachStoreListeners = (
   detachStoreSdkListeners(true);
   if (token !== storeSubToken) return;
 
-  if (isFirestoreSdkUnavailable()) {
-    startStoreRestFallbackPolling(onUpdate, filterStudentId);
+  if (isFirestoreSdkUnavailable() || isQuotaSaverModeEnabled()) {
+    if (isQuotaSaverModeEnabled()) {
+      void pauseFirestoreNetwork();
+    }
+    startStoreRestFallbackPolling(onUpdate, filterStudentId, { skipImmediate: isQuotaSaverModeEnabled() });
     return;
   }
 
@@ -5948,6 +6033,7 @@ const attachStoreListeners = (
         await Promise.all(
           batchIds.map(async (id) => {
             try {
+              recordClientFirestoreOp('read', 1, 'students');
               const snap = await getDoc(doc(getDb(), 'students', id));
               if (snap.exists()) {
                 const stData = snap.data() as Student;
@@ -5988,6 +6074,9 @@ const attachStoreListeners = (
       if (token !== storeSubToken) return;
       if (!snapshot.exists()) return;
       if (snapshot.metadata.hasPendingWrites) return;
+      if (!snapshot.metadata.fromCache) {
+        recordClientFirestoreOp('read', 1, 'main');
+      }
 
       lastRemoteMainStoreRaw = snapshot.data() as Partial<TeamStore>;
       try {
@@ -6035,6 +6124,9 @@ const attachStoreListeners = (
           if (token !== storeSubToken) return;
           if (snapshot.metadata.hasPendingWrites) return;
           if (!snapshot.exists()) return;
+          if (!snapshot.metadata.fromCache) {
+            recordClientFirestoreOp('read', 1, 'students');
+          }
 
           const stData = snapshot.data() as Student;
           if (stData && stData.id) {
@@ -6064,6 +6156,10 @@ const attachStoreListeners = (
           if (token !== storeSubToken) return;
           if (snapshot.metadata.hasPendingWrites) return;
           if (snapshot.empty && remoteStudentDocsMap.size === 0) return;
+          if (!snapshot.metadata.fromCache) {
+            const changes = snapshot.docChanges().length;
+            recordClientFirestoreOp('read', Math.max(1, changes), 'students');
+          }
 
           snapshot.forEach((d) => {
             const stData = d.data() as Student;
@@ -6112,6 +6208,10 @@ const attachStoreListeners = (
         (snapshot) => {
           if (token !== storeSubToken) return;
           if (snapshot.metadata.hasPendingWrites) return;
+          if (!snapshot.metadata.fromCache) {
+            const changes = snapshot.docChanges().length;
+            recordClientFirestoreOp('read', Math.max(1, changes), 'pending');
+          }
           remotePendingDocsMap.clear();
           snapshot.forEach((d) => {
             const pData = d.data() as PendingStudent;
@@ -6148,6 +6248,10 @@ const attachStoreListeners = (
           if (token !== storeSubToken) return;
           if (snapshot.metadata.hasPendingWrites) return;
           if (snapshot.empty && remoteExerciseDocsMap.size === 0) return;
+          if (!snapshot.metadata.fromCache) {
+            const changes = snapshot.docChanges().length;
+            recordClientFirestoreOp('read', Math.max(1, changes), 'library');
+          }
 
           remoteExerciseDocsMap.clear();
           snapshot.forEach((d) => {
@@ -6185,6 +6289,10 @@ const attachStoreListeners = (
           if (token !== storeSubToken) return;
           if (snapshot.metadata.hasPendingWrites) return;
           if (snapshot.empty && remoteTemplateDocsMap.size === 0) return;
+          if (!snapshot.metadata.fromCache) {
+            const changes = snapshot.docChanges().length;
+            recordClientFirestoreOp('read', Math.max(1, changes), 'templates');
+          }
 
           remoteTemplateDocsMap.clear();
           snapshot.forEach((d) => {
@@ -6236,6 +6344,10 @@ const attachChatListener = (
     q,
     (snapshot) => {
       if (token !== chatSubToken) return;
+      if (!snapshot.metadata.fromCache && !snapshot.metadata.hasPendingWrites) {
+        const changes = snapshot.docChanges().length;
+        recordClientFirestoreOp('read', Math.max(1, changes), 'chat');
+      }
       lastChatSnapshotAt = Date.now();
       const msgs: ChatMessage[] = [];
       snapshot.forEach((d) => {
@@ -6355,7 +6467,7 @@ const scheduleRemoteFlush = (immediate?: boolean) => {
       return;
     }
     void flushPendingStoreSync();
-  }, quotaBlocked ? 1800 : REMOTE_SYNC_DEBOUNCE_MS);
+  }, quotaBlocked ? 1800 : isQuotaSaverModeEnabled() ? 8000 : REMOTE_SYNC_DEBOUNCE_MS);
 };
 
 // Atomic single-student updater: guarantees no cross-student overwriting and writes ONLY /students/{studentId}

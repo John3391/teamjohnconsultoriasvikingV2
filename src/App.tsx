@@ -69,6 +69,7 @@ import {
   AppUpdateState,
 } from './utils/appUpdater';
 import { runDailyIndexedDbBackupIfDue } from './utils/firebaseStorageBackup';
+import { estimateStoreSyncFootprint } from './utils/firebaseQuota';
 
 import { Header } from './components/Header';
 import { Sidebar, type ViewType } from './components/Sidebar';
@@ -78,6 +79,7 @@ import { MediaModal } from './components/MediaModal';
 import { AppDialogHost, appConfirm, appToast } from './components/AppDialogHost';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { ForceChangePasswordModal } from './components/ForceChangePasswordModal';
+import { SyncDiagnosticsModal } from './components/SyncDiagnosticsModal';
 import { Utensils, Calculator, Disc } from 'lucide-react';
 import { LoginView } from './views/LoginView';
 
@@ -312,6 +314,12 @@ export default function App() {
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [syncStatus, setSyncStatus] = useState<SyncStatus>(getSyncStatus);
   const [appUpdate, setAppUpdate] = useState<AppUpdateState>(getAppUpdateState);
+  const [showSyncDiagnostics, setShowSyncDiagnostics] = useState<boolean>(false);
+
+  const quotaFootprint = useMemo(
+    () => (session?.r === 'a' ? undefined : estimateStoreSyncFootprint(store)),
+    [session?.r, store]
+  );
 
   const [pendingDirectAccess, setPendingDirectAccess] = useState<{
     studentId: string;
@@ -1551,6 +1559,8 @@ export default function App() {
           pendingSyncCount={syncStatus.pendingCount}
           lastSyncedAt={syncStatus.lastSyncedAt}
           syncPhase={syncStatus.phase}
+          syncConnectionSource={syncStatus.connectionSource}
+          quotaFootprint={quotaFootprint}
           updateAvailable={appUpdate.updateAvailable}
           applyingUpdate={appUpdate.applyingUpdate}
           onToggleSidebar={handleToggleSidebar}
@@ -1581,6 +1591,7 @@ export default function App() {
             navigateTo('dieta');
           }}
           onRefreshSync={handleRefreshSync}
+          onOpenSyncDiagnostics={() => setShowSyncDiagnostics(true)}
           onApplyAppUpdate={() =>
             void applyAppUpdate(async () => {
               await Promise.all([flushPendingStoreSync(), flushPendingChatOutbox()]);
@@ -2070,6 +2081,16 @@ export default function App() {
             onLogout={handleLogout}
           />
         )}
+
+      {session?.r !== 'a' && (
+        <SyncDiagnosticsModal
+          isOpen={showSyncDiagnostics}
+          onClose={() => setShowSyncDiagnostics(false)}
+          onRefreshStore={() => {
+            void refreshStoreFromServer(applyStoreCommit, { force: true });
+          }}
+        />
+      )}
 
       <OfflineIndicator restTargetTime={restTargetTime} />
       <AppDialogHost />

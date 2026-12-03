@@ -250,6 +250,60 @@ export function resetServerFirestoreQuota() {
   serverFirestoreQuotaCooldownMs = INITIAL_SERVER_QUOTA_COOLDOWN_MS;
 }
 
+function getServerPacificDayKey(): string {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Los_Angeles',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date());
+  } catch {
+    return new Date().toISOString().slice(0, 10);
+  }
+}
+
+const serverQuotaStats = {
+  dayKey: getServerPacificDayKey(),
+  reads: 0,
+  writes: 0,
+  deletes: 0,
+  updatedAt: new Date().toISOString(),
+};
+
+function ensureCurrentQuotaDay() {
+  const today = getServerPacificDayKey();
+  if (serverQuotaStats.dayKey !== today) {
+    serverQuotaStats.dayKey = today;
+    serverQuotaStats.reads = 0;
+    serverQuotaStats.writes = 0;
+    serverQuotaStats.deletes = 0;
+    serverQuotaStats.updatedAt = new Date().toISOString();
+  }
+}
+
+function recordServerFirestoreOp(op: 'read' | 'write' | 'delete', count = 1) {
+  const n = Math.max(0, Math.floor(count));
+  if (n <= 0) return;
+  ensureCurrentQuotaDay();
+  if (op === 'read') serverQuotaStats.reads += n;
+  else if (op === 'write') serverQuotaStats.writes += n;
+  else if (op === 'delete') serverQuotaStats.deletes += n;
+  serverQuotaStats.updatedAt = new Date().toISOString();
+}
+
+export function getServerFirestoreQuotaUsage() {
+  ensureCurrentQuotaDay();
+  return {
+    dayKey: serverQuotaStats.dayKey,
+    reads: serverQuotaStats.reads,
+    writes: serverQuotaStats.writes,
+    deletes: serverQuotaStats.deletes,
+    quotaBlocked: isServerFirestoreQuotaBlocked(),
+    updatedAt: serverQuotaStats.updatedAt,
+  };
+}
+
 function getFreshMemory<T = any>(key: string): T | null {
   const entry = memoryCache.get(key);
   if (!entry) return null;
@@ -335,6 +389,7 @@ export async function readDocWithCache<T = Record<string, any>>(
     )}?key=${encodeURIComponent(cfg.apiKey)}`;
 
     try {
+      recordServerFirestoreOp('read', 1);
       const res = await fetchWithTimeout(url, { cache: 'no-store' }, 8000);
       if (res.status === 404) {
         return { ok: true, data: null, source: 'firestore' };
@@ -502,6 +557,7 @@ export async function listCollectionWithCache<T = Record<string, any>>(
         if (!json?.nextPageToken) break;
         pageToken = json.nextPageToken;
       }
+      recordServerFirestoreOp('read', Math.max(1, docs.length));
       resetServerFirestoreQuota();
       setMemory(cacheKey, docs);
       if (hasKvConfigured()) {
@@ -621,6 +677,7 @@ export async function writeDocWithCache(
   )}?key=${encodeURIComponent(cfg.apiKey)}`;
 
   try {
+    recordServerFirestoreOp('write', 1);
     const body = JSON.stringify(toFirestoreDocumentFields(data));
     const res = await fetchWithTimeout(
       url,
@@ -756,6 +813,7 @@ export async function deleteDocWithCache(
   )}?key=${encodeURIComponent(cfg.apiKey)}`;
 
   try {
+    recordServerFirestoreOp('delete', 1);
     const res = await fetchWithTimeout(url, { method: 'DELETE' }, 8000);
     if (res.status === 404) {
       return { ok: true, firestoreSynced: true, kvSynced };
