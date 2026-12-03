@@ -10,6 +10,8 @@ import {
   writeDocWithCache,
 } from '../_lib/dbSync.ts';
 
+const getUtf8Bytes = (text: string): number => Buffer.byteLength(text, 'utf8');
+
 function sanitizeStudentForFirestore(
   raw: Record<string, any>,
   studentId: string
@@ -63,7 +65,7 @@ function sanitizeStudentForFirestore(
     out.phone = String(out.phone).slice(0, 40);
   }
   if (typeof out.photo === 'string') {
-    if (out.photo.length > 500_000) out.photo = null;
+    if (out.photo.length > 480_000) out.photo = null;
   } else if (out.photo !== null && out.photo !== undefined) {
     out.photo = null;
   }
@@ -76,6 +78,56 @@ function sanitizeStudentForFirestore(
   if (Array.isArray(out.logs)) {
     out.logs = out.logs.slice(-5000);
   }
+
+  try {
+    const SAFE_UTF8_TARGET = 840_000;
+    const measureBytes = () => getUtf8Bytes(JSON.stringify(out));
+    if (typeof out.photo === 'string' && out.photo.startsWith('data:image/') && measureBytes() > 550_000) {
+      out.photo = null;
+    }
+    if (measureBytes() > SAFE_UTF8_TARGET) {
+      if (out.dietPlan && typeof out.dietPlan === 'object') {
+        if (Array.isArray(out.dietPlan.versions)) out.dietPlan.versions = out.dietPlan.versions.slice(0, 2);
+        if (Array.isArray(out.dietPlan.auditLog)) out.dietPlan.auditLog = out.dietPlan.auditLog.slice(0, 5);
+      }
+      if (Array.isArray(out.workoutDeliveryNotifications)) {
+        out.workoutDeliveryNotifications = out.workoutDeliveryNotifications.slice(0, 5);
+      }
+      if (Array.isArray(out.weeks)) {
+        out.weeks = out.weeks.map((w: any) =>
+          w && Array.isArray(w.activityLog) && w.activityLog.length > 5
+            ? { ...w, activityLog: w.activityLog.slice(0, 5) }
+            : w
+        );
+      }
+      if (Array.isArray(out.habitLogs) && out.habitLogs.length > 60) out.habitLogs = out.habitLogs.slice(-60);
+      if (Array.isArray(out.mealLogs) && out.mealLogs.length > 60) out.mealLogs = out.mealLogs.slice(-60);
+      if (Array.isArray(out.bwLogs) && out.bwLogs.length > 120) out.bwLogs = out.bwLogs.slice(-120);
+      if (out.pay && Array.isArray(out.pay.hist) && out.pay.hist.length > 24) out.pay.hist = out.pay.hist.slice(-24);
+      if (Array.isArray(out.athleteNotes) && out.athleteNotes.length > 15) out.athleteNotes = out.athleteNotes.slice(0, 15);
+    }
+    for (const maxLogs of [500, 250, 100, 50]) {
+      if (measureBytes() <= SAFE_UTF8_TARGET) break;
+      if (Array.isArray(out.logs) && out.logs.length > maxLogs) {
+        out.logs = out.logs.slice(-maxLogs);
+      }
+    }
+    if (measureBytes() > SAFE_UTF8_TARGET && out.dietPlan && typeof out.dietPlan === 'object') {
+      out.dietPlan = { ...out.dietPlan, versions: [], auditLog: [] };
+    }
+    if (measureBytes() > SAFE_UTF8_TARGET && Array.isArray(out.weeks)) {
+      out.weeks = out.weeks.map((w: any) =>
+        w && Array.isArray(w.activityLog) && w.activityLog.length > 0 ? { ...w, activityLog: [] } : w
+      );
+    }
+    for (const maxWeeks of [24, 12, 6]) {
+      if (measureBytes() <= SAFE_UTF8_TARGET) break;
+      if (Array.isArray(out.weeks) && out.weeks.length > maxWeeks) {
+        out.weeks = out.weeks.slice(-maxWeeks);
+      }
+    }
+  } catch {}
+
   return out;
 }
 

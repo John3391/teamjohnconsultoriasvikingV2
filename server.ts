@@ -1851,6 +1851,8 @@ ${
     }
   });
 
+  const getUtf8Bytes = (text: string): number => Buffer.byteLength(text, 'utf8');
+
   const buildSlimStudentSummary = (st: Record<string, any>): Record<string, any> => ({
     id: st.id,
     name: st.name || 'Aluno',
@@ -1858,11 +1860,18 @@ ${
     ph: st.ph || '',
     mod: st.mod || 'Powerlifting',
     ...(st.division ? { division: st.division } : {}),
-    ...(Array.isArray(st.tags) && st.tags.length > 0 ? { tags: st.tags.slice(0, 15) } : {}),
+    ...(Array.isArray(st.tags) && st.tags.length > 0 ? { tags: st.tags.slice(0, 10) } : {}),
     bw: typeof st.bw === 'number' ? st.bw : 80,
     rm: st.rm && typeof st.rm === 'object' ? st.rm : { Agachamento: 0, Supino: 0, Terra: 0 },
     ...(st.rmTargets ? { rmTargets: st.rmTargets } : {}),
-    ...(st.pay ? { pay: st.pay } : {}),
+    ...(st.pay
+      ? {
+          pay: {
+            ...st.pay,
+            hist: Array.isArray(st.pay.hist) ? st.pay.hist.slice(-6) : [],
+          },
+        }
+      : {}),
     ...(st.seen ? { seen: st.seen } : {}),
     ...(st.ps ? { ps: st.ps } : {}),
     ...(st.lastWorkoutDate ? { lastWorkoutDate: st.lastWorkoutDate } : {}),
@@ -1897,21 +1906,44 @@ ${
       .filter((s: any) => s && s.id)
       .map((s: any) => buildSlimStudentSummary(s));
 
+    const slimTemplates = Array.isArray(mainStore?.templates)
+      ? mainStore.templates.map((tpl: any) =>
+          tpl && tpl.id
+            ? {
+                id: tpl.id,
+                name: tpl.name,
+                modality: tpl.modality,
+                phase: tpl.phase,
+                weeksCount: Array.isArray(tpl.weeks) ? tpl.weeks.length : tpl.weeksCount || 0,
+                tags: tpl.tags,
+                updatedAt: tpl.updatedAt,
+                weeks: [],
+                templateSummaryOnly: true,
+              }
+            : tpl
+        )
+      : undefined;
+
     const payload: Record<string, any> = {
       ...mainStore,
       studentIds,
       students: slimStudents,
+      ...(slimTemplates ? { templates: slimTemplates } : {}),
     };
 
-    // Guard strictly under Firestore 1 MiB document limit (~750 KB safe ceiling)
-    if (JSON.stringify(payload).length > 750_000) {
+    // Guard strictly under Firestore 1 MiB UTF-8 byte ceiling
+    if (getUtf8Bytes(JSON.stringify(payload)) > 550_000) {
       payload.students = slimStudents.map((s: any) => ({
         id: s.id,
         name: s.name,
         user: s.user,
         ph: s.ph,
         mod: s.mod,
+        bw: s.bw,
         rm: s.rm,
+        ...(s.accessToken ? { accessToken: s.accessToken } : {}),
+        ...(typeof s.blocked === 'boolean' ? { blocked: s.blocked } : {}),
+        ...(typeof s.mustChangePassword === 'boolean' ? { mustChangePassword: s.mustChangePassword } : {}),
         updatedAt: s.updatedAt,
         photo: null,
         weeks: [],
@@ -1919,7 +1951,7 @@ ${
         rosterSummaryOnly: true,
       }));
     }
-    if (JSON.stringify(payload).length > 750_000 && Array.isArray(payload.lib)) {
+    if (getUtf8Bytes(JSON.stringify(payload)) > 650_000 && Array.isArray(payload.lib)) {
       payload.lib = payload.lib.map((ex: any) => {
         if (ex && typeof ex.im === 'string' && ex.im.startsWith('data:image/')) {
           const { im: _droppedIm, ...rest } = ex;
@@ -1928,22 +1960,20 @@ ${
         return ex;
       });
     }
-    if (JSON.stringify(payload).length > 750_000 && Array.isArray(payload.templates)) {
-      payload.templates = payload.templates.map((tpl: any) =>
-        tpl && tpl.id
-          ? {
-              id: tpl.id,
-              name: tpl.name,
-              modality: tpl.modality,
-              phase: tpl.phase,
-              weeksCount: Array.isArray(tpl.weeks) ? tpl.weeks.length : tpl.weeksCount || 0,
-              tags: tpl.tags,
-              updatedAt: tpl.updatedAt,
-              weeks: [],
-              templateSummaryOnly: true,
-            }
-          : tpl
-      );
+    if (getUtf8Bytes(JSON.stringify(payload)) > 780_000) {
+      payload.students = slimStudents.map((s: any) => ({
+        id: s.id,
+        name: s.name,
+        user: s.user,
+        ph: s.ph,
+        mod: s.mod,
+        rm: { Agachamento: 0, Supino: 0, Terra: 0 },
+        updatedAt: s.updatedAt,
+        photo: null,
+        weeks: [],
+        logs: [],
+        rosterSummaryOnly: true,
+      }));
     }
     return payload;
   };
@@ -2037,13 +2067,62 @@ ${
     if (out.email !== undefined && out.email !== null) out.email = String(out.email).slice(0, 160);
     if (out.phone !== undefined && out.phone !== null) out.phone = String(out.phone).slice(0, 40);
     if (typeof out.photo === 'string') {
-      if (out.photo.length > 500_000) out.photo = null;
+      if (out.photo.length > 480_000) out.photo = null;
     } else if (out.photo !== null && out.photo !== undefined) {
       out.photo = null;
     }
     if (Array.isArray(out.tags)) out.tags = out.tags.slice(0, 50).map((t: any) => String(t ?? '').slice(0, 60));
     if (Array.isArray(out.weeks)) out.weeks = out.weeks.slice(-200);
     if (Array.isArray(out.logs)) out.logs = out.logs.slice(-5000);
+
+    try {
+      const SAFE_UTF8_TARGET = 840_000;
+      const measureBytes = () => getUtf8Bytes(JSON.stringify(out));
+      if (typeof out.photo === 'string' && out.photo.startsWith('data:image/') && measureBytes() > 550_000) {
+        out.photo = null;
+      }
+      if (measureBytes() > SAFE_UTF8_TARGET) {
+        if (out.dietPlan && typeof out.dietPlan === 'object') {
+          if (Array.isArray(out.dietPlan.versions)) out.dietPlan.versions = out.dietPlan.versions.slice(0, 2);
+          if (Array.isArray(out.dietPlan.auditLog)) out.dietPlan.auditLog = out.dietPlan.auditLog.slice(0, 5);
+        }
+        if (Array.isArray(out.workoutDeliveryNotifications)) {
+          out.workoutDeliveryNotifications = out.workoutDeliveryNotifications.slice(0, 5);
+        }
+        if (Array.isArray(out.weeks)) {
+          out.weeks = out.weeks.map((w: any) =>
+            w && Array.isArray(w.activityLog) && w.activityLog.length > 5
+              ? { ...w, activityLog: w.activityLog.slice(0, 5) }
+              : w
+          );
+        }
+        if (Array.isArray(out.habitLogs) && out.habitLogs.length > 60) out.habitLogs = out.habitLogs.slice(-60);
+        if (Array.isArray(out.mealLogs) && out.mealLogs.length > 60) out.mealLogs = out.mealLogs.slice(-60);
+        if (Array.isArray(out.bwLogs) && out.bwLogs.length > 120) out.bwLogs = out.bwLogs.slice(-120);
+        if (out.pay && Array.isArray(out.pay.hist) && out.pay.hist.length > 24) out.pay.hist = out.pay.hist.slice(-24);
+        if (Array.isArray(out.athleteNotes) && out.athleteNotes.length > 15) out.athleteNotes = out.athleteNotes.slice(0, 15);
+      }
+      for (const maxLogs of [500, 250, 100, 50]) {
+        if (measureBytes() <= SAFE_UTF8_TARGET) break;
+        if (Array.isArray(out.logs) && out.logs.length > maxLogs) {
+          out.logs = out.logs.slice(-maxLogs);
+        }
+      }
+      if (measureBytes() > SAFE_UTF8_TARGET && out.dietPlan && typeof out.dietPlan === 'object') {
+        out.dietPlan = { ...out.dietPlan, versions: [], auditLog: [] };
+      }
+      if (measureBytes() > SAFE_UTF8_TARGET && Array.isArray(out.weeks)) {
+        out.weeks = out.weeks.map((w: any) =>
+          w && Array.isArray(w.activityLog) && w.activityLog.length > 0 ? { ...w, activityLog: [] } : w
+        );
+      }
+      for (const maxWeeks of [24, 12, 6]) {
+        if (measureBytes() <= SAFE_UTF8_TARGET) break;
+        if (Array.isArray(out.weeks) && out.weeks.length > maxWeeks) {
+          out.weeks = out.weeks.slice(-maxWeeks);
+        }
+      }
+    } catch {}
     return out;
   };
 
@@ -3091,11 +3170,15 @@ ${
     }
   });
 
+  const studentLastRemoteReadAt = new Map<string, number>();
+  const STUDENT_REMOTE_READ_TTL_MS = 300_000;
+
   app.get('/api/students/:studentId', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     try {
       let studentId = String(req.params.studentId || '').trim();
       if (!isSafeEntityId(studentId)) return res.status(400).json({ error: 'studentId inválido.' });
+      const fresh = String(req.query.fresh || '') === '1';
       const store = readStudentsStore();
       let localRecord = store[studentId] || null;
 
@@ -3126,7 +3209,19 @@ ${
         }
       }
 
-      const remoteRes = await readDocWithCache<Record<string, any>>('students', studentId);
+      const lastReadAt = studentLastRemoteReadAt.get(studentId) || 0;
+      const hasFullLocal = Boolean(localRecord?.student && !localRecord.student.rosterSummaryOnly);
+      const shouldQueryFirestore =
+        fresh || !hasFullLocal || Date.now() - lastReadAt > STUDENT_REMOTE_READ_TTL_MS;
+
+      const remoteRes = shouldQueryFirestore
+        ? await readDocWithCache<Record<string, any>>('students', studentId, { bypassMemory: fresh })
+        : { ok: true, data: null, source: 'express-cache' as const, quotaExceeded: false };
+
+      if (shouldQueryFirestore && remoteRes.ok && !remoteRes.quotaExceeded) {
+        studentLastRemoteReadAt.set(studentId, Date.now());
+      }
+
       const chosen =
         remoteRes.data && localRecord?.student
           ? (remoteRes.data.updatedAt || '') >= (localRecord.student.updatedAt || '')

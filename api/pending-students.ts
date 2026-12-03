@@ -122,13 +122,13 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       const skipFirestore = Boolean(body?.skipFirestore);
       const [mainRes, studentsRes, pendingRes] = await Promise.all([
         readDocWithCache<Record<string, any>>('team_config', 'main_store', {
-          bypassMemory: !skipFirestore,
+          bypassMemory: false,
         }),
         listCollectionWithCache<Record<string, any>>('students', {
-          bypassMemory: !skipFirestore,
+          bypassMemory: false,
         }),
         listCollectionWithCache<Record<string, any>>('pending_students', {
-          bypassMemory: !skipFirestore,
+          bypassMemory: false,
         }),
       ]);
 

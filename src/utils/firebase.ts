@@ -468,7 +468,7 @@ export async function checkFirestoreConnectivity(): Promise<{ ok: boolean; reaso
     }
     const msg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
     if (msg.includes('resource-exhausted') || msg.includes('quota')) {
-      setQuotaStorageFlag(5 * 60 * 1000);
+      setQuotaStorageFlag(15 * 60 * 1000);
       void pauseFirestoreNetwork();
       return { ok: false, reason: 'quota' };
     }
@@ -481,6 +481,53 @@ export async function checkFirestoreConnectivity(): Promise<{ ok: boolean; reaso
     ) {
       return { ok: false, reason: 'offline' };
     }
+    return { ok: false, reason: 'error' };
+  }
+}
+
+export async function probeFirestoreRecovery(): Promise<{ ok: boolean; reason?: 'offline' | 'quota' | 'error' }> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return { ok: false, reason: 'offline' };
+  }
+  if (isFirestoreSdkUnavailable()) {
+    return { ok: false, reason: 'error' };
+  }
+  try {
+    await enqueueNetworkTransition(async () => {
+      if (isFirestoreSdkUnavailable()) return;
+      firestoreNetworkPaused = false;
+      try {
+        await enableNetwork(getDb());
+      } catch (err) {
+        if (isFirestoreInternalAssertionError(err)) {
+          void reportFirestoreInternalFailure(err);
+        }
+      }
+    });
+    await withConnectivityTimeout(getDocFromServer(doc(getDb(), 'team_config', 'main_store')), 6500);
+    clearQuotaStorageFlag();
+    return { ok: true };
+  } catch (error) {
+    if (isFirestoreInternalAssertionError(error)) {
+      void reportFirestoreInternalFailure(error);
+      return { ok: false, reason: 'error' };
+    }
+    const msg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+    if (msg.includes('resource-exhausted') || msg.includes('quota')) {
+      await pauseFirestoreNetwork();
+      return { ok: false, reason: 'quota' };
+    }
+    if (
+      msg.includes('offline') ||
+      msg.includes('unavailable') ||
+      msg.includes('network') ||
+      msg.includes('deadline') ||
+      msg.includes('timeout')
+    ) {
+      await pauseFirestoreNetwork();
+      return { ok: false, reason: 'offline' };
+    }
+    await pauseFirestoreNetwork();
     return { ok: false, reason: 'error' };
   }
 }

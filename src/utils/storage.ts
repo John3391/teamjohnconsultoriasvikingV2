@@ -18,9 +18,11 @@ import {
 import {
   getDb,
   checkFirestoreConnectivity,
+  probeFirestoreRecovery,
   ensureFirestoreNetwork,
   resetFirestoreNetwork,
   pauseFirestoreNetwork,
+  FIRESTORE_QUOTA_BLOCK_KEY,
   isQuotaStorageFlagActive,
   setQuotaStorageFlag,
   clearQuotaStorageFlag,
@@ -2146,9 +2148,116 @@ const UNSYNCED_LIB_KEY = 'tj_local_unsynced_lib_v1';
 const UNSYNCED_TEMPLATES_KEY = 'tj_local_unsynced_templates_v1';
 const CHAT_OUTBOX_KEY = 'tj_chat_outbox_v1';
 const REMOTE_SYNC_DEBOUNCE_MS = 4500; // Coalesces rapid workout/water taps during active sessions
-const INITIAL_QUOTA_COOLDOWN_MS = 5 * 60 * 1000;
-const MAX_QUOTA_COOLDOWN_MS = 30 * 60 * 1000;
-let quotaCooldownMs = INITIAL_QUOTA_COOLDOWN_MS;
+const INITIAL_QUOTA_COOLDOWN_MS = 15 * 60 * 1000;
+const MAX_QUOTA_COOLDOWN_MS = 60 * 60 * 1000;
+const QUOTA_BACKOFF_STORAGE_KEY = 'tj_firestore_quota_backoff_ms';
+const QUOTA_TOAST_AT_KEY = 'tj_firestore_quota_last_toast_at';
+const QUOTA_TOAST_MIN_INTERVAL_MS = 4 * 60 * 60 * 1000;
+const FIRESTORE_BACKFILL_KEY = 'tj_firestore_backfill_v1';
+
+const getUtf8ByteLength = (text: string): number => {
+  try {
+    if (typeof TextEncoder !== 'undefined') {
+      return new TextEncoder().encode(text).length;
+    }
+  } catch {}
+  return unescape(encodeURIComponent(text)).length;
+};
+
+const readPersistedQuotaBackoffMs = (): number => {
+  try {
+    const raw = localStorage.getItem(QUOTA_BACKOFF_STORAGE_KEY);
+    const num = Number(raw);
+    if (Number.isFinite(num) && num >= INITIAL_QUOTA_COOLDOWN_MS) {
+      return Math.min(num, MAX_QUOTA_COOLDOWN_MS);
+    }
+  } catch {}
+  return INITIAL_QUOTA_COOLDOWN_MS;
+};
+
+const writePersistedQuotaBackoffMs = (ms: number) => {
+  try {
+    localStorage.setItem(
+      QUOTA_BACKOFF_STORAGE_KEY,
+      String(Math.max(INITIAL_QUOTA_COOLDOWN_MS, Math.min(ms, MAX_QUOTA_COOLDOWN_MS)))
+    );
+  } catch {}
+};
+
+const clearPersistedQuotaBackoffMs = () => {
+  try {
+    localStorage.removeItem(QUOTA_BACKOFF_STORAGE_KEY);
+  } catch {}
+};
+
+const getRemainingQuotaBlockMs = (): number => {
+  try {
+    const raw =
+      localStorage.getItem(FIRESTORE_QUOTA_BLOCK_KEY) ||
+      sessionStorage.getItem(FIRESTORE_QUOTA_BLOCK_KEY);
+    const until = Number(raw);
+    if (Number.isFinite(until) && until > Date.now()) {
+      return until - Date.now();
+    }
+  } catch {}
+  return 0;
+};
+
+const shouldShowQuotaToastNow = (): boolean => {
+  if (quotaToastShown) return false;
+  try {
+    const raw = localStorage.getItem(QUOTA_TOAST_AT_KEY);
+    const last = Number(raw);
+    if (Number.isFinite(last) && Date.now() - last < QUOTA_TOAST_MIN_INTERVAL_MS) {
+      quotaToastShown = true;
+      return false;
+    }
+  } catch {}
+  return true;
+};
+
+const markQuotaToastShownNow = () => {
+  quotaToastShown = true;
+  try {
+    localStorage.setItem(QUOTA_TOAST_AT_KEY, String(Date.now()));
+  } catch {}
+};
+
+const readFirestoreBackfillState = (): { studentIds: string[]; mainConfig: boolean } => {
+  try {
+    const raw = localStorage.getItem(FIRESTORE_BACKFILL_KEY);
+    if (!raw) return { studentIds: [], mainConfig: false };
+    const parsed = JSON.parse(raw);
+    return {
+      studentIds: Array.isArray(parsed?.studentIds)
+        ? parsed.studentIds.filter((x: any) => typeof x === 'string' && x)
+        : [],
+      mainConfig: Boolean(parsed?.mainConfig),
+    };
+  } catch {
+    return { studentIds: [], mainConfig: false };
+  }
+};
+
+const recordFirestoreBackfill = (studentIds: string[], mainConfig: boolean) => {
+  if (studentIds.length === 0 && !mainConfig) return;
+  const cur = readFirestoreBackfillState();
+  const nextIds = Array.from(new Set([...cur.studentIds, ...studentIds]));
+  try {
+    localStorage.setItem(
+      FIRESTORE_BACKFILL_KEY,
+      JSON.stringify({ studentIds: nextIds, mainConfig: cur.mainConfig || mainConfig })
+    );
+  } catch {}
+};
+
+const clearFirestoreBackfill = () => {
+  try {
+    localStorage.removeItem(FIRESTORE_BACKFILL_KEY);
+  } catch {}
+};
+
+let quotaCooldownMs = readPersistedQuotaBackoffMs();
 let quotaProbeTimer: number | null = null;
 const SDK_WRITE_DEGRADED_COOLDOWN_MS = 60_000;
 let sdkWriteDegradedUntil = 0;
@@ -2333,6 +2442,7 @@ export const isRemoteSyncQuotaBlocked = (): boolean => isQuotaStorageFlagActive(
 
 export const clearQuotaCircuitBreaker = () => {
   quotaCooldownMs = INITIAL_QUOTA_COOLDOWN_MS;
+  clearPersistedQuotaBackoffMs();
   if (quotaProbeTimer !== null && typeof window !== 'undefined') {
     window.clearTimeout(quotaProbeTimer);
     quotaProbeTimer = null;
@@ -2342,35 +2452,78 @@ export const clearQuotaCircuitBreaker = () => {
   void ensureFirestoreNetwork();
 };
 
+const requeueFirestoreBackfillIfNeeded = () => {
+  const backfill = readFirestoreBackfillState();
+  if (backfill.studentIds.length === 0 && !backfill.mainConfig) return false;
+  const latest = getLatestStore();
+  let queued = false;
+  if (backfill.studentIds.length > 0) {
+    const byId = new Map(latest.students.map((s) => [s.id, s]));
+    backfill.studentIds.forEach((id) => {
+      const st = byId.get(id);
+      if (st && !pendingStudentMap.has(id)) {
+        pendingStudentMap.set(id, st);
+        queued = true;
+      }
+    });
+  }
+  if (backfill.mainConfig && !pendingMainConfigSync) {
+    pendingMainConfigSync = true;
+    pendingRemoteStore = latest;
+    queued = true;
+  }
+  clearFirestoreBackfill();
+  return queued;
+};
+
 const scheduleQuotaProbe = (delayMs: number) => {
   if (typeof window === 'undefined' || quotaProbeTimer !== null) return;
+  const clampedDelay = Math.max(30_000, Math.min(delayMs, MAX_QUOTA_COOLDOWN_MS + 5000));
   quotaProbeTimer = window.setTimeout(() => {
     quotaProbeTimer = null;
     if (
       (typeof document !== 'undefined' && document.visibilityState === 'hidden') ||
       (typeof navigator !== 'undefined' && navigator.onLine === false)
     ) {
-      scheduleQuotaProbe(60_000);
+      scheduleQuotaProbe(120_000);
       return;
     }
-    clearQuotaStorageFlag();
-    quotaToastShown = false;
-    void ensureFirestoreNetwork();
-    if (activeStoreListenerCallback) {
-      attachStoreListeners(storeSubToken, activeStoreListenerCallback, activeFilterStudentId);
-    }
-    if (hasPendingStoreWork()) {
-      void flushPendingStoreSync();
-    }
-  }, delayMs);
+    void (async () => {
+      // Single lightweight 1-doc connectivity probe before re-attaching collection listeners or flushing batches
+      const probe = await probeFirestoreRecovery();
+      if (probe.ok) {
+        quotaCooldownMs = INITIAL_QUOTA_COOLDOWN_MS;
+        clearPersistedQuotaBackoffMs();
+        quotaToastShown = false;
+        const hasBackfill = requeueFirestoreBackfillIfNeeded();
+        if (activeStoreListenerCallback) {
+          attachStoreListeners(storeSubToken, activeStoreListenerCallback, activeFilterStudentId);
+        }
+        if (hasPendingStoreWork() || hasBackfill) {
+          void flushPendingStoreSync();
+        }
+      } else if (probe.reason === 'quota') {
+        const nextDelay = Math.min(quotaCooldownMs * 2, MAX_QUOTA_COOLDOWN_MS);
+        quotaCooldownMs = nextDelay;
+        writePersistedQuotaBackoffMs(nextDelay);
+        setQuotaStorageFlag(nextDelay);
+        scheduleQuotaProbe(nextDelay + 2000);
+      } else {
+        scheduleQuotaProbe(5 * 60 * 1000);
+      }
+    })();
+  }, clampedDelay);
 };
 
 const tripQuotaCircuitBreaker = () => {
   const alreadyBlocked = isQuotaStorageFlagActive();
-  const activeCooldown = quotaCooldownMs;
+  const activeCooldown = readPersistedQuotaBackoffMs();
+  quotaCooldownMs = activeCooldown;
   if (!alreadyBlocked) {
     setQuotaStorageFlag(activeCooldown);
-    quotaCooldownMs = Math.min(quotaCooldownMs * 2, MAX_QUOTA_COOLDOWN_MS);
+    const nextBackoff = Math.min(activeCooldown * 2, MAX_QUOTA_COOLDOWN_MS);
+    quotaCooldownMs = nextBackoff;
+    writePersistedQuotaBackoffMs(nextBackoff);
   }
   void pauseFirestoreNetwork();
   if (remoteSyncTimer !== null) {
@@ -2382,23 +2535,30 @@ const tripQuotaCircuitBreaker = () => {
     retrySyncTimer = null;
   }
   pendingRemoteStore = null;
+
+  // Keep REST polling active against Express/KV cloud relay while Firestore is resting
+  if (activeStoreListenerCallback) {
+    startStoreRestFallbackPolling(activeStoreListenerCallback, activeFilterStudentId, { skipImmediate: true });
+  }
+
+  // Schedule any pending student/coach saves immediately onto Express/KV cloud relay so nothing stays stuck locally
+  if (hasPendingStoreWork() && !remoteSyncInFlight && !inFlightSyncPromise) {
+    void flushPendingStoreSync();
+  }
+
   updateSyncStatus({
-    phase: 'quota',
-    hasPending:
-      pendingStudentMap.size > 0 ||
-      pendingExerciseMap.size > 0 ||
-      pendingTemplateMap.size > 0 ||
-      pendingMainConfigSync ||
-      readUnsyncedStudentIds().size > 0,
+    phase: hasPendingStoreWork() ? 'syncing' : 'synced',
+    hasPending: hasPendingStoreWork(),
+    connectionSource: 'server-fallback',
   });
 
-  // Schedule a single deduplicated probe without forcing full-collection REST scans
-  scheduleQuotaProbe(activeCooldown + 2000);
+  // Schedule a single deduplicated 1-doc probe (no collection storms!)
+  scheduleQuotaProbe(Math.max(getRemainingQuotaBlockMs(), activeCooldown) + 2000);
 
-  if (!quotaToastShown) {
-    quotaToastShown = true;
+  if (shouldShowQuotaToastNow()) {
+    markQuotaToastShownNow();
     appToast(
-      'Limite temporário de requisições na nuvem. Seus dados estão salvos no dispositivo e a sincronização retomará automaticamente.',
+      'Limite diário do Firebase atingido. O salvamento em nuvem pelo servidor continua funcionando normalmente para todos os alunos.',
       'info'
     );
   }
@@ -2412,14 +2572,21 @@ const buildSlimStudentSummaryForManifest = (st: Student): Student => ({
   photo: null,
   mod: st.mod || 'Powerlifting',
   ...(st.division ? { division: st.division } : {}),
-  ...(Array.isArray(st.tags) && st.tags.length > 0 ? { tags: st.tags.slice(0, 15) } : {}),
+  ...(Array.isArray(st.tags) && st.tags.length > 0 ? { tags: st.tags.slice(0, 10) } : {}),
   ...(Array.isArray(st.athleteNotes) && st.athleteNotes.length > 0
-    ? { athleteNotes: st.athleteNotes.slice(0, 30) }
+    ? { athleteNotes: st.athleteNotes.slice(0, 5) }
     : {}),
   bw: typeof st.bw === 'number' ? st.bw : 80,
   rm: st.rm && typeof st.rm === 'object' ? st.rm : { Agachamento: 0, Supino: 0, Terra: 0 },
   ...(st.rmTargets ? { rmTargets: st.rmTargets } : {}),
-  ...(st.pay ? { pay: st.pay } : {}),
+  ...(st.pay
+    ? {
+        pay: {
+          ...st.pay,
+          hist: Array.isArray(st.pay.hist) ? st.pay.hist.slice(-6) : [],
+        },
+      }
+    : {}),
   ...(st.seen ? { seen: st.seen } : {}),
   ...(st.ps ? { ps: st.ps } : {}),
   ...(st.lastWorkoutDate ? { lastWorkoutDate: st.lastWorkoutDate } : {}),
@@ -2459,17 +2626,32 @@ const compactStoreForRemote = (store: TeamStore): TeamStore => {
 };
 
 // Firestore enforces a strict 1 MiB per-document limit.
-// team_config/main_store stores studentIds + slim roster summaries while full student records live in /students/{id}.
+// team_config/main_store stores studentIds + slim roster summaries while full student records live in /students/{id}
+// and full workout templates live in /workout_templates/{id}.
 const compactMainStoreForFirestore = (store: TeamStore): TeamStore => {
   const compacted = compactStoreForRemote(store);
   const slimStudents = compacted.students.map(buildSlimStudentSummaryForManifest);
+  const slimTemplates = Array.isArray(compacted.templates)
+    ? compacted.templates.map((tpl) => ({
+        id: tpl.id,
+        name: tpl.name,
+        modality: tpl.modality,
+        phase: tpl.phase,
+        weeksCount: Array.isArray(tpl.weeks) ? tpl.weeks.length : (tpl as any).weeksCount || 0,
+        tags: tpl.tags,
+        updatedAt: tpl.updatedAt,
+        weeks: [],
+        templateSummaryOnly: true,
+      }))
+    : undefined;
   const manifest: TeamStore = {
     ...compacted,
     studentIds: Array.from(new Set(compacted.students.map((s) => s.id).filter(Boolean))),
     students: slimStudents,
+    ...(slimTemplates ? { templates: slimTemplates as any } : {}),
   };
   try {
-    if (JSON.stringify(manifest).length > 750_000) {
+    if (getUtf8ByteLength(JSON.stringify(manifest)) > 550_000) {
       manifest.students = slimStudents.map((s) => ({
         id: s.id,
         name: s.name,
@@ -2479,13 +2661,16 @@ const compactMainStoreForFirestore = (store: TeamStore): TeamStore => {
         mod: s.mod,
         bw: s.bw,
         rm: s.rm,
+        ...(s.accessToken ? { accessToken: s.accessToken } : {}),
+        ...(typeof s.blocked === 'boolean' ? { blocked: s.blocked } : {}),
+        ...(typeof s.mustChangePassword === 'boolean' ? { mustChangePassword: s.mustChangePassword } : {}),
         weeks: [],
         logs: [],
         updatedAt: s.updatedAt,
         rosterSummaryOnly: true,
       }));
     }
-    if (JSON.stringify(manifest).length > 750_000 && Array.isArray(manifest.lib)) {
+    if (getUtf8ByteLength(JSON.stringify(manifest)) > 650_000 && Array.isArray(manifest.lib)) {
       // Base64 thumbnails remain safely inside /exercise_library/{id}, Express disk cache, and IndexedDB
       manifest.lib = manifest.lib.map((ex) => {
         if (ex && typeof ex.im === 'string' && ex.im.startsWith('data:image/')) {
@@ -2495,12 +2680,20 @@ const compactMainStoreForFirestore = (store: TeamStore): TeamStore => {
         return ex;
       });
     }
-    if (JSON.stringify(manifest).length > 750_000 && Array.isArray(manifest.templates)) {
-      // Full template weeks live in /workout_templates/{id}, Express disk cache, and IndexedDB
-      manifest.templates = manifest.templates.map((tpl) => ({
-        ...tpl,
+    if (getUtf8ByteLength(JSON.stringify(manifest)) > 780_000) {
+      // Ultra-compact fallback so even 1000+ students stay comfortably under Firestore's 1 MiB ceiling
+      manifest.students = slimStudents.map((s) => ({
+        id: s.id,
+        name: s.name,
+        user: s.user,
+        ph: s.ph,
+        photo: null,
+        mod: s.mod,
+        rm: { Agachamento: 0, Supino: 0, Terra: 0 },
         weeks: [],
-        templateSummaryOnly: true,
+        logs: [],
+        updatedAt: s.updatedAt,
+        rosterSummaryOnly: true,
       })) as any;
     }
   } catch {}
@@ -3963,10 +4156,16 @@ const prepareOutgoingStudentPayload = (student: Student): Student => {
     }
   }
 
-  // Protect prescribed & executed workouts against Firestore's 1 MiB document size ceiling
+  // Protect prescribed & executed workouts against Firestore's strict 1 MiB UTF-8 byte ceiling
   // by progressively trimming secondary bloat (version snapshots, thumbnails, old logs) if needed.
   try {
-    if (JSON.stringify(cleanPayload).length > 750_000) {
+    const SAFE_UTF8_TARGET = 820_000;
+    const measurePayloadBytes = () => getUtf8ByteLength(JSON.stringify(cleanPayload));
+
+    if (typeof cleanPayload.photo === 'string' && cleanPayload.photo.startsWith('data:image/') && measurePayloadBytes() > 550_000) {
+      cleanPayload.photo = null;
+    }
+    if (measurePayloadBytes() > SAFE_UTF8_TARGET) {
       if (cleanPayload.dietPlan) {
         if (Array.isArray(cleanPayload.dietPlan.versions)) {
           cleanPayload.dietPlan.versions = cleanPayload.dietPlan.versions.slice(0, 2);
@@ -3985,19 +4184,46 @@ const prepareOutgoingStudentPayload = (student: Student): Student => {
             : w
         );
       }
-      if (JSON.stringify(cleanPayload).length > 750_000 && typeof cleanPayload.photo === 'string' && cleanPayload.photo.startsWith('data:image/')) {
-        cleanPayload.photo = null;
+    }
+    if (measurePayloadBytes() > SAFE_UTF8_TARGET) {
+      if (Array.isArray(cleanPayload.habitLogs) && cleanPayload.habitLogs.length > 60) {
+        cleanPayload.habitLogs = cleanPayload.habitLogs.slice(-60);
       }
-      if (JSON.stringify(cleanPayload).length > 750_000) {
-        if (Array.isArray(cleanPayload.habitLogs) && cleanPayload.habitLogs.length > 60) {
-          cleanPayload.habitLogs = cleanPayload.habitLogs.slice(-60);
-        }
-        if (Array.isArray(cleanPayload.mealLogs) && cleanPayload.mealLogs.length > 60) {
-          cleanPayload.mealLogs = cleanPayload.mealLogs.slice(-60);
-        }
+      if (Array.isArray(cleanPayload.mealLogs) && cleanPayload.mealLogs.length > 60) {
+        cleanPayload.mealLogs = cleanPayload.mealLogs.slice(-60);
       }
-      if (JSON.stringify(cleanPayload).length > 750_000 && Array.isArray(cleanPayload.logs) && cleanPayload.logs.length > 500) {
-        cleanPayload.logs = cleanPayload.logs.slice(-500);
+      if (Array.isArray(cleanPayload.bwLogs) && cleanPayload.bwLogs.length > 120) {
+        cleanPayload.bwLogs = cleanPayload.bwLogs.slice(-120);
+      }
+      if (cleanPayload.pay && Array.isArray(cleanPayload.pay.hist) && cleanPayload.pay.hist.length > 24) {
+        cleanPayload.pay.hist = cleanPayload.pay.hist.slice(-24);
+      }
+      if (Array.isArray(cleanPayload.athleteNotes) && cleanPayload.athleteNotes.length > 15) {
+        cleanPayload.athleteNotes = cleanPayload.athleteNotes.slice(0, 15);
+      }
+    }
+    for (const maxLogs of [500, 250, 100, 50]) {
+      if (measurePayloadBytes() <= SAFE_UTF8_TARGET) break;
+      if (Array.isArray(cleanPayload.logs) && cleanPayload.logs.length > maxLogs) {
+        cleanPayload.logs = cleanPayload.logs.slice(-maxLogs);
+      }
+    }
+    if (measurePayloadBytes() > SAFE_UTF8_TARGET && cleanPayload.dietPlan) {
+      cleanPayload.dietPlan = {
+        ...cleanPayload.dietPlan,
+        versions: [],
+        auditLog: [],
+      };
+    }
+    if (measurePayloadBytes() > SAFE_UTF8_TARGET && Array.isArray(cleanPayload.weeks)) {
+      cleanPayload.weeks = cleanPayload.weeks.map((w) =>
+        Array.isArray(w.activityLog) && w.activityLog.length > 0 ? { ...w, activityLog: [] } : w
+      );
+    }
+    for (const maxWeeks of [24, 12, 6]) {
+      if (measurePayloadBytes() <= SAFE_UTF8_TARGET) break;
+      if (Array.isArray(cleanPayload.weeks) && cleanPayload.weeks.length > maxWeeks) {
+        cleanPayload.weeks = cleanPayload.weeks.slice(-maxWeeks);
       }
     }
   } catch {}
@@ -4103,9 +4329,10 @@ const writeStudentDocToFirebase = async (
 
 const syncPendingToExpressCacheOnly = async (): Promise<boolean> => {
   remoteSyncInFlight = true;
-  updateSyncStatus({ phase: 'syncing', hasPending: true });
+  updateSyncStatus({ phase: 'syncing', hasPending: true, connectionSource: 'server-fallback' });
 
   const syncedStudentIds: string[] = [];
+  let mainSyncedToExpress = false;
   let hadPartialFailure = false;
 
   try {
@@ -4210,6 +4437,7 @@ const syncPendingToExpressCacheOnly = async (): Promise<boolean> => {
           });
           if (includeMain && mainCompactedJson) {
             mainStoreHandledInBatch = true;
+            mainSyncedToExpress = true;
             lastSyncedExpressMainJson = mainCompactedJson;
             pendingMainConfigSync = false;
             pendingRemoteStore = null;
@@ -4244,11 +4472,53 @@ const syncPendingToExpressCacheOnly = async (): Promise<boolean> => {
       );
       if (relayMain.ok) {
         if (mainCompactedJson) lastSyncedExpressMainJson = mainCompactedJson;
+        mainSyncedToExpress = true;
         pendingMainConfigSync = false;
         pendingRemoteStore = null;
         try {
           localStorage.removeItem(UNSYNCED_FLAG_KEY);
         } catch {}
+      } else {
+        hadPartialFailure = true;
+      }
+    }
+
+    if (pendingDeletedExerciseIds.size > 0 || pendingExerciseMap.size > 0) {
+      const exPayloads = Array.from(pendingExerciseMap.entries()).map(([docId, ex]) => ({
+        docId,
+        original: ex,
+        payload: sanitizeExerciseForFirestore(ex),
+      }));
+      const delExIds = Array.from(pendingDeletedExerciseIds);
+      const exRelay = await safeFetchApiJson<{ ok?: boolean; syncedExerciseIds?: string[] }>(
+        '/api/sync',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            ...(exPayloads.length > 0 ? { exerciseLibrary: exPayloads.map((p) => p.payload) } : {}),
+            ...(delExIds.length > 0 ? { deletedExerciseIds: delExIds } : {}),
+            skipFirestore: true,
+          }),
+        },
+        20_000
+      );
+      if (exRelay.ok) {
+        delExIds.forEach((delId) => {
+          pendingDeletedExerciseIds.delete(delId);
+          remoteExerciseDocsMap.forEach((val, key) => {
+            if (getExerciseDocId(val.n) === delId) {
+              remoteExerciseDocsMap.delete(key);
+            }
+          });
+        });
+        exPayloads.forEach((p) => {
+          remoteExerciseDocsMap.set(p.original.n, p.original);
+          if (pendingExerciseMap.get(p.docId) === p.original) {
+            pendingExerciseMap.delete(p.docId);
+          }
+        });
+        writeUnsyncedLibState({ dirtyNames: [], deletedNames: [] });
       } else {
         hadPartialFailure = true;
       }
@@ -4288,6 +4558,10 @@ const syncPendingToExpressCacheOnly = async (): Promise<boolean> => {
       } else {
         hadPartialFailure = true;
       }
+    }
+
+    if (syncedStudentIds.length > 0 || mainSyncedToExpress) {
+      recordFirestoreBackfill(syncedStudentIds, mainSyncedToExpress);
     }
 
     if (syncedStudentIds.length > 0) {
@@ -5123,8 +5397,7 @@ export const syncStoreToFirebase = async (_store: TeamStore): Promise<boolean> =
     }
     if (isQuotaExceededError(err)) {
       tripQuotaCircuitBreaker();
-      updateSyncStatus({ phase: 'quota', hasPending: false, connectionSource: 'local' });
-      console.warn('Firestore daily write quota exceeded; remote sync paused (local backup active).');
+      console.warn('Firestore daily write quota exceeded; handing pending saves over to Express/KV cloud relay.');
       return false;
     }
     updateSyncStatus({ phase: 'offline', hasPending: true, connectionSource: 'local' });
@@ -5199,6 +5472,13 @@ const flushPendingStoreSyncInternal = async (allowFollowup: boolean): Promise<bo
     // Single unified pass: Firestore SDK (concurrent) + batched REST fallback (no double loops)
     const ok = await syncStoreToFirebase(latest);
     if (!ok) {
+      if (isRemoteSyncQuotaBlocked() && hasPendingStoreWork()) {
+        const cacheOk = await syncPendingToExpressCacheOnly();
+        if (!cacheOk) {
+          scheduleRetryBackoffIfOnline();
+        }
+        return cacheOk;
+      }
       scheduleRetryBackoffIfOnline();
     }
     return ok;
@@ -5212,7 +5492,6 @@ const flushPendingStoreSyncInternal = async (allowFollowup: boolean): Promise<bo
       allowFollowup &&
       hadNewMutations &&
       hasPendingStoreWork() &&
-      !isRemoteSyncQuotaBlocked() &&
       (typeof navigator === 'undefined' || navigator.onLine !== false)
     ) {
       if (typeof window === 'undefined') {
@@ -5248,8 +5527,25 @@ export const reconnectAndSyncNow = async (
     updateSyncStatus({ phase: 'offline', connectionSource: 'local' });
     return { ok: false, reason: 'offline' };
   }
+  let canForceFirestore = true;
+  if (isRemoteSyncQuotaBlocked()) {
+    canForceFirestore = false;
+    if (options?.manual) {
+      const probe = await probeFirestoreRecovery();
+      if (probe.ok) {
+        quotaCooldownMs = INITIAL_QUOTA_COOLDOWN_MS;
+        clearPersistedQuotaBackoffMs();
+        quotaToastShown = false;
+        requeueFirestoreBackfillIfNeeded();
+        if (activeStoreListenerCallback) {
+          attachStoreListeners(storeSubToken, activeStoreListenerCallback, activeFilterStudentId);
+        }
+        canForceFirestore = true;
+      }
+    }
+  }
   const result = await refreshStoreFromServer(onUpdate, {
-    force: true,
+    force: canForceFirestore,
     filterStudentId: activeFilterStudentId,
   });
   if (options?.manual && result.ok && result.store) {
@@ -5566,18 +5862,21 @@ const detachChatSdkListener = (callUnsub: boolean) => {
   }
 };
 
-const startStoreRestFallbackPolling = (onUpdate: (store: TeamStore) => void, filterStudentId?: string | null) => {
+const startStoreRestFallbackPolling = (
+  onUpdate: (store: TeamStore) => void,
+  filterStudentId?: string | null,
+  options?: { skipImmediate?: boolean }
+) => {
   if (typeof window === 'undefined') return;
   if (storeFallbackPollTimer !== null) {
     window.clearInterval(storeFallbackPollTimer);
   }
-  if (!isRemoteSyncQuotaBlocked()) {
+  if (!options?.skipImmediate) {
     void refreshStoreFromServer(onUpdate, { force: false, filterStudentId });
   }
   storeFallbackPollTimer = window.setInterval(() => {
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
-    if (isRemoteSyncQuotaBlocked()) return;
     void refreshStoreFromServer(onUpdate, { force: false, filterStudentId });
   }, 120_000);
 };
@@ -5842,75 +6141,79 @@ const attachStoreListeners = (
       )
     : () => {};
 
-  const unsubExerciseLib = onSnapshot(
-    collection(currentDb, 'exercise_library'),
-    (snapshot) => {
-      if (token !== storeSubToken) return;
-      if (snapshot.metadata.hasPendingWrites) return;
-      if (snapshot.empty && remoteExerciseDocsMap.size === 0) return;
+  const unsubExerciseLib = !filterStudentId
+    ? onSnapshot(
+        collection(currentDb, 'exercise_library'),
+        (snapshot) => {
+          if (token !== storeSubToken) return;
+          if (snapshot.metadata.hasPendingWrites) return;
+          if (snapshot.empty && remoteExerciseDocsMap.size === 0) return;
 
-      remoteExerciseDocsMap.clear();
-      snapshot.forEach((d) => {
-        const exData = d.data() as ExerciseLibraryItem & { id?: string; updatedAt?: string };
-        if (exData && exData.n && !pendingDeletedExerciseIds.has(getExerciseDocId(exData.n))) {
-          remoteExerciseDocsMap.set(exData.n, exData);
+          remoteExerciseDocsMap.clear();
+          snapshot.forEach((d) => {
+            const exData = d.data() as ExerciseLibraryItem & { id?: string; updatedAt?: string };
+            if (exData && exData.n && !pendingDeletedExerciseIds.has(getExerciseDocId(exData.n))) {
+              remoteExerciseDocsMap.set(exData.n, exData);
+            }
+          });
+          emitMergedFromRemote();
+        },
+        (error) => {
+          if (isFirestoreInternalAssertionError(error)) {
+            void reportFirestoreInternalFailure(error);
+            return;
+          }
+          if (isQuotaExceededError(error)) {
+            tripQuotaCircuitBreaker();
+            return;
+          }
+          const code = typeof error === 'object' && error !== null ? String((error as any).code || '') : '';
+          if (code === 'permission-denied') {
+            return;
+          }
+          if (!isConnectionError(error)) {
+            logFirestoreError(error, OperationType.LIST, 'exercise_library');
+          }
         }
-      });
-      emitMergedFromRemote();
-    },
-    (error) => {
-      if (isFirestoreInternalAssertionError(error)) {
-        void reportFirestoreInternalFailure(error);
-        return;
-      }
-      if (isQuotaExceededError(error)) {
-        tripQuotaCircuitBreaker();
-        return;
-      }
-      const code = typeof error === 'object' && error !== null ? String((error as any).code || '') : '';
-      if (code === 'permission-denied') {
-        return;
-      }
-      if (!isConnectionError(error)) {
-        logFirestoreError(error, OperationType.LIST, 'exercise_library');
-      }
-    }
-  );
+      )
+    : () => {};
 
-  const unsubWorkoutTemplates = onSnapshot(
-    collection(currentDb, 'workout_templates'),
-    (snapshot) => {
-      if (token !== storeSubToken) return;
-      if (snapshot.metadata.hasPendingWrites) return;
-      if (snapshot.empty && remoteTemplateDocsMap.size === 0) return;
+  const unsubWorkoutTemplates = !filterStudentId
+    ? onSnapshot(
+        collection(currentDb, 'workout_templates'),
+        (snapshot) => {
+          if (token !== storeSubToken) return;
+          if (snapshot.metadata.hasPendingWrites) return;
+          if (snapshot.empty && remoteTemplateDocsMap.size === 0) return;
 
-      remoteTemplateDocsMap.clear();
-      snapshot.forEach((d) => {
-        const tplData = d.data() as WorkoutTemplate & { templateSummaryOnly?: boolean };
-        if (tplData && tplData.id && !tplData.templateSummaryOnly && !pendingDeletedTemplateIds.has(tplData.id)) {
-          remoteTemplateDocsMap.set(tplData.id, tplData);
+          remoteTemplateDocsMap.clear();
+          snapshot.forEach((d) => {
+            const tplData = d.data() as WorkoutTemplate & { templateSummaryOnly?: boolean };
+            if (tplData && tplData.id && !tplData.templateSummaryOnly && !pendingDeletedTemplateIds.has(tplData.id)) {
+              remoteTemplateDocsMap.set(tplData.id, tplData);
+            }
+          });
+          emitMergedFromRemote();
+        },
+        (error) => {
+          if (isFirestoreInternalAssertionError(error)) {
+            void reportFirestoreInternalFailure(error);
+            return;
+          }
+          if (isQuotaExceededError(error)) {
+            tripQuotaCircuitBreaker();
+            return;
+          }
+          const code = typeof error === 'object' && error !== null ? String((error as any).code || '') : '';
+          if (code === 'permission-denied') {
+            return;
+          }
+          if (!isConnectionError(error)) {
+            logFirestoreError(error, OperationType.LIST, 'workout_templates');
+          }
         }
-      });
-      emitMergedFromRemote();
-    },
-    (error) => {
-      if (isFirestoreInternalAssertionError(error)) {
-        void reportFirestoreInternalFailure(error);
-        return;
-      }
-      if (isQuotaExceededError(error)) {
-        tripQuotaCircuitBreaker();
-        return;
-      }
-      const code = typeof error === 'object' && error !== null ? String((error as any).code || '') : '';
-      if (code === 'permission-denied') {
-        return;
-      }
-      if (!isConnectionError(error)) {
-        logFirestoreError(error, OperationType.LIST, 'workout_templates');
-      }
-    }
-  );
+      )
+    : () => {};
 
   activeStoreUnsubs = [unsubMain, unsubStudents, unsubPending, unsubExerciseLib, unsubWorkoutTemplates];
 };
@@ -5998,8 +6301,14 @@ export const subscribeToFirebaseStore = (
   const myToken = storeSubToken;
   const latest = getLatestStore();
   if (latest) onUpdate(latest);
-  if (typeof window !== 'undefined' && !isRemoteSyncQuotaBlocked()) {
-    attachStoreListeners(myToken, onUpdate, activeFilterStudentId);
+  if (typeof window !== 'undefined') {
+    if (!isRemoteSyncQuotaBlocked()) {
+      attachStoreListeners(myToken, onUpdate, activeFilterStudentId);
+    } else {
+      void pauseFirestoreNetwork();
+      startStoreRestFallbackPolling(onUpdate, activeFilterStudentId, { skipImmediate: true });
+      scheduleQuotaProbe(Math.max(getRemainingQuotaBlockMs(), INITIAL_QUOTA_COOLDOWN_MS) + 2000);
+    }
   }
   return () => {
     if (activeStoreListenerCallback === onUpdate) {
@@ -6012,11 +6321,11 @@ export const subscribeToFirebaseStore = (
 };
 
 const scheduleRemoteFlush = (immediate?: boolean) => {
-  if (isRemoteSyncQuotaBlocked()) {
-    updateSyncStatus({ phase: 'quota', hasPending: true });
-    return;
-  }
-  updateSyncStatus({ hasPending: true });
+  const quotaBlocked = isRemoteSyncQuotaBlocked();
+  updateSyncStatus({
+    hasPending: true,
+    ...(quotaBlocked ? { connectionSource: 'server-fallback' } : {}),
+  });
 
   if (immediate || typeof window === 'undefined') {
     immediateSyncRequested = true;
@@ -6046,7 +6355,7 @@ const scheduleRemoteFlush = (immediate?: boolean) => {
       return;
     }
     void flushPendingStoreSync();
-  }, REMOTE_SYNC_DEBOUNCE_MS);
+  }, quotaBlocked ? 1800 : REMOTE_SYNC_DEBOUNCE_MS);
 };
 
 // Atomic single-student updater: guarantees no cross-student overwriting and writes ONLY /students/{studentId}
@@ -6214,9 +6523,6 @@ export const deliverStudentWorkoutToServer = async (
     { immediate: true }
   );
 
-  if (isRemoteSyncQuotaBlocked()) {
-    return { ok: false, quota: true, notice: initialNotice, store: latestStore };
-  }
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     return { ok: false, offline: true, notice: initialNotice, store: latestStore };
   }
@@ -6476,15 +6782,6 @@ export const deliverBatchStudentWorkoutsToServer = async (
 
   let latestStore = updateStudentsBatchInStore(targets, { immediate: true, bumpPubm: 2 });
 
-  if (isRemoteSyncQuotaBlocked()) {
-    return {
-      ok: false,
-      releasedCount,
-      studentCount: targets.length,
-      quota: true,
-      store: latestStore,
-    };
-  }
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     return {
       ok: false,

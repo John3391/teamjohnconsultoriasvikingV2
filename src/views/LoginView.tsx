@@ -154,18 +154,18 @@ export const LoginView: React.FC<LoginViewProps> = ({
         findMatchingStudent(store.students, u, rawPass) ||
         findMatchingStudent(currentStore.students, u, rawPass);
 
-      if (!student) {
-        await refreshStoreFromServer(onUpdateStore, { force: true });
-        currentStore = getLatestStore();
-        student = findMatchingStudent(currentStore.students, u, rawPass);
-      }
-
       if (!student && user.trim().length >= 3) {
         const fetched = await fetchStudentDocFromServer(user.trim());
         if (fetched) {
           currentStore = getLatestStore();
           student = findMatchingStudent(currentStore.students, u, rawPass);
         }
+      }
+
+      if (!student) {
+        await refreshStoreFromServer(onUpdateStore, { force: false });
+        currentStore = getLatestStore();
+        student = findMatchingStudent(currentStore.students, u, rawPass);
       }
 
       if (student) {
@@ -226,7 +226,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
         store.students.find((s) => s.id === saved.id);
 
       if (!liveStudent) {
-        await refreshStoreFromServer(onUpdateStore, { force: true });
+        await refreshStoreFromServer(onUpdateStore, { force: false });
         latest = getLatestStore();
         liveStudent = latest.students.find((s) => s.id === saved.id);
       } else {

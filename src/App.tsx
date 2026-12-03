@@ -351,7 +351,9 @@ export default function App() {
     [session?.r, session?.id]
   );
 
-  // Subscribe to real-time Firebase Firestore database updates, PC IndexedDB recovery, sync & app update status
+  const isAuthenticatedSession = Boolean(session?.r);
+
+  // Subscribe to real-time Firebase Firestore database updates (only after login), PC IndexedDB recovery, sync & app update status
   useEffect(() => {
     const unsubscribeStatus = subscribeToSyncStatus(setSyncStatus);
     const unsubscribeAppUpdate = subscribeToAppUpdateState(setAppUpdate);
@@ -363,9 +365,11 @@ export default function App() {
 
     const filterStudentId = storeFilterStudentId;
 
-    const unsubscribe = subscribeToFirebaseStore((remoteStore) => {
-      setStore(remoteStore);
-    }, filterStudentId);
+    const unsubscribe = isAuthenticatedSession
+      ? subscribeToFirebaseStore((remoteStore) => {
+          setStore(remoteStore);
+        }, filterStudentId)
+      : () => {};
 
     void refreshStoreFromServer(
       (remoteStore) => {
@@ -458,7 +462,7 @@ export default function App() {
       document.removeEventListener('visibilitychange', triggerResumeSync);
       window.removeEventListener('online', triggerOnlineReconnect);
     };
-  }, [storeFilterStudentId]);
+  }, [storeFilterStudentId, isAuthenticatedSession]);
 
   // Safety timeout if a direct access or anamnesis link is opened completely offline before server sync responds
   useEffect(() => {
@@ -903,7 +907,7 @@ export default function App() {
       } else if (result.reason === 'offline') {
         appToast('Sem conexão com o servidor no momento. Seus dados continuam salvos no computador/dispositivo.', 'error');
       } else if (result.reason === 'quota') {
-        appToast('Limite diário da nuvem atingido. Exibindo dados salvos localmente.', 'info');
+        appToast('Limite diário do Firebase atingido no momento. O salvamento em nuvem pelo servidor continua ativo.', 'info');
       } else {
         appToast('Não foi possível conectar agora. Tente novamente em instantes.', 'error');
       }
