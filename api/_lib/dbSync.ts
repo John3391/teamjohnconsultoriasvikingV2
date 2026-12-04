@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
 export interface ApiRequest extends IncomingMessage {
@@ -20,23 +21,53 @@ interface FirebaseAppletConfig {
 
 let cachedConfig: FirebaseAppletConfig | null = null;
 
-export function getFirebaseRestConfig(): FirebaseAppletConfig {
-  if (cachedConfig) return cachedConfig;
-  let fileCfg: Partial<FirebaseAppletConfig> = {};
+function readFirebaseConfigFile(): Partial<FirebaseAppletConfig> {
+  const candidates: string[] = [path.resolve(process.cwd(), 'firebase-applet-config.json')];
   try {
-    const cfgPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
-    if (fs.existsSync(cfgPath)) {
-      fileCfg = JSON.parse(fs.readFileSync(cfgPath, 'utf-8'));
-    }
+    const currentDir = path.dirname(fileURLToPath(import.meta.url));
+    candidates.push(
+      path.resolve(currentDir, '../../firebase-applet-config.json'),
+      path.resolve(currentDir, '../firebase-applet-config.json'),
+      path.resolve(currentDir, '../../../firebase-applet-config.json')
+    );
   } catch {}
 
+  for (const cfgPath of candidates) {
+    try {
+      if (fs.existsSync(cfgPath)) {
+        const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf-8'));
+        if (parsed && typeof parsed === 'object' && parsed.projectId) {
+          return parsed;
+        }
+      }
+    } catch {}
+  }
+  return {};
+}
+
+export function getFirebaseRestConfig(): FirebaseAppletConfig {
+  if (cachedConfig) return cachedConfig;
+  const fileCfg = readFirebaseConfigFile();
+
+  const envDbId = String(process.env.FIREBASE_DATABASE_ID || '').trim();
+  const fileDbId = String(fileCfg.firestoreDatabaseId || '').trim();
+  // Never let a generic '(default)' env fallback override a provisioned named database ID (which triggers HTTP 404)
+  const resolvedDbId =
+    envDbId && (envDbId !== '(default)' || !fileDbId)
+      ? envDbId
+      : fileDbId || '(default)';
+
   cachedConfig = {
-    projectId: process.env.FIREBASE_PROJECT_ID || fileCfg.projectId || '',
-    apiKey: process.env.FIREBASE_API_KEY || fileCfg.apiKey || '',
-    firestoreDatabaseId:
-      process.env.FIREBASE_DATABASE_ID || fileCfg.firestoreDatabaseId || '(default)',
+    projectId: String(process.env.FIREBASE_PROJECT_ID || fileCfg.projectId || '').trim(),
+    apiKey: String(process.env.FIREBASE_API_KEY || fileCfg.apiKey || '').trim(),
+    firestoreDatabaseId: resolvedDbId,
   };
   return cachedConfig;
+}
+
+function isValidFirestoreSegment(seg: string): boolean {
+  const trimmed = String(seg || '').trim();
+  return Boolean(trimmed) && trimmed.length <= 256 && !trimmed.includes('/') && !trimmed.includes('\\') && !trimmed.includes('..');
 }
 
 function getFirestoreBaseUrl(): string {
@@ -386,14 +417,29 @@ export async function readDocWithCache<T = Record<string, any>>(
       };
     }
 
-    const url = `${getFirestoreBaseUrl()}/${encodeURIComponent(collectionName)}/${encodeURIComponent(
-      docId
+    if (!isValidFirestoreSegment(collectionName) || !isValidFirestoreSegment(docId)) {
+      return { ok: false, data: null, source: 'none', error: 'Caminho de documento Firestore inválido.' };
+    }
+
+    const url = `${getFirestoreBaseUrl()}/${encodeURIComponent(collectionName.trim())}/${encodeURIComponent(
+      docId.trim()
     )}?key=${encodeURIComponent(cfg.apiKey)}`;
 
     try {
       recordServerFirestoreOp('read', 1);
       const res = await fetchWithTimeout(url, { cache: 'no-store' }, 8000);
       if (res.status === 404) {
+        const errBody = await res.text().catch(() => '');
+        const isMissingDb = errBody.toLowerCase().includes('database') && errBody.toLowerCase().includes('does not exist');
+        if (isMissingDb) {
+          const stale = getStaleMemory<T>(cacheKey);
+          return {
+            ok: Boolean(stale),
+            data: stale,
+            source: stale ? 'memory-cache' : 'none',
+            error: `Banco Firestore não encontrado (${cfg.firestoreDatabaseId}).`,
+          };
+        }
         negativeDocCache.set(cacheKey, Date.now());
         return { ok: true, data: null, source: 'firestore' };
       }
@@ -676,8 +722,17 @@ export async function writeDocWithCache(
     };
   }
 
-  const url = `${getFirestoreBaseUrl()}/${encodeURIComponent(collectionName)}/${encodeURIComponent(
-    docId
+  if (!isValidFirestoreSegment(collectionName) || !isValidFirestoreSegment(docId)) {
+    return {
+      ok: kvSynced,
+      firestoreSynced: false,
+      kvSynced,
+      error: 'ID de coleção ou documento inválido para o Firestore.',
+    };
+  }
+
+  const url = `${getFirestoreBaseUrl()}/${encodeURIComponent(collectionName.trim())}/${encodeURIComponent(
+    docId.trim()
   )}?key=${encodeURIComponent(cfg.apiKey)}`;
 
   try {
@@ -704,17 +759,21 @@ export async function writeDocWithCache(
     }
     if (!res.ok) {
       const txt = await res.text();
-      const isQuota =
-        txt.toLowerCase().includes('quota') || txt.toLowerCase().includes('resource_exhausted');
+      const lower = txt.toLowerCase();
+      const isQuota = lower.includes('quota') || lower.includes('resource_exhausted');
       if (isQuota) {
         markServerFirestoreQuotaBlocked();
       }
+      const friendlyError =
+        res.status === 404
+          ? `Documento ou banco Firestore não encontrado (HTTP 404 · db: ${cfg.firestoreDatabaseId}).`
+          : txt.slice(0, 300);
       return {
         ok: true, // Memory/disk cache succeeded on server
         firestoreSynced: false,
         kvSynced: true,
         quotaExceeded: isQuota,
-        error: txt.slice(0, 300),
+        error: friendlyError,
       };
     }
     resetServerFirestoreQuota();
@@ -812,8 +871,17 @@ export async function deleteDocWithCache(
     };
   }
 
-  const url = `${getFirestoreBaseUrl()}/${encodeURIComponent(collectionName)}/${encodeURIComponent(
-    docId
+  if (!isValidFirestoreSegment(collectionName) || !isValidFirestoreSegment(docId)) {
+    return {
+      ok: kvSynced,
+      firestoreSynced: false,
+      kvSynced,
+      error: 'ID de coleção ou documento inválido para exclusão no Firestore.',
+    };
+  }
+
+  const url = `${getFirestoreBaseUrl()}/${encodeURIComponent(collectionName.trim())}/${encodeURIComponent(
+    docId.trim()
   )}?key=${encodeURIComponent(cfg.apiKey)}`;
 
   try {

@@ -80,6 +80,7 @@ export const FirebaseStorageBackupView: React.FC<FirebaseStorageBackupViewProps>
   );
   const [backups, setBackups] = useState<FirebaseStorageBackupItem[]>([]);
   const [listError, setListError] = useState<StorageOperationDiagnostic | null>(null);
+  const [usingServerFallback, setUsingServerFallback] = useState<boolean>(false);
   const [loadingList, setLoadingList] = useState<boolean>(true);
   const [uploading, setUploading] = useState<boolean>(false);
   const [activeItemKey, setActiveItemKey] = useState<string | null>(null);
@@ -103,15 +104,17 @@ export const FirebaseStorageBackupView: React.FC<FirebaseStorageBackupViewProps>
     });
   }, []);
 
-  const loadHistory = useCallback(async () => {
+  const loadHistory = useCallback(async (forceFirebaseProbe = false) => {
     setLoadingList(true);
     try {
-      const result = await listFirebaseStorageBackups();
+      const result = await listFirebaseStorageBackups({ forceFirebaseProbe });
       if (result.ok) {
         setBackups(result.items);
+        setUsingServerFallback(Boolean(result.usedServerFallback));
         setListError(null);
       } else {
         setBackups([]);
+        setUsingServerFallback(false);
         setListError(result.error || null);
       }
     } finally {
@@ -157,14 +160,17 @@ export const FirebaseStorageBackupView: React.FC<FirebaseStorageBackupViewProps>
       await refreshIdbStats();
       if (res.ok && res.item) {
         setListError(null);
+        setUsingServerFallback(Boolean(res.usedServerFallback));
         appToast(
-          `Backup do IndexedDB salvo no Firebase Storage (${res.item.name})!`,
+          res.usedServerFallback
+            ? `Backup salvo no servidor do app (${res.item.name})!`
+            : `Backup do IndexedDB salvo no Firebase Storage (${res.item.name})!`,
           'success'
         );
         await loadHistory();
       } else {
         const msg =
-          res.error?.message || 'Não foi possível enviar o backup para o Firebase Storage.';
+          res.error?.message || 'Não foi possível enviar o backup para a nuvem.';
         setListError(res.error || null);
         appToast(msg, 'error');
       }
@@ -386,8 +392,32 @@ export const FirebaseStorageBackupView: React.FC<FirebaseStorageBackupViewProps>
           </div>
         </div>
 
-        {/* Diagnostic alert when Firebase Storage isn't enabled/accessible */}
-        {(listError || dailyState.lastErrorMessage) && (
+        {/* Active backup destination notice when using automatic server fallback */}
+        {usingServerFallback && !listError && (
+          <div className="p-3.5 rounded-xl bg-emerald-950/30 border border-emerald-500/35 text-xs text-emerald-200 flex items-start justify-between gap-3 flex-wrap">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+              <div className="space-y-0.5 min-w-0">
+                <p className="font-bold text-emerald-300">
+                  Backup em Nuvem Ativo (Servidor do App)
+                </p>
+                <p className="text-emerald-100/85 leading-relaxed">
+                  Como o bucket do Firebase Storage ainda não está habilitado neste projeto, seus backups diários e restaurações estão operando automaticamente pelo servidor seguro do app, sem erros.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => void loadHistory(true)}
+              className="px-2.5 py-1 rounded-lg bg-[#150c0c] border border-emerald-500/40 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-500/15 transition-colors cursor-pointer shrink-0"
+            >
+              Testar Storage
+            </button>
+          </div>
+        )}
+
+        {/* Diagnostic alert only on real unexpected errors */}
+        {(listError || (!usingServerFallback && dailyState.lastStatus === 'error' && dailyState.lastErrorMessage)) && (
           <div className="p-3.5 rounded-xl bg-amber-950/35 border border-amber-500/45 text-xs text-amber-200 flex items-start gap-2.5">
             <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
             <div className="space-y-1 min-w-0">
@@ -395,7 +425,7 @@ export const FirebaseStorageBackupView: React.FC<FirebaseStorageBackupViewProps>
                 {listError?.code === 'bucket-not-ready' ||
                 dailyState.lastErrorCode === 'bucket-not-ready'
                   ? 'Bucket do Firebase Storage precisa ser inicializado'
-                  : 'Aviso de Conexão com Firebase Storage'}
+                  : 'Aviso de Conexão com Backup'}
               </p>
               <p className="text-amber-100/90 leading-relaxed">
                 {listError?.message || dailyState.lastErrorMessage}

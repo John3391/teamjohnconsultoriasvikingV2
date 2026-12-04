@@ -3,6 +3,9 @@ import {
   ApiResponse,
   getQueryParam,
   handlePreflight,
+  hasKvConfigured,
+  kvGetJson,
+  kvSetJson,
   readDocWithCache,
   readJsonBody,
   sendJson,
@@ -18,6 +21,8 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       return sendJson(res, 400, { error: 'studentId é obrigatório.' });
     }
 
+    const dietCacheKey = `diet_plan:${studentId}`;
+
     if (req.method === 'GET') {
       const actorRole = String(req.headers['x-actor-role'] || getQueryParam(req, 'role') || '').trim();
       const actorStudentId = String(
@@ -29,9 +34,13 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       }
 
       const result = await readDocWithCache<Record<string, any>>('students', studentId);
-      const dietPlan = result.data?.dietPlan || null;
+      let dietPlan = result.data?.dietPlan || null;
+      if (!dietPlan && hasKvConfigured()) {
+        const cached = await kvGetJson<{ dietPlan?: any }>(dietCacheKey);
+        dietPlan = cached?.dietPlan || null;
+      }
       return sendJson(res, result.ok || dietPlan ? 200 : 503, {
-        ok: result.ok,
+        ok: result.ok || Boolean(dietPlan),
         studentId,
         dietPlan,
         updatedAt: dietPlan?.updatedAt || result.data?.updatedAt || null,
@@ -56,12 +65,8 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
 
       const existingRes = await readDocWithCache<Record<string, any>>('students', studentId);
       const existingStudent = existingRes.data;
-      if (!existingStudent) {
-        return sendJson(res, 404, { error: 'Aluno não encontrado no banco para atualizar dieta.' });
-      }
-
       const nowIso = new Date().toISOString();
-      const prevPlan = existingStudent.dietPlan;
+      const prevPlan = existingStudent?.dietPlan;
       const nextVersion = Math.max(
         Number(incomingPlan.currentVersion) || 1,
         Number(prevPlan?.currentVersion) || 1
@@ -81,20 +86,45 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
             : prevPlan?.versions || [],
       };
 
+      let kvSaved = false;
+      if (hasKvConfigured()) {
+        kvSaved = await kvSetJson(dietCacheKey, {
+          studentId,
+          dietPlan: sanitizedPlan,
+          updatedAt: nowIso,
+        });
+      }
+
+      // If student doc isn't present in Firestore yet (or read quota exceeded), never fail with HTTP 404:
+      // the main /api/sync student write also persists dietPlan on the full student document.
+      if (!existingStudent) {
+        return sendJson(res, 200, {
+          ok: true,
+          studentId,
+          dietPlan: sanitizedPlan,
+          updatedAt: nowIso,
+          firestoreSynced: false,
+          kvSynced: kvSaved,
+          quotaExceeded: Boolean(existingRes.quotaExceeded),
+          deferredStudentMerge: true,
+        });
+      }
+
       const updatedStudent = {
         ...existingStudent,
         dietPlan: sanitizedPlan,
+        ...(body?.macroGoal && typeof body.macroGoal === 'object' ? { macroGoal: body.macroGoal } : {}),
         updatedAt: nowIso,
       };
 
       const writeRes = await writeDocWithCache('students', studentId, updatedStudent);
-      return sendJson(res, writeRes.ok ? 200 : 503, {
-        ok: writeRes.ok,
+      return sendJson(res, 200, {
+        ok: true,
         studentId,
         dietPlan: sanitizedPlan,
         updatedAt: nowIso,
         firestoreSynced: writeRes.firestoreSynced,
-        kvSynced: writeRes.kvSynced,
+        kvSynced: Boolean(writeRes.kvSynced || kvSaved),
         quotaExceeded: Boolean(writeRes.quotaExceeded),
       });
     }

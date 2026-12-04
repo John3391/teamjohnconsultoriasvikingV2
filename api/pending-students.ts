@@ -23,25 +23,30 @@ const normalizeNameKey = (val: unknown): string =>
     .toLowerCase();
 
 const sanitizePendingPayload = (raw: Record<string, any>): Record<string, any> => {
+  const cleanRm: Record<string, number> = {};
+  if (raw.rm && typeof raw.rm === 'object' && !Array.isArray(raw.rm)) {
+    for (const [k, v] of Object.entries(raw.rm)) {
+      const num = Number(v);
+      if (Number.isFinite(num) && num >= 0) {
+        cleanRm[String(k).slice(0, 40)] = num;
+      }
+    }
+  }
   const clean: Record<string, any> = {
     id: String(raw.id || '').trim().slice(0, 128),
     name: String(raw.name || '').trim().replace(/\s+/g, ' ').slice(0, 100),
     user: normalizeUserKey(raw.user).slice(0, 50),
     ph: String(raw.ph || '').slice(0, 128),
     mod: String(raw.mod || 'Powerlifting').slice(0, 50),
+    rm: cleanRm,
+    photo: typeof raw.photo === 'string' && raw.photo.length <= 340000 ? raw.photo : null,
     createdAt: String(raw.createdAt || new Date().toISOString()).slice(0, 64),
   };
   if (typeof raw.division === 'string' && raw.division.trim()) {
-    clean.division = raw.division.trim().slice(0, 50);
+    clean.division = raw.division.trim().slice(0, 30);
   }
-  if (Array.isArray(raw.tags)) {
-    clean.tags = raw.tags.map((t: any) => String(t).slice(0, 40)).slice(0, 20);
-  }
-  if (raw.rm && typeof raw.rm === 'object' && !Array.isArray(raw.rm)) {
-    clean.rm = raw.rm;
-  }
-  if (typeof raw.photo === 'string' && raw.photo) {
-    clean.photo = raw.photo.slice(0, 400000);
+  if (Array.isArray(raw.tags) && raw.tags.length > 0) {
+    clean.tags = raw.tags.map((t: any) => String(t).slice(0, 32)).slice(0, 30);
   }
   return clean;
 };

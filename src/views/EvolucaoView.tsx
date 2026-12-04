@@ -1214,7 +1214,17 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
           </div>
           <div className="text-left sm:text-right text-xs shrink-0">
             <span className="text-[#ab9a86] block">Peso Corporal Atual:</span>
-            <strong className="text-[#34d399] text-base">{currentBw} kg</strong>
+            <button
+              type="button"
+              onClick={() => {
+                document.getElementById('bodyweight-trend-chart')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+              }}
+              className="text-[#34d399] hover:underline text-base font-bold inline-flex items-center gap-1 cursor-pointer"
+              title="Ir para o gráfico de tendências de peso corporal"
+            >
+              <span>{currentBw} kg</span>
+              <TrendingUp className="w-3.5 h-3.5 text-[#34d399]" />
+            </button>
           </div>
         </div>
 
@@ -2051,8 +2061,26 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
         </div>
 
         {/* Recharts Bodyweight (bwLogs) Line Chart Component */}
-        <div data-pdf-chart-card="true">
-          <BodyWeightChart student={student} onLogFirstBw={handleJumpToBwLogger} />
+        <div data-pdf-chart-card="true" id="bodyweight-trend-chart">
+          <BodyWeightChart
+            student={student}
+            onLogFirstBw={handleJumpToBwLogger}
+            onAddBwLog={(date, weight) => {
+              const committed = updateStudentInStore(student.id, (s) => {
+                const logs = [...(s.bwLogs || [])];
+                const existingIdx = logs.findIndex((item) => item.d === date);
+                if (existingIdx >= 0) {
+                  logs[existingIdx].bw = weight;
+                } else {
+                  logs.push({ d: date, bw: weight });
+                }
+                logs.sort((a, b) => (a.d < b.d ? -1 : 1));
+                s.bw = logs[logs.length - 1]?.bw || weight;
+                s.bwLogs = logs;
+              });
+              onUpdateStore(committed);
+            }}
+          />
         </div>
 
         {/* Scatter Plot: Body Weight vs Max Load (1RM) */}
@@ -2757,6 +2785,20 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
                   </table>
                 </div>
               )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  setEvolTab('graficos');
+                  setTimeout(() => {
+                    document.getElementById('bodyweight-trend-chart')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                  }, 80);
+                }}
+                className="w-full py-2 px-3 rounded-xl bg-[#150c0c] border border-[#34d399]/40 hover:border-[#34d399] text-xs font-semibold text-[#34d399] flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+              >
+                <TrendingUp className="w-3.5 h-3.5" />
+                <span>Visualizar Gráfico de Tendências de Peso</span>
+              </button>
             </div>
           </div>
 

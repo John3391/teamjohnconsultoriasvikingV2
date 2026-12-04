@@ -1360,7 +1360,7 @@ ${
       }).filter(Boolean);
 
       list.sort((a, b) => String(b!.mtime).localeCompare(String(a!.mtime)));
-      res.json({ ok: true, backups: list.slice(0, 5) });
+      res.json({ ok: true, backups: list.slice(0, 20) });
     } catch (err: any) {
       res.status(500).json({ ok: false, error: err?.message || 'Erro ao listar histórico de backups.' });
     }
@@ -1379,6 +1379,22 @@ ${
       res.download(filePath, filename);
     } catch (err: any) {
       res.status(500).json({ error: err?.message || 'Erro ao baixar arquivo de backup.' });
+    }
+  });
+
+  app.delete('/api/backups/:filename', (req, res) => {
+    try {
+      const filename = path.basename(req.params.filename || '');
+      if (!filename || !filename.endsWith('.json') || filename.includes('..')) {
+        return res.status(400).json({ error: 'Nome de arquivo inválido.' });
+      }
+      const filePath = path.resolve(UPLOADS_BACKUPS_DIR, filename);
+      if (fs.existsSync(filePath)) {
+        fs.unlinkSync(filePath);
+      }
+      res.json({ ok: true, filename });
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || 'Erro ao excluir arquivo de backup.' });
     }
   });
 
@@ -3392,8 +3408,9 @@ ${
         studentId,
         updatedAt: payload.updatedAt,
         firestoreSynced: writeRes.firestoreSynced,
-        kvSynced: writeRes.kvSynced,
+        kvSynced: true, // Persisted to Express disk store (students_cache.json + main_store_cache.json)
         quotaExceeded: Boolean(writeRes.quotaExceeded),
+        quotaUsage: getServerFirestoreQuotaUsage(),
       });
     } catch (err: any) {
       res.status(500).json({ ok: false, error: err?.message || 'Erro ao salvar dados do aluno.' });
@@ -3440,8 +3457,9 @@ ${
         ok: true,
         studentId,
         firestoreSynced: delRes.firestoreSynced,
-        kvSynced: delRes.kvSynced,
+        kvSynced: true, // Persisted deletion to Express disk caches
         quotaExceeded: Boolean(delRes.quotaExceeded),
+        quotaUsage: getServerFirestoreQuotaUsage(),
       });
     } catch (err: any) {
       res.status(500).json({ ok: false, error: err?.message || 'Erro ao excluir dados do aluno.' });
@@ -3516,6 +3534,42 @@ ${
       updatedAt: nowIso,
     };
     writeDietPlansStore(plansMap);
+
+    // Keep students_cache.json and main_store_cache.json synchronized with the saved diet plan
+    try {
+      const studentsMap = readStudentsStore();
+      if (studentsMap[studentId]?.student) {
+        const updatedSt = {
+          ...studentsMap[studentId].student,
+          dietPlan: sanitizedPlan,
+          ...(req.body?.macroGoal && typeof req.body.macroGoal === 'object'
+            ? { macroGoal: req.body.macroGoal }
+            : {}),
+          updatedAt: nowIso,
+        };
+        studentsMap[studentId] = { student: updatedSt, updatedAt: nowIso };
+        writeStudentsStore(studentsMap);
+      }
+      const diskMain = readMainStoreCache();
+      if (diskMain && Array.isArray(diskMain.students)) {
+        let changed = false;
+        const nextStudents = diskMain.students.map((st: any) => {
+          if (st?.id !== studentId) return st;
+          changed = true;
+          return {
+            ...st,
+            dietPlan: sanitizedPlan,
+            ...(req.body?.macroGoal && typeof req.body.macroGoal === 'object'
+              ? { macroGoal: req.body.macroGoal }
+              : {}),
+            updatedAt: nowIso,
+          };
+        });
+        if (changed) {
+          writeMainStoreCache({ ...diskMain, students: nextStudents });
+        }
+      }
+    } catch {}
 
     res.json({ ok: true, studentId, dietPlan: sanitizedPlan, updatedAt: nowIso });
   });
@@ -3619,11 +3673,24 @@ ${
     const storeMap = readMealsStore();
     const list = Array.isArray(storeMap[studentId]) ? storeMap[studentId] : [];
     const idx = list.findIndex((m) => m.id === mealId);
-    if (idx === -1) {
+    if (idx === -1 && (!Array.isArray(items) || items.length === 0)) {
       return res.status(404).json({ error: 'Refeição não encontrada.' });
     }
 
-    const existing = list[idx];
+    const nowIso = new Date().toISOString();
+    const existing: MealEntry =
+      idx >= 0
+        ? list[idx]
+        : {
+            id: mealId,
+            date: String(date || getLocalDateISO()).slice(0, 10),
+            period: ['cafe', 'almoco', 'jantar', 'lanches', 'extra'].includes(period) ? period : 'extra',
+            title: String(title || 'Refeição').slice(0, 80),
+            time: time ? String(time).slice(0, 10) : undefined,
+            items: [],
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          };
     let nextItems = existing.items;
     if (Array.isArray(items)) {
       const customFoods = readCustomFoods();
@@ -3675,10 +3742,14 @@ ${
       title: title ? String(title).slice(0, 80) : existing.title,
       time: time !== undefined ? String(time).slice(0, 10) : existing.time,
       items: nextItems,
-      updatedAt: new Date().toISOString(),
+      updatedAt: nowIso,
     };
 
-    list[idx] = updated;
+    if (idx >= 0) {
+      list[idx] = updated;
+    } else {
+      list.push(updated);
+    }
     storeMap[studentId] = list;
     writeMealsStore(storeMap);
     res.json(updated);

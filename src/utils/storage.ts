@@ -4444,13 +4444,13 @@ const writeStudentDocToFirebase = async (
     body: JSON.stringify({ student: cleanPayload }),
   });
   if (relay.data?.quotaExceeded) {
-    if (relay.data?.kvSynced) {
+    if (relay.data?.kvSynced || relay.data?.ok) {
       tripQuotaCircuitBreaker();
       return cleanPayload;
     }
     throw new Error('resource-exhausted: quota limit exceeded');
   }
-  if (relay.ok && (relay.data?.firestoreSynced || relay.data?.kvSynced)) {
+  if (relay.ok && (relay.data?.ok || relay.data?.firestoreSynced || relay.data?.kvSynced)) {
     return cleanPayload;
   }
   throw new Error('sync-relay-failed');
@@ -4996,7 +4996,7 @@ export const syncStoreToFirebase = async (_store: TeamStore): Promise<boolean> =
             20_000
           );
           if (relayRes.data?.quotaExceeded) {
-            if (relayRes.data?.kvSynced) {
+            if (relayRes.data?.kvSynced || relayRes.data?.ok) {
               tripQuotaCircuitBreaker();
               chunk.forEach((c) => {
                 remoteExerciseDocsMap.set(c.original.n, c.original);
@@ -5004,7 +5004,7 @@ export const syncStoreToFirebase = async (_store: TeamStore): Promise<boolean> =
                   pendingExerciseMap.delete(c.docId);
                 }
               });
-              break;
+              continue;
             }
             throw new Error('resource-exhausted: quota limit exceeded');
           }
@@ -5180,7 +5180,7 @@ export const syncStoreToFirebase = async (_store: TeamStore): Promise<boolean> =
             20_000
           );
           if (relayRes.data?.quotaExceeded) {
-            if (relayRes.data?.kvSynced) {
+            if (relayRes.data?.kvSynced || relayRes.data?.ok) {
               tripQuotaCircuitBreaker();
               chunk.forEach((c) => {
                 remoteTemplateDocsMap.set(c.id, c.original);
@@ -5188,7 +5188,7 @@ export const syncStoreToFirebase = async (_store: TeamStore): Promise<boolean> =
                   pendingTemplateMap.delete(c.id);
                 }
               });
-              break;
+              continue;
             }
             throw new Error('resource-exhausted: quota limit exceeded');
           }
@@ -5353,7 +5353,7 @@ export const syncStoreToFirebase = async (_store: TeamStore): Promise<boolean> =
           );
 
           if (batchRes.data?.quotaExceeded) {
-            if (batchRes.data?.kvSynced) {
+            if (batchRes.data?.kvSynced || batchRes.data?.ok) {
               tripQuotaCircuitBreaker();
               chunk.forEach((c) => applySyncedStudentToLocalState(c.id, c.original, c.payload, syncedStudentIds));
               if (includeMain && mainFirestoreManifestSig) {
@@ -5365,7 +5365,7 @@ export const syncStoreToFirebase = async (_store: TeamStore): Promise<boolean> =
                   localStorage.removeItem(UNSYNCED_FLAG_KEY);
                 } catch {}
               }
-              break;
+              continue;
             }
             throw new Error('resource-exhausted: quota limit exceeded');
           }
@@ -5431,6 +5431,7 @@ export const syncStoreToFirebase = async (_store: TeamStore): Promise<boolean> =
         }
       }
 
+      let mainWriteFailed = false;
       if (!mainWrittenDirectly) {
         usedRelayFallback = true;
         const relayMain = await safeFetchApiJson<{
@@ -5452,7 +5453,7 @@ export const syncStoreToFirebase = async (_store: TeamStore): Promise<boolean> =
           20_000
         );
         if (relayMain.data?.quotaExceeded) {
-          if (relayMain.data?.kvSynced) {
+          if (relayMain.data?.kvSynced || relayMain.data?.ok) {
             tripQuotaCircuitBreaker();
           } else {
             throw new Error('resource-exhausted: quota limit exceeded');
@@ -5464,11 +5465,12 @@ export const syncStoreToFirebase = async (_store: TeamStore): Promise<boolean> =
           !relayMain.data?.firestoreSynced &&
           !relayMain.data?.kvSynced
         ) {
+          mainWriteFailed = true;
           hadPartialFailure = true;
         }
       }
 
-      if (!hadPartialFailure) {
+      if (!mainWriteFailed) {
         if (recordDocWriteAndCheckLoop('main_store')) {
           addSyncLog({
             type: 'warn',

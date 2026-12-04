@@ -19,7 +19,9 @@ import {
 
 export const FIREBASE_STORAGE_BACKUP_FOLDER = 'backups/indexeddb';
 const DAILY_BACKUP_STATE_KEY = 'tj_fb_storage_daily_backup_state_v1';
-const DAILY_ERROR_COOLDOWN_MS = 30 * 60 * 1000; // 30 min cooldown before retrying automatic daily backup after failure
+const STORAGE_BUCKET_404_UNTIL_KEY = 'tj_fb_storage_bucket_404_until_v1';
+const STORAGE_BUCKET_404_COOLDOWN_MS = 24 * 60 * 60 * 1000; // 24h cooldown when bucket returns HTTP 404
+const DAILY_ERROR_COOLDOWN_MS = 30 * 60 * 1000; // 30 min cooldown before retrying automatic daily backup after transient failure
 const DEFAULT_RETENTION_DAYS = 30;
 
 export type StorageBackupType = 'auto-daily' | 'manual';
@@ -68,6 +70,7 @@ export interface FirebaseStorageBackupItem {
   totalLogs: number | null;
   source: string | null;
   deviceLabel: string | null;
+  origin?: 'firebase-storage' | 'server-backup';
 }
 
 export interface DailyStorageBackupState {
@@ -81,6 +84,7 @@ export interface DailyStorageBackupState {
   lastStatus: 'idle' | 'running' | 'success' | 'error';
   lastErrorCode: StorageBackupErrorCode | null;
   lastErrorMessage: string | null;
+  lastOrigin?: 'firebase-storage' | 'server-backup' | null;
 }
 
 export interface StorageOperationDiagnostic {
@@ -92,6 +96,7 @@ export interface StorageOperationDiagnostic {
 export interface BackupRunResult {
   ok: boolean;
   skipped?: boolean;
+  usedServerFallback?: boolean;
   item?: FirebaseStorageBackupItem;
   error?: StorageOperationDiagnostic;
 }
@@ -100,6 +105,7 @@ export interface ListBackupsResult {
   ok: boolean;
   items: FirebaseStorageBackupItem[];
   bucket: string;
+  usedServerFallback?: boolean;
   error?: StorageOperationDiagnostic;
 }
 
@@ -198,6 +204,132 @@ export const updateDailyStorageBackupSettings = (patch: {
     ...cur,
     ...patch,
   });
+};
+
+export const isStorageBucket404CooldownActive = (): boolean => {
+  if (typeof localStorage === 'undefined') return false;
+  try {
+    const raw = localStorage.getItem(STORAGE_BUCKET_404_UNTIL_KEY);
+    const until = Number(raw || '0');
+    return Number.isFinite(until) && until > Date.now();
+  } catch {
+    return false;
+  }
+};
+
+const markStorageBucket404Cooldown = (): void => {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(
+      STORAGE_BUCKET_404_UNTIL_KEY,
+      String(Date.now() + STORAGE_BUCKET_404_COOLDOWN_MS)
+    );
+  } catch {}
+};
+
+export const clearStorageBucket404Cooldown = (): void => {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.removeItem(STORAGE_BUCKET_404_UNTIL_KEY);
+  } catch {}
+};
+
+const saveBackupToServerFallback = async (
+  targetStore: TeamStore,
+  backupType: StorageBackupType,
+  todayDate: string,
+  nowIso: string,
+  deviceLabel: string
+): Promise<{ ok: boolean; item?: FirebaseStorageBackupItem; errorMessage?: string }> => {
+  try {
+    const res = await withStorageTimeout(
+      fetch('/api/backups/auto', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          store: targetStore,
+          force: true,
+          snapshot: backupType === 'manual',
+        }),
+      }),
+      20_000
+    );
+    if (!res.ok) {
+      return { ok: false, errorMessage: `HTTP ${res.status}` };
+    }
+    const data = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      filename?: string;
+      date?: string;
+    };
+    const filename = data.filename || `backup_auto_${todayDate}.json`;
+    const metrics = computeMetrics(targetStore);
+    const serializedBytes = new Blob([JSON.stringify(targetStore)]).size;
+    return {
+      ok: true,
+      item: {
+        name: filename,
+        fullPath: `server:${filename}`,
+        sizeBytes: serializedBytes,
+        timeCreated: nowIso,
+        updatedAt: nowIso,
+        backupType,
+        backupDate: data.date || todayDate,
+        studentCount: metrics.studentCount,
+        totalWeeks: metrics.totalWeeks,
+        publishedWeeks: metrics.publishedWeeks,
+        totalLogs: metrics.totalLogs,
+        source: 'server-backup',
+        deviceLabel,
+        origin: 'server-backup',
+      },
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      errorMessage: err instanceof Error ? err.message : String(err || 'Erro de conexão'),
+    };
+  }
+};
+
+const listServerBackupsFallback = async (): Promise<FirebaseStorageBackupItem[]> => {
+  try {
+    const res = await withStorageTimeout(fetch('/api/backups/history', { cache: 'no-store' }), 10_000);
+    if (!res.ok) return [];
+    const data = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      backups?: Array<{
+        filename: string;
+        sizeBytes?: number;
+        mtime?: string;
+        studentCount?: number;
+        totalWeeks?: number;
+      }>;
+    };
+    if (!data?.ok || !Array.isArray(data.backups)) return [];
+    return data.backups.map((b) => {
+      const name = String(b.filename || 'backup.json');
+      const dateMatch = name.match(/(\d{4}-\d{2}-\d{2})/);
+      return {
+        name,
+        fullPath: `server:${name}`,
+        sizeBytes: Number(b.sizeBytes || 0),
+        timeCreated: b.mtime || new Date().toISOString(),
+        updatedAt: b.mtime || new Date().toISOString(),
+        backupType: name.includes('snapshot') ? 'manual' : 'auto-daily',
+        backupDate: dateMatch?.[1] || (b.mtime ? b.mtime.slice(0, 10) : getLocalCalendarDateISO()),
+        studentCount: typeof b.studentCount === 'number' ? b.studentCount : null,
+        totalWeeks: typeof b.totalWeeks === 'number' ? b.totalWeeks : null,
+        publishedWeeks: null,
+        totalLogs: null,
+        source: 'server-backup',
+        deviceLabel: 'Servidor do App',
+        origin: 'server-backup',
+      };
+    });
+  } catch {
+    return [];
+  }
 };
 
 export const classifyFirebaseStorageError = (err: unknown): StorageOperationDiagnostic => {
@@ -371,6 +503,7 @@ const pruneOldDailyBackups = async (retentionDays: number): Promise<void> => {
 export const backupIndexedDbToFirebaseStorage = async (options?: {
   backupType?: StorageBackupType;
   storeFallback?: TeamStore;
+  forceFirebaseProbe?: boolean;
 }): Promise<BackupRunResult> => {
   const backupType: StorageBackupType = options?.backupType || 'manual';
   const storage = getFirebaseStorage();
@@ -379,20 +512,8 @@ export const backupIndexedDbToFirebaseStorage = async (options?: {
   const nowIso = now.toISOString();
   const todayDate = getLocalCalendarDateISO(now);
 
-  if (!storage) {
-    const diag: StorageOperationDiagnostic = {
-      code: 'unavailable',
-      message: 'Serviço Firebase Storage não está configurado neste ambiente.',
-      rawMessage: 'storage instance is null',
-    };
-    saveDailyStorageBackupState({
-      ...prevState,
-      lastAttemptAt: nowIso,
-      lastStatus: 'error',
-      lastErrorCode: diag.code,
-      lastErrorMessage: diag.message,
-    });
-    return { ok: false, error: diag };
+  if (options?.forceFirebaseProbe) {
+    clearStorageBucket404Cooldown();
   }
 
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
@@ -412,20 +533,65 @@ export const backupIndexedDbToFirebaseStorage = async (options?: {
     lastErrorMessage: null,
   });
 
-  try {
-    let idbSnapshot = await readIndexedDBBackupSnapshot();
-    let targetStore = idbSnapshot.latestStore;
-    let source: 'indexeddb' | 'indexeddb+memory' = 'indexeddb';
+  let idbSnapshot = await readIndexedDBBackupSnapshot();
+  let targetStore = idbSnapshot.latestStore;
+  let source: 'indexeddb' | 'indexeddb+memory' = 'indexeddb';
 
-    if (!targetStore) {
-      const fallback = options?.storeFallback || getLatestStore();
-      targetStore = await writeIndexedDBBackupSnapshot(fallback, {
-        preserveToAppStore: false,
+  if (!targetStore) {
+    const fallback = options?.storeFallback || getLatestStore();
+    targetStore = await writeIndexedDBBackupSnapshot(fallback, {
+      preserveToAppStore: false,
+    });
+    idbSnapshot = await readIndexedDBBackupSnapshot();
+    source = 'indexeddb+memory';
+  }
+
+  const deviceLabel = getDeviceLabel();
+
+  const tryServerFallback = async (firebaseDiag?: StorageOperationDiagnostic): Promise<BackupRunResult> => {
+    const serverRes = await saveBackupToServerFallback(
+      targetStore!,
+      backupType,
+      todayDate,
+      nowIso,
+      deviceLabel
+    );
+    if (serverRes.ok && serverRes.item) {
+      saveDailyStorageBackupState({
+        ...prevState,
+        lastDailyDate: backupType === 'auto-daily' ? todayDate : prevState.lastDailyDate || todayDate,
+        lastAttemptAt: nowIso,
+        lastSuccessAt: nowIso,
+        lastBackupPath: serverRes.item.fullPath,
+        lastBackupName: serverRes.item.name,
+        lastStatus: 'success',
+        lastErrorCode: null,
+        lastErrorMessage: null,
+        lastOrigin: 'server-backup',
       });
-      idbSnapshot = await readIndexedDBBackupSnapshot();
-      source = 'indexeddb+memory';
+      return { ok: true, usedServerFallback: true, item: serverRes.item };
     }
+    const diag: StorageOperationDiagnostic = firebaseDiag || {
+      code: 'unavailable',
+      message: `Não foi possível enviar o backup agora (${serverRes.errorMessage || 'erro de conexão'}).`,
+      rawMessage: serverRes.errorMessage || 'server backup fallback failed',
+    };
+    saveDailyStorageBackupState({
+      ...prevState,
+      lastAttemptAt: nowIso,
+      lastStatus: 'error',
+      lastErrorCode: diag.code,
+      lastErrorMessage: diag.message,
+    });
+    return { ok: false, error: diag };
+  };
 
+  // Skip hitting Firebase Storage when bucket already returned HTTP 404 within the 24h cooldown
+  if (!storage || (!options?.forceFirebaseProbe && isStorageBucket404CooldownActive())) {
+    return tryServerFallback();
+  }
+
+  try {
     const metrics = computeMetrics(targetStore);
     const compactTime = [
       String(now.getHours()).padStart(2, '0'),
@@ -435,7 +601,6 @@ export const backupIndexedDbToFirebaseStorage = async (options?: {
     const prefix = backupType === 'auto-daily' ? 'daily' : 'manual';
     const filename = `${prefix}_${todayDate}_${compactTime}.json`;
     const fullPath = `${FIREBASE_STORAGE_BACKUP_FOLDER}/${filename}`;
-    const deviceLabel = getDeviceLabel();
 
     const basePayload: IndexedDbBackupArchivePayload = {
       version: 1,
@@ -481,6 +646,8 @@ export const backupIndexedDbToFirebaseStorage = async (options?: {
       25_000
     );
 
+    clearStorageBucket404Cooldown();
+
     const createdItem: FirebaseStorageBackupItem = {
       name: filename,
       fullPath,
@@ -495,6 +662,7 @@ export const backupIndexedDbToFirebaseStorage = async (options?: {
       totalLogs: metrics.totalLogs,
       source,
       deviceLabel,
+      origin: 'firebase-storage',
     };
 
     saveDailyStorageBackupState({
@@ -507,6 +675,7 @@ export const backupIndexedDbToFirebaseStorage = async (options?: {
       lastStatus: 'success',
       lastErrorCode: null,
       lastErrorMessage: null,
+      lastOrigin: 'firebase-storage',
     });
 
     if (backupType === 'auto-daily') {
@@ -516,6 +685,10 @@ export const backupIndexedDbToFirebaseStorage = async (options?: {
     return { ok: true, item: createdItem };
   } catch (err) {
     const diag = classifyFirebaseStorageError(err);
+    if (diag.code === 'bucket-not-ready' || diag.code === 'unauthorized') {
+      markStorageBucket404Cooldown();
+      return tryServerFallback(diag);
+    }
     saveDailyStorageBackupState({
       ...prevState,
       lastAttemptAt: nowIso,
@@ -551,7 +724,7 @@ export const runDailyIndexedDbBackupIfDue = async (
     return { ok: false, skipped: true };
   }
 
-  // Avoid repeatedly failing in the same 30-minute window if Storage isn't reachable yet
+  // Avoid repeatedly failing in the same 30-minute window if network is unstable
   if (state.lastStatus === 'error' && state.lastAttemptAt) {
     const elapsed = Date.now() - new Date(state.lastAttemptAt).getTime();
     if (Number.isFinite(elapsed) && elapsed >= 0 && elapsed < DAILY_ERROR_COOLDOWN_MS) {
@@ -569,25 +742,30 @@ export const runDailyIndexedDbBackupIfDue = async (
   return inFlightDailyBackup;
 };
 
-export const listFirebaseStorageBackups = async (): Promise<ListBackupsResult> => {
+export const listFirebaseStorageBackups = async (options?: {
+  forceFirebaseProbe?: boolean;
+}): Promise<ListBackupsResult> => {
   const storage = getFirebaseStorage();
   const bucket = getFirebaseStorageBucket();
-  if (!storage) {
+
+  if (options?.forceFirebaseProbe) {
+    clearStorageBucket404Cooldown();
+  }
+
+  if (!storage || (!options?.forceFirebaseProbe && isStorageBucket404CooldownActive())) {
+    const serverItems = await listServerBackupsFallback();
     return {
-      ok: false,
-      items: [],
+      ok: true,
+      items: serverItems,
       bucket,
-      error: {
-        code: 'unavailable',
-        message: 'Serviço Firebase Storage não disponível.',
-        rawMessage: 'storage instance is null',
-      },
+      usedServerFallback: true,
     };
   }
 
   try {
     const folderRef = ref(storage, FIREBASE_STORAGE_BACKUP_FOLDER);
     const listRes = await withStorageTimeout(listAll(folderRef), 15_000);
+    clearStorageBucket404Cooldown();
     const jsonRefs = listRes.items.filter((item) => item.name.toLowerCase().endsWith('.json'));
 
     const settled = await Promise.allSettled(
@@ -597,7 +775,7 @@ export const listFirebaseStorageBackups = async (): Promise<ListBackupsResult> =
     const items: FirebaseStorageBackupItem[] = [];
     settled.forEach((entry, idx) => {
       if (entry.status === 'fulfilled') {
-        items.push(entry.value);
+        items.push({ ...entry.value, origin: 'firebase-storage' });
       } else {
         const refItem = jsonRefs[idx];
         items.push({
@@ -614,6 +792,7 @@ export const listFirebaseStorageBackups = async (): Promise<ListBackupsResult> =
           totalLogs: null,
           source: 'indexeddb',
           deviceLabel: null,
+          origin: 'firebase-storage',
         });
       }
     });
@@ -624,18 +803,40 @@ export const listFirebaseStorageBackups = async (): Promise<ListBackupsResult> =
       return b.name.localeCompare(a.name);
     });
 
-    return { ok: true, items, bucket };
+    return { ok: true, items, bucket, usedServerFallback: false };
   } catch (err) {
+    const diag = classifyFirebaseStorageError(err);
+    if (diag.code === 'bucket-not-ready' || diag.code === 'unauthorized') {
+      markStorageBucket404Cooldown();
+      const serverItems = await listServerBackupsFallback();
+      return {
+        ok: true,
+        items: serverItems,
+        bucket,
+        usedServerFallback: true,
+      };
+    }
     return {
       ok: false,
       items: [],
       bucket,
-      error: classifyFirebaseStorageError(err),
+      error: diag,
     };
   }
 };
 
 const fetchBackupRawText = async (item: FirebaseStorageBackupItem): Promise<string> => {
+  if (item.origin === 'server-backup' || item.fullPath.startsWith('server:')) {
+    const response = await withStorageTimeout(
+      fetch(`/api/backups/download/${encodeURIComponent(item.name)}`, { cache: 'no-store' }),
+      25_000
+    );
+    if (!response.ok) {
+      throw new Error(`Não foi possível baixar o backup do servidor (HTTP ${response.status}).`);
+    }
+    return await response.text();
+  }
+
   const storage = getFirebaseStorage();
   if (!storage) {
     throw new Error('Firebase Storage não inicializado.');
@@ -683,7 +884,7 @@ export const restoreFirebaseStorageBackup = async (
   try {
     parsed = JSON.parse(rawText);
   } catch {
-    throw new Error('O arquivo selecionado no Firebase Storage não contém um JSON válido.');
+    throw new Error('O arquivo de backup selecionado não contém um JSON válido.');
   }
 
   const record = parsed as Partial<IndexedDbBackupArchivePayload> & Partial<TeamStore>;
@@ -702,7 +903,7 @@ export const restoreFirebaseStorageBackup = async (
 
   const backupDate = record.backupDate || item.backupDate || getLocalCalendarDateISO();
   const restoredStore = await writeIndexedDBBackupSnapshot(candidateStore, {
-    reason: `Restaurado do Firebase Storage (${item.name})`,
+    reason: `Restaurado do backup (${item.name})`,
     preserveToAppStore: true,
   });
 
@@ -723,6 +924,16 @@ export const restoreFirebaseStorageBackup = async (
 export const deleteFirebaseStorageBackup = async (
   item: FirebaseStorageBackupItem
 ): Promise<void> => {
+  if (item.origin === 'server-backup' || item.fullPath.startsWith('server:')) {
+    const res = await withStorageTimeout(
+      fetch(`/api/backups/${encodeURIComponent(item.name)}`, { method: 'DELETE' }),
+      12_000
+    );
+    if (!res.ok && res.status !== 404) {
+      throw new Error(`Não foi possível excluir o backup do servidor (HTTP ${res.status}).`);
+    }
+    return;
+  }
   const storage = getFirebaseStorage();
   if (!storage) {
     throw new Error('Firebase Storage não inicializado.');
