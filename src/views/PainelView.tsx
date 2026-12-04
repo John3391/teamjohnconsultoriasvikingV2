@@ -1,6 +1,15 @@
 import React, { useMemo, useState } from 'react';
-import { Student, TeamStore } from '../types';
-import { LIFTS, getPaymentStatus, formatDateBR, formatBRL, getExerciseSetsCount, iso } from '../utils/calc';
+import { PowerliftingDivision, Student, TeamStore } from '../types';
+import {
+  LIFTS,
+  getPaymentStatus,
+  formatDateBR,
+  formatBRL,
+  getExerciseSetsCount,
+  iso,
+  getDivisionMeta,
+  POWERLIFTING_DIVISIONS,
+} from '../utils/calc';
 import {
   exportBackupJSON,
   importBackupJSON,
@@ -49,7 +58,85 @@ import {
   ShieldCheck,
   KeyRound,
   Smartphone,
+  Search,
 } from 'lucide-react';
+
+interface ModalityMeta {
+  key: string;
+  label: string;
+  shortLabel: string;
+  badgeCls: string;
+  badgeBorder: string;
+  dotCls: string;
+  iconName: string;
+}
+
+export const MODALITY_CONFIG: Record<string, ModalityMeta> = {
+  Powerlifting: {
+    key: 'Powerlifting',
+    label: 'Powerlifting',
+    shortLabel: 'Powerlifting',
+    badgeCls: 'bg-[#d9ac3c]/15 text-[#d9ac3c] border-[#d9ac3c]/50',
+    badgeBorder: 'border-[#d9ac3c]',
+    dotCls: 'bg-[#d9ac3c]',
+    iconName: '⚡',
+  },
+  Fisiculturismo: {
+    key: 'Fisiculturismo',
+    label: 'Fisiculturismo',
+    shortLabel: 'Fisiculturismo',
+    badgeCls: 'bg-purple-500/15 text-purple-300 border-purple-500/40',
+    badgeBorder: 'border-purple-500',
+    dotCls: 'bg-purple-400',
+    iconName: '🏆',
+  },
+  LPO: {
+    key: 'LPO',
+    label: 'LPO (Levantamento Olímpico)',
+    shortLabel: 'LPO',
+    badgeCls: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/40',
+    badgeBorder: 'border-cyan-500',
+    dotCls: 'bg-cyan-400',
+    iconName: '🏋️',
+  },
+  Hipertrofia: {
+    key: 'Hipertrofia',
+    label: 'Hipertrofia',
+    shortLabel: 'Hipertrofia',
+    badgeCls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40',
+    badgeBorder: 'border-emerald-500',
+    dotCls: 'bg-emerald-400',
+    iconName: '💪',
+  },
+  Funcional: {
+    key: 'Funcional',
+    label: 'Treino Funcional',
+    shortLabel: 'Funcional',
+    badgeCls: 'bg-amber-500/15 text-amber-300 border-amber-500/40',
+    badgeBorder: 'border-amber-500',
+    dotCls: 'bg-amber-400',
+    iconName: '🎯',
+  },
+  Emagrecimento: {
+    key: 'Emagrecimento',
+    label: 'Emagrecimento',
+    shortLabel: 'Emagrecimento',
+    badgeCls: 'bg-sky-500/15 text-sky-300 border-sky-500/40',
+    badgeBorder: 'border-sky-500',
+    dotCls: 'bg-sky-400',
+    iconName: '🔥',
+  },
+  Crossfit: {
+    key: 'Crossfit',
+    label: 'Crossfit',
+    shortLabel: 'Crossfit',
+    badgeCls: 'bg-rose-500/15 text-rose-300 border-rose-500/40',
+    badgeBorder: 'border-rose-500',
+    dotCls: 'bg-rose-400',
+    iconName: '⏱️',
+  },
+};
+
 import { MonthlyPerformanceReportModal } from '../components/MonthlyPerformanceReportModal';
 import { TrainingCalendar } from '../components/TrainingCalendar';
 import { GoalsSection } from '../components/GoalsSection';
@@ -122,12 +209,49 @@ export const PainelView: React.FC<PainelViewProps> = ({
   const [dietFocusStudentId, setDietFocusStudentId] = useState<string | null>(null);
   const [goalStudentFilter, setGoalStudentFilter] = useState<string>('all');
   const [paymentFilter, setPaymentFilter] = useState<'all' | 'ok' | 'atr' | 'ven' | 'sem'>('all');
-  const [categoryFilter, setCategoryFilter] = useState<string>('all');
+  const [modalityFilter, setModalityFilter] = useState<string>('all');
+  const [divisionFilter, setDivisionFilter] = useState<'all' | PowerliftingDivision>('all');
+  const [searchQuery, setSearchQuery] = useState<string>('');
 
-  const categoryOptions = useMemo(() => {
-    const base = ['Powerlifting', 'Hipertrofia', 'Funcional', 'Emagrecimento', 'Crossfit'];
-    const extras = allStudents.map((s) => s.mod).filter(Boolean);
-    return Array.from(new Set([...base, ...extras]));
+  const modalityOptions = useMemo(() => {
+    const baseList: string[] = [
+      'Powerlifting',
+      'Fisiculturismo',
+      'LPO',
+      'Hipertrofia',
+      'Funcional',
+      'Emagrecimento',
+      'Crossfit',
+    ];
+    const extras = allStudents
+      .map((s) => (s.mod ? String(s.mod) : ''))
+      .filter((m) => Boolean(m) && !baseList.includes(m));
+    return [...baseList, ...Array.from(new Set(extras))];
+  }, [allStudents]);
+
+  const modalityCounts = useMemo(() => {
+    const counts: Record<string, number> = { all: allStudents.length };
+    modalityOptions.forEach((mod) => {
+      counts[mod] = 0;
+    });
+    allStudents.forEach((s) => {
+      if (s.mod) {
+        counts[s.mod] = (counts[s.mod] || 0) + 1;
+      }
+    });
+    return counts;
+  }, [allStudents, modalityOptions]);
+
+  const powerliftingDivisionCounts = useMemo(() => {
+    const counts = { all: 0, raw_joelheira: 0, raw_faixa: 0, equipado: 0 };
+    allStudents
+      .filter((s) => s.mod === 'Powerlifting')
+      .forEach((s) => {
+        counts.all += 1;
+        const div = s.division || 'raw_joelheira';
+        if (div in counts) counts[div] += 1;
+      });
+    return counts;
   }, [allStudents]);
 
   const paymentCounts = useMemo(() => {
@@ -140,18 +264,43 @@ export const PainelView: React.FC<PainelViewProps> = ({
   }, [allStudents]);
 
   const students = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
     return allStudents.filter((s) => {
       if (paymentFilter !== 'all' && getPaymentStatus(s).k !== paymentFilter) {
         return false;
       }
-      if (categoryFilter !== 'all' && s.mod !== categoryFilter) {
+      if (modalityFilter !== 'all' && s.mod !== modalityFilter) {
         return false;
+      }
+      if (modalityFilter === 'Powerlifting' && divisionFilter !== 'all') {
+        const div = s.division || 'raw_joelheira';
+        if (div !== divisionFilter) return false;
+      }
+      if (q) {
+        const name = (s.name || '').toLowerCase();
+        const user = (s.user || '').toLowerCase();
+        const mod = (s.mod || '').toLowerCase();
+        const tags = (s.tags || []).join(' ').toLowerCase();
+        if (!name.includes(q) && !user.includes(q) && !mod.includes(q) && !tags.includes(q)) {
+          return false;
+        }
       }
       return true;
     });
-  }, [allStudents, paymentFilter, categoryFilter]);
+  }, [allStudents, paymentFilter, modalityFilter, divisionFilter, searchQuery]);
 
-  const hasActiveFilters = paymentFilter !== 'all' || categoryFilter !== 'all';
+  const hasActiveFilters =
+    paymentFilter !== 'all' ||
+    modalityFilter !== 'all' ||
+    divisionFilter !== 'all' ||
+    searchQuery.trim().length > 0;
+
+  const handleClearAllFilters = () => {
+    setPaymentFilter('all');
+    setModalityFilter('all');
+    setDivisionFilter('all');
+    setSearchQuery('');
+  };
 
   const filteredStore = useMemo<TeamStore>(
     () => (hasActiveFilters ? { ...store, students } : store),
@@ -986,36 +1135,202 @@ export const PainelView: React.FC<PainelViewProps> = ({
       {/* Sub-Tab 1 Window: Clã, Filtros, Feedbacks & Atividade */}
       {painelSubTab === 'alunos' && (
         <div className="space-y-5 animate-fade-in">
-          {/* Seletor de Filtros do Painel (Status de Pagamento & Categoria de Treinamento) */}
-          <div className="card-viking p-3.5 sm:p-4 border-[#3b1b18] space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-xs font-bold text-[#d9ac3c]">
-                <Filter className="w-4 h-4" />
-                <span>Filtros do Clã</span>
-                <span className="px-2 py-0.5 rounded-md bg-[#211312] border border-[#3b1b18] text-[11px] font-semibold text-[#f2e8d2] tabular-nums">
-                  {students.length} de {allStudents.length} aluno(s)
+          {/* Seletor de Filtros do Painel (Modalidade da Equipe, Divisão, Busca & Pagamento) */}
+          <div className="card-viking p-4 sm:p-5 border-[#3b1b18] space-y-4">
+            {/* Top Bar: Title, Count & Reset */}
+            <div className="flex flex-wrap items-center justify-between gap-2.5 pb-2.5 border-b border-[#3b1b18]/70">
+              <div className="flex items-center gap-2.5">
+                <span className="w-8 h-8 rounded-xl bg-[#d9ac3c]/15 border border-[#d9ac3c]/40 flex items-center justify-center text-[#d9ac3c] shrink-0">
+                  <Filter className="w-4 h-4" />
                 </span>
+                <div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h3 className="font-cinzel text-sm sm:text-base font-bold text-[#d9ac3c]">
+                      Filtros da Equipe
+                    </h3>
+                    <span className="px-2 py-0.5 rounded-md bg-[#211312] border border-[#3b1b18] text-[11px] font-bold text-[#f2e8d2] tabular-nums">
+                      {students.length} de {allStudents.length} atleta(s)
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-[#ab9a86]">
+                    Organize o clã por modalidade (Powerlifting, Fisiculturismo, LPO, etc.), divisão de treino ou pagamento
+                  </p>
+                </div>
               </div>
 
               {hasActiveFilters && (
                 <button
                   type="button"
-                  onClick={() => {
-                    setPaymentFilter('all');
-                    setCategoryFilter('all');
-                  }}
-                  className="min-h-[32px] px-2.5 py-1 rounded-lg bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[11px] font-semibold text-[#d9ac3c] flex items-center gap-1.5 cursor-pointer transition-colors"
+                  onClick={handleClearAllFilters}
+                  className="min-h-[34px] px-3 py-1.5 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-xs font-semibold text-[#d9ac3c] flex items-center gap-1.5 cursor-pointer transition-colors"
                 >
-                  <RotateCcw className="w-3 h-3" />
-                  <span>Limpar filtros</span>
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Limpar todos os filtros</span>
                 </button>
               )}
             </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-center">
-              <div className="lg:col-span-8 flex flex-wrap items-center gap-1.5">
+            {/* Row 1: Modality Filter (Interactive Chips + Mobile Select) */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-[#f2e8d2] flex items-center gap-1.5">
+                  <span>Modalidade de Treino:</span>
+                  {modalityFilter !== 'all' && (
+                    <span className="text-[11px] font-semibold text-[#d9ac3c]">
+                      ({MODALITY_CONFIG[modalityFilter]?.label || modalityFilter})
+                    </span>
+                  )}
+                </span>
+                {/* Mobile Dropdown fallback for quick switching on small screens */}
+                <div className="sm:hidden">
+                  <select
+                    value={modalityFilter}
+                    onChange={(e) => {
+                      setModalityFilter(e.target.value);
+                      if (e.target.value !== 'Powerlifting') setDivisionFilter('all');
+                    }}
+                    className="min-h-[32px] px-2.5 py-1 rounded-lg bg-[#160d0d] border border-[#3b1b18] text-xs text-[#f2e8d2] focus:outline-none focus:border-[#d9ac3c]"
+                  >
+                    <option value="all">Todas ({allStudents.length})</option>
+                    {modalityOptions.map((mod) => (
+                      <option key={mod} value={mod}>
+                        {MODALITY_CONFIG[mod]?.label || mod} ({modalityCounts[mod] || 0})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {/* Scrollable / Wrap Chip Bar */}
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setModalityFilter('all');
+                    setDivisionFilter('all');
+                  }}
+                  className={`min-h-[36px] px-3.5 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
+                    modalityFilter === 'all'
+                      ? 'bg-[#d9ac3c] border-[#d9ac3c] text-black shadow-md'
+                      : 'bg-[#180e0e] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2] hover:border-[#d9ac3c]/50'
+                  }`}
+                >
+                  <span>Todas</span>
+                  <span
+                    className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold tabular-nums ${
+                      modalityFilter === 'all'
+                        ? 'bg-black/20 text-black'
+                        : 'bg-[#241312] text-[#d9ac3c]'
+                    }`}
+                  >
+                    {allStudents.length}
+                  </span>
+                </button>
+
+                {modalityOptions.map((mod) => {
+                  const cfg = MODALITY_CONFIG[mod];
+                  const count = modalityCounts[mod] || 0;
+                  const isSelected = modalityFilter === mod;
+                  return (
+                    <button
+                      key={mod}
+                      type="button"
+                      onClick={() => {
+                        setModalityFilter(mod);
+                        if (mod !== 'Powerlifting') setDivisionFilter('all');
+                      }}
+                      className={`min-h-[36px] px-3.5 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
+                        isSelected
+                          ? 'bg-[#d9ac3c] border-[#d9ac3c] text-black shadow-md'
+                          : 'bg-[#180e0e] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2] hover:border-[#d9ac3c]/50'
+                      }`}
+                    >
+                      {cfg?.iconName && <span className="text-xs">{cfg.iconName}</span>}
+                      <span>{cfg?.label || mod}</span>
+                      <span
+                        className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold tabular-nums ${
+                          isSelected
+                            ? 'bg-black/20 text-black'
+                            : count > 0
+                            ? 'bg-[#241312] text-[#d9ac3c]'
+                            : 'bg-[#211312] text-[#6b584c]'
+                        }`}
+                      >
+                        {count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Optional Sub-Row: Powerlifting Equipment Division Filter */}
+            {modalityFilter === 'Powerlifting' && (
+              <div className="p-3 rounded-xl bg-[#1b100f] border border-[#d9ac3c]/35 space-y-1.5 animate-fade-in">
+                <span className="text-[11px] font-bold text-[#d9ac3c] block">
+                  ⚡ Divisão / Equipamento Powerlifting:
+                </span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setDivisionFilter('all')}
+                    className={`min-h-[30px] px-2.5 py-1 rounded-lg text-xs font-bold border transition-all cursor-pointer tabular-nums ${
+                      divisionFilter === 'all'
+                        ? 'bg-[#d9ac3c] border-[#d9ac3c] text-black'
+                        : 'bg-[#150c0c] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2]'
+                    }`}
+                  >
+                    Todas ({powerliftingDivisionCounts.all})
+                  </button>
+                  {POWERLIFTING_DIVISIONS.map((div) => {
+                    const count = powerliftingDivisionCounts[div.id as keyof typeof powerliftingDivisionCounts] || 0;
+                    return (
+                      <button
+                        key={div.id}
+                        type="button"
+                        onClick={() => setDivisionFilter(div.id as PowerliftingDivision)}
+                        className={`min-h-[30px] px-2.5 py-1 rounded-lg text-xs font-bold border transition-all cursor-pointer tabular-nums ${
+                          divisionFilter === div.id
+                            ? 'bg-[#d9ac3c] border-[#d9ac3c] text-black'
+                            : 'bg-[#150c0c] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2]'
+                        }`}
+                      >
+                        {div.shortLabel} ({count})
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Row 2: Search Input + Payment Status Filter */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-center pt-1 border-t border-[#3b1b18]/60">
+              {/* Search warrior input */}
+              <div className="lg:col-span-5 relative">
+                <Search className="w-4 h-4 text-[#ab9a86] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Buscar guerreiro por nome ou usuário..."
+                  className="w-full min-h-[38px] pl-9 pr-8 py-1.5 rounded-xl bg-[#160d0d] border border-[#3b1b18] focus:border-[#d9ac3c] text-xs text-[#f2e8d2] placeholder:text-[#ab9a86]/60 focus:outline-none"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#ab9a86] hover:text-[#f2e8d2] cursor-pointer"
+                    aria-label="Limpar busca"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+
+              {/* Payment Status Buttons */}
+              <div className="lg:col-span-7 flex flex-wrap items-center gap-1.5">
                 <span className="text-[11px] font-semibold text-[#ab9a86] mr-1">
-                  Pagamento:
+                  Mensalidade:
                 </span>
                 {(
                   [
@@ -1024,7 +1339,7 @@ export const PainelView: React.FC<PainelViewProps> = ({
                     { id: 'atr', label: `Atrasado (${paymentCounts.atr})` },
                     { id: 'ven', label: `Vence logo (${paymentCounts.ven})` },
                     ...(paymentCounts.sem > 0
-                      ? [{ id: 'sem' as const, label: `Sem vencimento (${paymentCounts.sem})` }]
+                      ? [{ id: 'sem' as const, label: `Sem venc. (${paymentCounts.sem})` }]
                       : []),
                   ] satisfies { id: 'all' | 'ok' | 'atr' | 'ven' | 'sem'; label: string }[]
                 ).map((opt) => (
@@ -1032,7 +1347,7 @@ export const PainelView: React.FC<PainelViewProps> = ({
                     key={opt.id}
                     type="button"
                     onClick={() => setPaymentFilter(opt.id)}
-                    className={`min-h-[34px] px-3 py-1 rounded-xl text-xs font-bold border transition-all cursor-pointer tabular-nums ${
+                    className={`min-h-[34px] px-2.5 py-1 rounded-xl text-xs font-bold border transition-all cursor-pointer tabular-nums ${
                       paymentFilter === opt.id
                         ? opt.id === 'atr'
                           ? 'bg-[#c0261c] border-[#c0261c] text-white shadow'
@@ -1046,29 +1361,72 @@ export const PainelView: React.FC<PainelViewProps> = ({
                   </button>
                 ))}
               </div>
-
-              <div className="lg:col-span-4 flex items-center gap-2 min-w-0">
-                <label
-                  htmlFor="painel-category-filter"
-                  className="text-[11px] font-semibold text-[#ab9a86] shrink-0"
-                >
-                  Categoria:
-                </label>
-                <select
-                  id="painel-category-filter"
-                  value={categoryFilter}
-                  onChange={(e) => setCategoryFilter(e.target.value)}
-                  className="w-full min-w-0 flex-1 min-h-[38px] px-3 py-1 rounded-xl bg-[#160d0d] border border-[#3b1b18] focus:border-[#d9ac3c] text-xs font-semibold text-[#f2e8d2] truncate focus:outline-none"
-                >
-                  <option value="all">Todas as Categorias</option>
-                  {categoryOptions.map((cat) => (
-                    <option key={cat} value={cat}>
-                      {cat === 'Funcional' ? 'Treino Funcional' : cat}
-                    </option>
-                  ))}
-                </select>
-              </div>
             </div>
+
+            {/* Active Filters Tag Badges */}
+            {hasActiveFilters && (
+              <div className="flex flex-wrap items-center gap-1.5 pt-1 text-xs">
+                <span className="text-[11px] text-[#ab9a86] font-medium mr-1">Filtros ativos:</span>
+                {modalityFilter !== 'all' && (
+                  <span className="px-2.5 py-0.5 rounded-lg bg-[#d9ac3c]/15 border border-[#d9ac3c]/50 text-[#d9ac3c] font-semibold flex items-center gap-1">
+                    Modalidade: {MODALITY_CONFIG[modalityFilter]?.label || modalityFilter}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setModalityFilter('all');
+                        setDivisionFilter('all');
+                      }}
+                      className="hover:text-white cursor-pointer ml-0.5"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </span>
+                )}
+                {divisionFilter !== 'all' && (
+                  <span className="px-2.5 py-0.5 rounded-lg bg-[#d9ac3c]/15 border border-[#d9ac3c]/50 text-[#d9ac3c] font-semibold flex items-center gap-1">
+                    Divisão: {getDivisionMeta(divisionFilter).shortLabel}
+                    <button
+                      type="button"
+                      onClick={() => setDivisionFilter('all')}
+                      className="hover:text-white cursor-pointer ml-0.5"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </span>
+                )}
+                {paymentFilter !== 'all' && (
+                  <span className="px-2.5 py-0.5 rounded-lg bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] font-semibold flex items-center gap-1">
+                    Pagamento:{' '}
+                    {paymentFilter === 'ok'
+                      ? 'Em dia'
+                      : paymentFilter === 'atr'
+                      ? 'Atrasado'
+                      : paymentFilter === 'ven'
+                      ? 'Vence logo'
+                      : 'Sem vencimento'}
+                    <button
+                      type="button"
+                      onClick={() => setPaymentFilter('all')}
+                      className="hover:text-white cursor-pointer ml-0.5"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </span>
+                )}
+                {searchQuery && (
+                  <span className="px-2.5 py-0.5 rounded-lg bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] font-semibold flex items-center gap-1">
+                    Busca: "{searchQuery}"
+                    <button
+                      type="button"
+                      onClick={() => setSearchQuery('')}
+                      className="hover:text-white cursor-pointer ml-0.5"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </span>
+                )}
+              </div>
+            )}
           </div>
 
           <FiveDayInactivityAlertSection
@@ -1084,7 +1442,11 @@ export const PainelView: React.FC<PainelViewProps> = ({
           {/* Clan Warriors Directory */}
           <div>
             <div className="flex items-center justify-between mb-3">
-              <h2 className="font-cinzel text-lg sm:text-xl font-bold text-[#d9ac3c]">Seu Clã</h2>
+              <h2 className="font-cinzel text-lg sm:text-xl font-bold text-[#d9ac3c]">
+                {modalityFilter === 'all'
+                  ? 'Seu Clã'
+                  : `Seu Clã · ${MODALITY_CONFIG[modalityFilter]?.label || modalityFilter}`}
+              </h2>
               <span className="text-xs text-[#ab9a86] tabular-nums">
                 {students.length} Guerreiros Cadastrados
               </span>
@@ -1094,18 +1456,19 @@ export const PainelView: React.FC<PainelViewProps> = ({
               {students.length === 0 ? (
                 <div className="sm:col-span-2 lg:col-span-3 card-viking p-6 text-center space-y-2.5">
                   <p className="text-sm font-semibold text-[#f2e8d2]">
-                    Nenhum aluno encontrado para os filtros selecionados.
+                    Nenhum aluno encontrado para os filtros selecionados
+                    {modalityFilter !== 'all'
+                      ? ` na modalidade "${MODALITY_CONFIG[modalityFilter]?.label || modalityFilter}"`
+                      : ''}
+                    {searchQuery ? ` com a busca "${searchQuery}"` : ''}.
                   </p>
                   {hasActiveFilters && (
                     <button
                       type="button"
-                      onClick={() => {
-                        setPaymentFilter('all');
-                        setCategoryFilter('all');
-                      }}
-                      className="min-h-[38px] px-4 py-1.5 rounded-xl bg-[#d9ac3c] text-black text-xs font-bold cursor-pointer hover:brightness-110"
+                      onClick={handleClearAllFilters}
+                      className="min-h-[38px] px-4 py-1.5 rounded-xl bg-[#d9ac3c] text-black text-xs font-bold cursor-pointer hover:brightness-110 shadow"
                     >
-                      Limpar filtros
+                      Limpar filtros e ver todos os {allStudents.length} guerreiros
                     </button>
                   )}
                 </div>
@@ -1114,6 +1477,7 @@ export const PainelView: React.FC<PainelViewProps> = ({
                 const totalRm = LIFTS.reduce((acc, L) => acc + (s.rm[L] || 0), 0);
                 const activeCount = (s.goals || []).filter((g) => g.status === 'em_andamento').length;
                 const paySt = getPaymentStatus(s);
+                const modCfg = MODALITY_CONFIG[s.mod];
 
                 return (
                   <div key={s.id} className="card-viking p-4 sm:p-5 flex flex-col justify-between">
@@ -1130,9 +1494,19 @@ export const PainelView: React.FC<PainelViewProps> = ({
                           <h3 className="font-cinzel text-base font-bold text-[#f2e8d2] leading-tight truncate">
                             {s.name}
                           </h3>
-                          <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
-                            <span className="text-xs text-[#ab9a86]">
-                              {s.mod === 'Funcional' ? 'Treino Funcional' : s.mod}
+                          <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                            <span
+                              className={`px-2 py-0.5 rounded-md text-[11px] font-bold border flex items-center gap-1 ${
+                                modCfg?.badgeCls || 'bg-[#211312] text-[#d9ac3c] border-[#3b1b18]'
+                              }`}
+                            >
+                              {modCfg?.iconName && <span>{modCfg.iconName}</span>}
+                              <span>{modCfg?.shortLabel || s.mod}</span>
+                              {s.mod === 'Powerlifting' && s.division && (
+                                <span className="opacity-80 font-normal">
+                                  · {getDivisionMeta(s.division).shortLabel}
+                                </span>
+                              )}
                             </span>
                             <span
                               className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${
@@ -1148,7 +1522,7 @@ export const PainelView: React.FC<PainelViewProps> = ({
                               {paySt.t}
                             </span>
                           </div>
-                          <div className="text-xs text-[#d9ac3c] font-semibold mt-0.5 tabular-nums">
+                          <div className="text-xs text-[#d9ac3c] font-semibold mt-1 tabular-nums">
                             Total 1RM: {totalRm} kg
                           </div>
                         </div>

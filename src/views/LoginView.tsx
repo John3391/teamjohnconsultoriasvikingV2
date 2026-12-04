@@ -782,6 +782,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 className="w-full bg-[#211312] border border-[#3b1b18] rounded-xl px-4 py-2 text-base sm:text-sm text-[#f2e8d2] focus:outline-none focus:border-[#d9ac3c]"
               >
                 <option value="Powerlifting">Powerlifting</option>
+                <option value="Fisiculturismo">Fisiculturismo</option>
+                <option value="LPO">LPO (Levantamento Olímpico)</option>
                 <option value="Hipertrofia">Hipertrofia</option>
                 <option value="Funcional">Funcional</option>
                 <option value="Emagrecimento">Emagrecimento</option>

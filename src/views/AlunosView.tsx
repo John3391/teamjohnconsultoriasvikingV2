@@ -588,11 +588,13 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
           <select
             value={selectedModalityFilter}
             onChange={(e) => setSelectedModalityFilter(e.target.value)}
-            aria-label="Filtrar por categoria"
+            aria-label="Filtrar por modalidade"
             className="bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-xl px-3 py-2.5 text-xs text-[#f2e8d2] focus:outline-none cursor-pointer sm:w-48"
           >
-            <option value="all">Todas as Categorias</option>
+            <option value="all">Todas as Modalidades</option>
             <option value="Powerlifting">Powerlifting</option>
+            <option value="Fisiculturismo">Fisiculturismo</option>
+            <option value="LPO">LPO (Levantamento Olímpico)</option>
             <option value="Hipertrofia">Hipertrofia</option>
             <option value="Funcional">Funcional</option>
             <option value="Emagrecimento">Emagrecimento</option>
@@ -1071,6 +1073,8 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
                   className="w-full bg-[#211312] border border-[#3b1b18] rounded-xl px-4 py-2.5 text-sm text-[#f2e8d2]"
                 >
                   <option value="Powerlifting">Powerlifting</option>
+                  <option value="Fisiculturismo">Fisiculturismo</option>
+                  <option value="LPO">LPO (Levantamento Olímpico)</option>
                   <option value="Hipertrofia">Hipertrofia</option>
                   <option value="Funcional">Funcional</option>
                   <option value="Emagrecimento">Emagrecimento</option>
@@ -1282,6 +1286,8 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
                   className="w-full bg-[#211312] border border-[#3b1b18] rounded-xl px-4 py-2.5 text-sm text-[#f2e8d2]"
                 >
                   <option value="Powerlifting">Powerlifting</option>
+                  <option value="Fisiculturismo">Fisiculturismo</option>
+                  <option value="LPO">LPO (Levantamento Olímpico)</option>
                   <option value="Hipertrofia">Hipertrofia</option>
                   <option value="Funcional">Funcional</option>
                   <option value="Emagrecimento">Emagrecimento</option>

@@ -51,6 +51,8 @@ interface TemplateManagerProps {
 
 const MODALITIES: Modality[] = [
   'Powerlifting',
+  'Fisiculturismo',
+  'LPO',
   'Hipertrofia',
   'Funcional',
   'Emagrecimento',
