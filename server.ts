@@ -1,6 +1,6 @@
 import express from 'express';
 import { createServer as createViteServer } from 'vite';
-import { GoogleGenAI, Type } from '@google/genai';
+import { Type } from '@google/genai';
 import dotenv from 'dotenv';
 import fs from 'fs';
 import http from 'http';
@@ -29,6 +29,7 @@ import {
 } from './api/_lib/dbSync';
 import { processAiMealLog } from './api/_lib/aiMealParser';
 import { processAiDecisionTriage } from './api/_lib/aiDecisionTriage';
+import { getGeminiClient } from './api/_lib/geminiClient';
 
 const execFileAsync = promisify(execFile);
 
@@ -796,21 +797,7 @@ async function startServer() {
         });
       }
 
-      const apiKey = process.env.GEMINI_API_KEY;
-      if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
-        return res.status(500).json({
-          error: 'GEMINI_API_KEY não configurada no servidor. Configure a chave no painel de Secrets.',
-        });
-      }
-
-      const ai = new GoogleGenAI({
-        apiKey,
-        httpOptions: {
-          headers: {
-            'User-Agent': 'aistudio-build',
-          },
-        },
-      });
+      const ai = getGeminiClient();
 
       const systemInstruction = `Você é o "Mimir - O Sábio Viking", assistente técnico da Team John Consultorias.
 Você é um mestre em periodização de força (Powerlifting Raw Joelheira, Raw com Faixa e Equipado, Hipertrofia e Preparação Física) com tom encorajador, sábio e Viking (usando metáforas de força, clã, batalha e sabedoria sem exagerar a ponto de prejudicar a clareza).
@@ -954,21 +941,7 @@ ${studentData ? JSON.stringify(studentData, null, 2) : 'Nenhum perfil específic
         });
       }
 
-      const apiKey = process.env.GEMINI_API_KEY;
-      if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
-        return res.status(500).json({
-          error: 'GEMINI_API_KEY não configurada no servidor. Configure a chave no painel de Secrets.',
-        });
-      }
-
-      const ai = new GoogleGenAI({
-        apiKey,
-        httpOptions: {
-          headers: {
-            'User-Agent': 'aistudio-build',
-          },
-        },
-      });
+      const ai = getGeminiClient();
 
       const cleanFrameBase64 =
         typeof frameBase64 === 'string' && frameBase64.trim().length > 50

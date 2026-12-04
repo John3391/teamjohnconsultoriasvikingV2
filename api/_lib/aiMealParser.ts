@@ -1,4 +1,5 @@
-import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { ThinkingLevel, Type } from '@google/genai';
+import { getGeminiBetaClient, getGeminiClient } from './geminiClient.ts';
 
 export type MealPeriodKey = 'cafe' | 'almoco' | 'lanches' | 'jantar' | 'extra';
 
@@ -156,26 +157,6 @@ async function withTransientRetry<T>(fn: () => Promise<T>, maxAttempts = 3): Pro
   throw lastErr || new Error('Falha temporária ao consultar a IA.');
 }
 
-function createGeminiClient(apiVersion?: string): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
-    const err = new Error(
-      'GEMINI_API_KEY não configurada no servidor. Configure a chave no painel de Secrets.'
-    ) as Error & { status?: number };
-    err.status = 500;
-    throw err;
-  }
-  return new GoogleGenAI({
-    apiKey,
-    ...(apiVersion ? { apiVersion } : {}),
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
-  });
-}
-
 function periodDefaultLabel(period: MealPeriodKey): string {
   switch (period) {
     case 'cafe':
@@ -197,8 +178,8 @@ export async function processAiMealLog(input: AiMealRequestInput): Promise<AiMea
     ? (input.defaultPeriod as MealPeriodKey)
     : 'almoco';
 
-  const ai = createGeminiClient();
-  const betaAi = createGeminiClient('v1beta');
+  const ai = getGeminiClient();
+  const betaAi = getGeminiBetaClient();
 
   let transcript = String(input.text || '').trim();
 

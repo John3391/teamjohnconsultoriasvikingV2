@@ -1,4 +1,3 @@
-import { GoogleGenAI } from '@google/genai';
 import {
   ApiRequest,
   ApiResponse,
@@ -6,6 +5,7 @@ import {
   readJsonBody,
   sendJson,
 } from './_lib/dbSync.ts';
+import { getGeminiClient } from './_lib/geminiClient.ts';
 
 export default async function handler(req: ApiRequest, res: ApiResponse) {
   if (handlePreflight(req, res)) return;
@@ -22,21 +22,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       });
     }
 
-    const apiKey = process.env.GEMINI_API_KEY;
-    if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
-      return sendJson(res, 500, {
-        error: 'GEMINI_API_KEY não configurada no servidor.',
-      });
-    }
-
-    const ai = new GoogleGenAI({
-      apiKey,
-      httpOptions: {
-        headers: {
-          'User-Agent': 'aistudio-build',
-        },
-      },
-    });
+    const ai = getGeminiClient();
 
     const systemInstruction = `Você é o "Mimir - O Sábio Viking", assistente técnico da Team John Consultorias.
 Você é um mestre em periodização de força (Powerlifting Raw Joelheira, Raw com Faixa e Equipado, Hipertrofia e Preparação Física) com tom encorajador, sábio e Viking (usando metáforas de força, clã, batalha e sabedoria sem exagerar a ponto de prejudicar a clareza).

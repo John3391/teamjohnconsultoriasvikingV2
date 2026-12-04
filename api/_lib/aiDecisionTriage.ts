@@ -1,4 +1,5 @@
 import { GoogleGenAI } from '@google/genai';
+import { getGeminiBetaClient } from './geminiClient.ts';
 
 export interface AthleteTriageSnapshotInput {
   id: string;
@@ -140,23 +141,7 @@ const CHAT_URGENCY_CRITERIA = [
 ];
 
 function createDecisionsClient(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
-    const err = new Error(
-      'GEMINI_API_KEY não configurada no servidor. Configure a chave no painel Settings > Secrets.'
-    ) as Error & { status?: number };
-    err.status = 500;
-    throw err;
-  }
-  return new GoogleGenAI({
-    apiKey,
-    apiVersion: 'v1beta',
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
-  });
+  return getGeminiBetaClient();
 }
 
 async function runWithConcurrency<T, R>(

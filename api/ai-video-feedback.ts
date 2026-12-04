@@ -1,4 +1,4 @@
-import { GoogleGenAI, Type } from '@google/genai';
+import { Type } from '@google/genai';
 import {
   ApiRequest,
   ApiResponse,
@@ -6,6 +6,7 @@ import {
   readJsonBody,
   sendJson,
 } from './_lib/dbSync.ts';
+import { getGeminiClient } from './_lib/geminiClient.ts';
 
 export default async function handler(req: ApiRequest, res: ApiResponse) {
   if (handlePreflight(req, res)) return;
@@ -34,21 +35,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       });
     }
 
-    const apiKey = process.env.GEMINI_API_KEY;
-    if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
-      return sendJson(res, 500, {
-        error: 'GEMINI_API_KEY não configurada no servidor.',
-      });
-    }
-
-    const ai = new GoogleGenAI({
-      apiKey,
-      httpOptions: {
-        headers: {
-          'User-Agent': 'aistudio-build',
-        },
-      },
-    });
+    const ai = getGeminiClient();
 
     const cleanFrameBase64 =
       typeof frameBase64 === 'string' && frameBase64.trim().length > 50
