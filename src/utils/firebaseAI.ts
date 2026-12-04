@@ -302,3 +302,111 @@ Regras:
     throw new Error(formatFirebaseAIError(err, 'Não foi possível analisar a refeição via Firebase AI Logic.'));
   }
 }
+
+export type DailyRecipeMealType = 'cafe' | 'almoco' | 'lanche' | 'jantar' | 'pos_treino';
+
+export interface DailyRecipeOptions {
+  mealType?: DailyRecipeMealType;
+  objective?: string;
+  remainingMacros?: {
+    kcal: number;
+    protein: number;
+    carbs: number;
+    fat: number;
+  } | null;
+  onStreamChunk?: (accumulated: string) => void;
+}
+
+const MEAL_TYPE_LABELS: Record<DailyRecipeMealType, string> = {
+  cafe: 'café da manhã',
+  almoco: 'almoço',
+  lanche: 'lanche',
+  jantar: 'jantar',
+  pos_treino: 'pós-treino',
+};
+
+/**
+ * Generates a healthy, practical daily recipe from user-provided ingredients
+ * using Firebase AI Logic (firebase/ai + GoogleAIBackend + gemini-2.5-flash).
+ */
+export async function sugerirRefeicaoDiaria(
+  ingredientes: string,
+  options?: DailyRecipeOptions
+): Promise<{ recipe: string; engine: 'firebase-ai' | 'server-fallback' }> {
+  const cleanIngredients = ingredientes.trim();
+  if (!cleanIngredients) {
+    throw new Error('Informe pelo menos um ingrediente para gerar a receita.');
+  }
+
+  const mealLabel = MEAL_TYPE_LABELS[options?.mealType || 'almoco'];
+  const remaining = options?.remainingMacros;
+  const macroLine =
+    remaining && (remaining.kcal > 0 || remaining.protein > 0)
+      ? `Contexto de meta restante hoje: faltam aproximadamente ${Math.max(0, Math.round(remaining.kcal))} kcal, ${Math.max(0, Math.round(remaining.protein))}g proteína, ${Math.max(0, Math.round(remaining.carbs))}g carboidratos e ${Math.max(0, Math.round(remaining.fat))}g gorduras.${options?.objective ? ` Objetivo: ${options.objective}.` : ''}`
+      : options?.objective
+      ? `Objetivo nutricional do atleta: ${options.objective}.`
+      : '';
+
+  const prompt = `Crie uma receita saudável, saborosa e rápida para o ${mealLabel} de um atleta usando principalmente estes ingredientes: ${cleanIngredients}.
+${macroLine}
+
+Formate a resposta em Português do Brasil de forma limpa e prática contendo:
+- Nome da Receita e tempo estimado de preparo
+- Ingredientes com quantidades sugeridas (pode incluir temperos básicos como sal, azeite, alho, limão ou orégano)
+- Modo de preparo em passos curtos e numerados
+- Estimativa aproximada de calorias, proteína, carboidratos e gorduras da porção`;
+
+  const model = getFirebaseAIModel({
+    model: FIREBASE_AI_DEFAULT_MODEL,
+    systemInstruction:
+      'Você é um nutricionista e chef esportivo da Team John Consultorias. Crie receitas práticas, acessíveis no Brasil, rápidas de preparar e ricas em nutrientes para atletas de força e hipertrofia.',
+  });
+
+  try {
+    if (options?.onStreamChunk) {
+      const streamResult = await model.generateContentStream(prompt);
+      let accumulated = '';
+      for await (const chunk of streamResult.stream) {
+        const piece = chunk.text();
+        if (piece) {
+          accumulated += piece;
+          options.onStreamChunk(accumulated);
+        }
+      }
+      const finalResponse = await streamResult.response;
+      const finalText = (accumulated || finalResponse.text() || '').trim();
+      if (!finalText) {
+        throw new Error('O Firebase AI Logic retornou uma receita vazia.');
+      }
+      return { recipe: finalText, engine: 'firebase-ai' };
+    }
+
+    const result = await model.generateContent(prompt);
+    const recipe = result.response.text()?.trim();
+    if (!recipe) {
+      throw new Error('O Firebase AI Logic retornou uma receita vazia.');
+    }
+    return { recipe, engine: 'firebase-ai' };
+  } catch (firebaseErr) {
+    // Graceful backup via existing server-side Gemini route if Firebase AI Logic isn't enabled yet in Console
+    try {
+      const res = await fetch('/api/ai-coach', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && typeof data?.text === 'string' && data.text.trim()) {
+        const text = data.text.trim();
+        options?.onStreamChunk?.(text);
+        return { recipe: text, engine: 'server-fallback' };
+      }
+    } catch {
+      // Fall through to Firebase AI Logic formatted error
+    }
+    throw new Error(
+      formatFirebaseAIError(firebaseErr, 'Não foi possível gerar a sugestão de refeição agora.')
+    );
+  }
+}
+

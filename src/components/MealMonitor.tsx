@@ -81,6 +81,7 @@ import {
 } from 'lucide-react';
 import { WeeklyNutritionBarChart } from './WeeklyNutritionBarChart';
 import { AIMealLoggerCard } from './AIMealLoggerCard';
+import { DailyRecipeSuggesterCard } from './DailyRecipeSuggesterCard';
 
 interface MealMonitorProps {
   store: TeamStore;
@@ -1997,6 +1998,14 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
               selectedDateLabel={selectedDate === todayISO ? 'Hoje' : formatDateBR(selectedDate)}
               focusNonce={aiLoggerFocusNonce}
               onCommitMeal={handleCommitAIMeal}
+            />
+          )}
+
+          {/* Chef IA · Sugerir Receita Diária (Firebase AI Logic) */}
+          {!readOnly && (
+            <DailyRecipeSuggesterCard
+              currentTotals={daySummary.totals}
+              macroGoal={macroGoal}
             />
           )}
 
