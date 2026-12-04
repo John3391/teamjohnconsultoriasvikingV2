@@ -29,8 +29,8 @@ export const BackupHistorySection: React.FC<BackupHistorySectionProps> = ({
     setLoading(true);
     try {
       const res = await fetch('/api/backups/history', { cache: 'no-store' });
-      const data = await res.json();
-      if (data?.ok && Array.isArray(data.backups)) {
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.ok && Array.isArray(data.backups)) {
         setBackups(data.backups);
       }
     } catch {

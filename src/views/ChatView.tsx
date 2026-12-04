@@ -34,9 +34,12 @@ import {
   ClipboardCheck,
   AlertTriangle,
   ShieldAlert,
+  FileText,
+  Copy,
 } from 'lucide-react';
 import { VideoTechniqueFeedbackPanel } from '../components/VideoTechniqueFeedbackPanel';
 import { appToast } from '../components/AppDialogHost';
+import { transcribeAudioBlob, transcribeAudioUrl } from '../utils/audioTranscribe';
 
 interface ChatViewProps {
   store: TeamStore;
@@ -247,6 +250,51 @@ export const ChatView: React.FC<ChatViewProps> = ({
   }, [stagedFile]);
 
   // Clean up any active audio recorder & interval on unmount
+  const [audioTranscripts, setAudioTranscripts] = useState<Record<string, string>>({});
+  const [transcribingMsgIds, setTranscribingMsgIds] = useState<Record<string, boolean>>({});
+  const [transcribeErrByMsgId, setTranscribeErrByMsgId] = useState<Record<string, string>>({});
+  const [transcribingStagedAudio, setTranscribingStagedAudio] = useState(false);
+
+  const handleTranscribeMessageAudio = async (msgId: string, audioUrl: string) => {
+    if (!audioUrl || transcribingMsgIds[msgId]) return;
+    setTranscribingMsgIds((prev) => ({ ...prev, [msgId]: true }));
+    setTranscribeErrByMsgId((prev) => {
+      const next = { ...prev };
+      delete next[msgId];
+      return next;
+    });
+    try {
+      const transcript = await transcribeAudioUrl(audioUrl, {
+        context: 'Mensagem de voz entre treinador e aluno de musculação e powerlifting',
+      });
+      setAudioTranscripts((prev) => ({ ...prev, [msgId]: transcript }));
+    } catch (err: any) {
+      setTranscribeErrByMsgId((prev) => ({
+        ...prev,
+        [msgId]: err?.message || 'Erro ao transcrever este áudio.',
+      }));
+    } finally {
+      setTranscribingMsgIds((prev) => ({ ...prev, [msgId]: false }));
+    }
+  };
+
+  const handleTranscribeStagedAudio = async () => {
+    if (!stagedFile || stagedFile.mediaType !== 'audio' || transcribingStagedAudio) return;
+    setTranscribingStagedAudio(true);
+    setErrorMsg(null);
+    try {
+      const transcript = await transcribeAudioBlob(stagedFile.blob, {
+        context: 'Mensagem de voz no chat de consultoria de treino',
+      });
+      setText((prev) => (prev.trim() ? `${prev.trim()} ${transcript}` : transcript));
+      appToast('Áudio transcrito para o campo de mensagem.', 'success');
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Não foi possível transcrever o áudio gravado.');
+    } finally {
+      setTranscribingStagedAudio(false);
+    }
+  };
+
   useEffect(() => {
     return () => {
       if (recordTimerRef.current) {
@@ -1288,23 +1336,74 @@ export const ChatView: React.FC<ChatViewProps> = ({
                           );
                         }
 
+                        const msgTranscript = audioTranscripts[msg.id];
+                        const isTranscribing = Boolean(transcribingMsgIds[msg.id]);
+                        const msgTranscribeErr = transcribeErrByMsgId[msg.id];
+
                         return (
-                          <div className="p-2 rounded-xl bg-[#120a09] border border-[#3b1b18] space-y-1">
+                          <div className="p-2.5 rounded-xl bg-[#120a09] border border-[#3b1b18] space-y-2">
                             <audio
                               src={rawAudioSrc}
                               controls
                               preload="metadata"
                               className="w-full max-w-[260px] h-9"
                             />
-                            <a
-                              href={rawAudioSrc}
-                              download={msg.mediaName || 'audio.m4a'}
-                              target={rawAudioSrc.startsWith('blob:') ? undefined : '_blank'}
-                              rel="noopener noreferrer"
-                              className="inline-block text-[10px] text-[#ab9a86] hover:text-[#d9ac3c] underline"
-                            >
-                              Abrir / baixar áudio
-                            </a>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <button
+                                type="button"
+                                disabled={isTranscribing}
+                                onClick={() => void handleTranscribeMessageAudio(msg.id, rawAudioSrc)}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#211312] border border-[#d9ac3c]/45 hover:border-[#d9ac3c] text-[11px] font-semibold text-[#d9ac3c] disabled:opacity-60 cursor-pointer whitespace-nowrap transition-colors"
+                              >
+                                {isTranscribing ? (
+                                  <Loader2 className="w-3 h-3 animate-spin" />
+                                ) : (
+                                  <FileText className="w-3 h-3" />
+                                )}
+                                <span>
+                                  {isTranscribing
+                                    ? 'Transcrevendo...'
+                                    : msgTranscript
+                                    ? 'Transcrever novamente'
+                                    : 'Transcrever áudio'}
+                                </span>
+                              </button>
+                              <a
+                                href={rawAudioSrc}
+                                download={msg.mediaName || 'audio.m4a'}
+                                target={rawAudioSrc.startsWith('blob:') ? undefined : '_blank'}
+                                rel="noopener noreferrer"
+                                className="inline-block text-[10px] text-[#ab9a86] hover:text-[#d9ac3c] underline"
+                              >
+                                Abrir / baixar áudio
+                              </a>
+                            </div>
+                            {msgTranscribeErr && (
+                              <p className="text-[11px] text-red-300 leading-snug">
+                                {msgTranscribeErr}
+                              </p>
+                            )}
+                            {msgTranscript && (
+                              <div className="pt-2 border-t border-[#3b1b18]/80 space-y-1.5">
+                                <div className="flex items-center justify-between gap-2 text-[10px] text-[#ab9a86]">
+                                  <span>Transcrição</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      navigator.clipboard?.writeText(msgTranscript).catch(() => {});
+                                      appToast('Transcrição copiada.', 'info');
+                                    }}
+                                    className="inline-flex items-center gap-1 text-[#d9ac3c] hover:underline cursor-pointer"
+                                  >
+                                    <Copy className="w-3 h-3" />
+                                    <span>Copiar</span>
+                                  </button>
+                                </div>
+                                <p className="text-xs text-[#f2e8d2] whitespace-pre-wrap leading-relaxed">
+                                  {msgTranscript}
+                                </p>
+                              </div>
+                            )}
                           </div>
                         );
                       })()}
@@ -1585,6 +1684,22 @@ export const ChatView: React.FC<ChatViewProps> = ({
                   </div>
                 )}
               </div>
+              {stagedFile.mediaType === 'audio' && (
+                <button
+                  type="button"
+                  disabled={sending || transcribingStagedAudio}
+                  onClick={() => void handleTranscribeStagedAudio()}
+                  className="px-2.5 py-1.5 min-h-[34px] rounded-lg bg-[#150c0c] border border-[#d9ac3c]/60 hover:border-[#d9ac3c] text-[#d9ac3c] text-[11px] font-bold inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer whitespace-nowrap shrink-0"
+                  title="Converter este áudio em texto no campo de mensagem"
+                >
+                  {transcribingStagedAudio ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <FileText className="w-3.5 h-3.5" />
+                  )}
+                  <span>{transcribingStagedAudio ? 'Transcrevendo...' : 'Transcrever'}</span>
+                </button>
+              )}
               <button
                 type="button"
                 disabled={sending}

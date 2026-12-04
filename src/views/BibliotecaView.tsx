@@ -57,6 +57,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { TemplateManager } from '../components/TemplateManager';
+import { AIVideoStudioPanel } from '../components/AIVideoStudioPanel';
 
 interface BibliotecaViewProps {
   store: TeamStore;
@@ -96,7 +97,9 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
   onOpenVideoEdit,
   onOpenImageZoom,
 }) => {
-  const [activeSubTab, setActiveSubTab] = useState<'exercicios' | 'templates'>('exercicios');
+  const [activeSubTab, setActiveSubTab] = useState<'exercicios' | 'templates' | 'video_ia'>(
+    'exercicios'
+  );
 
   // Search & filter across 500+ exercises
   const [searchQuery, setSearchQuery] = useState('');
@@ -532,13 +535,13 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
 
   return (
     <div className="space-y-6 animate-fade-in">
-      {/* Workspace Tab Switcher: Exercícios vs Estruturas de Treino (Templates) */}
+      {/* Workspace Tab Switcher: Exercícios vs Estruturas de Treino vs Estúdio de Vídeo IA */}
       <div className="flex flex-wrap items-center justify-between gap-3 p-1.5 rounded-xl bg-[#150c0c] border border-[#3b1b18]">
-        <div className="grid grid-cols-2 sm:flex items-center gap-1.5 w-full sm:w-auto">
+        <div className="flex flex-wrap items-center gap-1.5 w-full sm:w-auto">
           <button
             type="button"
             onClick={() => setActiveSubTab('exercicios')}
-            className={`px-4 py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-2 transition-all cursor-pointer whitespace-nowrap ${
+            className={`px-4 py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-2 transition-all cursor-pointer whitespace-nowrap shrink-0 ${
               activeSubTab === 'exercicios'
                 ? 'bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] shadow-md'
                 : 'text-[#ab9a86] hover:text-[#f2e8d2]'
@@ -550,7 +553,7 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
           <button
             type="button"
             onClick={() => setActiveSubTab('templates')}
-            className={`px-4 py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-2 transition-all cursor-pointer whitespace-nowrap ${
+            className={`px-4 py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-2 transition-all cursor-pointer whitespace-nowrap shrink-0 ${
               activeSubTab === 'templates'
                 ? 'bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] shadow-md'
                 : 'text-[#ab9a86] hover:text-[#f2e8d2]'
@@ -559,16 +562,36 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
             <Layers className="w-4 h-4" />
             <span>Estruturas / Templates ({(store.templates || []).length})</span>
           </button>
+          <button
+            type="button"
+            onClick={() => setActiveSubTab('video_ia')}
+            className={`px-4 py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-2 transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+              activeSubTab === 'video_ia'
+                ? 'bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] shadow-md'
+                : 'text-[#ab9a86] hover:text-[#f2e8d2]'
+            }`}
+          >
+            <Film className="w-4 h-4" />
+            <span>Estúdio de Vídeo IA</span>
+          </button>
         </div>
         <span className="hidden md:block text-[11px] text-[#ab9a86] pr-3">
           {activeSubTab === 'exercicios'
             ? 'Catálogo de movimentos, mídias e metodologias padrão'
-            : 'Estruturas reutilizáveis para novos alunos e blocos de transição'}
+            : activeSubTab === 'templates'
+            ? 'Estruturas reutilizáveis para novos alunos e blocos de transição'
+            : 'Geração de vídeos demonstrativos em 16:9 ou 9:16 com texto ou voz'}
         </span>
       </div>
 
       {activeSubTab === 'templates' ? (
         <TemplateManager
+          store={store}
+          readOnly={readOnly}
+          onUpdateStore={onUpdateStore}
+        />
+      ) : activeSubTab === 'video_ia' ? (
+        <AIVideoStudioPanel
           store={store}
           readOnly={readOnly}
           onUpdateStore={onUpdateStore}

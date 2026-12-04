@@ -20,6 +20,7 @@ import {
   Clock,
   BellRing,
   Sparkles,
+  Bot,
 } from 'lucide-react';
 import {
   UserSession,
@@ -113,6 +114,7 @@ export const Header: React.FC<HeaderProps> = ({
   onNavigateForward,
   onToggleReadOnly,
   onLogout,
+  onOpenAICoach,
   onOpenChat,
   onOpen1RMCalculator,
   onOpenMacroDiet,
@@ -736,6 +738,18 @@ export const Header: React.FC<HeaderProps> = ({
           <span>Calc 1RM</span>
         </button>
 
+        {onOpenAICoach && (
+          <button
+            type="button"
+            onClick={onOpenAICoach}
+            className="flex items-center gap-1.5 px-2.5 2xl:px-3 min-h-[40px] rounded-xl bg-[#211312] border border-[#d9ac3c]/60 text-[#f2e8d2] hover:border-[#d9ac3c] hover:text-[#d9ac3c] transition-all text-xs font-semibold cursor-pointer whitespace-nowrap"
+            title="Abrir Mimir — Consultor Técnico IA (texto ou voz)"
+          >
+            <Bot className="w-4 h-4 text-[#d9ac3c]" />
+            <span>Mimir IA</span>
+          </button>
+        )}
+
         {!isStudent && (
           <button
             type="button"
@@ -792,9 +806,11 @@ export const Header: React.FC<HeaderProps> = ({
         >
           <SlidersHorizontal className="w-4 h-4" />
           <span className="hidden sm:inline">Ferramentas</span>
-          {updateAvailable && !showToolsMenu && (
+          {(updateAvailable || hasPendingSync || syncPhase === 'offline') && !showToolsMenu && (
             <span
-              className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full border border-[#0a0505] bg-[#d9ac3c]"
+              className={`absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full border border-[#0a0505] ${
+                updateAvailable ? 'bg-[#d9ac3c]' : 'bg-amber-400 animate-pulse'
+              }`}
             />
           )}
         </button>
@@ -833,6 +849,44 @@ export const Header: React.FC<HeaderProps> = ({
             )}
 
 
+            {onRefreshSync && (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowToolsMenu(false);
+                  onRefreshSync();
+                }}
+                disabled={isSyncing}
+                className={`w-full flex items-center justify-between gap-2.5 px-3 py-2.5 min-h-[44px] rounded-xl bg-[#211312] border text-[#f2e8d2] hover:border-[#d9ac3c] disabled:opacity-60 text-xs font-semibold cursor-pointer text-left ${
+                  syncPhase === 'offline' || syncPhase === 'quota'
+                    ? 'border-amber-500/70 text-amber-200'
+                    : hasPendingSync
+                    ? 'border-amber-400/70'
+                    : 'border-[#3b1b18]'
+                }`}
+              >
+                <span className="flex items-center gap-2.5">
+                  <RefreshCw
+                    className={`w-4 h-4 text-[#d9ac3c] shrink-0 ${isSyncing ? 'animate-spin' : ''}`}
+                  />
+                  <span>
+                    {isSyncing
+                      ? 'Sincronizando...'
+                      : syncPhase === 'offline'
+                      ? 'Reconectar e Sincronizar'
+                      : hasPendingSync
+                      ? `Sincronizar (${pendingSyncCount || 1} pendente${(pendingSyncCount || 1) > 1 ? 's' : ''})`
+                      : 'Sincronizar Dados'}
+                  </span>
+                </span>
+                {(hasPendingSync || syncPhase === 'offline') && !isSyncing ? (
+                  <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse shrink-0" />
+                ) : syncPhase === 'synced' && !isSyncing ? (
+                  <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
+                ) : null}
+              </button>
+            )}
+
             {!isStudent && !readOnlyMode && onOpenCoachDiet ? (
               <button
                 type="button"
@@ -870,6 +924,20 @@ export const Header: React.FC<HeaderProps> = ({
               <Calculator className="w-4 h-4 shrink-0" />
               <span>Calc 1RM, RPE & Anilhas</span>
             </button>
+
+            {onOpenAICoach && (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowToolsMenu(false);
+                  onOpenAICoach();
+                }}
+                className="w-full flex items-center gap-2.5 px-3 py-2.5 min-h-[44px] rounded-xl bg-[#211312] border border-[#d9ac3c]/50 text-[#f2e8d2] hover:border-[#d9ac3c] text-xs font-semibold cursor-pointer text-left"
+              >
+                <Bot className="w-4 h-4 text-[#d9ac3c] shrink-0" />
+                <span>Mimir — Consultor IA</span>
+              </button>
+            )}
 
 
 

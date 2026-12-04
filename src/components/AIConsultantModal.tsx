@@ -1,6 +1,7 @@
-import React, { useState, useEffect } from 'react';
-import { Bot, Send, X, Loader2, Sparkles, Trash2 } from 'lucide-react';
+import React, { useState, useEffect, useRef } from 'react';
+import { Bot, Send, X, Loader2, Sparkles, Trash2, Mic, Square, Upload } from 'lucide-react';
 import { Student } from '../types';
+import { pickSupportedAudioMimeType, transcribeAudioBlob } from '../utils/audioTranscribe';
 
 interface AIConsultantModalProps {
   isOpen: boolean;
@@ -68,8 +69,107 @@ export const AIConsultantModal: React.FC<AIConsultantModalProps> = ({
   const [prompt, setPrompt] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordSeconds, setRecordSeconds] = useState(0);
+  const [transcribing, setTranscribing] = useState(false);
+
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+  const recordTimerRef = useRef<number | null>(null);
+  const audioUploadRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (recordTimerRef.current) {
+        window.clearInterval(recordTimerRef.current);
+      }
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        try {
+          mediaRecorderRef.current.onstop = null;
+          mediaRecorderRef.current.stream?.getTracks().forEach((t) => t.stop());
+          mediaRecorderRef.current.stop();
+        } catch {}
+      }
+    };
+  }, []);
 
   if (!isOpen) return null;
+
+  const runTranscribeBlob = async (blob: Blob) => {
+    setTranscribing(true);
+    setError(null);
+    try {
+      const transcript = await transcribeAudioBlob(blob, {
+        context: 'Pergunta ou relato de treino de força, periodização, RPE ou powerlifting',
+      });
+      setPrompt((prev) => (prev.trim() ? `${prev.trim()} ${transcript}` : transcript));
+    } catch (err: any) {
+      setError(err?.message || 'Não foi possível transcrever o áudio.');
+    } finally {
+      setTranscribing(false);
+    }
+  };
+
+  const handleToggleVoiceDictation = async () => {
+    if (transcribing || loading) return;
+    if (isRecording && mediaRecorderRef.current) {
+      if (recordTimerRef.current) {
+        window.clearInterval(recordTimerRef.current);
+        recordTimerRef.current = null;
+      }
+      setIsRecording(false);
+      try {
+        mediaRecorderRef.current.stop();
+      } catch {}
+      return;
+    }
+
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      setError('Seu navegador não suporta gravação de microfone. Use o botão de enviar arquivo de áudio.');
+      return;
+    }
+
+    try {
+      setError(null);
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mimeType = pickSupportedAudioMimeType();
+      const recorder = mimeType
+        ? new MediaRecorder(stream, { mimeType })
+        : new MediaRecorder(stream);
+
+      audioChunksRef.current = [];
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) {
+          audioChunksRef.current.push(ev.data);
+        }
+      };
+      recorder.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const blob = new Blob(audioChunksRef.current, {
+          type: recorder.mimeType || mimeType || 'audio/webm',
+        });
+        audioChunksRef.current = [];
+        void runTranscribeBlob(blob);
+      };
+
+      mediaRecorderRef.current = recorder;
+      recorder.start();
+      setRecordSeconds(0);
+      setIsRecording(true);
+      recordTimerRef.current = window.setInterval(() => {
+        setRecordSeconds((s) => s + 1);
+      }, 1000);
+    } catch {
+      setError('Permissão do microfone negada ou indisponível.');
+    }
+  };
+
+  const handleUploadAudioFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    void runTranscribeBlob(file);
+  };
 
   const handleAsk = async (questionText?: string) => {
     const query = (questionText ?? prompt).trim();
@@ -285,7 +385,47 @@ export const AIConsultantModal: React.FC<AIConsultantModalProps> = ({
         </div>
 
         {/* Input Footer */}
-        <div className="p-3.5 sm:p-4 pb-[max(0.875rem,env(safe-area-inset-bottom))] sm:pb-4 border-t border-[#3b1b18] bg-[#150c0c] flex gap-2">
+        <div className="p-3.5 sm:p-4 pb-[max(0.875rem,env(safe-area-inset-bottom))] sm:pb-4 border-t border-[#3b1b18] bg-[#150c0c] flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void handleToggleVoiceDictation()}
+            disabled={loading || transcribing}
+            className={`min-h-[42px] px-3 rounded-xl border transition-colors flex items-center justify-center gap-1.5 cursor-pointer shrink-0 disabled:opacity-50 ${
+              isRecording
+                ? 'bg-[#c0261c] border-[#c0261c] text-white'
+                : 'bg-[#211312] border-[#3b1b18] hover:border-[#d9ac3c] text-[#d9ac3c]'
+            }`}
+            title={isRecording ? 'Parar gravação e transcrever' : 'Ditar pergunta por voz'}
+          >
+            {transcribing ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : isRecording ? (
+              <>
+                <Square className="w-3.5 h-3.5" />
+                <span className="text-xs font-bold tabular-nums">{recordSeconds}s</span>
+              </>
+            ) : (
+              <Mic className="w-4 h-4" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => audioUploadRef.current?.click()}
+            disabled={loading || transcribing || isRecording}
+            className="min-h-[42px] px-3 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#ab9a86] hover:text-[#f2e8d2] transition-colors flex items-center justify-center cursor-pointer shrink-0 disabled:opacity-50"
+            title="Enviar arquivo de áudio para transcrever"
+          >
+            <Upload className="w-4 h-4" />
+          </button>
+          <input
+            ref={audioUploadRef}
+            type="file"
+            accept="audio/*,.mp3,.wav,.m4a,.ogg,.webm,.aac,.flac"
+            onChange={handleUploadAudioFile}
+            className="hidden"
+          />
+
           <input
             type="text"
             enterKeyHint="send"
@@ -294,13 +434,19 @@ export const AIConsultantModal: React.FC<AIConsultantModalProps> = ({
             onKeyDown={(e) => {
               if (e.key === 'Enter') handleAsk();
             }}
-            placeholder="Pergunte ao Mimir sobre treino, cargas, RPE..."
-            className="flex-1 bg-[#211312] border border-[#3b1b18] rounded-xl px-4 py-2.5 text-base sm:text-sm text-[#f2e8d2] focus:outline-none focus:border-[#d9ac3c]"
+            placeholder={
+              transcribing
+                ? 'Transcrevendo áudio...'
+                : isRecording
+                ? 'Ouvindo... clique no botão vermelho para transcrever'
+                : 'Pergunte ao Mimir ou dite por voz...'
+            }
+            className="flex-1 min-w-0 bg-[#211312] border border-[#3b1b18] rounded-xl px-4 py-2.5 text-base sm:text-sm text-[#f2e8d2] focus:outline-none focus:border-[#d9ac3c]"
           />
           <button
             onClick={() => handleAsk()}
-            disabled={loading || !prompt.trim()}
-            className="px-4 sm:px-5 py-2.5 min-h-[42px] rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-sm disabled:opacity-50 hover:brightness-110 transition-all flex items-center gap-2 cursor-pointer"
+            disabled={loading || transcribing || isRecording || !prompt.trim()}
+            className="px-4 sm:px-5 py-2.5 min-h-[42px] rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-sm disabled:opacity-50 hover:brightness-110 transition-all flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0"
           >
             <Send className="w-4 h-4" />
             <span className="hidden sm:inline">Perguntar</span>

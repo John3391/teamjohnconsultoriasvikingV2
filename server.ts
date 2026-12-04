@@ -29,6 +29,8 @@ import {
 } from './api/_lib/dbSync';
 import { processAiMealLog } from './api/_lib/aiMealParser';
 import { processAiDecisionTriage } from './api/_lib/aiDecisionTriage';
+import { transcribeAudioWithGemini } from './api/_lib/aiTranscribeAudio';
+import { generateVideoWithOmni } from './api/_lib/aiVideoGenerator';
 import { formatGeminiApiError, getGeminiClient } from './api/_lib/geminiClient';
 
 const execFileAsync = promisify(execFile);
@@ -36,6 +38,7 @@ const execFileAsync = promisify(execFile);
 dotenv.config();
 
 const CHAT_UPLOADS_DIR = path.resolve(process.cwd(), 'uploads', 'chat');
+const AI_VIDEOS_DIR = path.resolve(process.cwd(), 'uploads', 'ai-videos');
 const NUTRITION_STORE_FILE = path.resolve(process.cwd(), 'uploads', 'nutrition_meals.json');
 const CUSTOM_FOODS_FILE = path.resolve(process.cwd(), 'uploads', 'custom_foods.json');
 const DIET_PLANS_FILE = path.resolve(process.cwd(), 'uploads', 'diet_plans.json');
@@ -46,6 +49,7 @@ const MAIN_STORE_FILE = path.resolve(process.cwd(), 'uploads', 'main_store_cache
 const CHAT_MESSAGES_FILE = path.resolve(process.cwd(), 'uploads', 'chat_messages.json');
 const UPLOADS_BACKUPS_DIR = path.resolve(process.cwd(), 'uploads', 'backups');
 fs.mkdirSync(CHAT_UPLOADS_DIR, { recursive: true });
+fs.mkdirSync(AI_VIDEOS_DIR, { recursive: true });
 fs.mkdirSync(UPLOADS_BACKUPS_DIR, { recursive: true });
 
 async function startServer() {
@@ -892,6 +896,114 @@ ${studentData ? JSON.stringify(studentData, null, 2) : 'Nenhum perfil específic
         console.warn(`[ai-decision-triage] Client validation (${status}): ${message}`);
       }
       res.status(status).json({ ok: false, error: message });
+    }
+  });
+
+  // Audio Transcription Endpoint (gemini-3.5-transcribe on v1beta)
+  app.post('/api/ai-transcribe', async (req, res) => {
+    try {
+      const result = await transcribeAudioWithGemini(req.body || {});
+      res.json({ ok: true, ...result });
+    } catch (err: any) {
+      const { status, message } = formatGeminiApiError(
+        err,
+        'Erro ao transcrever o áudio com a IA.'
+      );
+      if (status >= 500) {
+        console.error('Error in /api/ai-transcribe:', err);
+      } else {
+        console.warn(`[ai-transcribe] Validation (${status}): ${message}`);
+      }
+      res.status(status).json({ ok: false, error: message });
+    }
+  });
+
+  // Text-to-Video Generation Endpoint (gemini-omni-1.2-flash via Interactions API)
+  app.post('/api/ai-generate-video', async (req, res) => {
+    try {
+      const result = await generateVideoWithOmni(req.body || {});
+      let videoUrl: string | null = result.videoUri;
+      let filename: string | null = null;
+      let sizeBytes: number | null = null;
+
+      if (result.videoBase64) {
+        const videoBuffer = Buffer.from(result.videoBase64, 'base64');
+        sizeBytes = videoBuffer.length;
+        const ext = result.mimeType.includes('webm') ? '.webm' : '.mp4';
+        filename = `ai_video_${Date.now()}_${crypto.randomBytes(4).toString('hex')}${ext}`;
+        const targetPath = path.join(AI_VIDEOS_DIR, filename);
+        fs.writeFileSync(targetPath, videoBuffer);
+        videoUrl = `/api/ai-videos/${filename}`;
+      }
+
+      res.json({
+        ok: true,
+        interactionId: result.interactionId,
+        videoUrl,
+        filename,
+        sizeBytes,
+        mimeType: result.mimeType,
+        aspectRatio: result.aspectRatio,
+        duration: result.duration,
+        resolution: result.resolution,
+        model: result.model,
+      });
+    } catch (err: any) {
+      const { status, message } = formatGeminiApiError(
+        err,
+        'Erro ao gerar vídeo com a IA.'
+      );
+      if (status >= 500) {
+        console.error('Error in /api/ai-generate-video:', err);
+      } else {
+        console.warn(`[ai-generate-video] Validation (${status}): ${message}`);
+      }
+      res.status(status).json({ ok: false, error: message });
+    }
+  });
+
+  // Serve Generated AI Videos with HTTP Range Streaming
+  app.get('/api/ai-videos/:filename', (req, res) => {
+    try {
+      const safeName = path.basename(String(req.params.filename || ''));
+      if (!/^ai_video_[a-zA-Z0-9_-]+\.(mp4|webm)$/i.test(safeName)) {
+        return res.status(400).json({ error: 'Nome de vídeo inválido.' });
+      }
+      const filePath = path.join(AI_VIDEOS_DIR, safeName);
+      if (!fs.existsSync(filePath)) {
+        return res.status(404).json({ error: 'Vídeo não encontrado.' });
+      }
+
+      const stat = fs.statSync(filePath);
+      const total = stat.size;
+      const mimeType = safeName.toLowerCase().endsWith('.webm') ? 'video/webm' : 'video/mp4';
+      const rangeHeader = req.headers.range;
+
+      res.setHeader('Content-Type', mimeType);
+      res.setHeader('Accept-Ranges', 'bytes');
+      res.setHeader('Cache-Control', 'public, max-age=604800');
+
+      if (rangeHeader) {
+        const match = rangeHeader.match(/bytes=(\d+)-(\d*)/);
+        if (!match) {
+          return res.status(416).end();
+        }
+        const start = Number(match[1]);
+        const end = match[2] ? Math.min(Number(match[2]), total - 1) : total - 1;
+        if (start >= total || end < start) {
+          return res.status(416).end();
+        }
+        res.status(206);
+        res.setHeader('Content-Range', `bytes ${start}-${end}/${total}`);
+        res.setHeader('Content-Length', String(end - start + 1));
+        fs.createReadStream(filePath, { start, end }).pipe(res);
+      } else {
+        res.setHeader('Content-Length', String(total));
+        fs.createReadStream(filePath).pipe(res);
+      }
+    } catch (err: any) {
+      console.error('Error serving /api/ai-videos/:filename:', err);
+      res.status(500).json({ error: 'Erro ao reproduzir vídeo gerado.' });
     }
   });
 

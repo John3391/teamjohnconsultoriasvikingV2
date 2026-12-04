@@ -1,6 +1,6 @@
 import React, { useState, useRef, useMemo, useEffect } from 'react';
 import { Student, TeamStore } from '../types';
-import { LIFTS, e1, iso, formatDateBR } from '../utils/calc';
+import { LIFTS, e1, iso, formatDateBR, getExerciseSetsCount } from '../utils/calc';
 import { updateStudentInStore } from '../utils/storage';
 import { exportPersonalRecordsPDF, exportStrengthEvolutionPDF } from '../utils/pdf';
 import {
@@ -192,29 +192,41 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
     weeks.forEach((w, idx) => {
       let weekPrescribed = 0;
       let weekCompleted = 0;
-      const exMap = w.ex || {};
-      Object.values(exMap).forEach((exList) => {
-        if (!Array.isArray(exList)) return;
-        exList.forEach((x) => {
-          const isComplex = x.method === 'biset' || x.method === 'triset' || (x.methodPairs && x.methodPairs.length > 0);
-          if (isComplex) {
-            const subCount = 1 + (x.methodPairs?.length || 0);
-            const sets = Number(x.sets) || 3;
-            const prescribedForEx = subCount * sets;
-            weekPrescribed += prescribedForEx;
+      const exList = Array.isArray(w.ex) ? w.ex : [];
+      exList.forEach((x) => {
+        const methodLower = String(x.method || '').toLowerCase();
+        const isComplex =
+          methodLower.includes('bi-set') ||
+          methodLower.includes('biset') ||
+          methodLower.includes('super-set') ||
+          methodLower.includes('tri-set') ||
+          methodLower.includes('triset') ||
+          (Array.isArray(x.methodPairs) && x.methodPairs.length > 0);
+        if (!isComplex) return;
 
-            const dnPairs = x.dnPairs || {};
-            let completedForEx = 0;
-            for (let p = 0; p < subCount; p++) {
-              for (let s = 0; s < sets; s++) {
-                if (dnPairs[`p${p}_s${s}`]) {
-                  completedForEx++;
-                }
-              }
-            }
-            weekCompleted += completedForEx;
-          }
-        });
+        const pairCount =
+          Array.isArray(x.methodPairs) && x.methodPairs.length > 0
+            ? x.methodPairs.length
+            : methodLower.includes('tri-set') || methodLower.includes('triset')
+            ? 2
+            : 1;
+        const subCount = 1 + pairCount;
+        const baseSets = getExerciseSetsCount(x, store.lib);
+        const sets =
+          x.actualSets && x.actualSets > 0 ? x.actualSets : baseSets > 0 ? baseSets : 3;
+        const prescribedForEx = subCount * sets;
+        weekPrescribed += prescribedForEx;
+
+        const dnPairs = x.dnPairs || {};
+        const pairDoneCount = Object.values(dnPairs).filter(Boolean).length;
+        const mainDoneCount = Object.entries(x.dn || {}).filter(
+          ([k, v]) => k.startsWith('s') && Boolean(v)
+        ).length;
+        const completedForEx =
+          pairDoneCount > 0
+            ? Math.min(prescribedForEx, pairDoneCount)
+            : Math.min(prescribedForEx, mainDoneCount * subCount);
+        weekCompleted += completedForEx;
       });
       totalPrescribed += weekPrescribed;
       totalCompleted += weekCompleted;
@@ -234,7 +246,7 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
       overallRate,
       weeklyData,
     };
-  }, [student.weeks]);
+  }, [student.weeks, store.lib]);
 
   // Personal Record (PR) analysis per exercise & per historical entry
   const prModel = useMemo(() => {
@@ -913,7 +925,7 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
   };
 
   const handleEditLog = async (index: number) => {
-    const log = student.logs[index];
+    const log = (student.logs || [])[index];
     if (!log) return;
     const values = await appPrompt({
       title: `Editar Registro · ${log.l}`,
@@ -979,7 +991,7 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
     setBwWeight('');
   };
 
-  const handleDeleteBwLog = async (index: number) => {
+  const handleDeleteBwLog = async (dateStr: string) => {
     if (
       await appConfirm('Deseja excluir esta medição de peso corporal?', {
         title: 'Excluir Medição',
@@ -988,8 +1000,9 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
       })
     ) {
       const committed = updateStudentInStore(student.id, (s) => {
-        const logs = [...(s.bwLogs || [])];
-        logs.splice(index, 1);
+        const logs = [...(s.bwLogs || [])]
+          .filter((entry) => entry.d !== dateStr)
+          .sort((a, b) => (a.d < b.d ? -1 : a.d > b.d ? 1 : 0));
         s.bw = logs.length > 0 ? logs[logs.length - 1].bw : s.bw;
         s.bwLogs = logs;
       });
@@ -2763,24 +2776,22 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
                       </tr>
                     </thead>
                     <tbody>
-                      {[...bwLogsList].reverse().map((item, idx) => {
-                        const actualIdx = bwLogsList.indexOf(item);
-                        return (
-                          <tr key={idx} className="border-b border-[#3b1b18]/50 hover:bg-[#211312]">
-                            <td className="py-1.5 px-2 text-[#f2e8d2]">{formatDateBR(item.d)}</td>
-                            <td className="py-1.5 px-2 text-[#34d399] font-bold">{item.bw} kg</td>
-                            <td className="py-1.5 px-2 text-right">
-                              <button
-                                onClick={() => handleDeleteBwLog(actualIdx)}
-                                className="p-1 text-[#c0261c] hover:bg-[#c0261c]/20 rounded cursor-pointer"
-                                title="Excluir medição"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            </td>
-                          </tr>
-                        );
-                      })}
+                      {[...bwLogsList].reverse().map((item) => (
+                        <tr key={item.d} className="border-b border-[#3b1b18]/50 hover:bg-[#211312]">
+                          <td className="py-1.5 px-2 text-[#f2e8d2]">{formatDateBR(item.d)}</td>
+                          <td className="py-1.5 px-2 text-[#34d399] font-bold">{item.bw} kg</td>
+                          <td className="py-1.5 px-2 text-right">
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteBwLog(item.d)}
+                              className="p-1 text-[#c0261c] hover:bg-[#c0261c]/20 rounded cursor-pointer"
+                              title="Excluir medição"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
                     </tbody>
                   </table>
                 </div>
@@ -2817,12 +2828,12 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
               </tr>
             </thead>
             <tbody>
-              {student.logs
+              {(student.logs || [])
                 .filter((log) => !isDiarioLogEntry(log) && log.k > 0)
                 .slice(-12)
                 .reverse()
                 .map((log, idx) => {
-                  const actualIdx = student.logs.indexOf(log);
+                  const actualIdx = (student.logs || []).indexOf(log);
                   const est1RM = Math.round(e1(log.k, log.r));
                   const prFlag = prModel.manualLogPrLookup.get(log);
                   return (

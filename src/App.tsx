@@ -276,6 +276,7 @@ export default function App() {
 
   // Selected Student state
   const [selectedStudentId, setSelectedStudentId] = useState<string | null>(null);
+  const [pendingEditStudentId, setPendingEditStudentId] = useState<string | null>(null);
 
   // Navigation state history
   const [currentView, setCurrentView] = useState<ViewType>('painel');
@@ -1772,7 +1773,10 @@ export default function App() {
                 }}
                 onAcceptPending={handleAcceptPendingStudent}
                 onRejectPending={handleRejectPendingStudent}
-                onEditStudent={(s) => navigateTo('alunos', s.id)}
+                onEditStudent={(s) => {
+                  setPendingEditStudentId(s.id);
+                  navigateTo('alunos', s.id);
+                }}
                 onDeleteStudent={async (id) => {
                   const confirmed = await appConfirm(
                     'Deseja realmente remover este aluno? Todos os treinos serão apagados.',
@@ -1856,6 +1860,8 @@ export default function App() {
               <AlunosView
                 store={store}
                 readOnly={readOnlyMode}
+                initialEditStudentId={pendingEditStudentId}
+                onClearInitialEditStudentId={() => setPendingEditStudentId(null)}
                 onUpdateStore={applyStoreCommit}
                 onSelectStudent={(id, view) => navigateTo(view, id)}
               />
@@ -2104,7 +2110,7 @@ export default function App() {
           isOpen={showSyncDiagnostics}
           onClose={() => setShowSyncDiagnostics(false)}
           onRefreshStore={() => {
-            void refreshStoreFromServer(applyStoreCommit, { force: true });
+            void refreshStoreFromServer(setStore, { force: true });
           }}
         />
       )}

@@ -67,12 +67,30 @@ interface CoachDecisionTriageWidgetProps {
 const buildAthleteSnapshot = (student: Student) => {
   const now = Date.now();
   const logs = Array.isArray(student.logs) ? student.logs : [];
-  const sortedDates = logs
+  const activityTimestamps: number[] = logs
     .map((l) => (l?.d ? new Date(`${l.d}T12:00:00`).getTime() : NaN))
-    .filter((t) => Number.isFinite(t))
-    .sort((a, b) => b - a);
+    .filter((t) => Number.isFinite(t));
+
+  if (student.lastWorkoutTime) {
+    const t = new Date(student.lastWorkoutTime).getTime();
+    if (Number.isFinite(t)) activityTimestamps.push(t);
+  }
+  if (student.lastWorkoutDate) {
+    const t = new Date(`${student.lastWorkoutDate}T12:00:00`).getTime();
+    if (Number.isFinite(t)) activityTimestamps.push(t);
+  }
+  if (Array.isArray(student.activityDates)) {
+    student.activityDates.forEach((d) => {
+      const t = d ? new Date(`${d}T12:00:00`).getTime() : NaN;
+      if (Number.isFinite(t)) activityTimestamps.push(t);
+    });
+  }
+
+  activityTimestamps.sort((a, b) => b - a);
   const daysSinceLastWorkout =
-    sortedDates.length > 0 ? Math.max(0, Math.floor((now - sortedDates[0]) / 86400000)) : null;
+    activityTimestamps.length > 0
+      ? Math.max(0, Math.floor((now - activityTimestamps[0]) / 86400000))
+      : null;
 
   const cutoff14d = now - 14 * 86400000;
   const recentLogs = logs.filter((l) => {
@@ -91,8 +109,19 @@ const buildAthleteSnapshot = (student: Student) => {
   const rpeValues = weeks
     .slice(-2)
     .flatMap((w) => (Array.isArray(w.ex) ? w.ex : []))
-    .map((ex) => Number(ex.rpe))
-    .filter((r) => Number.isFinite(r) && r >= 1 && r <= 10);
+    .flatMap((ex) => {
+      const loggedSetRpes =
+        ex.rpe && typeof ex.rpe === 'object'
+          ? Object.values(ex.rpe)
+              .map((v) => Number(v))
+              .filter((r) => Number.isFinite(r) && r >= 1 && r <= 10)
+          : [];
+      if (loggedSetRpes.length > 0) return loggedSetRpes;
+      const prescribedRpe = Number(ex.r);
+      return Number.isFinite(prescribedRpe) && prescribedRpe >= 1 && prescribedRpe <= 10
+        ? [prescribedRpe]
+        : [];
+    });
   const avgRpe14d =
     rpeValues.length > 0
       ? Math.round((rpeValues.reduce((a, b) => a + b, 0) / rpeValues.length) * 10) / 10

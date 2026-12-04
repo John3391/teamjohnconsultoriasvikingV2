@@ -15,7 +15,8 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
   }
 
   try {
-    const storeData = await readJsonBody(req);
+    const payload = await readJsonBody(req);
+    const storeData = payload?.store && typeof payload.store === 'object' ? payload.store : payload;
     if (!storeData || typeof storeData !== 'object' || !Array.isArray(storeData.students)) {
       return sendJson(res, 400, { error: 'Dados de backup inválidos.' });
     }

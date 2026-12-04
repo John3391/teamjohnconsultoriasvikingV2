@@ -30,6 +30,7 @@ import { getVisibleAthleteNotes } from '../utils/athleteNotes';
 import { appToast } from '../components/AppDialogHost';
 import { DiarioBordo } from '../components/DiarioBordo';
 import { StudentMacroProgressCard } from '../components/StudentMacroProgressCard';
+import { CumulativeLoadDashboard } from '../components/CumulativeLoadDashboard';
 import { WeeklyCheckpointCard } from '../components/WeeklyCheckpointCard';
 import { StudentPlanSummaryCard } from '../components/StudentPlanSummaryCard';
 import { AthleteNotesSection } from '../components/AthleteNotesSection';
@@ -981,6 +982,18 @@ export const InicioView: React.FC<InicioViewProps> = ({
               onUpdateStore={onUpdateStore}
             />
           )}
+
+          {/* Dashboard de Progressão de Carga Total Acumulada ao Longo das Semanas */}
+          <CumulativeLoadDashboard
+            student={student}
+            lib={store.lib}
+            onSelectWeek={(wkIdx) => {
+              const targetWeek = student.weeks[wkIdx];
+              const firstTab = targetWeek?.tr?.[0] || 'A';
+              onOpenWorkoutSheet(wkIdx, firstTab, false);
+            }}
+            onNavigateToPeriodizacao={onNavigateToPeriodizacao}
+          />
 
           {/* Progresso Diário de Macronutrientes e Objetivo Calórico */}
           <StudentMacroProgressCard

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Student, Modality, TeamStore, PowerliftingDivision, AthleteNoteColor } from '../types';
 import { LIFTS, hashPassword, uid, genWeeks, instantiateTemplateWeeks, POWERLIFTING_DIVISIONS, getDivisionMeta, iso, formatDateBR, getPaymentStatus } from '../utils/calc';
 import {
@@ -38,6 +38,8 @@ const PRESET_STUDENT_TAGS = [
 interface AlunosViewProps {
   store: TeamStore;
   readOnly: boolean;
+  initialEditStudentId?: string | null;
+  onClearInitialEditStudentId?: () => void;
   onUpdateStore: (newStore: TeamStore) => void;
   onSelectStudent: (id: string, view: 'per' | 'evol' | 'perfil') => void;
 }
@@ -45,6 +47,8 @@ interface AlunosViewProps {
 export const AlunosView: React.FC<AlunosViewProps> = ({
   store,
   readOnly,
+  initialEditStudentId,
+  onClearInitialEditStudentId,
   onUpdateStore,
   onSelectStudent,
 }) => {
@@ -267,6 +271,15 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
     setEditTags(Array.isArray(student.tags) ? student.tags : []);
     setEditTagInput('');
   };
+
+  useEffect(() => {
+    if (!initialEditStudentId || readOnly) return;
+    const target = store.students.find((s) => s.id === initialEditStudentId);
+    if (target) {
+      openEditModal(target);
+      onClearInitialEditStudentId?.();
+    }
+  }, [initialEditStudentId, readOnly, store.students, onClearInitialEditStudentId]);
 
   const handleSaveEdit = (e: React.FormEvent) => {
     e.preventDefault();

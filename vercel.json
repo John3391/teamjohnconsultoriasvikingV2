@@ -4,6 +4,14 @@
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
   "functions": {
+    "api/ai-generate-video.ts": {
+      "maxDuration": 300,
+      "includeFiles": "firebase-applet-config.json"
+    },
+    "api/ai-*.ts": {
+      "maxDuration": 60,
+      "includeFiles": "firebase-applet-config.json"
+    },
     "api/**/*.ts": {
       "includeFiles": "firebase-applet-config.json"
     }
