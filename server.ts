@@ -2011,7 +2011,16 @@ ${
     ...(typeof st.blocked === 'boolean' ? { blocked: st.blocked } : {}),
     ...(st.overdueMessage ? { overdueMessage: st.overdueMessage } : {}),
     ...(st.updatedAt ? { updatedAt: st.updatedAt } : {}),
-    photo: null,
+    photo:
+      typeof st.photo === 'string' && st.photo.trim()
+        ? !st.photo.startsWith('data:')
+          ? st.photo.length <= 2000
+            ? st.photo
+            : null
+          : st.photo.length <= 60_000
+          ? st.photo
+          : null
+        : null,
     weeks: [],
     logs: [],
     rosterSummaryOnly: true,
@@ -2069,7 +2078,7 @@ ${
         ...(typeof s.blocked === 'boolean' ? { blocked: s.blocked } : {}),
         ...(typeof s.mustChangePassword === 'boolean' ? { mustChangePassword: s.mustChangePassword } : {}),
         updatedAt: s.updatedAt,
-        photo: null,
+        photo: typeof s.photo === 'string' && !s.photo.startsWith('data:') ? s.photo : null,
         weeks: [],
         logs: [],
         rosterSummaryOnly: true,
@@ -2093,7 +2102,7 @@ ${
         mod: s.mod,
         rm: { Agachamento: 0, Supino: 0, Terra: 0 },
         updatedAt: s.updatedAt,
-        photo: null,
+        photo: typeof s.photo === 'string' && !s.photo.startsWith('data:') ? s.photo : null,
         weeks: [],
         logs: [],
         rosterSummaryOnly: true,
@@ -2202,9 +2211,6 @@ ${
     try {
       const SAFE_UTF8_TARGET = 840_000;
       const measureBytes = () => getUtf8Bytes(JSON.stringify(out));
-      if (typeof out.photo === 'string' && out.photo.startsWith('data:image/') && measureBytes() > 550_000) {
-        out.photo = null;
-      }
       if (measureBytes() > SAFE_UTF8_TARGET) {
         if (out.dietPlan && typeof out.dietPlan === 'object') {
           if (Array.isArray(out.dietPlan.versions)) out.dietPlan.versions = out.dietPlan.versions.slice(0, 2);
@@ -2245,6 +2251,14 @@ ${
         if (Array.isArray(out.weeks) && out.weeks.length > maxWeeks) {
           out.weeks = out.weeks.slice(-maxWeeks);
         }
+      }
+      if (
+        typeof out.photo === 'string' &&
+        out.photo.startsWith('data:image/') &&
+        out.photo.length > 80_000 &&
+        measureBytes() > 940_000
+      ) {
+        out.photo = null;
       }
     } catch {}
     return out;
@@ -2953,6 +2967,9 @@ ${
           deletedChanged = true;
         }
         const existingRec = localStore[sid]?.student;
+        if (!cleanSt.photo && existingRec?.photo && typeof existingRec.photo === 'string') {
+          cleanSt.photo = existingRec.photo;
+        }
         const existingTs = String(existingRec?.updatedAt || '');
         const incomingTs = String(cleanSt.updatedAt || '');
         const isUnchangedFullDoc =
@@ -3452,6 +3469,9 @@ ${
       }
 
       const existingCached = store[studentId]?.student;
+      if (!payload.photo && existingCached?.photo && typeof existingCached.photo === 'string') {
+        payload.photo = existingCached.photo;
+      }
       const incomingTs = String(payload.updatedAt || '');
       const existingTs = String(existingCached?.updatedAt || '');
       if (existingCached && !existingCached.rosterSummaryOnly && existingTs > incomingTs && incomingStudent.updatedAt) {

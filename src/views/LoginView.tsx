@@ -374,6 +374,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
         maxDimension: 320,
         quality: 0.82,
         preferredFormat: 'auto',
+        maxDataUrlChars: 45_000,
       });
       setRegPhoto(compressed);
     } catch (err: any) {

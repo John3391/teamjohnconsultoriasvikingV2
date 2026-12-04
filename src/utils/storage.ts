@@ -2691,12 +2691,20 @@ const tripQuotaCircuitBreaker = () => {
   }
 };
 
+const resolveSummaryPhoto = (photo: unknown): string | null => {
+  if (typeof photo !== 'string') return null;
+  const trimmed = photo.trim();
+  if (!trimmed) return null;
+  if (!trimmed.startsWith('data:')) return trimmed.length <= 2000 ? trimmed : null;
+  return trimmed.length <= 60_000 ? trimmed : null;
+};
+
 const buildSlimStudentSummaryForManifest = (st: Student): Student => ({
   id: st.id,
   name: st.name || 'Aluno',
   user: st.user || '',
   ph: st.ph || '',
-  photo: null,
+  photo: resolveSummaryPhoto(st.photo),
   mod: st.mod || 'Powerlifting',
   ...(st.division ? { division: st.division } : {}),
   ...(Array.isArray(st.tags) && st.tags.length > 0 ? { tags: st.tags.slice(0, 10) } : {}),
@@ -2784,7 +2792,7 @@ const compactMainStoreForFirestore = (store: TeamStore): TeamStore => {
         name: s.name,
         user: s.user,
         ph: s.ph,
-        photo: null,
+        photo: s.photo && !s.photo.startsWith('data:') ? s.photo : null,
         mod: s.mod,
         bw: s.bw,
         rm: s.rm,
@@ -2814,7 +2822,7 @@ const compactMainStoreForFirestore = (store: TeamStore): TeamStore => {
         name: s.name,
         user: s.user,
         ph: s.ph,
-        photo: null,
+        photo: s.photo && !s.photo.startsWith('data:') ? s.photo : null,
         mod: s.mod,
         rm: { Agachamento: 0, Supino: 0, Terra: 0 },
         weeks: [],
@@ -2825,6 +2833,59 @@ const compactMainStoreForFirestore = (store: TeamStore): TeamStore => {
     }
   } catch {}
   return manifest;
+};
+
+const STUDENT_PHOTO_CACHE_KEY = 'tj_student_photo_cache_v1';
+const studentPhotoMemoryCache = new Map<string, string>();
+let studentPhotoCacheHydrated = false;
+
+const hydrateStudentPhotoCache = () => {
+  if (studentPhotoCacheHydrated) return;
+  studentPhotoCacheHydrated = true;
+  try {
+    const raw = localStorage.getItem(STUDENT_PHOTO_CACHE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object') {
+      Object.entries(parsed).forEach(([id, val]) => {
+        if (id && typeof val === 'string' && val.trim() && val.length <= 480_000) {
+          studentPhotoMemoryCache.set(id, val);
+        }
+      });
+    }
+  } catch {}
+};
+
+const persistStudentPhotoCache = () => {
+  try {
+    const entries = Array.from(studentPhotoMemoryCache.entries());
+    const obj: Record<string, string> = {};
+    let totalChars = 0;
+    // Keep cache compact inside localStorage (up to ~1.5 MB)
+    for (let i = entries.length - 1; i >= 0; i--) {
+      const [id, photo] = entries[i];
+      if (totalChars + photo.length > 1_500_000) continue;
+      obj[id] = photo;
+      totalChars += photo.length;
+    }
+    localStorage.setItem(STUDENT_PHOTO_CACHE_KEY, JSON.stringify(obj));
+  } catch {}
+};
+
+const rememberStudentPhoto = (studentId: string | undefined, photo: string | null | undefined) => {
+  if (!studentId || typeof photo !== 'string') return;
+  const trimmed = photo.trim();
+  if (!trimmed || trimmed.length > 480_000) return;
+  hydrateStudentPhotoCache();
+  if (studentPhotoMemoryCache.get(studentId) === trimmed) return;
+  studentPhotoMemoryCache.set(studentId, trimmed);
+  persistStudentPhotoCache();
+};
+
+const getRememberedStudentPhoto = (studentId: string | undefined): string | null => {
+  if (!studentId) return null;
+  hydrateStudentPhotoCache();
+  return studentPhotoMemoryCache.get(studentId) || null;
 };
 
 const STORAGE_BACKUP_KEY = 'tj_team_store_backup_v2';
@@ -3872,32 +3933,46 @@ const buildMergedRemoteStore = (
     if (!docStudent.rosterSummaryOnly && normalizedDoc.rosterSummaryOnly) {
       delete normalizedDoc.rosterSummaryOnly;
     }
+    if (normalizedDoc.photo) {
+      rememberStudentPhoto(id, normalizedDoc.photo);
+    }
     const existing = mergedStudentsMap.get(id);
     if (!existing) {
       setMergedStudent(normalizedDoc);
       return;
     }
-    if (existing.rosterSummaryOnly && !normalizedDoc.rosterSummaryOnly) {
-      setMergedStudent(normalizedDoc);
+    const preservedDoc =
+      !normalizedDoc.photo && existing.photo
+        ? { ...normalizedDoc, photo: existing.photo }
+        : normalizedDoc;
+    if (existing.rosterSummaryOnly && !preservedDoc.rosterSummaryOnly) {
+      setMergedStudent(preservedDoc);
       return;
     }
-    if (!existing.rosterSummaryOnly && normalizedDoc.rosterSummaryOnly) {
+    if (!existing.rosterSummaryOnly && preservedDoc.rosterSummaryOnly) {
       return;
     }
-    const docTs = normalizedDoc.updatedAt || '';
+    const docTs = preservedDoc.updatedAt || '';
     const existingTs = existing.updatedAt || '';
-    if (docTs >= existingTs || scoreStudentRichness(normalizedDoc) > scoreStudentRichness(existing)) {
-      setMergedStudent(normalizedDoc);
+    if (docTs >= existingTs || scoreStudentRichness(preservedDoc) > scoreStudentRichness(existing)) {
+      setMergedStudent(preservedDoc);
     }
   });
 
-  // 3. Preserve local registered students (never silently drop registered students) and protect unsynced local edits
+  // 3. Preserve local registered students (never silently drop registered students) and protect unsynced local edits & photos
   const hasRemoteStudents = mergedStudentsMap.size > 0;
   localById.forEach((localSt, id) => {
     if (isStudentDeleted(id)) return;
+    if (localSt.photo) {
+      rememberStudentPhoto(id, localSt.photo);
+    }
     const pendingStudent = pendingStudentMap.get(id);
     if (pendingStudent) {
-      setMergedStudent(pendingStudent);
+      setMergedStudent(
+        !pendingStudent.photo && localSt.photo
+          ? { ...pendingStudent, photo: localSt.photo }
+          : pendingStudent
+      );
       return;
     }
     const remoteSt = mergedStudentsMap.get(id);
@@ -3928,6 +4003,7 @@ const buildMergedRemoteStore = (
           name: remoteSt.name || localSt.name,
           user: normalizeStudentUsername(remoteSt.user || localSt.user) || localSt.user,
           ph: remoteSt.ph || localSt.ph,
+          photo: remoteSt.photo || localSt.photo || getRememberedStudentPhoto(id),
           mustChangePassword: nextMustChange,
           tempPasswordPreview: nextMustChange
             ? remoteSt.tempPasswordPreview ?? localSt.tempPasswordPreview
@@ -3951,7 +4027,29 @@ const buildMergedRemoteStore = (
       const localTs = localSt.updatedAt || '';
       const remoteTs = remoteSt.updatedAt || '';
       if (localTs > remoteTs) {
-        setMergedStudent(localSt);
+        setMergedStudent(
+          !localSt.photo && remoteSt.photo ? { ...localSt, photo: remoteSt.photo } : localSt
+        );
+        return;
+      }
+    }
+    // Never let a cloud doc with photo: null erase a valid student photo
+    if (!remoteSt.photo) {
+      const fallbackPhoto = localSt.photo || getRememberedStudentPhoto(id);
+      if (fallbackPhoto) {
+        mergedStudentsMap.set(id, { ...remoteSt, photo: fallbackPhoto });
+      }
+    }
+  });
+
+  // Final pass: remember valid photos and restore from persistent photo cache if any remote student arrived with photo: null
+  mergedStudentsMap.forEach((st, id) => {
+    if (st.photo) {
+      rememberStudentPhoto(id, st.photo);
+    } else {
+      const cached = getRememberedStudentPhoto(id);
+      if (cached) {
+        mergedStudentsMap.set(id, { ...st, photo: cached });
       }
     }
   });
@@ -4283,15 +4381,21 @@ const prepareOutgoingStudentPayload = (student: Student): Student => {
     }
   }
 
-  // Protect prescribed & executed workouts against Firestore's strict 1 MiB UTF-8 byte ceiling
-  // by progressively trimming secondary bloat (version snapshots, thumbnails, old logs) if needed.
+  // Protect prescribed & executed workouts AND student profile photo against Firestore's 1 MiB UTF-8 byte ceiling
+  // by trimming secondary bloat (version snapshots, old logs) first — never wiping the student's avatar photo prematurely.
   try {
     const SAFE_UTF8_TARGET = 820_000;
     const measurePayloadBytes = () => getUtf8ByteLength(JSON.stringify(cleanPayload));
 
-    if (typeof cleanPayload.photo === 'string' && cleanPayload.photo.startsWith('data:image/') && measurePayloadBytes() > 550_000) {
-      cleanPayload.photo = null;
+    if (cleanPayload.photo) {
+      rememberStudentPhoto(cleanPayload.id, cleanPayload.photo);
+    } else {
+      const cachedPhoto = getRememberedStudentPhoto(cleanPayload.id);
+      if (cachedPhoto) {
+        cleanPayload.photo = cachedPhoto;
+      }
     }
+
     if (measurePayloadBytes() > SAFE_UTF8_TARGET) {
       if (cleanPayload.dietPlan) {
         if (Array.isArray(cleanPayload.dietPlan.versions)) {
@@ -4352,6 +4456,15 @@ const prepareOutgoingStudentPayload = (student: Student): Student => {
       if (Array.isArray(cleanPayload.weeks) && cleanPayload.weeks.length > maxWeeks) {
         cleanPayload.weeks = cleanPayload.weeks.slice(-maxWeeks);
       }
+    }
+    // Only drop oversized inline data:image photo as absolute last resort if doc STILL exceeds 940 KB
+    if (
+      typeof cleanPayload.photo === 'string' &&
+      cleanPayload.photo.startsWith('data:image/') &&
+      cleanPayload.photo.length > 80_000 &&
+      measurePayloadBytes() > 940_000
+    ) {
+      cleanPayload.photo = null;
     }
   } catch {}
 
@@ -7508,8 +7621,17 @@ export const saveStore = (store: TeamStore, options?: { immediate?: boolean }): 
     if (!nextById.has(id) && !removedIds.includes(id)) removedIds.push(id);
   });
 
-  nextById.forEach((nextSt, id) => {
+  nextById.forEach((rawNextSt, id) => {
     const prevSt = prevById.get(id);
+    const preservedPhoto =
+      rawNextSt.photo || prevSt?.photo || getRememberedStudentPhoto(id) || null;
+    if (preservedPhoto) {
+      rememberStudentPhoto(id, preservedPhoto);
+    }
+    const nextSt =
+      preservedPhoto && !rawNextSt.photo
+        ? { ...rawNextSt, photo: preservedPhoto }
+        : rawNextSt;
     if (!prevSt) {
       const stamped = { ...nextSt, updatedAt: nowIso };
       addedIds.push(id);

@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Bot, Send, X, Loader2, Sparkles, Trash2, Mic, Square, Upload } from 'lucide-react';
 import { Student } from '../types';
 import { pickSupportedAudioMimeType, transcribeAudioBlob } from '../utils/audioTranscribe';
+import { askMimirViaFirebaseAI } from '../utils/firebaseAI';
 
 interface AIConsultantModalProps {
   isOpen: boolean;
@@ -68,10 +69,27 @@ export const AIConsultantModal: React.FC<AIConsultantModalProps> = ({
 
   const [prompt, setPrompt] = useState('');
   const [loading, setLoading] = useState(false);
+  const [streamingText, setStreamingText] = useState<string>('');
+  const [aiEngine, setAiEngine] = useState<'server' | 'firebase'>(() => {
+    try {
+      const saved = localStorage.getItem('tj_mimir_engine');
+      return saved === 'firebase' ? 'firebase' : 'server';
+    } catch {
+      return 'server';
+    }
+  });
   const [error, setError] = useState<string | null>(null);
   const [isRecording, setIsRecording] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
   const [transcribing, setTranscribing] = useState(false);
+
+  const handleChangeEngine = (next: 'server' | 'firebase') => {
+    setAiEngine(next);
+    setError(null);
+    try {
+      localStorage.setItem('tj_mimir_engine', next);
+    } catch {}
+  };
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
@@ -184,61 +202,92 @@ export const AIConsultantModal: React.FC<AIConsultantModalProps> = ({
     setMessages((prev) => [...prev, userMsg]);
     setPrompt('');
     setLoading(true);
+    setStreamingText('');
     setError(null);
 
     try {
       const currentWeek = student?.weeks.find((w) => !w.fin) || student?.weeks[student.weeks.length - 1];
-      const res = await fetch('/api/ai-coach', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          prompt: query,
-          studentData: student
-            ? {
-                name: student.name,
-                modality: student.mod,
-                division: student.mod === 'Powerlifting' ? student.division || 'raw_joelheira' : undefined,
-                bodyweight: student.bw,
-                rm: student.rm,
-                recentLogsCount: student.logs.length,
-                lastLogs: student.logs.slice(-5),
-                lastWeeksCount: student.weeks.length,
-                currentWeek: currentWeek
-                  ? {
-                      phase: currentWeek.ph,
-                      pct: currentWeek.p,
-                      rpe: currentWeek.r,
-                      division: currentWeek.division,
-                    }
-                  : null,
-              }
-            : null,
-        }),
-      });
+      const studentPayload = student
+        ? {
+            name: student.name,
+            modality: student.mod,
+            division: student.mod === 'Powerlifting' ? student.division || 'raw_joelheira' : undefined,
+            bodyweight: student.bw,
+            rm: student.rm,
+            recentLogsCount: student.logs.length,
+            lastLogs: student.logs.slice(-5),
+            lastWeeksCount: student.weeks.length,
+            currentWeek: currentWeek
+              ? {
+                  phase: currentWeek.ph,
+                  pct: currentWeek.p,
+                  rpe: currentWeek.r,
+                  division: currentWeek.division,
+                }
+              : null,
+          }
+        : null;
 
-      const rawBody = await res.text();
-      let data: { text?: string; error?: string } = {};
-      try {
-        data = JSON.parse(rawBody);
-      } catch {}
+      let replyText = '';
 
-      if (!res.ok) {
-        throw new Error(data.error || `Erro na requisição (${res.status}).`);
-      }
+      if (aiEngine === 'firebase') {
+        replyText = await askMimirViaFirebaseAI(query, studentPayload, (partial) => {
+          setStreamingText(partial);
+        });
+      } else {
+        let serverErrorMsg: string | null = null;
+        let shouldFallbackToFirebase = false;
 
-      if (!data.text) {
-        throw new Error('A IA não retornou nenhuma resposta.');
+        try {
+          const res = await fetch('/api/ai-coach', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              prompt: query,
+              studentData: studentPayload,
+            }),
+          });
+
+          const rawBody = await res.text();
+          let data: { text?: string; error?: string } = {};
+          try {
+            data = JSON.parse(rawBody);
+          } catch {}
+
+          if (!res.ok || !data.text) {
+            serverErrorMsg = data.error || `Erro na requisição (${res.status}).`;
+            shouldFallbackToFirebase = res.status >= 500 || res.status === 404;
+          } else {
+            replyText = data.text;
+          }
+        } catch (fetchErr: any) {
+          serverErrorMsg = fetchErr?.message || 'Falha de conexão com o servidor.';
+          shouldFallbackToFirebase = true;
+        }
+
+        if (!replyText && shouldFallbackToFirebase) {
+          try {
+            replyText = await askMimirViaFirebaseAI(query, studentPayload, (partial) => {
+              setStreamingText(partial);
+            });
+          } catch {
+            throw new Error(serverErrorMsg || 'Falha ao consultar Mimir.');
+          }
+        } else if (!replyText) {
+          throw new Error(serverErrorMsg || 'A IA não retornou nenhuma resposta.');
+        }
       }
 
       const assistantMsg: ChatMsg = {
         role: 'assistant',
-        text: data.text,
+        text: replyText,
         time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       };
       setMessages((prev) => [...prev, assistantMsg]);
     } catch (err: any) {
       setError(err.message || 'Falha ao consultar Mimir.');
     } finally {
+      setStreamingText('');
       setLoading(false);
     }
   };
@@ -285,7 +334,35 @@ export const AIConsultantModal: React.FC<AIConsultantModalProps> = ({
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
+            <div
+              role="group"
+              aria-label="Motor de inteligência artificial"
+              className="hidden sm:inline-flex items-center p-0.5 rounded-lg bg-[#150c0c] border border-[#3b1b18]"
+            >
+              <button
+                type="button"
+                onClick={() => handleChangeEngine('server')}
+                className={`px-2 py-1 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                  aiEngine === 'server'
+                    ? 'bg-[#d9ac3c] text-[#17130a]'
+                    : 'text-[#ab9a86] hover:text-[#f2e8d2]'
+                }`}
+              >
+                Servidor
+              </button>
+              <button
+                type="button"
+                onClick={() => handleChangeEngine('firebase')}
+                className={`px-2 py-1 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                  aiEngine === 'firebase'
+                    ? 'bg-[#d9ac3c] text-[#17130a]'
+                    : 'text-[#ab9a86] hover:text-[#f2e8d2]'
+                }`}
+              >
+                Firebase AI
+              </button>
+            </div>
             <button
               onClick={handleClearHistory}
               className="p-1.5 rounded-lg text-[#ab9a86] hover:text-[#c0261c] hover:bg-[#3b1b18] cursor-pointer"
@@ -298,6 +375,35 @@ export const AIConsultantModal: React.FC<AIConsultantModalProps> = ({
               className="p-1.5 rounded-lg text-[#ab9a86] hover:text-[#f2e8d2] hover:bg-[#3b1b18] cursor-pointer"
             >
               <X className="w-5 h-5" />
+            </button>
+          </div>
+        </div>
+
+        {/* Mobile Engine Selector */}
+        <div className="sm:hidden flex items-center justify-between px-4 py-2 border-b border-[#3b1b18] bg-[#1a1010] text-[11px]">
+          <span className="text-[#ab9a86] font-medium">Motor IA:</span>
+          <div className="inline-flex items-center p-0.5 rounded-lg bg-[#120909] border border-[#3b1b18]">
+            <button
+              type="button"
+              onClick={() => handleChangeEngine('server')}
+              className={`px-2.5 py-1 rounded-md font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                aiEngine === 'server'
+                  ? 'bg-[#d9ac3c] text-[#17130a]'
+                  : 'text-[#ab9a86]'
+              }`}
+            >
+              Servidor
+            </button>
+            <button
+              type="button"
+              onClick={() => handleChangeEngine('firebase')}
+              className={`px-2.5 py-1 rounded-md font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                aiEngine === 'firebase'
+                  ? 'bg-[#d9ac3c] text-[#17130a]'
+                  : 'text-[#ab9a86]'
+              }`}
+            >
+              Firebase AI
             </button>
           </div>
         </div>
@@ -368,11 +474,32 @@ export const AIConsultantModal: React.FC<AIConsultantModalProps> = ({
             })}
           </div>
 
+          {/* Live Streaming Preview (Firebase AI Logic) */}
+          {loading && streamingText && (
+            <div className="flex justify-start">
+              <div className="max-w-[90%] rounded-2xl px-4 py-3 space-y-1.5 shadow-md border bg-[#211312] border-[#d9ac3c]/40 text-[#f2e8d2] rounded-bl-sm">
+                <div className="flex items-center justify-between gap-3 text-[10px] text-[#ab9a86]">
+                  <span className="font-bold text-[#d9ac3c]">
+                    Mimir · Firebase AI Logic
+                  </span>
+                  <span>escrevendo...</span>
+                </div>
+                <p className="text-xs sm:text-sm whitespace-pre-wrap leading-relaxed font-sans">
+                  {streamingText}
+                </p>
+              </div>
+            </div>
+          )}
+
           {/* Loading */}
-          {loading && (
+          {loading && !streamingText && (
             <div className="flex flex-col items-center justify-center py-6 space-y-2 text-[#d9ac3c]">
               <Loader2 className="w-6 h-6 animate-spin" />
-              <p className="text-xs font-cinzel">Mimir está consultando as runas da força...</p>
+              <p className="text-xs font-cinzel">
+                {aiEngine === 'firebase'
+                  ? 'Mimir está consultando o Firebase AI Logic...'
+                  : 'Mimir está consultando as runas da força...'}
+              </p>
             </div>
           )}
 

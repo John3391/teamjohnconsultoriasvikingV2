@@ -112,9 +112,6 @@ function sanitizeStudentDoc(st: Record<string, any>): Record<string, any> | null
   try {
     const SAFE_UTF8_TARGET = 840_000;
     const measureBytes = () => getUtf8Bytes(JSON.stringify(out));
-    if (typeof out.photo === 'string' && out.photo.startsWith('data:image/') && measureBytes() > 550_000) {
-      out.photo = null;
-    }
     if (measureBytes() > SAFE_UTF8_TARGET) {
       if (out.dietPlan && typeof out.dietPlan === 'object') {
         if (Array.isArray(out.dietPlan.versions)) out.dietPlan.versions = out.dietPlan.versions.slice(0, 2);
@@ -156,6 +153,14 @@ function sanitizeStudentDoc(st: Record<string, any>): Record<string, any> | null
         out.weeks = out.weeks.slice(-maxWeeks);
       }
     }
+    if (
+      typeof out.photo === 'string' &&
+      out.photo.startsWith('data:image/') &&
+      out.photo.length > 80_000 &&
+      measureBytes() > 940_000
+    ) {
+      out.photo = null;
+    }
   } catch {}
   return out;
 }
@@ -195,7 +200,16 @@ function buildSlimStudentSummary(st: Record<string, any>): Record<string, any> {
     ...(typeof st.blocked === 'boolean' ? { blocked: st.blocked } : {}),
     ...(st.overdueMessage ? { overdueMessage: st.overdueMessage } : {}),
     ...(st.updatedAt ? { updatedAt: st.updatedAt } : {}),
-    photo: null,
+    photo:
+      typeof st.photo === 'string' && st.photo.trim()
+        ? !st.photo.startsWith('data:')
+          ? st.photo.length <= 2000
+            ? st.photo
+            : null
+          : st.photo.length <= 60_000
+          ? st.photo
+          : null
+        : null,
     weeks: [],
     logs: [],
     rosterSummaryOnly: true,
@@ -253,7 +267,7 @@ function buildCompactMainForFirestore(mainStore: Record<string, any>): Record<st
       ...(typeof s.blocked === 'boolean' ? { blocked: s.blocked } : {}),
       ...(typeof s.mustChangePassword === 'boolean' ? { mustChangePassword: s.mustChangePassword } : {}),
       updatedAt: s.updatedAt,
-      photo: null,
+      photo: typeof s.photo === 'string' && !s.photo.startsWith('data:') ? s.photo : null,
       weeks: [],
       logs: [],
       rosterSummaryOnly: true,
@@ -277,7 +291,7 @@ function buildCompactMainForFirestore(mainStore: Record<string, any>): Record<st
       mod: s.mod,
       rm: { Agachamento: 0, Supino: 0, Terra: 0 },
       updatedAt: s.updatedAt,
-      photo: null,
+      photo: typeof s.photo === 'string' && !s.photo.startsWith('data:') ? s.photo : null,
       weeks: [],
       logs: [],
       rosterSummaryOnly: true,
@@ -394,15 +408,23 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         if (existing) {
           const incomingIsSummary = Boolean(normSt.rosterSummaryOnly);
           const existingIsFull = Boolean(!existing.rosterSummaryOnly);
-          if (existingIsFull && incomingIsSummary) return;
+          if (existingIsFull && incomingIsSummary) {
+            if (!existing.photo && normSt.photo) {
+              mergedMap.set(sid, { ...existing, photo: normSt.photo });
+            }
+            return;
+          }
           if (
             (!existingIsFull && !incomingIsSummary) ||
             scoreRichness(normSt) > scoreRichness(existing) ||
             String(normSt.updatedAt || '') >= String(existing.updatedAt || '')
           ) {
+            const preserved = !normSt.photo && existing.photo ? { ...normSt, photo: existing.photo } : normSt;
             unregisterApiKeys(existing);
-            mergedMap.set(sid, normSt);
-            registerApiKeys(normSt);
+            mergedMap.set(sid, preserved);
+            registerApiKeys(preserved);
+          } else if (!existing.photo && normSt.photo) {
+            mergedMap.set(sid, { ...existing, photo: normSt.photo });
           }
           return;
         }
@@ -628,10 +650,21 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         tplWriteResults,
         tplDeleteResults,
       ] = await Promise.all([
-        runWithConcurrency(validStudents, 5, async (st) => ({
-          id: String(st.id),
-          res: await writeDocWithCache('students', String(st.id), st, { skipFirestore }),
-        })),
+        runWithConcurrency(validStudents, 5, async (st) => {
+          let payloadToWrite = st;
+          if (!payloadToWrite.photo) {
+            try {
+              const existing = await readDocWithCache<Record<string, any>>('students', String(st.id));
+              if (existing.data?.photo && typeof existing.data.photo === 'string') {
+                payloadToWrite = { ...payloadToWrite, photo: existing.data.photo };
+              }
+            } catch {}
+          }
+          return {
+            id: String(st.id),
+            res: await writeDocWithCache('students', String(st.id), payloadToWrite, { skipFirestore }),
+          };
+        }),
         mainForFirestore
           ? writeDocWithCache('team_config', 'main_store', mainForFirestore, { skipFirestore })
           : Promise.resolve(null),

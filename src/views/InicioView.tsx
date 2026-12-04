@@ -124,9 +124,14 @@ export const InicioView: React.FC<InicioViewProps> = ({
   const [showPaymentsPanel, setShowPaymentsPanel] = useState<boolean>(true);
   const [hidePaymentValues, setHidePaymentValues] = useState<boolean>(false);
   const [showFullPlanDetails, setShowFullPlanDetails] = useState<boolean>(false);
+  const [avatarLoadError, setAvatarLoadError] = useState<boolean>(false);
   const [showNoticesPanel, setShowNoticesPanel] = useState<boolean>(
     () => Boolean(student.overdueMessage || unseenNewCount > 0 || sharedAthleteNotes.length > 0)
   );
+
+  useEffect(() => {
+    setAvatarLoadError(false);
+  }, [student.id, student.photo]);
 
   useEffect(() => {
     setShowFullPlanDetails(false);
@@ -283,8 +288,13 @@ export const InicioView: React.FC<InicioViewProps> = ({
       <div className="card-viking p-3.5 sm:p-5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 sm:gap-4">
         <div className="flex items-center gap-3 sm:gap-4 min-w-0 flex-1">
           <div className="w-12 h-12 sm:w-16 sm:h-16 rounded-full border-2 border-[#d9ac3c] bg-[#211312] overflow-hidden flex items-center justify-center font-cinzel text-xl sm:text-2xl font-bold text-[#d9ac3c] flex-none shadow-md">
-            {student.photo ? (
-              <img src={student.photo} alt={student.name} className="w-full h-full object-cover" />
+            {student.photo && !avatarLoadError ? (
+              <img
+                src={student.photo}
+                alt={student.name}
+                className="w-full h-full object-cover"
+                onError={() => setAvatarLoadError(true)}
+              />
             ) : (
               student.name[0] || '?'
             )}

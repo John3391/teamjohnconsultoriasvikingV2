@@ -258,11 +258,13 @@ export const compressImageToDataUrl = async (
     quality?: number;
     preferredFormat?: 'auto' | 'webp' | 'jpeg' | 'png';
     maxBytes?: number;
+    maxDataUrlChars?: number;
   }
 ): Promise<string> => {
   const maxDimension = options?.maxDimension ?? 320;
   const quality = options?.quality ?? 0.85;
   const preferredFormat = options?.preferredFormat ?? 'auto';
+  const maxDataUrlChars = options?.maxDataUrlChars;
 
   const validated = await validateImageFile(file, file.name, options?.maxBytes);
   let sourceBlob: Blob = file;
@@ -279,23 +281,52 @@ export const compressImageToDataUrl = async (
   }
 
   const img = await loadImageFromBlob(sourceBlob);
-  const scale = Math.min(1, maxDimension / Math.max(img.width || 1, img.height || 1));
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.max(1, Math.round((img.width || 1) * scale));
-  canvas.height = Math.max(1, Math.round((img.height || 1) * scale));
-  const ctx = canvas.getContext('2d');
-  if (!ctx) {
-    throw new Error('Contexto gráfico indisponível para processar a imagem.');
-  }
-  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-
   const primary = resolveTargetMimeType(preferredFormat);
-  const primaryDataUrl = canvas.toDataURL(primary.mimeType, quality);
-  if (primaryDataUrl.startsWith(`data:${primary.mimeType}`)) {
-    return primaryDataUrl;
-  }
   const fallbackMime = preferredFormat === 'png' ? 'image/png' : 'image/jpeg';
-  return canvas.toDataURL(fallbackMime, quality);
+
+  const encodeAt = (targetDim: number, targetQuality: number): string => {
+    const scale = Math.min(1, targetDim / Math.max(img.width || 1, img.height || 1));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round((img.width || 1) * scale));
+    canvas.height = Math.max(1, Math.round((img.height || 1) * scale));
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('Contexto gráfico indisponível para processar a imagem.');
+    }
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+    const primaryDataUrl = canvas.toDataURL(primary.mimeType, targetQuality);
+    if (primaryDataUrl.startsWith(`data:${primary.mimeType}`)) {
+      return primaryDataUrl;
+    }
+    return canvas.toDataURL(fallbackMime, targetQuality);
+  };
+
+  let result = encodeAt(maxDimension, quality);
+  if (!maxDataUrlChars || result.length <= maxDataUrlChars) {
+    return result;
+  }
+
+  // Step down quality and dimension gently so avatars stay sharp while guaranteed compact for cloud sync
+  const attempts: Array<{ dim: number; q: number }> = [
+    { dim: maxDimension, q: Math.min(quality, 0.72) },
+    { dim: Math.min(maxDimension, 256), q: 0.68 },
+    { dim: Math.min(maxDimension, 224), q: 0.62 },
+    { dim: Math.min(maxDimension, 192), q: 0.56 },
+    { dim: Math.min(maxDimension, 160), q: 0.52 },
+  ];
+
+  for (const step of attempts) {
+    const candidate = encodeAt(step.dim, step.q);
+    if (candidate.length < result.length) {
+      result = candidate;
+    }
+    if (result.length <= maxDataUrlChars) {
+      return result;
+    }
+  }
+
+  return result;
 };
 
 export const prepareChatImageForUpload = async (

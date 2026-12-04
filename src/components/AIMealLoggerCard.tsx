@@ -17,6 +17,7 @@ import {
 import { MealFoodItem, MealPeriod, Student } from '../types';
 import { MEAL_PERIOD_META } from '../utils/nutrition';
 import { uid } from '../utils/calc';
+import { analyzeMealViaFirebaseAI } from '../utils/firebaseAI';
 import { appToast } from './AppDialogHost';
 
 interface MacroTotals {
@@ -218,34 +219,60 @@ export const AIMealLoggerCard: React.FC<AIMealLoggerCardProps> = ({
       const effectiveDefaultPeriod: MealPeriod =
         periodChoice === 'auto' ? defaultPeriod : periodChoice;
 
-      const res = await fetch('/api/ai-meal-log', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          mode: payload.mode,
-          text: payload.text,
-          audioBase64: payload.audioBase64,
-          audioMimeType: payload.audioMimeType,
-          defaultPeriod: effectiveDefaultPeriod,
-          currentTotals,
-          macroGoal: macroGoal
-            ? {
-                calories: macroGoal.calories,
-                proteinG: macroGoal.proteinG,
-                carbsG: macroGoal.carbsG,
-                fatG: macroGoal.fatG,
-                fiberG: fiberGoal ?? macroGoal.fiberG ?? 28,
-                objective: macroGoal.objective,
-              }
-            : null,
-          studentName,
-          studentWeightKg,
-        }),
-      });
+      const requestBody = {
+        mode: payload.mode,
+        text: payload.text,
+        audioBase64: payload.audioBase64,
+        audioMimeType: payload.audioMimeType,
+        defaultPeriod: effectiveDefaultPeriod,
+        currentTotals,
+        macroGoal: macroGoal
+          ? {
+              calories: macroGoal.calories,
+              proteinG: macroGoal.proteinG,
+              carbsG: macroGoal.carbsG,
+              fatG: macroGoal.fatG,
+              fiberG: fiberGoal ?? macroGoal.fiberG ?? 28,
+              objective: macroGoal.objective,
+            }
+          : null,
+        studentName,
+        studentWeightKg,
+      };
 
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data?.ok) {
-        throw new Error(data?.error || 'Não foi possível analisar a refeição agora.');
+      let data: any = null;
+      let serverError: string | null = null;
+      let shouldFallbackToFirebase = false;
+
+      try {
+        const res = await fetch('/api/ai-meal-log', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(requestBody),
+        });
+
+        const parsed = await res.json().catch(() => ({}));
+        if (!res.ok || !parsed?.ok) {
+          serverError = parsed?.error || 'Não foi possível analisar a refeição agora.';
+          shouldFallbackToFirebase = res.status >= 500 || res.status === 404;
+        } else {
+          data = parsed;
+        }
+      } catch (fetchErr: any) {
+        serverError = fetchErr?.message || 'Falha de conexão ao analisar refeição.';
+        shouldFallbackToFirebase = true;
+      }
+
+      if (!data && shouldFallbackToFirebase) {
+        try {
+          data = await analyzeMealViaFirebaseAI(requestBody);
+        } catch {
+          throw new Error(serverError || 'Não foi possível analisar a refeição agora.');
+        }
+      }
+
+      if (!data?.ok) {
+        throw new Error(serverError || 'Não foi possível analisar a refeição agora.');
       }
 
       const detectedPeriod: MealPeriod =

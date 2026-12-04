@@ -122,6 +122,7 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
         maxDimension: 320,
         quality: 0.82,
         preferredFormat: 'auto',
+        maxDataUrlChars: 45_000,
       });
       callback(compressed);
     } catch (err: any) {

@@ -82,9 +82,6 @@ function sanitizeStudentForFirestore(
   try {
     const SAFE_UTF8_TARGET = 840_000;
     const measureBytes = () => getUtf8Bytes(JSON.stringify(out));
-    if (typeof out.photo === 'string' && out.photo.startsWith('data:image/') && measureBytes() > 550_000) {
-      out.photo = null;
-    }
     if (measureBytes() > SAFE_UTF8_TARGET) {
       if (out.dietPlan && typeof out.dietPlan === 'object') {
         if (Array.isArray(out.dietPlan.versions)) out.dietPlan.versions = out.dietPlan.versions.slice(0, 2);
@@ -125,6 +122,14 @@ function sanitizeStudentForFirestore(
       if (Array.isArray(out.weeks) && out.weeks.length > maxWeeks) {
         out.weeks = out.weeks.slice(-maxWeeks);
       }
+    }
+    if (
+      typeof out.photo === 'string' &&
+      out.photo.startsWith('data:image/') &&
+      out.photo.length > 80_000 &&
+      measureBytes() > 940_000
+    ) {
+      out.photo = null;
     }
   } catch {}
 
@@ -168,6 +173,14 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       }
 
       const payload = sanitizeStudentForFirestore(incomingStudent, studentId);
+      if (!payload.photo) {
+        try {
+          const existing = await readDocWithCache<Record<string, any>>('students', studentId);
+          if (existing.data?.photo && typeof existing.data.photo === 'string') {
+            payload.photo = existing.data.photo;
+          }
+        } catch {}
+      }
 
       const skipFirestore = Boolean(body?.skipFirestore);
       const writeRes = await writeDocWithCache('students', studentId, payload, { skipFirestore });
