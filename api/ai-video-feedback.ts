@@ -6,7 +6,7 @@ import {
   readJsonBody,
   sendJson,
 } from './_lib/dbSync.ts';
-import { getGeminiClient } from './_lib/geminiClient.ts';
+import { formatGeminiApiError, getGeminiClient } from './_lib/geminiClient.ts';
 
 export default async function handler(req: ApiRequest, res: ApiResponse) {
   if (handlePreflight(req, res)) return;
@@ -176,15 +176,7 @@ ${
       usedFrame: Boolean(cleanFrameBase64),
     });
   } catch (err: any) {
-    const rawMessage = err?.message || 'Erro ao analisar vídeo com IA.';
-    let friendlyMessage = rawMessage;
-    try {
-      const parsed = JSON.parse(rawMessage);
-      if (parsed?.error?.message) {
-        friendlyMessage = parsed.error.message;
-      }
-    } catch {}
-    const status = typeof err?.status === 'number' && err.status >= 400 ? err.status : 500;
-    return sendJson(res, status, { error: friendlyMessage });
+    const { status, message } = formatGeminiApiError(err, 'Erro ao analisar vídeo com IA.');
+    return sendJson(res, status, { error: message });
   }
 }

@@ -29,7 +29,7 @@ import {
 } from './api/_lib/dbSync';
 import { processAiMealLog } from './api/_lib/aiMealParser';
 import { processAiDecisionTriage } from './api/_lib/aiDecisionTriage';
-import { getGeminiClient } from './api/_lib/geminiClient';
+import { formatGeminiApiError, getGeminiClient } from './api/_lib/geminiClient';
 
 const execFileAsync = promisify(execFile);
 
@@ -814,7 +814,7 @@ ${studentData ? JSON.stringify(studentData, null, 2) : 'Nenhum perfil específic
       for (let attempt = 1; attempt <= maxAttempts; attempt++) {
         try {
           response = await ai.models.generateContent({
-            model: 'gemini-2.5-flash',
+            model: 'gemini-4-hydrogen',
             contents: prompt.trim(),
             config: {
               systemInstruction,
@@ -852,18 +852,8 @@ ${studentData ? JSON.stringify(studentData, null, 2) : 'Nenhum perfil específic
       res.json({ text });
     } catch (err: any) {
       console.error('Error in /api/ai-coach:', err);
-      const rawMessage = err?.message || 'Erro ao comunicar com a IA.';
-      let friendlyMessage = rawMessage;
-      try {
-        const parsed = JSON.parse(rawMessage);
-        if (parsed?.error?.message) {
-          friendlyMessage = parsed.error.message;
-        }
-      } catch {
-        // Keep rawMessage
-      }
-      const status = typeof err?.status === 'number' && err.status >= 400 ? err.status : 500;
-      res.status(status).json({ error: friendlyMessage });
+      const { status, message } = formatGeminiApiError(err, 'Erro ao comunicar com a IA.');
+      res.status(status).json({ error: message });
     }
   });
 
@@ -873,23 +863,16 @@ ${studentData ? JSON.stringify(studentData, null, 2) : 'Nenhum perfil específic
       const result = await processAiMealLog(req.body || {});
       res.json({ ok: true, ...result });
     } catch (err: any) {
-      const rawMessage = err?.message || 'Erro ao analisar refeição com a IA.';
-      let friendlyMessage = rawMessage;
-      try {
-        const parsed = JSON.parse(rawMessage);
-        if (parsed?.error?.message) {
-          friendlyMessage = parsed.error.message;
-        }
-      } catch {
-        // Keep rawMessage
-      }
-      const status = typeof err?.status === 'number' && err.status >= 400 ? err.status : 500;
+      const { status, message } = formatGeminiApiError(
+        err,
+        'Erro ao analisar refeição com a IA.'
+      );
       if (status >= 500) {
         console.error('Error in /api/ai-meal-log:', err);
       } else {
-        console.warn(`[ai-meal-log] Client validation (${status}): ${friendlyMessage}`);
+        console.warn(`[ai-meal-log] Client validation (${status}): ${message}`);
       }
-      res.status(status).json({ ok: false, error: friendlyMessage });
+      res.status(status).json({ ok: false, error: message });
     }
   });
 
@@ -899,23 +882,16 @@ ${studentData ? JSON.stringify(studentData, null, 2) : 'Nenhum perfil específic
       const result = await processAiDecisionTriage(req.body || {});
       res.json({ ok: true, ...result });
     } catch (err: any) {
-      const rawMessage = err?.message || 'Erro ao executar triagem calibrada.';
-      let friendlyMessage = rawMessage;
-      try {
-        const parsed = JSON.parse(rawMessage);
-        if (parsed?.error?.message) {
-          friendlyMessage = parsed.error.message;
-        }
-      } catch {
-        // Keep rawMessage
-      }
-      const status = typeof err?.status === 'number' && err.status >= 400 ? err.status : 500;
+      const { status, message } = formatGeminiApiError(
+        err,
+        'Erro ao executar triagem calibrada.'
+      );
       if (status >= 500) {
         console.error('Error in /api/ai-decision-triage:', err);
       } else {
-        console.warn(`[ai-decision-triage] Client validation (${status}): ${friendlyMessage}`);
+        console.warn(`[ai-decision-triage] Client validation (${status}): ${message}`);
       }
-      res.status(status).json({ ok: false, error: friendlyMessage });
+      res.status(status).json({ ok: false, error: message });
     }
   });
 
@@ -996,7 +972,7 @@ ${
       for (let attempt = 1; attempt <= maxAttempts; attempt++) {
         try {
           response = await ai.models.generateContent({
-            model: 'gemini-2.5-flash',
+            model: 'gemini-4-hydrogen',
             contents,
             config: {
               systemInstruction,
@@ -1080,16 +1056,8 @@ ${
       });
     } catch (err: any) {
       console.error('Error in /api/ai-video-feedback:', err);
-      const rawMessage = err?.message || 'Erro ao analisar vídeo com IA.';
-      let friendlyMessage = rawMessage;
-      try {
-        const parsed = JSON.parse(rawMessage);
-        if (parsed?.error?.message) {
-          friendlyMessage = parsed.error.message;
-        }
-      } catch {}
-      const status = typeof err?.status === 'number' && err.status >= 400 ? err.status : 500;
-      res.status(status).json({ error: friendlyMessage });
+      const { status, message } = formatGeminiApiError(err, 'Erro ao analisar vídeo com IA.');
+      res.status(status).json({ error: message });
     }
   });
 
