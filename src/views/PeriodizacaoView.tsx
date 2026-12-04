@@ -160,6 +160,8 @@ import {
   Maximize2,
   GripVertical,
   Type,
+  FolderOpen,
+  ScrollText,
 } from 'lucide-react';
 
 const splitSrSetsReps = (sr?: string): { sets: string; reps: string } => {
@@ -6212,13 +6214,16 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
             </div>
           )}
 
-          {/* Responsive Grid of Week Boxes ("Caixinhas de Semanas") */}
+          {/* Responsive Grid of Viking Parchment Workout Folders ("Pastas Pergaminho Viking") */}
           {displayedWeekEntries.length > 0 && (
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
               {displayedWeekEntries.map(({ w, originalIndex }, i) => {
                 const isPrevCycle = i > 0 && displayedWeekEntries[i - 1].w.cy !== w.cy;
                 const weekDivMeta = w.division ? getDivisionMeta(w.division) : null;
                 const wkPct = getWeekPctMetrics(w);
+                const totalExercisesInWeek = w.ex.length;
+                const completedTabsCount = w.tr.filter((L) => Boolean(w.completedTabs?.includes(L))).length;
+
                 return (
                   <React.Fragment key={originalIndex}>
                     {w.cy && (i === 0 || isPrevCycle) && (
@@ -6229,43 +6234,81 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                         <div className="h-px flex-1 bg-[#3b1b18]" />
                       </div>
                     )}
+
+                    {/* Viking Parchment Folder Card */}
                     <div
                       onClick={() => {
                         setActiveWeekIndex(originalIndex);
                         setActiveTab(w.tr[0] || 'A');
                       }}
-                      className="card-viking p-4 cursor-pointer hover:border-[#d9ac3c] transition-all flex flex-col justify-between gap-3"
+                      className="viking-folder-wrapper cursor-pointer group"
                     >
-                      {/* Top Header & Phase/Status */}
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="space-y-1.5 min-w-0">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <b className="font-cinzel text-base text-[#f2e8d2]">Semana {originalIndex + 1}</b>
-                            {w.fin && (
-                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold border border-emerald-500/50 bg-emerald-500/10 text-emerald-300">
-                                ✔ Concluída
-                              </span>
-                            )}
-                            {!readOnly && (
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handlePublishWeek(originalIndex, !w.pub);
-                                }}
-                                className={`min-h-[26px] px-2 py-0.5 rounded-full text-[10px] font-semibold border cursor-pointer transition-colors ${
-                                  w.pub
-                                    ? 'bg-[#2a2008] border-[#d9ac3c]/60 text-[#d9ac3c]'
-                                    : 'bg-[#1a100e] border-[#3b1b18] text-[#ab9a86] hover:border-[#d9ac3c] hover:text-[#f2e8d2]'
-                                }`}
-                                title={w.pub ? 'Toque para voltar para rascunho' : 'Toque para publicar para o aluno'}
-                              >
-                                {w.pub ? '📤 Publicado' : 'Rascunho'}
-                              </button>
-                            )}
-                          </div>
+                      {/* Folder Top Tab Row */}
+                      <div className="flex items-end justify-between gap-2 pr-1">
+                        <div className="viking-folder-tab max-w-[78%] min-w-0">
+                          <FolderOpen className="w-4 h-4 text-[#e8c056] shrink-0" />
+                          <b className="font-cinzel text-sm sm:text-base text-[#f5ebd3] truncate">
+                            Semana {originalIndex + 1}
+                          </b>
+                          {w.fin && (
+                            <span className="text-[10px] font-bold text-emerald-300 whitespace-nowrap shrink-0">
+                              · Concluída
+                            </span>
+                          )}
+                          {!readOnly && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handlePublishWeek(originalIndex, !w.pub);
+                              }}
+                              className={`min-h-[24px] px-2 py-0.5 rounded-md text-[10px] font-semibold border cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                                w.pub
+                                  ? 'bg-[#3d2c0f] border-[#d9ac3c]/70 text-[#f0cb68]'
+                                  : 'bg-[#1a100d] border-[#4d3321] text-[#c7b59a] hover:border-[#d9ac3c] hover:text-[#f5ebd3]'
+                              }`}
+                              title={
+                                w.pub
+                                  ? 'Toque para voltar para rascunho'
+                                  : 'Toque para publicar para o aluno'
+                              }
+                            >
+                              {w.pub ? 'Publicado' : 'Rascunho'}
+                            </button>
+                          )}
+                        </div>
 
-                          <div className="flex items-center gap-1.5 flex-wrap">
+                        {/* Intensity & RPE Wax-Seal Stamp */}
+                        <div className="pb-1.5 flex items-center gap-2 text-[11px] text-[#d8c6a6] tabular-nums shrink-0 whitespace-nowrap">
+                          <span className="font-bold text-[#e8c056]">{wkPct.effectivePct}% 1RM</span>
+                          <span aria-hidden="true" className="text-[#694c31]">·</span>
+                          <span>RPE {w.r}</span>
+                        </div>
+                      </div>
+
+                      {/* Aged Parchment Folder Body */}
+                      <div className="viking-parchment-folder p-4 pt-4.5 flex flex-col justify-between gap-3.5 flex-1">
+                        {/* Corner Viking Bracket Accents (Decorative SVG) */}
+                        <svg
+                          aria-hidden="true"
+                          className="pointer-events-none absolute top-2 right-2.5 w-4 h-4 text-[#d9ac3c]/40"
+                          viewBox="0 0 16 16"
+                          fill="none"
+                        >
+                          <path d="M4 2H14V12" stroke="currentColor" strokeWidth="1.4" strokeLinecap="square" />
+                        </svg>
+                        <svg
+                          aria-hidden="true"
+                          className="pointer-events-none absolute bottom-2 left-2.5 w-4 h-4 text-[#d9ac3c]/30"
+                          viewBox="0 0 16 16"
+                          fill="none"
+                        >
+                          <path d="M12 14H2V4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="square" />
+                        </svg>
+
+                        {/* Folder Subheader: Phase, Division & Summary */}
+                        <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-[#d9ac3c]/20">
+                          <div className="flex flex-wrap items-center gap-2 min-w-0">
                             {!readOnly ? (
                               <div
                                 className="relative inline-flex items-center"
@@ -6278,18 +6321,18 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                     handleChangeWeekPhase(originalIndex, e.target.value as PhaseType)
                                   }
                                   aria-label={`Trocar fase da Semana ${originalIndex + 1}`}
-                                  className="appearance-none min-h-[26px] pl-2.5 pr-6 py-0.5 rounded-full text-[11px] font-semibold border cursor-pointer focus:outline-none transition-colors"
+                                  className="appearance-none min-h-[28px] pl-2.5 pr-6 py-0.5 rounded-lg text-[11px] font-bold border cursor-pointer focus:outline-none transition-colors"
                                   style={{
-                                    backgroundColor: (PHASE_COLORS[w.ph] || '#d9ac3c') + '22',
-                                    color: PHASE_COLORS[w.ph] || '#d9ac3c',
-                                    borderColor: (PHASE_COLORS[w.ph] || '#d9ac3c') + '88',
+                                    backgroundColor: (PHASE_COLORS[w.ph] || '#d9ac3c') + '20',
+                                    color: PHASE_COLORS[w.ph] || '#e8c056',
+                                    borderColor: (PHASE_COLORS[w.ph] || '#d9ac3c') + '77',
                                   }}
                                 >
                                   {PHASE_OPTIONS.map((ph) => (
                                     <option
                                       key={ph}
                                       value={ph}
-                                      className="bg-[#150c0c] text-[#f2e8d2]"
+                                      className="bg-[#1b120c] text-[#f5ebd3]"
                                     >
                                       {ph}
                                     </option>
@@ -6297,224 +6340,260 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                 </select>
                                 <ChevronDown
                                   className="w-3 h-3 pointer-events-none absolute right-2"
-                                  style={{ color: PHASE_COLORS[w.ph] || '#d9ac3c' }}
+                                  style={{ color: PHASE_COLORS[w.ph] || '#e8c056' }}
                                 />
                               </div>
                             ) : (
                               <span
-                                className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold border"
-                                style={{
-                                  backgroundColor: (PHASE_COLORS[w.ph] || '#d9ac3c') + '22',
-                                  color: PHASE_COLORS[w.ph] || '#d9ac3c',
-                                  borderColor: (PHASE_COLORS[w.ph] || '#d9ac3c') + '66',
-                                }}
+                                className="text-xs font-bold tracking-wide"
+                                style={{ color: PHASE_COLORS[w.ph] || '#e8c056' }}
                               >
                                 {w.ph}
                               </span>
                             )}
 
                             {weekDivMeta && (
-                              <span
-                                style={{ color: weekDivMeta.color }}
-                                className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${weekDivMeta.badgeBg} ${weekDivMeta.badgeBorder}`}
-                              >
-                                {weekDivMeta.badge}
-                              </span>
+                              <>
+                                <span aria-hidden="true" className="text-[#6e5034]">·</span>
+                                <span
+                                  style={{ color: weekDivMeta.color }}
+                                  className="text-[11px] font-semibold"
+                                >
+                                  {weekDivMeta.badge}
+                                </span>
+                              </>
                             )}
+                          </div>
+
+                          <div className="text-[11px] text-[#cbb899] tabular-nums whitespace-nowrap">
+                            {completedTabsCount}/{w.tr.length} treinos · {totalExercisesInWeek} ex
                           </div>
                         </div>
 
-                        <div className="px-2.5 py-1 rounded-lg bg-[#150c0c] border border-[#3b1b18] text-right shrink-0 tabular-nums">
-                          <b className="text-xs font-bold text-[#d9ac3c] block">{wkPct.effectivePct}%</b>
-                          <span className="text-[10px] text-[#ab9a86]">RPE {w.r}</span>
+                        {/* Workout Parchment Scrolls Inside the Folder */}
+                        <div
+                          className="space-y-1.5"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <div className="flex items-center justify-between text-[11px] text-[#bca787]">
+                            <span className="font-medium">Pergaminhos de treino na pasta</span>
+                            <span className="text-[10px] text-[#d9ac3c]/85">Toque para abrir direto</span>
+                          </div>
+
+                          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                            {w.tr.map((L) => {
+                              const isTabDone = Boolean(w.completedTabs?.includes(L));
+                              const exCount = w.ex.filter((x) => x.d === L).length;
+                              return (
+                                <button
+                                  key={L}
+                                  type="button"
+                                  onClick={() => {
+                                    setActiveWeekIndex(originalIndex);
+                                    setActiveTab(L);
+                                  }}
+                                  className={`min-h-[44px] px-2.5 py-2 rounded-xl text-left flex items-center justify-between gap-1.5 cursor-pointer ${
+                                    isTabDone
+                                      ? 'viking-parchment-scroll-done text-emerald-100'
+                                      : 'viking-parchment-scroll text-[#f5ebd3]'
+                                  }`}
+                                  title={`Abrir Treino ${L} da Semana ${originalIndex + 1}`}
+                                >
+                                  <div className="flex items-center gap-2 min-w-0">
+                                    <ScrollText
+                                      className={`w-3.5 h-3.5 shrink-0 ${
+                                        isTabDone ? 'text-emerald-300' : 'text-[#e8c056]'
+                                      }`}
+                                    />
+                                    <div className="min-w-0">
+                                      <span className="font-cinzel text-xs font-bold block leading-tight truncate">
+                                        Treino {L}
+                                      </span>
+                                      <span className="text-[10px] text-[#cbb899] tabular-nums block leading-tight">
+                                        {exCount} {exCount === 1 ? 'exercício' : 'exercícios'}
+                                      </span>
+                                    </div>
+                                  </div>
+                                  {isTabDone ? (
+                                    <Check className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+                                  ) : (
+                                    <ChevronRight className="w-3.5 h-3.5 text-[#d9ac3c]/75 shrink-0" />
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </div>
                         </div>
-                      </div>
 
-                      {/* Training Day Pills */}
-                      <div className="flex flex-wrap gap-1.5">
-                        {w.tr.map((L) => {
-                          const isTabDone = Boolean(w.completedTabs?.includes(L));
-                          return (
-                            <span
-                              key={L}
-                              className={`px-2.5 py-1 rounded-lg border text-[11px] tabular-nums inline-flex items-center gap-1 ${
-                                isTabDone
-                                  ? 'bg-emerald-500/10 border-emerald-500/45 text-emerald-200'
-                                  : 'bg-[#170c0b] border-[#3b1b18] text-[#f2e8d2]'
-                              }`}
+                        {/* Folder Action Footer */}
+                        <div
+                          className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-[#d9ac3c]/20"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <div className="flex items-center gap-1 flex-wrap">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setExportModalConfig({
+                                  scope: 'week',
+                                  weekIndex: originalIndex,
+                                })
+                              }
+                              className="min-h-[34px] px-2.5 py-1 rounded-lg bg-[#1c130c] border border-[#523922] text-[#e8c056] hover:border-[#e8c056] text-[11px] font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                              title="Exportar semana em Imagem ou PDF"
                             >
-                              <span>
-                                Treino <b className="text-[#d9ac3c]">{L}</b> · {w.ex.filter((x) => x.d === L).length}
-                              </span>
-                              {isTabDone && <span className="text-emerald-400 font-bold">✓</span>}
-                            </span>
-                          );
-                        })}
-                      </div>
-
-                      {/* Card Action Footer */}
-                      <div
-                        className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-[#3b1b18]"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <div className="flex items-center gap-1 flex-wrap">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setExportModalConfig({
-                                scope: 'week',
-                                weekIndex: originalIndex,
-                              })
-                            }
-                            className="min-h-[32px] px-2 py-1 rounded-lg bg-[#211312] border border-[#3b1b18] text-[#d9ac3c] hover:border-[#d9ac3c] text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
-                            title="Exportar semana em Imagem ou PDF"
-                          >
-                            <Share2 className="w-3 h-3" />
-                            <span>PDF</span>
-                          </button>
-                          {!readOnly && (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() => handleOpenShareWeek(originalIndex)}
-                                className="min-h-[32px] px-2 py-1 rounded-lg bg-[#211312] border border-[#3b1b18] text-[#d9ac3c] hover:border-[#d9ac3c] text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
-                                title="Repassar esta semana para outros alunos"
-                              >
-                                <Users className="w-3 h-3" />
-                                <span>Repassar</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleCopyWeek(w)}
-                                className="min-h-[32px] px-2 py-1 rounded-lg bg-[#211312] border border-[#3b1b18] text-[#ab9a86] hover:text-[#d9ac3c] hover:border-[#d9ac3c] text-[11px] font-semibold cursor-pointer"
-                                title="Copiar estrutura desta semana"
-                              >
-                                Copiar
-                              </button>
-                              {copiedWeekData && (
+                              <Share2 className="w-3 h-3" />
+                              <span>PDF</span>
+                            </button>
+                            {!readOnly && (
+                              <>
                                 <button
                                   type="button"
-                                  onClick={() => handlePasteWeekReplace(originalIndex)}
-                                  className="min-h-[32px] px-2 py-1 rounded-lg bg-[#211312] border border-[#d9ac3c] text-[#d9ac3c] hover:bg-[#d9ac3c] hover:text-black text-[11px] font-bold cursor-pointer"
-                                  title="Colar semana copiada substituindo esta"
+                                  onClick={() => handleOpenShareWeek(originalIndex)}
+                                  className="min-h-[34px] px-2.5 py-1 rounded-lg bg-[#1c130c] border border-[#523922] text-[#e8c056] hover:border-[#e8c056] text-[11px] font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                                  title="Repassar esta semana para outros alunos"
                                 >
-                                  Colar
+                                  <Users className="w-3 h-3" />
+                                  <span>Repassar</span>
                                 </button>
-                              )}
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteWeek(originalIndex)}
-                                className="min-h-[32px] px-2 py-1 text-[#c0261c] hover:bg-[#c0261c]/20 rounded-lg cursor-pointer"
-                                title="Excluir semana"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            </>
-                          )}
-                        </div>
-
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setActiveWeekIndex(originalIndex);
-                            setActiveTab(w.tr[0] || 'A');
-                          }}
-                          className="min-h-[32px] px-3 py-1 rounded-lg bg-[#d9ac3c] text-black font-bold text-xs hover:brightness-110 flex items-center gap-1 cursor-pointer ml-auto"
-                        >
-                          <span>{!readOnly ? 'Abrir / Prescrever' : 'Abrir Treino'}</span>
-                          <ChevronRight className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-
-                      {/* Compact Per-Week Log Strip */}
-                      {(w.firstPublishedAt || w.pub || w.firstDeliveredAt || (w.activityLog && w.activityLog.length > 0)) && (() => {
-                        const firstPub = w.firstPublishedAt || w.pub;
-                        const logEntries = w.activityLog || [];
-                        const isLogExpanded = Boolean(expandedLogWeeks[originalIndex]);
-                        return (
-                          <div
-                            className="pt-2 border-t border-[#3b1b18]/60 space-y-1.5"
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            <div className="flex flex-wrap items-center justify-between gap-2 text-[10px]">
-                              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[#ab9a86] tabular-nums">
-                                {firstPub && (
-                                  <span className="inline-flex items-center gap-1">
-                                    <History className="w-3 h-3 text-[#d9ac3c]" />
-                                    <span>Pub: <strong className="text-[#f2e8d2]">{formatDateTimeBR(firstPub)}</strong></span>
-                                  </span>
-                                )}
-                                {w.firstDeliveredAt && (
-                                  <span className="inline-flex items-center gap-1">
-                                    <CloudCheck className="w-3 h-3 text-emerald-400" />
-                                    <span>Ent: <strong className="text-emerald-300">{formatDateTimeBR(w.firstDeliveredAt)}</strong></span>
-                                  </span>
-                                )}
-                              </div>
-
-                              <div className="flex items-center gap-1.5">
-                                {!readOnly && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleCopyWeek(w)}
+                                  className="min-h-[34px] px-2.5 py-1 rounded-lg bg-[#1c130c] border border-[#523922] text-[#cbb899] hover:text-[#e8c056] hover:border-[#e8c056] text-[11px] font-semibold cursor-pointer whitespace-nowrap"
+                                  title="Copiar estrutura desta semana"
+                                >
+                                  Copiar
+                                </button>
+                                {copiedWeekData && (
                                   <button
                                     type="button"
-                                    disabled={isDelivering}
-                                    onClick={() => void handleDeliverWorkout([originalIndex])}
-                                    className="px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-500/45 text-emerald-300 hover:bg-emerald-500/25 text-[10px] font-bold cursor-pointer"
-                                    title="Salvar e entregar esta semana específica ao aluno"
+                                    onClick={() => handlePasteWeekReplace(originalIndex)}
+                                    className="min-h-[34px] px-2.5 py-1 rounded-lg bg-[#2a1d10] border border-[#d9ac3c] text-[#e8c056] hover:bg-[#d9ac3c] hover:text-[#17130a] text-[11px] font-bold cursor-pointer whitespace-nowrap"
+                                    title="Colar semana copiada substituindo esta"
                                   >
-                                    Entregar
+                                    Colar
                                   </button>
                                 )}
-                                {logEntries.length > 0 && (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setExpandedLogWeeks((prev) => ({
-                                        ...prev,
-                                        [originalIndex]: !prev[originalIndex],
-                                      }))
-                                    }
-                                    className="px-2 py-0.5 rounded-md bg-[#160e0d] border border-[#3b1b18] hover:border-[#d9ac3c] text-[10px] font-semibold text-[#ab9a86] hover:text-[#d9ac3c] flex items-center gap-1 cursor-pointer"
-                                  >
-                                    <span>Log ({logEntries.length})</span>
-                                    {isLogExpanded ? (
-                                      <ChevronUp className="w-3 h-3" />
-                                    ) : (
-                                      <ChevronDown className="w-3 h-3" />
-                                    )}
-                                  </button>
-                                )}
-                              </div>
-                            </div>
-
-                            {isLogExpanded && logEntries.length > 0 && (
-                              <div className="p-2 rounded-xl bg-[#120a0a] border border-[#3b1b18] space-y-1">
-                                {logEntries.map((ev) => (
-                                  <div
-                                    key={ev.id}
-                                    className="flex flex-wrap items-center justify-between gap-2 text-[10px] tabular-nums"
-                                  >
-                                    <div className="flex items-center gap-1.5 min-w-0">
-                                      <span
-                                        className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
-                                          ev.actorRole === 'a'
-                                            ? 'bg-sky-500/15 text-sky-300 border border-sky-500/30'
-                                            : 'bg-[#d9ac3c]/15 text-[#d9ac3c] border border-[#d9ac3c]/30'
-                                        }`}
-                                      >
-                                        {ev.actorRole === 'a' ? 'Aluno' : 'Treinador'}
-                                      </span>
-                                      <span className="text-[#f2e8d2] truncate">{ev.label}</span>
-                                    </div>
-                                    <span className="text-[10px] text-[#ab9a86] shrink-0">
-                                      {formatDateTimeSecondsBR(ev.timestamp)}
-                                    </span>
-                                  </div>
-                                ))}
-                              </div>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteWeek(originalIndex)}
+                                  className="min-h-[34px] px-2 py-1 text-[#e05246] hover:bg-[#c0261c]/20 rounded-lg cursor-pointer"
+                                  title="Excluir semana"
+                                  aria-label={`Excluir Semana ${originalIndex + 1}`}
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </>
                             )}
                           </div>
-                        );
-                      })()}
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActiveWeekIndex(originalIndex);
+                              setActiveTab(w.tr[0] || 'A');
+                            }}
+                            className="min-h-[36px] px-3.5 py-1.5 rounded-lg bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-xs hover:brightness-110 flex items-center gap-1.5 cursor-pointer ml-auto shadow-sm whitespace-nowrap shrink-0"
+                          >
+                            <FolderOpen className="w-3.5 h-3.5" />
+                            <span>{!readOnly ? 'Abrir Pasta' : 'Abrir Treinos'}</span>
+                            <ChevronRight className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+
+                        {/* Compact Per-Week Log Strip */}
+                        {(w.firstPublishedAt || w.pub || w.firstDeliveredAt || (w.activityLog && w.activityLog.length > 0)) && (() => {
+                          const firstPub = w.firstPublishedAt || w.pub;
+                          const logEntries = w.activityLog || [];
+                          const isLogExpanded = Boolean(expandedLogWeeks[originalIndex]);
+                          return (
+                            <div
+                              className="pt-2 border-t border-[#d9ac3c]/15 space-y-1.5"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-2 text-[10px]">
+                                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[#bca787] tabular-nums">
+                                  {firstPub && (
+                                    <span className="inline-flex items-center gap-1">
+                                      <History className="w-3 h-3 text-[#e8c056]" />
+                                      <span>
+                                        Pub: <strong className="text-[#f5ebd3]">{formatDateTimeBR(firstPub)}</strong>
+                                      </span>
+                                    </span>
+                                  )}
+                                  {w.firstDeliveredAt && (
+                                    <span className="inline-flex items-center gap-1">
+                                      <CloudCheck className="w-3 h-3 text-emerald-400" />
+                                      <span>
+                                        Ent: <strong className="text-emerald-300">{formatDateTimeBR(w.firstDeliveredAt)}</strong>
+                                      </span>
+                                    </span>
+                                  )}
+                                </div>
+
+                                <div className="flex items-center gap-1.5">
+                                  {!readOnly && (
+                                    <button
+                                      type="button"
+                                      disabled={isDelivering}
+                                      onClick={() => void handleDeliverWorkout([originalIndex])}
+                                      className="px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-500/45 text-emerald-300 hover:bg-emerald-500/25 text-[10px] font-bold cursor-pointer"
+                                      title="Salvar e entregar esta semana específica ao aluno"
+                                    >
+                                      Entregar
+                                    </button>
+                                  )}
+                                  {logEntries.length > 0 && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setExpandedLogWeeks((prev) => ({
+                                          ...prev,
+                                          [originalIndex]: !prev[originalIndex],
+                                        }))
+                                      }
+                                      className="px-2 py-0.5 rounded-md bg-[#18100a] border border-[#4a3320] hover:border-[#d9ac3c] text-[10px] font-semibold text-[#cbb899] hover:text-[#e8c056] flex items-center gap-1 cursor-pointer"
+                                    >
+                                      <span>Log ({logEntries.length})</span>
+                                      {isLogExpanded ? (
+                                        <ChevronUp className="w-3 h-3" />
+                                      ) : (
+                                        <ChevronDown className="w-3 h-3" />
+                                      )}
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+
+                              {isLogExpanded && logEntries.length > 0 && (
+                                <div className="p-2 rounded-xl bg-[#140d08] border border-[#4a3320] space-y-1">
+                                  {logEntries.map((ev) => (
+                                    <div
+                                      key={ev.id}
+                                      className="flex flex-wrap items-center justify-between gap-2 text-[10px] tabular-nums"
+                                    >
+                                      <div className="flex items-center gap-1.5 min-w-0">
+                                        <span
+                                          className={`font-bold ${
+                                            ev.actorRole === 'a' ? 'text-sky-300' : 'text-[#e8c056]'
+                                          }`}
+                                        >
+                                          {ev.actorRole === 'a' ? 'Aluno' : 'Treinador'}
+                                        </span>
+                                        <span aria-hidden="true" className="text-[#5e4228]">·</span>
+                                        <span className="text-[#f5ebd3] truncate">{ev.label}</span>
+                                      </div>
+                                      <span className="text-[10px] text-[#bca787] shrink-0">
+                                        {formatDateTimeSecondsBR(ev.timestamp)}
+                                      </span>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })()}
+                      </div>
                     </div>
                   </React.Fragment>
                 );

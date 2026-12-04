@@ -254,7 +254,15 @@ export const AIMealLoggerCard: React.FC<AIMealLoggerCardProps> = ({
         const parsed = await res.json().catch(() => ({}));
         if (!res.ok || !parsed?.ok) {
           serverError = parsed?.error || 'Não foi possível analisar a refeição agora.';
-          shouldFallbackToFirebase = res.status >= 500 || res.status === 404;
+          const isServerKeyOrConfigIssue =
+            res.status >= 500 ||
+            res.status === 404 ||
+            res.status === 401 ||
+            res.status === 403 ||
+            parsed?.code === 'API_KEY_INVALID' ||
+            parsed?.code === 'MISSING_API_KEY' ||
+            parsed?.code === 'PERMISSION_DENIED';
+          shouldFallbackToFirebase = isServerKeyOrConfigIssue;
         } else {
           data = parsed;
         }

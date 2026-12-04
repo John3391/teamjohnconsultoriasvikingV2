@@ -13,10 +13,10 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     const result = await processAiMealLog(body || {});
     return sendJson(res, 200, { ok: true, ...result });
   } catch (err: any) {
-    const { status, message } = formatGeminiApiError(
+    const { status, message, code } = formatGeminiApiError(
       err,
       'Erro ao analisar refeição com a IA.'
     );
-    return sendJson(res, status, { ok: false, error: message });
+    return sendJson(res, status, { ok: false, error: message, ...(code ? { code } : {}) });
   }
 }

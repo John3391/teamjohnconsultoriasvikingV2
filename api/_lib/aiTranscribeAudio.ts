@@ -1,4 +1,4 @@
-import { getGeminiBetaClient } from './geminiClient.ts';
+import { runWithGeminiClientFallback } from './geminiClient.ts';
 
 export interface TranscribeAudioInput {
   audioBase64?: string;
@@ -122,7 +122,6 @@ export async function transcribeAudioWithGemini(
     ? `Transcribe this audio accurately in ${languageLabel}. Context: ${contextHint}. Return only the spoken transcript without extra commentary.`
     : `Transcribe this audio accurately in ${languageLabel}. Return only the spoken transcript without extra commentary.`;
 
-  const betaAi = getGeminiBetaClient();
   const audioPart = {
     inlineData: {
       mimeType,
@@ -131,12 +130,14 @@ export async function transcribeAudioWithGemini(
   };
 
   const response = await withTransientRetry(() =>
-    betaAi.models.generateContent({
-      model: 'gemini-3.5-transcribe',
-      contents: {
-        parts: [audioPart, { text: prompt }],
-      },
-    })
+    runWithGeminiClientFallback('v1beta', (betaAi) =>
+      betaAi.models.generateContent({
+        model: 'gemini-3.5-transcribe',
+        contents: {
+          parts: [audioPart, { text: prompt }],
+        },
+      })
+    )
   );
 
   const transcript = extractTextFromResponse(response);

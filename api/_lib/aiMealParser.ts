@@ -1,5 +1,5 @@
 import { ThinkingLevel, Type } from '@google/genai';
-import { getGeminiBetaClient, getGeminiClient } from './geminiClient.ts';
+import { isGeminiAuthOrConfigError, runWithGeminiClientFallback } from './geminiClient.ts';
 
 export type MealPeriodKey = 'cafe' | 'almoco' | 'lanches' | 'jantar' | 'extra';
 
@@ -178,13 +178,11 @@ export async function processAiMealLog(input: AiMealRequestInput): Promise<AiMea
     ? (input.defaultPeriod as MealPeriodKey)
     : 'almoco';
 
-  const ai = getGeminiClient();
-  const betaAi = getGeminiBetaClient();
-
   let transcript = String(input.text || '').trim();
 
   // 1. Transcribe recorded voice clip using gemini-3.5-transcribe on v1beta (SDK 3.x defaults to v1),
-  //    automatically falling back to multimodal gemini-4-hydrogen if transcribe fails OR returns empty.
+  //    automatically falling back to multimodal gemini-4-hydrogen if transcribe returns empty or is unsupported.
+  //    Fatal auth/key/permission errors are propagated immediately instead of masked as empty audio.
   if (input.audioBase64 && typeof input.audioBase64 === 'string' && input.audioBase64.trim()) {
     const cleanBase64 = input.audioBase64.replace(/^data:[^;]+;base64,/, '').trim();
     if (cleanBase64.length < 300) {
@@ -211,22 +209,29 @@ export async function processAiMealLog(input: AiMealRequestInput): Promise<AiMea
       };
 
       let heard = '';
+      let lastAudioErr: any = null;
 
       // Primary: dedicated transcription model (gemini-3.5-transcribe on v1beta)
       try {
         const transcribeRes = await withTransientRetry(() =>
-          betaAi.models.generateContent({
-            model: 'gemini-3.5-transcribe',
-            contents: {
-              parts: [audioPart, { text: 'Transcribe this audio in Brazilian Portuguese.' }],
-            },
-          })
+          runWithGeminiClientFallback('v1beta', (betaAi) =>
+            betaAi.models.generateContent({
+              model: 'gemini-3.5-transcribe',
+              contents: {
+                parts: [audioPart, { text: 'Transcribe this audio in Brazilian Portuguese.' }],
+              },
+            })
+          )
         );
         const candidateText = extractResponseText(transcribeRes);
         if (!isNonSpeechPlaceholder(candidateText)) {
           heard = candidateText;
         }
       } catch (transcribeErr: any) {
+        if (isGeminiAuthOrConfigError(transcribeErr)) {
+          throw transcribeErr;
+        }
+        lastAudioErr = transcribeErr;
         console.warn(
           '[aiMealParser] gemini-3.5-transcribe unavailable or failed, falling back to gemini-4-hydrogen:',
           transcribeErr?.message || transcribeErr
@@ -237,20 +242,22 @@ export async function processAiMealLog(input: AiMealRequestInput): Promise<AiMea
       if (!heard) {
         try {
           const fallbackRes = await withTransientRetry(() =>
-            ai.models.generateContent({
-              model: 'gemini-4-hydrogen',
-              contents: {
-                parts: [
-                  audioPart,
-                  {
-                    text: 'Ouça o áudio em Português do Brasil e transcreva exatamente o que a pessoa disse ter comido ou bebido (alimentos, quantidades, medidas e refeição). Retorne APENAS a transcrição falada. Se não houver nenhuma fala audível no áudio, responda apenas: SEM_FALA',
-                  },
-                ],
-              },
-              config: {
-                thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-              },
-            })
+            runWithGeminiClientFallback(undefined, (ai) =>
+              ai.models.generateContent({
+                model: 'gemini-4-hydrogen',
+                contents: {
+                  parts: [
+                    audioPart,
+                    {
+                      text: 'Ouça o áudio em Português do Brasil e transcreva exatamente o que a pessoa disse ter comido ou bebido (alimentos, quantidades, medidas e refeição). Retorne APENAS a transcrição falada. Se não houver nenhuma fala audível no áudio, responda apenas: SEM_FALA',
+                    },
+                  ],
+                },
+                config: {
+                  thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+                },
+              })
+            )
           );
           const fallbackText = extractResponseText(fallbackRes);
           if (
@@ -260,7 +267,12 @@ export async function processAiMealLog(input: AiMealRequestInput): Promise<AiMea
           ) {
             heard = fallbackText;
           }
+          lastAudioErr = null;
         } catch (fallbackErr: any) {
+          if (isGeminiAuthOrConfigError(fallbackErr)) {
+            throw fallbackErr;
+          }
+          lastAudioErr = fallbackErr;
           console.warn(
             '[aiMealParser] gemini-4-hydrogen audio fallback failed:',
             fallbackErr?.message || fallbackErr
@@ -269,6 +281,9 @@ export async function processAiMealLog(input: AiMealRequestInput): Promise<AiMea
       }
 
       if (!heard && !transcript) {
+        if (lastAudioErr) {
+          throw lastAudioErr;
+        }
         const err = new Error(
           'Não foi possível identificar fala no áudio. Verifique se o microfone não está mudo, fale mais perto por 2 a 3 segundos ou digite o que comeu.'
         ) as Error & { status?: number };
@@ -404,51 +419,53 @@ Extraia cada alimento consumido com seus macros reais e calcule quanto faltará 
   };
 
   const response = await withTransientRetry(() =>
-    ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
-      contents: promptText,
-      config: {
-        systemInstruction,
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            detectedPeriod: {
-              type: Type.STRING,
-              description: 'Um entre: cafe, almoco, lanches, jantar, extra',
-            },
-            mealTitle: {
-              type: Type.STRING,
-              description: 'Nome amigável da refeição (ex: Almoço, Café da Manhã, Pós-treino)',
-            },
-            items: {
-              type: Type.ARRAY,
-              items: foodItemSchema,
-            },
-            goalAnalysis: {
-              type: Type.OBJECT,
-              properties: {
-                status: {
-                  type: Type.STRING,
-                  description: 'Um entre: abaixo, no_alvo, acima, sem_meta',
-                },
-                summary: {
-                  type: Type.STRING,
-                  description: 'Resumo curto em 1-2 frases sobre o progresso até a meta diária',
-                },
-                suggestions: {
-                  type: Type.ARRAY,
-                  items: suggestionSchema,
-                },
+    runWithGeminiClientFallback(undefined, (ai) =>
+      ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: promptText,
+        config: {
+          systemInstruction,
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              detectedPeriod: {
+                type: Type.STRING,
+                description: 'Um entre: cafe, almoco, lanches, jantar, extra',
               },
-              required: ['status', 'summary', 'suggestions'],
+              mealTitle: {
+                type: Type.STRING,
+                description: 'Nome amigável da refeição (ex: Almoço, Café da Manhã, Pós-treino)',
+              },
+              items: {
+                type: Type.ARRAY,
+                items: foodItemSchema,
+              },
+              goalAnalysis: {
+                type: Type.OBJECT,
+                properties: {
+                  status: {
+                    type: Type.STRING,
+                    description: 'Um entre: abaixo, no_alvo, acima, sem_meta',
+                  },
+                  summary: {
+                    type: Type.STRING,
+                    description: 'Resumo curto em 1-2 frases sobre o progresso até a meta diária',
+                  },
+                  suggestions: {
+                    type: Type.ARRAY,
+                    items: suggestionSchema,
+                  },
+                },
+                required: ['status', 'summary', 'suggestions'],
+              },
             },
+            required: ['detectedPeriod', 'mealTitle', 'items', 'goalAnalysis'],
           },
-          required: ['detectedPeriod', 'mealTitle', 'items', 'goalAnalysis'],
         },
-      },
-    })
+      })
+    )
   );
 
   const rawText = (response.text || '').trim();

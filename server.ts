@@ -867,16 +867,16 @@ ${studentData ? JSON.stringify(studentData, null, 2) : 'Nenhum perfil específic
       const result = await processAiMealLog(req.body || {});
       res.json({ ok: true, ...result });
     } catch (err: any) {
-      const { status, message } = formatGeminiApiError(
+      const { status, message, code } = formatGeminiApiError(
         err,
         'Erro ao analisar refeição com a IA.'
       );
       if (status >= 500) {
         console.error('Error in /api/ai-meal-log:', err);
       } else {
-        console.warn(`[ai-meal-log] Client validation (${status}): ${message}`);
+        console.warn(`[ai-meal-log] (${status}${code ? ` ${code}` : ''}): ${message}`);
       }
-      res.status(status).json({ ok: false, error: message });
+      res.status(status).json({ ok: false, error: message, ...(code ? { code } : {}) });
     }
   });
 
@@ -905,16 +905,16 @@ ${studentData ? JSON.stringify(studentData, null, 2) : 'Nenhum perfil específic
       const result = await transcribeAudioWithGemini(req.body || {});
       res.json({ ok: true, ...result });
     } catch (err: any) {
-      const { status, message } = formatGeminiApiError(
+      const { status, message, code } = formatGeminiApiError(
         err,
         'Erro ao transcrever o áudio com a IA.'
       );
       if (status >= 500) {
         console.error('Error in /api/ai-transcribe:', err);
       } else {
-        console.warn(`[ai-transcribe] Validation (${status}): ${message}`);
+        console.warn(`[ai-transcribe] (${status}${code ? ` ${code}` : ''}): ${message}`);
       }
-      res.status(status).json({ ok: false, error: message });
+      res.status(status).json({ ok: false, error: message, ...(code ? { code } : {}) });
     }
   });
 
