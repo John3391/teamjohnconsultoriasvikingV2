@@ -68,6 +68,7 @@ import { FiveDayInactivityAlertSection } from '../components/FiveDayInactivityAl
 import { SyncDiagnosticsModal } from '../components/SyncDiagnosticsModal';
 import { CoachPendingTasksWidget } from '../components/CoachPendingTasksWidget';
 import { StudentWeeklyVolumeBarChart } from '../components/StudentWeeklyVolumeBarChart';
+import { CoachDecisionTriageWidget } from '../components/CoachDecisionTriageWidget';
 
 export type PainelTab = 'geral' | 'dieta';
 
@@ -907,6 +908,17 @@ export const PainelView: React.FC<PainelViewProps> = ({
         store={filteredStore}
         students={students}
         onSelectStudent={onSelectStudent}
+      />
+
+      {/* 0d. Calibrated Athlete Triage & Scoring (Gemini Decision 1) */}
+      <CoachDecisionTriageWidget
+        students={students}
+        onSelectStudent={onSelectStudent}
+        onNavigateToFinancial={onNavigateToFinancial}
+        onOpenStudentDiet={(studentId) => {
+          setDietFocusStudentId(studentId);
+          setPainelTab('dieta');
+        }}
       />
 
       {/* Sub-Tabs Navigation Bar ("Abas do Painel Técnico") */}

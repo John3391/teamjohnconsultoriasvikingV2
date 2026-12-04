@@ -137,6 +137,7 @@ export const AIMealLoggerCard: React.FC<AIMealLoggerCardProps> = ({
   const [periodChoice, setPeriodChoice] = useState<'auto' | MealPeriod>('auto');
   const [isRecording, setIsRecording] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const [micLevel, setMicLevel] = useState(0);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [analyzingLabel, setAnalyzingLabel] = useState('Calculando macros...');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -150,6 +151,11 @@ export const AIMealLoggerCard: React.FC<AIMealLoggerCardProps> = ({
   const audioChunksRef = useRef<Blob[]>([]);
   const recordingTimerRef = useRef<number | null>(null);
   const cancelRecordingFlagRef = useRef<boolean>(false);
+  const recordingStartedAtRef = useRef<number>(0);
+  const audioContextRef = useRef<AudioContext | null>(null);
+  const levelRafRef = useRef<number | null>(null);
+  const peakMicLevelRef = useRef<number>(0);
+  const meterActiveRef = useRef<boolean>(false);
 
   useEffect(() => {
     if (focusNonce > 0) {
@@ -165,10 +171,19 @@ export const AIMealLoggerCard: React.FC<AIMealLoggerCardProps> = ({
       window.clearInterval(recordingTimerRef.current);
       recordingTimerRef.current = null;
     }
+    if (levelRafRef.current !== null) {
+      window.cancelAnimationFrame(levelRafRef.current);
+      levelRafRef.current = null;
+    }
+    if (audioContextRef.current) {
+      void audioContextRef.current.close().catch(() => {});
+      audioContextRef.current = null;
+    }
     if (mediaStreamRef.current) {
       mediaStreamRef.current.getTracks().forEach((t) => t.stop());
       mediaStreamRef.current = null;
     }
+    setMicLevel(0);
   };
 
   useEffect(() => {
@@ -295,10 +310,59 @@ export const AIMealLoggerCard: React.FC<AIMealLoggerCardProps> = ({
     }
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
       mediaStreamRef.current = stream;
       audioChunksRef.current = [];
       cancelRecordingFlagRef.current = false;
+      peakMicLevelRef.current = 0;
+      meterActiveRef.current = false;
+      recordingStartedAtRef.current = Date.now();
+
+      // Attach non-blocking AudioContext meter so user sees live mic input & we detect muted mics
+      try {
+        const AudioCtx =
+          window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+        if (AudioCtx) {
+          const ctx = new AudioCtx();
+          audioContextRef.current = ctx;
+          if (ctx.state === 'suspended') {
+            void ctx.resume().catch(() => {});
+          }
+          const source = ctx.createMediaStreamSource(stream);
+          const analyser = ctx.createAnalyser();
+          analyser.fftSize = 512;
+          source.connect(analyser);
+          const dataArray = new Uint8Array(analyser.fftSize);
+
+          const sampleLevel = () => {
+            if (!audioContextRef.current) return;
+            if (audioContextRef.current.state === 'running') {
+              meterActiveRef.current = true;
+              analyser.getByteTimeDomainData(dataArray);
+              let sumSquares = 0;
+              for (let i = 0; i < dataArray.length; i++) {
+                const norm = (dataArray[i] - 128) / 128;
+                sumSquares += norm * norm;
+              }
+              const rms = Math.sqrt(sumSquares / dataArray.length);
+              if (rms > peakMicLevelRef.current) {
+                peakMicLevelRef.current = rms;
+              }
+              setMicLevel(Math.min(1, rms * 5.5));
+            }
+            levelRafRef.current = window.requestAnimationFrame(sampleLevel);
+          };
+          levelRafRef.current = window.requestAnimationFrame(sampleLevel);
+        }
+      } catch {
+        meterActiveRef.current = false;
+      }
 
       const mimeType = pickSupportedRecorderMimeType();
       const recorder = mimeType
@@ -317,17 +381,33 @@ export const AIMealLoggerCard: React.FC<AIMealLoggerCardProps> = ({
         const wasCancelled = cancelRecordingFlagRef.current;
         const resolvedMime = recorder.mimeType || mimeType || 'audio/webm';
         const chunks = audioChunksRef.current;
+        const elapsedMs = Date.now() - recordingStartedAtRef.current;
+        const peakLevel = peakMicLevelRef.current;
+        const hadMeter = meterActiveRef.current;
         stopMediaTracks();
         setIsRecording(false);
         setRecordingSeconds(0);
 
-        if (wasCancelled || chunks.length === 0) return;
+        if (wasCancelled) return;
 
-        const blob = new Blob(chunks, { type: resolvedMime });
-        if (blob.size < 400) {
-          setErrorMsg('Áudio muito curto. Segure ou fale por pelo menos 1 segundo.');
+        if (chunks.length === 0) {
+          setErrorMsg('Nenhum áudio foi gravado. Tente novamente falando por 2 a 3 segundos.');
           return;
         }
+
+        const blob = new Blob(chunks, { type: resolvedMime });
+        if (elapsedMs < 600 || blob.size < 800) {
+          setErrorMsg('Áudio muito curto. Clique em falar, diga o que comeu por pelo menos 1 segundo e depois toque em Parar.');
+          return;
+        }
+
+        if (hadMeter && peakLevel < 0.002 && !inputText.trim()) {
+          setErrorMsg(
+            'Nenhum som foi captado pelo microfone. Verifique se o microfone não está mudo nas configurações do aparelho ou digite o que comeu.'
+          );
+          return;
+        }
+
         void blobToBase64(blob)
           .then((audioBase64) =>
             callAiMealApi({
@@ -342,7 +422,8 @@ export const AIMealLoggerCard: React.FC<AIMealLoggerCardProps> = ({
           });
       };
 
-      recorder.start();
+      // Use 250ms timeslice so chunks flush continuously and never arrive empty on stop
+      recorder.start(250);
       setIsRecording(true);
       setRecordingSeconds(0);
 
@@ -351,6 +432,7 @@ export const AIMealLoggerCard: React.FC<AIMealLoggerCardProps> = ({
           if (prev >= 59) {
             try {
               if (mediaRecorderRef.current && mediaRecorderRef.current.state === 'recording') {
+                mediaRecorderRef.current.requestData();
                 mediaRecorderRef.current.stop();
               }
             } catch {}
@@ -379,6 +461,9 @@ export const AIMealLoggerCard: React.FC<AIMealLoggerCardProps> = ({
     cancelRecordingFlagRef.current = false;
     try {
       if (mediaRecorderRef.current && mediaRecorderRef.current.state === 'recording') {
+        try {
+          mediaRecorderRef.current.requestData();
+        } catch {}
         mediaRecorderRef.current.stop();
       }
     } catch {
@@ -566,20 +651,32 @@ export const AIMealLoggerCard: React.FC<AIMealLoggerCardProps> = ({
       {/* Voice Recording Active Banner OR Composer */}
       {isRecording ? (
         <div className="p-3.5 rounded-xl bg-[#2a1111] border border-red-500/60 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
+          <div className="flex items-center gap-3 min-w-0 flex-1">
             <span className="w-10 h-10 rounded-full bg-red-500/20 border border-red-400 flex items-center justify-center shrink-0 animate-pulse">
               <Volume2 className="w-5 h-5 text-red-400" />
             </span>
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1 space-y-1">
               <p className="text-sm font-bold text-red-200 flex items-center gap-2">
                 <span>Ouvindo sua refeição...</span>
                 <span className="font-mono tabular-nums text-xs px-2 py-0.5 rounded bg-red-500/25 text-red-100">
                   {formatSeconds(recordingSeconds)}
                 </span>
               </p>
-              <p className="text-[11px] text-red-200/80">
-                Diga os alimentos e quantidades (ex: &ldquo;150g de frango, 4 colheres de arroz e salada&rdquo;).
-              </p>
+              <div className="flex items-center gap-2">
+                <div className="w-28 h-1.5 rounded-full bg-[#1a0b0b] border border-red-500/30 overflow-hidden shrink-0">
+                  <div
+                    className={`h-full rounded-full transition-all duration-75 ${
+                      micLevel > 0.08 ? 'bg-emerald-400' : 'bg-red-400/50'
+                    }`}
+                    style={{ width: `${Math.max(6, Math.round(micLevel * 100))}%` }}
+                  />
+                </div>
+                <span className="text-[11px] text-red-200/80 truncate">
+                  {micLevel > 0.08
+                    ? 'Voz detectada — continue falando...'
+                    : 'Fale perto do microfone (ex: "150g de frango e arroz")'}
+                </span>
+              </div>
             </div>
           </div>
 

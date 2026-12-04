@@ -28,6 +28,7 @@ import {
   writeDocWithCache,
 } from './api/_lib/dbSync';
 import { processAiMealLog } from './api/_lib/aiMealParser';
+import { processAiDecisionTriage } from './api/_lib/aiDecisionTriage';
 
 const execFileAsync = promisify(execFile);
 
@@ -885,7 +886,6 @@ ${studentData ? JSON.stringify(studentData, null, 2) : 'Nenhum perfil específic
       const result = await processAiMealLog(req.body || {});
       res.json({ ok: true, ...result });
     } catch (err: any) {
-      console.error('Error in /api/ai-meal-log:', err);
       const rawMessage = err?.message || 'Erro ao analisar refeição com a IA.';
       let friendlyMessage = rawMessage;
       try {
@@ -897,6 +897,37 @@ ${studentData ? JSON.stringify(studentData, null, 2) : 'Nenhum perfil específic
         // Keep rawMessage
       }
       const status = typeof err?.status === 'number' && err.status >= 400 ? err.status : 500;
+      if (status >= 500) {
+        console.error('Error in /api/ai-meal-log:', err);
+      } else {
+        console.warn(`[ai-meal-log] Client validation (${status}): ${friendlyMessage}`);
+      }
+      res.status(status).json({ ok: false, error: friendlyMessage });
+    }
+  });
+
+  // Calibrated Decisions API (gemini-decision-1) for Athlete Triage, Rubric Scoring & Chat Routing
+  app.post('/api/ai-decision-triage', async (req, res) => {
+    try {
+      const result = await processAiDecisionTriage(req.body || {});
+      res.json({ ok: true, ...result });
+    } catch (err: any) {
+      const rawMessage = err?.message || 'Erro ao executar triagem calibrada.';
+      let friendlyMessage = rawMessage;
+      try {
+        const parsed = JSON.parse(rawMessage);
+        if (parsed?.error?.message) {
+          friendlyMessage = parsed.error.message;
+        }
+      } catch {
+        // Keep rawMessage
+      }
+      const status = typeof err?.status === 'number' && err.status >= 400 ? err.status : 500;
+      if (status >= 500) {
+        console.error('Error in /api/ai-decision-triage:', err);
+      } else {
+        console.warn(`[ai-decision-triage] Client validation (${status}): ${friendlyMessage}`);
+      }
       res.status(status).json({ ok: false, error: friendlyMessage });
     }
   });

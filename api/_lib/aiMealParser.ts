@@ -86,6 +86,10 @@ function round0(val: unknown): number {
 
 function normalizeAudioMimeType(raw?: string): string {
   const clean = String(raw || '').split(';')[0].trim().toLowerCase();
+  if (clean === 'video/webm') return 'audio/webm';
+  if (clean === 'audio/x-wav') return 'audio/wav';
+  if (clean === 'audio/m4a' || clean === 'audio/x-m4a') return 'audio/mp4';
+  if (clean === 'audio/opus') return 'audio/ogg';
   if (
     clean === 'audio/webm' ||
     clean === 'audio/mp4' ||
@@ -93,13 +97,39 @@ function normalizeAudioMimeType(raw?: string): string {
     clean === 'audio/mp3' ||
     clean === 'audio/ogg' ||
     clean === 'audio/wav' ||
-    clean === 'audio/x-wav' ||
     clean === 'audio/aac' ||
     clean === 'audio/flac'
   ) {
-    return clean === 'audio/x-wav' ? 'audio/wav' : clean;
+    return clean;
   }
   return 'audio/webm';
+}
+
+function extractResponseText(response: any): string {
+  if (!response) return '';
+  try {
+    const direct = typeof response.text === 'string' ? response.text.trim() : '';
+    if (direct) return direct;
+  } catch {
+    // Some SDK responses throw on .text getter when parts are empty
+  }
+  const parts = response?.candidates?.[0]?.content?.parts;
+  if (Array.isArray(parts)) {
+    const joined = parts
+      .map((p: any) => (typeof p?.text === 'string' ? p.text : ''))
+      .join(' ')
+      .trim();
+    if (joined) return joined;
+  }
+  return '';
+}
+
+function isNonSpeechPlaceholder(text: string): boolean {
+  const cleaned = text.trim();
+  if (!cleaned) return true;
+  return /^[\[\(\s\-–—]*(sil[eê]ncio|silence|inaud[ií]vel|inaudible|sem\s+fala|sem\s+[aá]udio|no\s+speech|nenhuma\s+fala|ru[ií]do|noise|empty|blank_audio)[\]\)\s\.!\-–—]*$/i.test(
+    cleaned
+  );
 }
 
 async function withTransientRetry<T>(fn: () => Promise<T>, maxAttempts = 3): Promise<T> {
@@ -173,66 +203,102 @@ export async function processAiMealLog(input: AiMealRequestInput): Promise<AiMea
   let transcript = String(input.text || '').trim();
 
   // 1. Transcribe recorded voice clip using gemini-3.5-transcribe on v1beta (SDK 3.x defaults to v1),
-  //    falling back to multimodal gemini-4-hydrogen if the model is unavailable for this key/version.
+  //    automatically falling back to multimodal gemini-4-hydrogen if transcribe fails OR returns empty.
   if (input.audioBase64 && typeof input.audioBase64 === 'string' && input.audioBase64.trim()) {
     const cleanBase64 = input.audioBase64.replace(/^data:[^;]+;base64,/, '').trim();
-    if (cleanBase64.length > 16_000_000) {
+    if (cleanBase64.length < 300) {
+      if (!transcript) {
+        const err = new Error(
+          'O áudio gravado ficou muito curto. Fale por pelo menos 1 segundo ou digite o que comeu.'
+        ) as Error & { status?: number };
+        err.status = 400;
+        throw err;
+      }
+    } else if (cleanBase64.length > 16_000_000) {
       const err = new Error('Áudio muito longo. Grave mensagens de até 60 segundos.') as Error & {
         status?: number;
       };
       err.status = 400;
       throw err;
-    }
-    const mimeType = normalizeAudioMimeType(input.audioMimeType);
-    const transcribeContents = {
-      parts: [
-        {
-          inlineData: {
-            mimeType,
-            data: cleanBase64,
-          },
+    } else {
+      const mimeType = normalizeAudioMimeType(input.audioMimeType);
+      const audioPart = {
+        inlineData: {
+          mimeType,
+          data: cleanBase64,
         },
-        {
-          text: 'Transcreva exatamente em Português do Brasil o que o aluno disse ter comido ou bebido, preservando quantidades, gramas, medidas caseiras e o período da refeição. Retorne apenas a transcrição limpa, sem comentários.',
-        },
-      ],
-    };
+      };
 
-    let transcribeRes;
-    try {
-      transcribeRes = await withTransientRetry(() =>
-        betaAi.models.generateContent({
-          model: 'gemini-3.5-transcribe',
-          contents: transcribeContents,
-        })
-      );
-    } catch (transcribeErr: any) {
-      const status = transcribeErr?.status;
-      const msg = String(transcribeErr?.message || '');
-      const isModelNotFound =
-        status === 404 || msg.includes('NOT_FOUND') || msg.includes('not found');
-      if (!isModelNotFound) {
-        throw transcribeErr;
+      let heard = '';
+
+      // Primary: dedicated transcription model (gemini-3.5-transcribe on v1beta)
+      try {
+        const transcribeRes = await withTransientRetry(() =>
+          betaAi.models.generateContent({
+            model: 'gemini-3.5-transcribe',
+            contents: {
+              parts: [audioPart, { text: 'Transcribe this audio in Brazilian Portuguese.' }],
+            },
+          })
+        );
+        const candidateText = extractResponseText(transcribeRes);
+        if (!isNonSpeechPlaceholder(candidateText)) {
+          heard = candidateText;
+        }
+      } catch (transcribeErr: any) {
+        console.warn(
+          '[aiMealParser] gemini-3.5-transcribe unavailable or failed, falling back to gemini-4-hydrogen:',
+          transcribeErr?.message || transcribeErr
+        );
       }
-      transcribeRes = await withTransientRetry(() =>
-        ai.models.generateContent({
-          model: 'gemini-4-hydrogen',
-          contents: transcribeContents,
-          config: {
-            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-          },
-        })
-      );
+
+      // Fallback: multimodal gemini-4-hydrogen handles noisy/short/browser-encoded clips reliably
+      if (!heard) {
+        try {
+          const fallbackRes = await withTransientRetry(() =>
+            ai.models.generateContent({
+              model: 'gemini-4-hydrogen',
+              contents: {
+                parts: [
+                  audioPart,
+                  {
+                    text: 'Ouça o áudio em Português do Brasil e transcreva exatamente o que a pessoa disse ter comido ou bebido (alimentos, quantidades, medidas e refeição). Retorne APENAS a transcrição falada. Se não houver nenhuma fala audível no áudio, responda apenas: SEM_FALA',
+                  },
+                ],
+              },
+              config: {
+                thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+              },
+            })
+          );
+          const fallbackText = extractResponseText(fallbackRes);
+          if (
+            fallbackText &&
+            !/^SEM_FALA\.?$/i.test(fallbackText.trim()) &&
+            !isNonSpeechPlaceholder(fallbackText)
+          ) {
+            heard = fallbackText;
+          }
+        } catch (fallbackErr: any) {
+          console.warn(
+            '[aiMealParser] gemini-4-hydrogen audio fallback failed:',
+            fallbackErr?.message || fallbackErr
+          );
+        }
+      }
+
+      if (!heard && !transcript) {
+        const err = new Error(
+          'Não foi possível identificar fala no áudio. Verifique se o microfone não está mudo, fale mais perto por 2 a 3 segundos ou digite o que comeu.'
+        ) as Error & { status?: number };
+        err.status = 400;
+        throw err;
+      }
+
+      if (heard) {
+        transcript = transcript ? `${transcript}. ${heard}` : heard;
+      }
     }
-    const heard = (transcribeRes.text || '').trim();
-    if (!heard && !transcript) {
-      const err = new Error(
-        'Não foi possível identificar fala no áudio. Tente falar mais perto do microfone ou digite o que comeu.'
-      ) as Error & { status?: number };
-      err.status = 400;
-      throw err;
-    }
-    transcript = transcript ? `${transcript}. ${heard}` : heard;
   }
 
   if (mode === 'parse' && !transcript) {
