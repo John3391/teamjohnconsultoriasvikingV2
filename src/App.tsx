@@ -498,35 +498,14 @@ export default function App() {
     if (!pendingDirectAccess) return;
     const targetId = pendingDirectAccess.studentId;
     const targetToken = pendingDirectAccess.token.trim();
-    console.log('[Login Trace] pendingDirectAccess evaluated:', pendingDirectAccess);
-    console.debug('[Auth Debug] Resolving direct access link:', {
-      targetId,
-      targetToken,
-      totalStudents: store.students.length,
-    });
-
-    const matched = store.students.find((s) => {
-      const matchId = s.id === targetId;
-      const matchToken = Boolean(s.accessToken) && s.accessToken?.trim() === targetToken;
-      console.debug(
-        `[Auth Debug] Student ${s.name} (${s.id}): matchId=${matchId}, matchToken=${matchToken}, storedToken=${s.accessToken}`
-      );
-      return matchId && matchToken;
-    });
-
-    console.log('[Login Trace] matched student result:', matched);
-
-    if (matched) {
-      console.debug('[Auth Debug] Direct access matched student:', matched.name);
-      const newSess: UserSession = { r: 'a', id: matched.id };
+    let active = true;
+    const finishDirectLogin = (student: Student) => {
+      const newSess: UserSession = { r: 'a', id: student.id };
       setSession(newSess);
       saveSession(newSess, true);
       saveLastLoginTab('a');
-      if (!matched.mustChangePassword) {
-        console.log('[Login Trace] saving student login account for matched student:', matched.id);
-        saveStudentAccountLogin(matched);
-      } else {
-        console.log('[Login Trace] matched student must change password; skipping saveStudentAccountLogin until password is changed:', matched.id);
+      if (!student.mustChangePassword) {
+        saveStudentAccountLogin(student);
       }
       setPendingDirectAccess(null);
       setLoginMessage(null);
@@ -535,41 +514,54 @@ export default function App() {
         url.searchParams.delete('acesso');
         window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
       } catch {}
-      appToast(`Login salvo! Bem-vindo(a), ${matched.name}.`, 'success');
-      return;
-    }
+      appToast(`Login salvo! Bem-vindo(a), ${student.name}.`, 'success');
+    };
 
-    let active = true;
     void fetchStudentDocFromServer(targetId).then((fetched) => {
-      if (!active || !fetched) return;
-      console.log('[Login Trace] fetched student result:', fetched);
-      if (Boolean(fetched.accessToken) && fetched.accessToken?.trim() === targetToken) {
-        console.debug('[Auth Debug] Direct access matched via fetched student doc:', fetched.name);
-        applyStoreCommit(getLatestStore());
-        const newSess: UserSession = { r: 'a', id: fetched.id };
-        setSession(newSess);
-        saveSession(newSess, true);
-        saveLastLoginTab('a');
-        if (!fetched.mustChangePassword) {
-          console.log('[Login Trace] saving student login account for fetched student:', fetched.id);
-          saveStudentAccountLogin(fetched);
-        } else {
-          console.log('[Login Trace] fetched student must change password; skipping saveStudentAccountLogin:', fetched.id);
-        }
-        setPendingDirectAccess(null);
-        setLoginMessage(null);
-        try {
-          const url = new URL(window.location.href);
-          url.searchParams.delete('acesso');
-          window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
-        } catch {}
-        appToast(`Login salvo! Bem-vindo(a), ${fetched.name}.`, 'success');
-      }
-    });
+      if (!active) return;
+      const student =
+        fetched ||
+        getLatestStore().students.find((s) => s.id === targetId) ||
+        store.students.find((s) => s.id === targetId);
 
-    if (hasSyncedServer) {
-      const t = window.setTimeout(() => {
-        if (!active) return;
+      if (student?.accessToken?.trim() === targetToken) {
+        if (fetched) {
+          setStore((current) => {
+            let found = false;
+            const students = current.students.map((currentStudent) => {
+              if (currentStudent.id !== fetched.id) return currentStudent;
+              found = true;
+              const merged = {
+                ...currentStudent,
+                ph: fetched.ph,
+                mustChangePassword: fetched.mustChangePassword,
+              };
+              if (fetched.passwordUpdatedAt) {
+                merged.passwordUpdatedAt = fetched.passwordUpdatedAt;
+              } else {
+                delete merged.passwordUpdatedAt;
+              }
+              if (fetched.mustChangePassword && fetched.tempPasswordUpdatedAt) {
+                merged.tempPasswordUpdatedAt = fetched.tempPasswordUpdatedAt;
+              } else {
+                delete merged.tempPasswordUpdatedAt;
+              }
+              if (fetched.mustChangePassword && fetched.tempPasswordPreview) {
+                merged.tempPasswordPreview = fetched.tempPasswordPreview;
+              } else {
+                delete merged.tempPasswordPreview;
+              }
+              return merged;
+            });
+            if (!found) students.push(fetched);
+            return { ...current, students };
+          });
+        }
+        finishDirectLogin(student);
+        return;
+      }
+
+      if (hasSyncedServer) {
         setPendingDirectAccess(null);
         setLoginMessage('Link de acesso direto inválido ou expirado. Entre com seu usuário e senha.');
         try {
@@ -577,12 +569,12 @@ export default function App() {
           url.searchParams.delete('acesso');
           window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
         } catch {}
-      }, 1200);
-      return () => {
-        active = false;
-        window.clearTimeout(t);
-      };
-    }
+      }
+    });
+
+    return () => {
+      active = false;
+    };
   }, [pendingDirectAccess, store.students, hasSyncedServer]);
 
   // Clear stale saved student session only after server data confirms student no longer exists
@@ -818,7 +810,6 @@ export default function App() {
   };
 
   const handleLoginSuccess = (newSession: UserSession, persist = true) => {
-    console.log('[Login Trace] handleLoginSuccess:', newSession, { persist });
     setSession(newSession);
     saveSession(newSession, persist);
     saveLastLoginTab(newSession.r);
@@ -828,14 +819,8 @@ export default function App() {
       const student =
         latest.students.find((s) => s.id === newSession.id) ||
         store.students.find((s) => s.id === newSession.id);
-      console.log('[Login Trace] saveStudentAccountLogin check for student:', student, {
-        mustChangePassword: student?.mustChangePassword,
-      });
       if (student && !student.mustChangePassword) {
-        console.log('[Login Trace] saving student account login:', student.id);
         saveStudentAccountLogin(student);
-      } else {
-        console.log('[Login Trace] student must change password or not found; skipping saveStudentAccountLogin');
       }
     }
   };
@@ -1033,18 +1018,20 @@ export default function App() {
     const latestDelivery = currentStudent.lastWorkoutDelivery;
     if (!latestDelivery?.id || latestDelivery.studentReceivedAt) return;
     if (ackedDeliveryIdsRef.current.has(latestDelivery.id)) return;
-    ackedDeliveryIdsRef.current.add(latestDelivery.id);
-    try {
-      sessionStorage.setItem(
-        'tj_acked_delivery_ids_v1',
-        JSON.stringify(Array.from(ackedDeliveryIdsRef.current).slice(-50))
-      );
-    } catch {}
     void acknowledgeStudentWorkoutDelivery(currentStudent.id, latestDelivery.id)
       .then((committed) => {
         setStore((prev) => (prev === committed ? prev : committed));
+        ackedDeliveryIdsRef.current.add(latestDelivery.id);
+        try {
+          sessionStorage.setItem(
+            'tj_acked_delivery_ids_v1',
+            JSON.stringify(Array.from(ackedDeliveryIdsRef.current).slice(-50))
+          );
+        } catch {}
       })
-      .catch(() => {});
+      .catch((error) => {
+        console.error('Falha ao confirmar o recebimento do treino pelo aluno:', error);
+      });
   }, [session?.r, currentStudent?.id, currentStudent?.lastWorkoutDelivery?.id, currentStudent?.lastWorkoutDelivery?.studentReceivedAt]);
 
   // Browser Push & In-App notifications honoring student preferences (workout delivery, chat, financial)
