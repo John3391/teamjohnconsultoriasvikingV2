@@ -480,22 +480,23 @@ export const exportWorkoutPDF = async ({
           subLines.push(`Protocolo: ${ex.methodDetail}`);
         }
 
-        if (ex.wu === 1 && !isCardio && !isMob && !isRpg) {
-          const customSets = ex.wl && ex.wl.length > 0 ? ex.wl : null;
-          if (customSets) {
-            const wuSummary = customSets.map(([k, r]) => `${k > 0 ? `${k}kg` : 'Leve'} x${r}`).join(' -> ');
-            subLines.push(`Aquecimento: ${wuSummary}`);
-          } else if (targetLoad > 0) {
-            const wuRoutine = generateWarmupRoutine(
-              targetLoad,
-              ex.n,
-              parsedPresc.repsOrMinutes || 5,
-              getStudentLoadRoundingStep(student)
-            );
-            if (wuRoutine.sets.length > 0) {
-              const wuSummary = wuRoutine.sets.map((s) => `${s.kg}kg x${s.reps}`).join(' -> ');
-              subLines.push(`Aquecimento: ${wuSummary}`);
-            }
+        const hasWarmupPrescription =
+          Boolean(ex.wu) || (Array.isArray(ex.wl) && ex.wl.length > 0);
+        if (hasWarmupPrescription && !isCardio && !isMob && !isRpg) {
+          const warmupSets =
+            ex.wl && ex.wl.length > 0
+              ? ex.wl
+              : generateWarmupRoutine(
+                  targetLoad,
+                  ex.n,
+                  parsedPresc.repsOrMinutes || 5,
+                  getStudentLoadRoundingStep(student)
+                ).sets.map((set) => [set.kg, set.reps] as [number, number]);
+          const warmupSummary = warmupSets
+            .map(([kg, reps]) => `${kg > 0 ? `${kg} kg` : 'Leve'} x${reps}`)
+            .join(' -> ');
+          if (warmupSummary) {
+            subLines.push(`Aquecimento prescrito: ${warmupSummary}`);
           }
         }
 
