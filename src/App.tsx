@@ -152,11 +152,6 @@ class ViewErrorBoundary extends React.Component<
   }
 }
 
-const AIConsultantModal = lazy(() =>
-  retryDynamicImport(() =>
-    import('./components/AIConsultantModal').then((m) => ({ default: m.AIConsultantModal }))
-  )
-);
 const Powerlifting1RMCalculatorModal = lazy(() =>
   retryDynamicImport(() =>
     import('./components/Powerlifting1RMCalculatorModal').then((m) => ({
@@ -288,7 +283,6 @@ export default function App() {
   // Modals & Painel tab state
   const [painelTab, setPainelTab] = useState<PainelTab>('geral');
   const [restTargetTime, setRestTargetTime] = useState<number | null>(null);
-  const [showAICoach, setShowAICoach] = useState<boolean>(false);
   const [show1RMCalculator, setShow1RMCalculator] = useState<boolean>(false);
   const [calculatorTab, setCalculatorTab] = useState<CalculatorTab>('1rm');
   const [showMacroDietModal, setShowMacroDietModal] = useState<boolean>(false);
@@ -1594,7 +1588,6 @@ export default function App() {
             }
           }}
           onLogout={handleLogout}
-          onOpenAICoach={() => setShowAICoach(true)}
           onOpenChat={() => navigateTo('chat')}
           onOpen1RMCalculator={() => {
             setCalculatorTab('1rm');
@@ -1872,6 +1865,7 @@ export default function App() {
                 store={store}
                 student={currentStudent}
                 readOnly={readOnlyMode}
+                viewerRole={session?.r === 'a' ? 'a' : 'c'}
                 onUpdateStore={applyStoreCommit}
                 onSelectStudentId={(id) => setSelectedStudentId(id)}
                 onTriggerRestTimer={(seconds) => {
@@ -2037,16 +2031,6 @@ export default function App() {
         }
       />
 
-      {/* AI Viking Coach Modal */}
-      {showAICoach && (
-        <Suspense fallback={null}>
-          <AIConsultantModal
-            isOpen={showAICoach}
-            student={currentStudent}
-            onClose={() => setShowAICoach(false)}
-          />
-        </Suspense>
-      )}
 
       {/* Powerlifting 1RM, RPE & Plates Calculator Modal */}
       {show1RMCalculator && (

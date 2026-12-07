@@ -18,6 +18,7 @@ import {
   RpgChain,
   LoadRoundingStep,
   WorkoutDeliveryNotice,
+  WorkoutTrashEntry,
 } from '../types';
 import {
   LIFTS,
@@ -397,6 +398,7 @@ interface PeriodizacaoViewProps {
   store: TeamStore;
   student: Student;
   readOnly: boolean;
+  viewerRole: 'c' | 'a';
   onUpdateStore: (newStore: TeamStore) => void;
   onSelectStudentId: (id: string) => void;
   onTriggerRestTimer: (seconds: number) => void;
@@ -420,6 +422,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
   store,
   student,
   readOnly,
+  viewerRole,
   onUpdateStore,
   onSelectStudentId,
   onTriggerRestTimer,
@@ -432,6 +435,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
   studentHomeEmbedded = false,
   onRequestFullscreen,
 }) => {
+  const canManageWorkoutTrash = viewerRole === 'c' && !readOnly && !studentHomeEmbedded;
   const embeddedActiveWeekIndex = (() => {
     if (!studentHomeEmbedded) return null;
     let idx = student.weeks.findIndex((w) => !!w.pub && !w.fin);
@@ -570,6 +574,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
   const [shareMode, setShareMode] = useState<'append' | 'replace'>('append');
   const [sharePublish, setSharePublish] = useState<boolean>(true);
   const [shareStudentSearch, setShareStudentSearch] = useState<string>('');
+  const [isSharingWeek, setIsSharingWeek] = useState<boolean>(false);
   const [exportModalConfig, setExportModalConfig] =
     useState<WorkoutExportModalConfig | null>(null);
   const [isSmartPlanningOpen, setIsSmartPlanningOpen] = useState<boolean>(false);
@@ -717,95 +722,123 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
     setShareStudentSearch('');
   };
 
-  const handleConfirmShareWeek = (e: React.FormEvent) => {
+  const handleConfirmShareWeek = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSharingWeek) return;
     if (shareWeekIndex === null || !student.weeks[shareWeekIndex]) return;
     if (shareTargetStudentIds.length === 0) {
       appToast('Selecione pelo menos um aluno para repassar esta semana.', 'info');
       return;
     }
 
-    const sourceWeek = student.weeks[shareWeekIndex];
-    const nowIso = new Date().toISOString();
-    let updatedCount = 0;
-
-    const committed = updateStudentsBatchInStore(
-      shareTargetStudentIds.map((studentId) => ({
-        studentId,
-        mutator: (targetSt: Student) => {
-          const cleanWeek = sanitizeTemplateWeeks([sourceWeek])[0];
-          if (sourceWeek.cy) cleanWeek.cy = sourceWeek.cy;
-          cleanWeek.pub = sharePublish ? nowIso : null;
-          cleanWeek.fin = null;
-          cleanWeek.completedTabs = [];
-          cleanWeek.activityLog = [];
-          if (sharePublish) {
-            recordWeekActivity(cleanWeek, 'published', 'Publicado pela primeira vez', 'c', nowIso);
-            recordWeekActivity(cleanWeek, 'delivered', 'Entregue ao aluno pela primeira vez', 'c', nowIso);
-          }
-          // Keep % 1RM exercises dynamically computed from the target student's 1RM
-          cleanWeek.ex = cleanWeek.ex.map((ex) => ({
-            ...ex,
-            k: ex.p > 0 ? 0 : ex.k,
-          }));
-
-          let deliveredWeekIndex: number;
-          if (shareMode === 'replace' && targetSt.weeks.length > 0) {
-            deliveredWeekIndex = targetSt.weeks.length - 1;
-            targetSt.weeks[deliveredWeekIndex] = cleanWeek;
-          } else {
-            deliveredWeekIndex = targetSt.weeks.length;
-            targetSt.weeks.push(cleanWeek);
-          }
-          targetSt.lastWorkoutEditedAt = nowIso;
-          if (sharePublish) {
-            const tabs = (cleanWeek.tr || []).join(', ');
-            const summary = `Semana ${deliveredWeekIndex + 1}${tabs ? ` (Treinos ${tabs})` : ''} · ${(cleanWeek.ex || []).length} exercício(s)`;
-            const noticeId = `del_${uid()}`;
-            targetSt.lastWorkoutDelivery = {
-              id: noticeId,
-              deliveredAt: nowIso,
-              weekIndices: [deliveredWeekIndex],
-              summary,
-              status: 'pending_cloud',
-            };
-            const notice: WorkoutDeliveryNotice = {
-              id: noticeId,
-              studentId: targetSt.id,
-              studentName: targetSt.name,
-              weekIndices: [deliveredWeekIndex],
-              summary,
-              deliveredAt: nowIso,
-              readByStudent: false,
-              readByCoach: false,
-            };
-            targetSt.workoutDeliveryNotifications = [
-              notice,
-              ...(targetSt.workoutDeliveryNotifications || []).filter((n) => n.id !== noticeId),
-            ].slice(0, 20);
-          }
-          updatedCount += 1;
-        },
-      })),
-      { immediate: true }
-    );
-
-    onUpdateStore(committed);
-    if (sharePublish) {
-      void flushPendingStoreSync()
-        .then((ok) => {
-          if (ok) onUpdateStore(getLatestStore());
-        })
-        .catch(() => {});
+    const selectedIds = new Set(shareTargetStudentIds);
+    const targetStudentIds = store.students
+      .filter((target) => target.id !== student.id && selectedIds.has(target.id))
+      .map((target) => target.id);
+    if (targetStudentIds.length === 0) {
+      appToast('Nenhum aluno válido foi selecionado para receber este treino.', 'error');
+      return;
     }
-    setShareWeekIndex(null);
-    setShareTargetStudentIds([]);
-    appToast(
-      sharePublish
-        ? `Semana ${shareWeekIndex + 1} repassada e entregue para ${updatedCount} aluno(s)!`
-        : `Semana ${shareWeekIndex + 1} salva em rascunho para ${updatedCount} aluno(s)!`,
-      'success'
-    );
+
+    setIsSharingWeek(true);
+    try {
+      const sourceWeek = student.weeks[shareWeekIndex];
+      const nowIso = new Date().toISOString();
+      let updatedCount = 0;
+
+      const committed = updateStudentsBatchInStore(
+        targetStudentIds.map((studentId) => ({
+          studentId,
+          mutator: (targetSt: Student) => {
+            const cleanWeek = sanitizeTemplateWeeks([sourceWeek])[0];
+            if (sourceWeek.cy) cleanWeek.cy = sourceWeek.cy;
+            cleanWeek.pub = sharePublish ? nowIso : null;
+            cleanWeek.fin = null;
+            cleanWeek.completedTabs = [];
+            cleanWeek.activityLog = [];
+            if (sharePublish) {
+              recordWeekActivity(cleanWeek, 'published', 'Publicado pela primeira vez', 'c', nowIso);
+              recordWeekActivity(cleanWeek, 'delivered', 'Entregue ao aluno pela primeira vez', 'c', nowIso);
+            }
+            // Keep % 1RM exercises dynamically computed from the target student's 1RM
+            cleanWeek.ex = cleanWeek.ex.map((ex) => ({
+              ...ex,
+              k: ex.p > 0 ? 0 : ex.k,
+            }));
+
+            let deliveredWeekIndex: number;
+            if (shareMode === 'replace' && targetSt.weeks.length > 0) {
+              deliveredWeekIndex = targetSt.weeks.length - 1;
+              targetSt.weeks[deliveredWeekIndex] = cleanWeek;
+            } else {
+              deliveredWeekIndex = targetSt.weeks.length;
+              targetSt.weeks.push(cleanWeek);
+            }
+            targetSt.lastWorkoutEditedAt = nowIso;
+            if (sharePublish) {
+              const tabs = (cleanWeek.tr || []).join(', ');
+              const summary = `Semana ${deliveredWeekIndex + 1}${tabs ? ` (Treinos ${tabs})` : ''} · ${(cleanWeek.ex || []).length} exercício(s)`;
+              const noticeId = `del_${uid()}`;
+              targetSt.lastWorkoutDelivery = {
+                id: noticeId,
+                deliveredAt: nowIso,
+                weekIndices: [deliveredWeekIndex],
+                summary,
+                status: 'pending_cloud',
+              };
+              const notice: WorkoutDeliveryNotice = {
+                id: noticeId,
+                studentId: targetSt.id,
+                studentName: targetSt.name,
+                weekIndices: [deliveredWeekIndex],
+                summary,
+                deliveredAt: nowIso,
+                readByStudent: false,
+                readByCoach: false,
+              };
+              targetSt.workoutDeliveryNotifications = [
+                notice,
+                ...(targetSt.workoutDeliveryNotifications || []).filter((n) => n.id !== noticeId),
+              ].slice(0, 20);
+            }
+            updatedCount += 1;
+          },
+        })),
+        { immediate: true }
+      );
+
+      onUpdateStore(committed);
+      setShareWeekIndex(null);
+      setShareTargetStudentIds([]);
+
+      let synced = false;
+      try {
+        synced = await flushPendingStoreSync();
+        if (synced) onUpdateStore(getLatestStore());
+      } catch (error) {
+        console.error('Falha ao sincronizar o treino repassado:', error);
+      }
+
+      if (!synced) {
+        appToast(
+          `Semana ${shareWeekIndex + 1} salva neste dispositivo para ${updatedCount} aluno(s), mas a sincronização falhou. Verifique a conexão e tente sincronizar novamente.`,
+          'error'
+        );
+        return;
+      }
+
+      appToast(
+        sharePublish
+          ? `Semana ${shareWeekIndex + 1} repassada, salva e entregue para ${updatedCount} aluno(s)!`
+          : `Semana ${shareWeekIndex + 1} salva em rascunho para ${updatedCount} aluno(s)!`,
+        'success'
+      );
+    } catch (error) {
+      console.error('Falha ao repassar o treino:', error);
+      appToast('Não foi possível repassar o treino. Verifique os dados e tente novamente.', 'error');
+    } finally {
+      setIsSharingWeek(false);
+    }
   };
 
   const handleSaveScheduledWorkout = (e: React.FormEvent) => {
@@ -1378,6 +1411,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
   // Template / Model Quick Integration state (Coach)
   const [showApplyTemplateModal, setShowApplyTemplateModal] = useState<boolean>(false);
   const [showSaveTemplateModal, setShowSaveTemplateModal] = useState<boolean>(false);
+  const [showWorkoutTrash, setShowWorkoutTrash] = useState<boolean>(false);
   const [tplDraftName, setTplDraftName] = useState<string>('');
   const [tplDraftDesc, setTplDraftDesc] = useState<string>('');
   const [tplDraftPhase, setTplDraftPhase] = useState<PhaseType>('Acumulação');
@@ -1633,7 +1667,10 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
           targetWeekIndices && targetWeekIndices.length > 0 ? targetWeekIndices : undefined,
         activeWeekIndex,
       });
-      if (!res) return;
+      if (!res) {
+        appToast('Não há semanas válidas para salvar e entregar. Crie ou selecione uma semana primeiro.', 'info');
+        return;
+      }
       onUpdateStore(res.store);
       setNewlyPublishedWeekIndex(
         res.notice.weekIndices.length === 1 ? res.notice.weekIndices[0] : -1
@@ -1660,6 +1697,12 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
           'info'
         );
       }
+    } catch (error) {
+      console.error('Falha ao salvar e entregar o treino:', error);
+      appToast(
+        'O treino foi mantido neste dispositivo, mas não foi possível confirmar o envio. Verifique a conexão e tente novamente.',
+        'error'
+      );
     } finally {
       setIsDelivering(false);
     }
@@ -1754,17 +1797,150 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
     appToast('Nova semana criada, liberada e destacada no mapa!', 'success');
   };
 
-  const handleDeleteWeek = async (index: number) => {
+  const handleRestoreWorkoutTrashEntry = async (trashEntryId: string) => {
+    if (!canManageWorkoutTrash) return;
+    const entry = student.workoutTrash?.find((item) => item.id === trashEntryId);
+    if (!entry) return;
+
+    if (entry.kind === 'workout') {
+      const targetWeek = student.weeks.find((week) => week.id === entry.weekId);
+      if (!targetWeek) {
+        appToast('Restaure a semana correspondente antes de restaurar este treino.', 'error');
+        return;
+      }
+      if (targetWeek.tr.includes(entry.tabLetter)) {
+        appToast(
+          `O Treino ${entry.tabLetter} já existe nessa semana. Remova o conflito antes de restaurar.`,
+          'error'
+        );
+        return;
+      }
+    }
+
+    const label =
+      entry.kind === 'week'
+        ? `Semana ${entry.weekIndex + 1}`
+        : `Treino ${entry.tabLetter} da Semana ${entry.weekIndex + 1}`;
     if (
-      await appConfirm(`Deseja excluir a Semana ${index + 1}?`, {
-        title: 'Excluir Semana',
-        confirmLabel: 'Excluir',
-        danger: true,
-      })
+      !(await appConfirm(`Restaurar ${label} para a periodização?`, {
+        title: 'Restaurar da Lixeira',
+        confirmLabel: 'Restaurar',
+      }))
+    ) {
+      return;
+    }
+
+    let restored = false;
+    updateStudent(
+      (st) => {
+        const archivedEntry = st.workoutTrash?.find((item) => item.id === trashEntryId);
+        if (!archivedEntry) return;
+
+        if (archivedEntry.kind === 'week') {
+          const insertAt = Math.max(0, Math.min(archivedEntry.weekIndex, st.weeks.length));
+          const restoredWeek = JSON.parse(JSON.stringify(archivedEntry.week)) as WeekPeriod;
+          st.weeks.splice(insertAt, 0, restoredWeek);
+
+          if (st.scheduledWorkouts || archivedEntry.scheduledWorkouts?.length) {
+            const schedules = { ...(st.scheduledWorkouts || {}) };
+            Object.entries(schedules).forEach(([date, scheduled]) => {
+              if (scheduled.weekIndex >= insertAt) {
+                schedules[date] = { ...scheduled, weekIndex: scheduled.weekIndex + 1 };
+              }
+            });
+            archivedEntry.scheduledWorkouts.forEach(({ date, workout }) => {
+              if (!schedules[date]) schedules[date] = { ...workout, weekIndex: insertAt };
+            });
+            st.scheduledWorkouts = schedules;
+          }
+
+          st.workoutTrash = (st.workoutTrash || [])
+            .filter((item) => item.id !== trashEntryId)
+            .map((item) => {
+              if (item.kind === 'workout' && item.weekId === restoredWeek.id) {
+                return { ...item, weekIndex: insertAt };
+              }
+              return item.weekIndex >= insertAt
+                ? { ...item, weekIndex: item.weekIndex + 1 }
+                : item;
+            });
+          restored = true;
+          return;
+        }
+
+        const targetWeek = st.weeks.find((week) => week.id === archivedEntry.weekId);
+        if (!targetWeek || targetWeek.tr.includes(archivedEntry.tabLetter)) return;
+
+        targetWeek.tr.splice(
+          Math.max(0, Math.min(archivedEntry.tabIndex, targetWeek.tr.length)),
+          0,
+          archivedEntry.tabLetter
+        );
+        archivedEntry.exercises.forEach(({ index, exercise }) => {
+          targetWeek.ex.splice(
+            Math.max(0, Math.min(index, targetWeek.ex.length)),
+            0,
+            JSON.parse(JSON.stringify(exercise)) as ExerciseSetItem
+          );
+        });
+        if (archivedEntry.wasCompleted) {
+          targetWeek.completedTabs = [...(targetWeek.completedTabs || []), archivedEntry.tabLetter];
+        }
+        if (archivedEntry.note !== undefined) {
+          targetWeek.notes = { ...(targetWeek.notes || {}), [archivedEntry.tabLetter]: archivedEntry.note };
+        }
+        st.workoutTrash = (st.workoutTrash || []).filter((item) => item.id !== trashEntryId);
+        restored = true;
+      },
+      { immediate: true }
+    );
+
+    if (restored) {
+      appToast(`${label} restaurado com sucesso.`, 'success');
+    } else {
+      appToast('Não foi possível restaurar: os dados mudaram ou há um conflito.', 'error');
+    }
+  };
+
+  const handleDeleteWeek = async (index: number) => {
+    if (!canManageWorkoutTrash) return;
+    const weekToDelete = student.weeks[index];
+    if (!weekToDelete) return;
+    if (
+      await appConfirm(
+        `Mover a Semana ${index + 1} para a lixeira? O treinador poderá restaurá-la.`,
+        {
+          title: 'Mover Semana para a Lixeira',
+          confirmLabel: 'Mover para a Lixeira',
+          danger: true,
+        }
+      )
     ) {
       updateStudent(
         (st) => {
+          const week = st.weeks[index];
+          if (!week) return;
+          week.id = week.id || `week-${uid()}-${Date.now()}`;
+          const scheduledWorkouts = Object.entries(st.scheduledWorkouts || {}).flatMap(
+            ([date, scheduled]) =>
+              scheduled?.weekIndex === index ? [{ date, workout: { ...scheduled } }] : []
+          );
+          const trashEntry: WorkoutTrashEntry = {
+            id: `trash-${uid()}-${Date.now()}`,
+            kind: 'week',
+            deletedAt: new Date().toISOString(),
+            deletedBy: 'c',
+            weekIndex: index,
+            week: JSON.parse(JSON.stringify(week)) as WeekPeriod,
+            scheduledWorkouts,
+          };
+          st.workoutTrash = [...(st.workoutTrash || []), trashEntry];
           st.weeks.splice(index, 1);
+          st.workoutTrash = st.workoutTrash.map((item) =>
+            item.id !== trashEntry.id && item.weekIndex > index
+              ? { ...item, weekIndex: item.weekIndex - 1 }
+              : item
+          );
           if (st.scheduledWorkouts) {
             const nextScheduled: typeof st.scheduledWorkouts = {};
             Object.entries(st.scheduledWorkouts).forEach(([dateKey, sched]) => {
@@ -1804,7 +1980,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
         });
         return next;
       });
-      appToast(`Semana ${index + 1} excluída.`, 'info');
+      appToast(`Semana ${index + 1} movida para a lixeira.`, 'success');
     }
   };
 
@@ -2221,28 +2397,52 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
   };
 
   const handleDeleteWorkoutTab = async (tabLetter: string) => {
-    if (activeWeekIndex === null) return;
+    if (!canManageWorkoutTrash || activeWeekIndex === null) return;
     const week = student.weeks[activeWeekIndex];
     if (!week || week.tr.length <= 1) {
       appToast('A semana precisa ter pelo menos 1 treino.', 'info');
       return;
     }
     const tabExCount = week.ex.filter((ex) => ex.d === tabLetter).length;
-    if (tabExCount > 0) {
-      const confirmed = await appConfirm(
-        `Excluir o Treino ${tabLetter} e remover seus ${tabExCount} exercício(s)?`,
-        {
-          title: `Excluir Treino ${tabLetter}`,
-          confirmLabel: 'Excluir Treino',
-          danger: true,
-        }
-      );
-      if (!confirmed) return;
-    }
+    const confirmed = await appConfirm(
+      `Mover o Treino ${tabLetter} e seus ${tabExCount} exercício(s) para a lixeira? O treinador poderá restaurá-lo.`,
+      {
+        title: `Mover Treino ${tabLetter} para a Lixeira`,
+        confirmLabel: 'Mover para a Lixeira',
+        danger: true,
+      }
+    );
+    if (!confirmed) return;
     const nextRemainingTab = week.tr.find((t) => t !== tabLetter) || 'A';
     updateStudent((st) => {
       const w = st.weeks[activeWeekIndex];
-      if (!w) return;
+      if (!w || !w.tr.includes(tabLetter) || w.tr.length <= 1) return;
+      w.id = w.id || `week-${uid()}-${Date.now()}`;
+      const tabIndex = w.tr.indexOf(tabLetter);
+      const exercises = w.ex.reduce<Array<{ index: number; exercise: ExerciseSetItem }>>(
+        (archived, exercise, index) => {
+          if (exercise.d === tabLetter) archived.push({ index, exercise });
+          return archived;
+        },
+        []
+      );
+      const trashEntry: WorkoutTrashEntry = {
+        id: `trash-${uid()}-${Date.now()}`,
+        kind: 'workout',
+        deletedAt: new Date().toISOString(),
+        deletedBy: 'c',
+        weekId: w.id,
+        weekIndex: activeWeekIndex,
+        tabIndex,
+        tabLetter,
+        exercises: JSON.parse(JSON.stringify(exercises)) as Array<{
+          index: number;
+          exercise: ExerciseSetItem;
+        }>,
+        wasCompleted: Boolean(w.completedTabs?.includes(tabLetter)),
+        note: w.notes?.[tabLetter],
+      };
+      st.workoutTrash = [...(st.workoutTrash || []), trashEntry];
       w.tr = w.tr.filter((t) => t !== tabLetter);
       w.ex = w.ex.filter((ex) => ex.d !== tabLetter);
       if (w.completedTabs) {
@@ -2259,7 +2459,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
       setActiveTab(nextRemainingTab);
       setCurrentExIndex(0);
     }
-    appToast(`Treino ${tabLetter} excluído.`, 'info');
+    appToast(`Treino ${tabLetter} movido para a lixeira.`, 'success');
   };
 
   const handleReorderWorkoutTab = (fromIndex: number, toIndex: number) => {
@@ -5746,6 +5946,17 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                       <span>+ Semana</span>
                     </button>
                   )}
+                  {canManageWorkoutTrash && (
+                    <button
+                      type="button"
+                      onClick={() => setShowWorkoutTrash(true)}
+                      className="min-h-[38px] sm:min-h-0 px-3 py-1.5 rounded-xl bg-[#1a0f0e] border border-[#d9ac3c]/50 text-[#d9ac3c] font-semibold text-xs hover:bg-[#d9ac3c]/10 flex items-center justify-center gap-1.5 cursor-pointer"
+                      aria-label={`Abrir lixeira de treinos, ${student.workoutTrash?.length || 0} itens`}
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>Lixeira ({student.workoutTrash?.length || 0})</span>
+                    </button>
+                  )}
                   {!readOnly && (
                     <button
                       type="button"
@@ -6474,15 +6685,17 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                     Colar
                                   </button>
                                 )}
-                                <button
-                                  type="button"
-                                  onClick={() => handleDeleteWeek(originalIndex)}
-                                  className="min-h-[34px] px-2 py-1 text-[#e05246] hover:bg-[#c0261c]/20 rounded-lg cursor-pointer"
-                                  title="Excluir semana"
-                                  aria-label={`Excluir Semana ${originalIndex + 1}`}
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
+                                {canManageWorkoutTrash && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteWeek(originalIndex)}
+                                    className="min-h-[34px] px-2 py-1 text-[#e05246] hover:bg-[#c0261c]/20 rounded-lg cursor-pointer"
+                                    title="Mover semana para a lixeira"
+                                    aria-label={`Mover Semana ${originalIndex + 1} para a lixeira`}
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
                               </>
                             )}
                           </div>
@@ -8778,7 +8991,8 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                             {activeWeek.tr.map((L, tabIdx) => {
                               const isActive = activeTab === L;
                               const isTabDone = Boolean(activeWeek.completedTabs?.includes(L));
-                              const canDeleteTab = !readOnly && activeWeek.tr.length > 1;
+                              const canDeleteTab =
+                                canManageWorkoutTrash && activeWeek.tr.length > 1;
                               const canReorderTabs = !readOnly && activeWeek.tr.length > 1;
                               const isDraggingThis = dragTabState?.fromIndex === tabIdx;
                               const isDropTarget =
@@ -15318,18 +15532,21 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setShareWeekIndex(null)}
+                    disabled={isSharingWeek}
                     className="min-h-[44px] px-4 py-2 rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] font-semibold cursor-pointer"
                   >
                     Cancelar
                   </button>
                   <button
                     type="submit"
-                    disabled={shareTargetStudentIds.length === 0}
+                    disabled={shareTargetStudentIds.length === 0 || isSharingWeek}
                     className="flex-1 min-h-[44px] py-2 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-sm hover:brightness-110 disabled:opacity-40 cursor-pointer flex items-center justify-center gap-1.5"
                   >
                     <Send className="w-4 h-4" />
                     <span>
-                      Repassar para {shareTargetStudentIds.length || 0} Aluno(s)
+                      {isSharingWeek
+                        ? 'Salvando e sincronizando...'
+                        : `Repassar para ${shareTargetStudentIds.length || 0} Aluno(s)`}
                     </span>
                   </button>
                 </div>
@@ -15456,6 +15673,75 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
           onClose={() => setIsSmartPlanningOpen(false)}
           onApplyAdjustments={handleApplySmartAdjustments}
         />
+      )}
+
+      {canManageWorkoutTrash && showWorkoutTrash && (
+        <div
+          className="fixed inset-0 z-[100] bg-black/85 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="workout-trash-title"
+        >
+          <div className="bg-[#150c0c] border border-[#d9ac3c] rounded-t-2xl sm:rounded-2xl w-full max-w-xl max-h-[85dvh] flex flex-col shadow-2xl animate-slide-up">
+            <div className="shrink-0 flex items-center justify-between gap-3 p-4 sm:p-5 border-b border-[#3b1b18]">
+              <div>
+                <h2
+                  id="workout-trash-title"
+                  className="font-cinzel text-base sm:text-lg font-bold text-[#d9ac3c]"
+                >
+                  Lixeira de Treinos
+                </h2>
+                <p className="mt-1 text-xs text-[#ab9a86]">
+                  Apenas o treinador pode restaurar itens desta lixeira.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowWorkoutTrash(false)}
+                className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg text-[#ab9a86] hover:text-[#f2e8d2] cursor-pointer"
+                aria-label="Fechar lixeira"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="overflow-y-auto overscroll-contain p-4 sm:p-5 space-y-2.5">
+              {(student.workoutTrash || []).length === 0 ? (
+                <div className="py-10 text-center text-sm text-[#ab9a86]">
+                  A lixeira está vazia.
+                </div>
+              ) : (
+                [...(student.workoutTrash || [])]
+                  .sort((a, b) => b.deletedAt.localeCompare(a.deletedAt))
+                  .map((entry) => (
+                    <div
+                      key={entry.id}
+                      className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 rounded-xl bg-[#211312] border border-[#3b1b18]"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-sm font-bold text-[#f2e8d2]">
+                          {entry.kind === 'week'
+                            ? `Semana ${entry.weekIndex + 1} · ${entry.week.tr.length} treino(s)`
+                            : `Treino ${entry.tabLetter} · Semana ${entry.weekIndex + 1} · ${entry.exercises.length} exercício(s)`}
+                        </p>
+                        <p className="mt-1 text-[11px] text-[#ab9a86]">
+                          Excluído em {new Date(entry.deletedAt).toLocaleString('pt-BR')}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void handleRestoreWorkoutTrashEntry(entry.id)}
+                        className="shrink-0 min-h-[38px] px-3 py-1.5 rounded-lg bg-[#d9ac3c] text-black font-bold text-xs hover:brightness-110 flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        Restaurar
+                      </button>
+                    </div>
+                  ))
+              )}
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

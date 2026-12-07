@@ -24,6 +24,7 @@ import {
 } from '../utils/storage';
 import { IMAGE_ACCEPT_ATTR } from '../utils/imageUpload';
 import { exportFinancialReportPDF } from '../utils/pdf';
+import { saveServerBackup } from '../utils/serverBackup';
 import { appConfirm, appToast } from '../components/AppDialogHost';
 import {
   Check,
@@ -1920,13 +1921,16 @@ export const PainelView: React.FC<PainelViewProps> = ({
               <button
                 onClick={() => {
                   exportBackupJSON(store);
-                  void fetch('/api/backups/auto', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ store, force: true, snapshot: true }),
-                  })
-                    .then(() => setBackupRefreshKey((k) => k + 1))
-                    .catch(() => {});
+                  void saveServerBackup(store, 'manual').then((result) => {
+                    if (result.ok) {
+                      setBackupRefreshKey((k) => k + 1);
+                    } else {
+                      appToast(
+                        result.error || 'Não foi possível salvar o backup no servidor.',
+                        'error'
+                      );
+                    }
+                  });
                   appToast('Backup estruturado .json exportado com sucesso!', 'success');
                 }}
                 className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#f2e8d2] font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer"

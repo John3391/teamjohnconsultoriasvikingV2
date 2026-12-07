@@ -58,6 +58,15 @@ async function startServer() {
   const port = Number(process.env.PORT) || 3000;
 
   const videoCompatInFlight = new Map<string, Promise<string>>();
+  const pendingBackupUploads = new Map<
+    string,
+    {
+      filename: string;
+      backupDate: string;
+      chunkCount: number;
+      chunks: Map<number, string>;
+    }
+  >();
 
   const probeVideoStreams = async (filePath: string) => {
     try {
@@ -791,76 +800,6 @@ async function startServer() {
     }
   });
 
-  // AI Viking Coach Endpoint
-  app.post('/api/ai-coach', async (req, res) => {
-    try {
-      const { prompt, studentData } = req.body || {};
-      if (!prompt || typeof prompt !== 'string' || !prompt.trim()) {
-        return res.status(400).json({
-          error: 'Envie uma pergunta ou solicitação válida para o Mimir.',
-        });
-      }
-
-      const ai = getGeminiClient();
-
-      const systemInstruction = `Você é o "Mimir - O Sábio Viking", assistente técnico da Team John Consultorias.
-Você é um mestre em periodização de força (Powerlifting Raw Joelheira, Raw com Faixa e Equipado, Hipertrofia e Preparação Física) com tom encorajador, sábio e Viking (usando metáforas de força, clã, batalha e sabedoria sem exagerar a ponto de prejudicar a clareza).
-Forneça análises práticas de e1RM, cálculo de progressão, sugestões de RPE, estratégias de deload, ajuste de equipamentos (faixas, macaquinho, camisa de supino) e conselhos de execução técnica.
-Responda sempre em Português do Brasil com formatação limpa, objetiva e direta ao ponto.
-
-Dados do Aluno (se aplicável):
-${studentData ? JSON.stringify(studentData, null, 2) : 'Nenhum perfil específico fornecido.'}`;
-
-      const maxAttempts = 3;
-      let response: Awaited<ReturnType<typeof ai.models.generateContent>> | null = null;
-      let lastErr: any = null;
-
-      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-        try {
-          response = await ai.models.generateContent({
-            model: 'gemini-4-hydrogen',
-            contents: prompt.trim(),
-            config: {
-              systemInstruction,
-            },
-          });
-          break;
-        } catch (err: any) {
-          lastErr = err;
-          const status = err?.status;
-          const msg = String(err?.message || '');
-          const isTransient =
-            status === 503 ||
-            status === 429 ||
-            msg.includes('503') ||
-            msg.includes('UNAVAILABLE') ||
-            msg.includes('high demand');
-          if (!isTransient || attempt === maxAttempts) {
-            throw err;
-          }
-          await new Promise((resolve) => setTimeout(resolve, 800 * attempt));
-        }
-      }
-
-      if (!response) {
-        throw lastErr || new Error('Falha ao obter resposta da IA.');
-      }
-
-      const text = response.text?.trim();
-      if (!text) {
-        return res.status(502).json({
-          error: 'A IA retornou uma resposta vazia. Tente reformular sua pergunta.',
-        });
-      }
-
-      res.json({ text });
-    } catch (err: any) {
-      console.error('Error in /api/ai-coach:', err);
-      const { status, message } = formatGeminiApiError(err, 'Erro ao comunicar com a IA.');
-      res.status(status).json({ error: message });
-    }
-  });
-
   // AI Voice & Natural Language Meal Logger + Daily Goal Calculator
   app.post('/api/ai-meal-log', async (req, res) => {
     try {
@@ -1344,6 +1283,218 @@ ${
   app.get('/alimentos', handleGetAlimentos);
   app.post('/api/alimentos', handleCreateCustomFood);
   app.post('/alimentos', handleCreateCustomFood);
+
+  app.all('/api/backups', (req, res) => {
+    const action = String(req.query.action || '');
+
+    if (action === 'history') {
+      if (req.method !== 'GET') {
+        return res.status(405).json({ error: 'Método não permitido.' });
+      }
+      try {
+        const files = fs.readdirSync(UPLOADS_BACKUPS_DIR).filter((file) => file.endsWith('.json'));
+        const backups = files
+          .map((filename) => {
+            const filePath = path.resolve(UPLOADS_BACKUPS_DIR, filename);
+            const stat = fs.statSync(filePath);
+            let parsed: any = {};
+            try {
+              parsed = JSON.parse(fs.readFileSync(filePath, 'utf-8'));
+            } catch {}
+            const students = Array.isArray(parsed?.students) ? parsed.students : [];
+            return {
+              filename,
+              sizeBytes: stat.size,
+              mtime: stat.mtime.toISOString(),
+              studentCount: students.length,
+              totalWeeks: students.reduce(
+                (total: number, student: any) =>
+                  total + (Array.isArray(student?.weeks) ? student.weeks.length : 0),
+                0
+              ),
+            };
+          })
+          .sort((a, b) => b.mtime.localeCompare(a.mtime))
+          .slice(0, 30);
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+        return res.json({ ok: true, backups });
+      } catch (err: any) {
+        return res.status(500).json({
+          ok: false,
+          error: err?.message || 'Erro ao listar histórico de backups.',
+        });
+      }
+    }
+
+    if (action === 'begin' || action === 'chunk' || action === 'finalize' || action === 'abort') {
+      if (req.method !== 'POST') {
+        return res.status(405).json({ error: 'Método não permitido.' });
+      }
+      const payload = req.body || {};
+      if (action === 'begin') {
+        const backupDate = String(payload.backupDate || getLocalDateISO());
+        const chunkCount = Number(payload.chunkCount);
+        if (
+          !/^\d{4}-\d{2}-\d{2}$/.test(backupDate) ||
+          !Number.isInteger(chunkCount) ||
+          chunkCount < 1 ||
+          chunkCount > 1000
+        ) {
+          return res.status(400).json({ error: 'Metadados de backup inválidos.' });
+        }
+        const id = crypto.randomBytes(12).toString('hex');
+        const now = new Date();
+        const time = `${String(now.getHours()).padStart(2, '0')}-${String(
+          now.getMinutes()
+        ).padStart(2, '0')}-${String(now.getSeconds()).padStart(2, '0')}`;
+        const backupType = payload.backupType === 'auto-daily' ? 'auto-daily' : 'manual';
+        const filename =
+          backupType === 'auto-daily'
+            ? `backup_auto_${backupDate}.json`
+            : `backup_snapshot_${backupDate}_${time}_${id.slice(0, 8)}.json`;
+        pendingBackupUploads.set(id, {
+          filename,
+          backupDate,
+          chunkCount,
+          chunks: new Map(),
+        });
+        return res.json({ ok: true, id, filename });
+      }
+
+      const id = String(payload.id || '');
+      const upload = pendingBackupUploads.get(id);
+      if (action === 'abort') {
+        pendingBackupUploads.delete(id);
+        return res.json({ ok: true });
+      }
+      if (!upload) return res.status(404).json({ error: 'Upload de backup não encontrado.' });
+
+      if (action === 'chunk') {
+        const index = Number(payload.index);
+        if (
+          !Number.isInteger(index) ||
+          index < 0 ||
+          index >= upload.chunkCount ||
+          typeof payload.data !== 'string' ||
+          payload.data.length > 250_000
+        ) {
+          return res.status(400).json({ error: 'Bloco de backup inválido.' });
+        }
+        upload.chunks.set(index, payload.data);
+        return res.json({ ok: true });
+      }
+
+      if (upload.chunks.size !== upload.chunkCount) {
+        return res.status(400).json({ error: 'O backup está incompleto; envie novamente os blocos ausentes.' });
+      }
+      try {
+        const serializedStore = Array.from({ length: upload.chunkCount }, (_, index) => {
+          const chunk = upload.chunks.get(index);
+          if (typeof chunk !== 'string') throw new Error('Bloco de backup ausente.');
+          return chunk;
+        }).join('');
+        const storeData = JSON.parse(serializedStore);
+        if (!storeData || !Array.isArray(storeData.students)) {
+          return res.status(400).json({ error: 'Dados de backup inválidos.' });
+        }
+        const dailyPath = path.resolve(UPLOADS_BACKUPS_DIR, `backup_auto_${upload.backupDate}.json`);
+        const outputPath =
+          upload.filename.includes('_snapshot_')
+            ? path.resolve(UPLOADS_BACKUPS_DIR, upload.filename)
+            : dailyPath;
+        fs.writeFileSync(outputPath, JSON.stringify(storeData, null, 2));
+        if (outputPath !== dailyPath) {
+          fs.writeFileSync(dailyPath, JSON.stringify(storeData, null, 2));
+        }
+        pendingBackupUploads.delete(id);
+        return res.json({
+          ok: true,
+          date: upload.backupDate,
+          filename: upload.filename,
+          studentsCount: storeData.students.length,
+        });
+      } catch (err: any) {
+        return res.status(400).json({
+          error: err?.message || 'Não foi possível concluir o arquivo de backup.',
+        });
+      }
+    }
+
+    if (action === 'auto') {
+      if (req.method !== 'POST') {
+        return res.status(405).json({ error: 'Método não permitido.' });
+      }
+      const storeData = req.body?.store || req.body;
+      if (!storeData || !Array.isArray(storeData.students)) {
+        return res.status(400).json({ error: 'Dados de backup inválidos.' });
+      }
+      try {
+        const backupDate = getLocalDateISO();
+        const snapshot = Boolean(req.body?.snapshot || req.query.snapshot === '1');
+        const now = new Date();
+        const time = `${String(now.getHours()).padStart(2, '0')}-${String(
+          now.getMinutes()
+        ).padStart(2, '0')}-${String(now.getSeconds()).padStart(2, '0')}`;
+        const filename = snapshot
+          ? `backup_snapshot_${backupDate}_${time}_${crypto.randomBytes(4).toString('hex')}.json`
+          : `backup_auto_${backupDate}.json`;
+        const serialized = JSON.stringify(storeData, null, 2);
+        fs.writeFileSync(path.resolve(UPLOADS_BACKUPS_DIR, filename), serialized);
+        return res.json({
+          ok: true,
+          date: backupDate,
+          filename,
+          kvSaved: false,
+        });
+      } catch (err: any) {
+        return res.status(500).json({
+          ok: false,
+          error: err?.message || 'Erro ao registrar backup no servidor local.',
+        });
+      }
+    }
+
+    if (action === 'download') {
+      if (req.method !== 'GET') {
+        return res.status(405).json({ error: 'Método não permitido.' });
+      }
+      const filename = path.basename(String(req.query.filename || ''));
+      if (!filename.endsWith('.json') || filename.includes('..')) {
+        return res.status(400).json({ error: 'Nome de arquivo inválido.' });
+      }
+      const filePath = path.resolve(UPLOADS_BACKUPS_DIR, filename);
+      if (!fs.existsSync(filePath)) {
+        return res.status(404).json({ error: 'Arquivo de backup não encontrado.' });
+      }
+      const content = fs.readFileSync(filePath, 'utf-8');
+      const parsed = JSON.parse(content);
+      return res.json({
+        ok: true,
+        content,
+        manifest: {
+          filename,
+          chunkCount: 0,
+          sizeBytes: Buffer.byteLength(content, 'utf8'),
+          studentCount: Array.isArray(parsed?.students) ? parsed.students.length : 0,
+        },
+      });
+    }
+
+    if (action === 'delete') {
+      if (req.method !== 'DELETE') {
+        return res.status(405).json({ error: 'Método não permitido.' });
+      }
+      const filename = path.basename(String(req.query.filename || ''));
+      if (!filename.endsWith('.json') || filename.includes('..')) {
+        return res.status(400).json({ error: 'Nome de arquivo inválido.' });
+      }
+      const filePath = path.resolve(UPLOADS_BACKUPS_DIR, filename);
+      if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+      return res.json({ ok: true, filename });
+    }
+
+    return res.status(400).json({ error: 'Ação de backup inválida.' });
+  });
 
   app.post('/api/backups/auto', (req, res) => {
     try {

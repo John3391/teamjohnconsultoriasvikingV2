@@ -44,6 +44,7 @@ import {
   setQuotaSaverModeFlag,
   type ServerQuotaUsagePayload,
 } from './firebaseQuota';
+import { saveServerBackup } from './serverBackup';
 
 async function safeFetchApiJson<T = any>(
   url: string,
@@ -2523,7 +2524,7 @@ export const getFirestoreBackfillPendingCount = (): { students: number; mainConf
 };
 
 export const fetchServerQuotaUsage = async (): Promise<void> => {
-  await safeFetchApiJson<{ ok?: boolean; quotaUsage?: ServerQuotaUsagePayload }>('/api/firebase-quota', undefined, 5000);
+  await safeFetchApiJson<{ ok?: boolean; quotaUsage?: ServerQuotaUsagePayload }>('/api/status?action=quota', undefined, 5000);
 };
 
 export const setQuotaSaverMode = (enabled: boolean): boolean => {
@@ -3558,11 +3559,9 @@ export const checkAndSaveSignificantStoreBackup = (
 
     // 4. Background serverless backup replication
     if (typeof navigator === 'undefined' || navigator.onLine !== false) {
-      void fetch('/api/backups/auto', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(store),
-      }).catch(() => {});
+      void saveServerBackup(store).then((result) => {
+        if (!result.ok) console.warn('Falha ao replicar backup no servidor:', result.error);
+      });
     }
 
     return true;
@@ -5825,13 +5824,9 @@ export const reconnectAndSyncNow = async (
     filterStudentId: activeFilterStudentId,
   });
   if (options?.manual && result.ok && result.store) {
-    try {
-      void safeFetchApiJson('/api/backups/auto', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ store: result.store, force: true }),
-      });
-    } catch {}
+    void saveServerBackup(result.store).then((backup) => {
+      if (!backup.ok) console.warn('Falha ao salvar backup manual no servidor:', backup.error);
+    });
   }
   return result;
 };
@@ -6030,18 +6025,37 @@ export const refreshStoreFromServer = async (
       }
     }
 
+    const deduplicated = dedupeStudentsList(merged.students);
+    let finalMerged = merged;
+    if (deduplicated.droppedIds.length > 0) {
+      finalMerged = {
+        ...merged,
+        students: deduplicated.students,
+        studentIds: deduplicated.students.map((s) => String(s.id)),
+      };
+      deduplicated.droppedIds.forEach((duplicateId) => {
+        serverDeletedIds.add(duplicateId);
+        remoteStudentDocsMap.delete(duplicateId);
+        pendingDeletedStudentIds.add(duplicateId);
+        void safeFetchApiJson(
+          `/api/students/${encodeURIComponent(duplicateId)}?skipFirestore=0`,
+          { method: 'DELETE', keepalive: true }
+        );
+      });
+    }
+
     const prevJson = lastPersistedStoreJson ?? JSON.stringify(getLatestStore());
-    const nextJson = JSON.stringify(merged);
+    const nextJson = JSON.stringify(finalMerged);
     const updated = prevJson !== nextJson;
 
     if (updated) {
-      persistLocalStoreSnapshot(merged, pendingMainConfigSync);
-      if (onUpdate) onUpdate(merged);
+      persistLocalStoreSnapshot(finalMerged, pendingMainConfigSync);
+      if (onUpdate) onUpdate(finalMerged);
       if (activeStoreListenerCallback && activeStoreListenerCallback !== onUpdate) {
-        activeStoreListenerCallback(merged);
+        activeStoreListenerCallback(finalMerged);
       }
     } else {
-      latestAuthoritativeStore = merged;
+      latestAuthoritativeStore = finalMerged;
     }
 
     const stillPending = hasPendingSyncWork();
@@ -6056,7 +6070,7 @@ export const refreshStoreFromServer = async (
       ok: true,
       updated,
       flushedLocal,
-      store: merged,
+      store: finalMerged,
       source: 'vercel-api',
     };
   };
@@ -6796,6 +6810,7 @@ export const deliverStudentWorkoutToServer = async (
     }
   }
   targetIndices.sort((a, b) => a - b);
+  if (targetIndices.length === 0) return null;
 
   const summary = buildWorkoutDeliverySummary(targetStudent, targetIndices);
   const noticeId = `del_${uid()}`;
@@ -9901,10 +9916,8 @@ export const syncExerciseLibraryToCloud = async (
     normalized,
     `Backup manual da biblioteca (${customItems.length} exercício(s) personalizados)`
   );
-  void safeFetchApiJson('/api/backups/auto', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ store: normalized, force: true, snapshot: true }),
+  void saveServerBackup(normalized, 'manual').then((backup) => {
+    if (!backup.ok) console.warn('Falha ao criar snapshot da biblioteca:', backup.error);
   });
 
   if (!anyOk) {
@@ -10168,10 +10181,8 @@ export const syncAllStudentsForTransfer = async (
   }
 
   // Also record a server snapshot .json for audit/restore
-  void safeFetchApiJson('/api/backups/auto', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ store: normalized, force: true, snapshot: true }),
+  void saveServerBackup(normalized, 'manual').then((backup) => {
+    if (!backup.ok) console.warn('Falha ao criar snapshot de transferência:', backup.error);
   });
 
   if (!anyOk) {
@@ -10426,10 +10437,8 @@ export const checkAndRunDailyAutoBackup = async (store: TeamStore) => {
       localStorage.setItem(AUTO_BACKUP_DATE_KEY, todayStr);
       if (typeof navigator === 'undefined' || navigator.onLine !== false) {
         try {
-          void fetch('/api/backups/auto', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(store),
+          void saveServerBackup(store).then((backup) => {
+            if (!backup.ok) console.warn('Falha no backup diário do servidor:', backup.error);
           });
         } catch {}
       }

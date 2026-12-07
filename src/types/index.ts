@@ -150,6 +150,7 @@ export interface WeekActivityLogEntry {
 }
 
 export interface WeekPeriod {
+  id?: string;
   ph: PhaseType;
   p: number; // base % 1RM
   r: number; // RPE
@@ -169,6 +170,33 @@ export interface WeekPeriod {
   completedTabs?: string[]; // Completed workout tabs e.g. ['A', 'B']
   checkpoint?: WeeklyCheckpoint; // End-of-week student check-in with weight and short notes
 }
+
+export type WorkoutTrashEntry =
+  | {
+      id: string;
+      kind: 'week';
+      deletedAt: string;
+      deletedBy: 'c';
+      weekIndex: number;
+      week: WeekPeriod;
+      scheduledWorkouts: Array<{
+        date: string;
+        workout: { weekIndex: number; workoutLabel: string; notes?: string };
+      }>;
+    }
+  | {
+      id: string;
+      kind: 'workout';
+      deletedAt: string;
+      deletedBy: 'c';
+      weekId: string;
+      weekIndex: number;
+      tabIndex: number;
+      tabLetter: string;
+      exercises: Array<{ index: number; exercise: ExerciseSetItem }>;
+      wasCompleted: boolean;
+      note?: string;
+    };
 
 export interface WeeklyCheckpoint {
   date: string; // YYYY-MM-DD
@@ -717,6 +745,7 @@ export interface Student {
   rmTargets?: Record<string, number>; // Target 1RM map: { Agachamento: 155, Supino: 100, Terra: 175 }
   rmGoals?: Record<string, { target: number; deadline?: string; notes?: string; updatedAt?: string }>; // Extended RM target metadata
   weeks: WeekPeriod[];
+  workoutTrash?: WorkoutTrashEntry[];
   logs: LogEntry[];
   goals?: StudentGoal[]; // Short and long term performance goals
   techniqueNotes?: Record<string, string>; // Fixed technique cues per exercise name (e.g. 'Agachamento': 'Foco em profundidade')

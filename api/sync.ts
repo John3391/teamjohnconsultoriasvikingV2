@@ -165,6 +165,76 @@ function sanitizeStudentDoc(st: Record<string, any>): Record<string, any> | null
   return out;
 }
 
+function normalizeStudentKeyValue(value: unknown): string {
+  return String(value || '')
+    .trim()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
+}
+
+function studentRichness(st: Record<string, any>): number {
+  let score = st.rosterSummaryOnly ? 0 : 1_000_000;
+  score += Array.isArray(st.logs) ? Math.min(st.logs.length, 5000) * 100 : 0;
+  score += Array.isArray(st.weeks) ? st.weeks.length * 10 : 0;
+  score += st.dietPlan ? 6 : 0;
+  score += st.photo ? 2 : 0;
+  return score;
+}
+
+function dedupeStudentRecords(
+  students: Record<string, any>[]
+): { students: Record<string, any>[]; duplicateIds: string[] } {
+  const byId = new Map<string, Record<string, any>>();
+  const idByUser = new Map<string, string>();
+  const idByName = new Map<string, string>();
+  const duplicateIds = new Set<string>();
+
+  for (const raw of students) {
+    const st = sanitizeStudentDoc(raw);
+    if (!st) continue;
+    const id = String(st.id);
+    const user = normalizeStudentKeyValue(st.user).replace(/^@+/, '');
+    const name = normalizeStudentKeyValue(st.name);
+
+    const sameId = byId.get(id);
+    if (sameId) {
+      const winner =
+        studentRichness(st) > studentRichness(sameId) ||
+        (studentRichness(st) === studentRichness(sameId) &&
+          String(st.updatedAt || '') >= String(sameId.updatedAt || ''))
+          ? st
+          : sameId;
+      byId.set(id, winner);
+      continue;
+    }
+
+    const conflictId =
+      (user && idByUser.get(user)) ||
+      (name && !st.allowDuplicateName ? idByName.get(name) : undefined);
+    if (conflictId && conflictId !== id) {
+      const conflict = byId.get(conflictId);
+      if (conflict && (Boolean(user && idByUser.get(user)) || !conflict.allowDuplicateName)) {
+        const conflictWins =
+          studentRichness(conflict) > studentRichness(st) ||
+          (studentRichness(conflict) === studentRichness(st) &&
+            String(conflict.updatedAt || '') >= String(st.updatedAt || ''));
+        const loserId = conflictWins ? id : conflictId;
+        duplicateIds.add(loserId);
+        if (conflictWins) continue;
+        byId.delete(conflictId);
+      }
+    }
+
+    byId.set(id, st);
+    if (user) idByUser.set(user, id);
+    if (name && !st.allowDuplicateName) idByName.set(name, id);
+  }
+
+  return { students: Array.from(byId.values()), duplicateIds: Array.from(duplicateIds) };
+}
+
 function buildSlimStudentSummary(st: Record<string, any>): Record<string, any> {
   return {
     id: st.id,
@@ -384,6 +454,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       const mergedMap = new Map<string, Record<string, any>>();
       const idByUser = new Map<string, string>();
       const idByName = new Map<string, string>();
+      const duplicateIds = new Set<string>();
       const registerApiKeys = (st: Record<string, any>) => {
         const sid = String(st.id);
         const u = normalizeUser(st.user);
@@ -440,10 +511,12 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
             const otherScore = scoreRichness(otherSt);
             const newScore = scoreRichness(normSt);
             if (otherScore > newScore || (otherScore === newScore && String(otherSt.updatedAt || '') >= String(normSt.updatedAt || ''))) {
+              duplicateIds.add(sid);
               return;
             }
             unregisterApiKeys(otherSt);
             mergedMap.delete(otherId);
+            duplicateIds.add(otherId);
           }
         }
         mergedMap.set(sid, normSt);
@@ -481,6 +554,11 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       }
 
       const finalStudents = Array.from(mergedMap.values());
+      if (duplicateIds.size > 0) {
+        await runWithConcurrency(Array.from(duplicateIds), 4, async (duplicateId) =>
+          deleteDocWithCache('students', duplicateId)
+        );
+      }
       const activeIdSet = new Set(finalStudents.map((s) => String(s.id)));
       const activeUserSet = new Set(finalStudents.map((s) => normalizeUser(s.user)).filter(Boolean));
       const activeNameSet = new Set(
@@ -575,6 +653,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         pendingStudents: finalPending,
         exerciseLibrary: finalExerciseLib,
         workoutTemplates: finalTemplates,
+        deletedStudentIds: Array.from(duplicateIds),
         source: finalStudents.length > 0 ? 'firestore' : mainRes.source,
         quotaExceeded: Boolean(
           mainRes.quotaExceeded || studentsRes.quotaExceeded || pendingRes.quotaExceeded || exerciseLibRes.quotaExceeded || templatesRes.quotaExceeded
@@ -596,9 +675,13 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       const rawStudents: Record<string, any>[] = Array.isArray(body?.students)
         ? body.students
         : [];
-      const validStudents = rawStudents
-        .map((st) => sanitizeStudentDoc(st))
-        .filter((st): st is Record<string, any> => Boolean(st));
+      const dedupedStudents = dedupeStudentRecords(rawStudents);
+      const validStudents = dedupedStudents.students;
+      if (dedupedStudents.duplicateIds.length > 0) {
+        await runWithConcurrency(dedupedStudents.duplicateIds, 4, async (duplicateId) =>
+          deleteDocWithCache('students', duplicateId, { skipFirestore: Boolean(body?.skipFirestore) })
+        );
+      }
       const mainStore: Record<string, any> | null =
         body?.mainStore && typeof body.mainStore === 'object' ? body.mainStore : null;
 
@@ -639,9 +722,17 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         kvSynced: false,
         quotaExceeded: false,
       };
-
       const skipFirestore = Boolean(body?.skipFirestore);
-      const mainForFirestore = mainStore ? buildCompactMainForFirestore(mainStore) : null;
+      const mainStoreWithDedupe = mainStore
+        ? {
+            ...mainStore,
+            studentIds: validStudents.map((st) => String(st.id)),
+            students: validStudents.map((st) => buildSlimStudentSummary(st)),
+          }
+        : null;
+      const mainForFirestore = mainStoreWithDedupe
+        ? buildCompactMainForFirestore(mainStoreWithDedupe)
+        : null;
       const [
         studentWriteResults,
         mainWriteResult,

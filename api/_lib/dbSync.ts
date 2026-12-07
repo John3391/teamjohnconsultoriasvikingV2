@@ -234,7 +234,25 @@ async function kvSetJson(key: string, value: unknown): Promise<boolean> {
   }
 }
 
-export { kvGetJson, kvSetJson };
+async function kvDelete(key: string): Promise<boolean> {
+  const kv = getKvCredentials();
+  if (!kv) return false;
+  try {
+    const res = await fetchWithTimeout(
+      `${kv.url}/del/${encodeURIComponent(key)}`,
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${kv.token}` },
+      },
+      5000
+    );
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+export { kvDelete, kvGetJson, kvSetJson };
 
 // Warm-instance in-memory TTL cache (reduces duplicate Firestore reads within the same serverless container)
 interface MemoryEntry {

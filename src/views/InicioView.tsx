@@ -965,6 +965,7 @@ export const InicioView: React.FC<InicioViewProps> = ({
               store={store}
               student={student}
               readOnly={true}
+              viewerRole="a"
               studentHomeEmbedded={true}
               onUpdateStore={onUpdateStore}
               onSelectStudentId={() => {}}

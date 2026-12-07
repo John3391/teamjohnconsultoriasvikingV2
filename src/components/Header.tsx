@@ -20,7 +20,6 @@ import {
   Clock,
   BellRing,
   Sparkles,
-  Bot,
 } from 'lucide-react';
 import {
   UserSession,
@@ -60,7 +59,6 @@ interface HeaderProps {
   onNavigateForward: () => void;
   onToggleReadOnly: () => void;
   onLogout: () => void;
-  onOpenAICoach?: () => void;
   onOpenChat: () => void;
   onOpen1RMCalculator: () => void;
   onOpenMacroDiet?: () => void;
@@ -114,7 +112,6 @@ export const Header: React.FC<HeaderProps> = ({
   onNavigateForward,
   onToggleReadOnly,
   onLogout,
-  onOpenAICoach,
   onOpenChat,
   onOpen1RMCalculator,
   onOpenMacroDiet,
@@ -738,18 +735,6 @@ export const Header: React.FC<HeaderProps> = ({
           <span>Calc 1RM</span>
         </button>
 
-        {onOpenAICoach && (
-          <button
-            type="button"
-            onClick={onOpenAICoach}
-            className="flex items-center gap-1.5 px-2.5 2xl:px-3 min-h-[40px] rounded-xl bg-[#211312] border border-[#d9ac3c]/60 text-[#f2e8d2] hover:border-[#d9ac3c] hover:text-[#d9ac3c] transition-all text-xs font-semibold cursor-pointer whitespace-nowrap"
-            title="Abrir Mimir — Consultor Técnico IA (texto ou voz)"
-          >
-            <Bot className="w-4 h-4 text-[#d9ac3c]" />
-            <span>Mimir IA</span>
-          </button>
-        )}
-
         {!isStudent && (
           <button
             type="button"
@@ -924,22 +909,6 @@ export const Header: React.FC<HeaderProps> = ({
               <Calculator className="w-4 h-4 shrink-0" />
               <span>Calc 1RM, RPE & Anilhas</span>
             </button>
-
-            {onOpenAICoach && (
-              <button
-                type="button"
-                onClick={() => {
-                  setShowToolsMenu(false);
-                  onOpenAICoach();
-                }}
-                className="w-full flex items-center gap-2.5 px-3 py-2.5 min-h-[44px] rounded-xl bg-[#211312] border border-[#d9ac3c]/50 text-[#f2e8d2] hover:border-[#d9ac3c] text-xs font-semibold cursor-pointer text-left"
-              >
-                <Bot className="w-4 h-4 text-[#d9ac3c] shrink-0" />
-                <span>Mimir — Consultor IA</span>
-              </button>
-            )}
-
-
 
             {!isStudent && (
               <button

@@ -69,49 +69,6 @@ export function formatFirebaseAIError(err: unknown, fallback = 'Erro ao consulta
   return raw.trim() || fallback;
 }
 
-/**
- * Streams a technical coaching answer from Mimir using Firebase AI Logic (firebase/ai).
- */
-export async function askMimirViaFirebaseAI(
-  prompt: string,
-  studentData: Record<string, unknown> | null,
-  onStreamChunk?: (accumulatedText: string) => void
-): Promise<string> {
-  const systemInstruction = `Você é o "Mimir - O Sábio Viking", assistente técnico da Team John Consultorias.
-Você é um mestre em periodização de força (Powerlifting Raw Joelheira, Raw com Faixa e Equipado, Hipertrofia e Preparação Física) com tom encorajador, sábio e Viking (usando metáforas de força, clã, batalha e sabedoria sem exagerar a ponto de prejudicar a clareza).
-Forneça análises práticas de e1RM, cálculo de progressão, sugestões de RPE, estratégias de deload, ajuste de equipamentos (faixas, macaquinho, camisa de supino) e conselhos de execução técnica.
-Responda sempre em Português do Brasil com formatação limpa, objetiva e direta ao ponto.
-
-Dados do Aluno (se aplicável):
-${studentData ? JSON.stringify(studentData, null, 2) : 'Nenhum perfil específico fornecido.'}`;
-
-  const model = getFirebaseAIModel({
-    model: FIREBASE_AI_DEFAULT_MODEL,
-    systemInstruction,
-  });
-
-  try {
-    const streamResult = await model.generateContentStream(prompt.trim());
-    let accumulated = '';
-    for await (const chunk of streamResult.stream) {
-      const piece = chunk.text();
-      if (piece) {
-        accumulated += piece;
-        onStreamChunk?.(accumulated);
-      }
-    }
-
-    const finalResponse = await streamResult.response;
-    const finalText = (accumulated || finalResponse.text() || '').trim();
-    if (!finalText) {
-      throw new Error('O Firebase AI Logic retornou uma resposta vazia. Tente reformular sua pergunta.');
-    }
-    return finalText;
-  } catch (err) {
-    throw new Error(formatFirebaseAIError(err, 'Falha ao consultar Mimir via Firebase AI Logic.'));
-  }
-}
-
 export interface FirebaseAIMealRequest {
   mode: 'parse' | 'suggest_goal';
   text?: string;
@@ -332,7 +289,7 @@ const MEAL_TYPE_LABELS: Record<DailyRecipeMealType, string> = {
 export async function sugerirRefeicaoDiaria(
   ingredientes: string,
   options?: DailyRecipeOptions
-): Promise<{ recipe: string; engine: 'firebase-ai' | 'server-fallback' }> {
+): Promise<{ recipe: string; engine: 'firebase-ai' }> {
   const cleanIngredients = ingredientes.trim();
   if (!cleanIngredients) {
     throw new Error('Informe pelo menos um ingrediente para gerar a receita.');
@@ -388,22 +345,6 @@ Formate a resposta em Português do Brasil de forma limpa e prática contendo:
     }
     return { recipe, engine: 'firebase-ai' };
   } catch (firebaseErr) {
-    // Graceful backup via existing server-side Gemini route if Firebase AI Logic isn't enabled yet in Console
-    try {
-      const res = await fetch('/api/ai-coach', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok && typeof data?.text === 'string' && data.text.trim()) {
-        const text = data.text.trim();
-        options?.onStreamChunk?.(text);
-        return { recipe: text, engine: 'server-fallback' };
-      }
-    } catch {
-      // Fall through to Firebase AI Logic formatted error
-    }
     throw new Error(
       formatFirebaseAIError(firebaseErr, 'Não foi possível gerar a sugestão de refeição agora.')
     );
