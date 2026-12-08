@@ -817,6 +817,8 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         results.syncedStudentIds.length === validStudents.length &&
         results.syncedExerciseIds.length === validExercises.length &&
         results.syncedTemplateIds.length === validTemplates.length &&
+        exDeleteResults.every((item) => item.res.ok) &&
+        tplDeleteResults.every((item) => item.res.ok) &&
         (!mainStore || results.mainSynced);
 
       return sendJson(res, overallOk ? 200 : 503, {

@@ -2279,6 +2279,28 @@ let quotaCooldownMs = readPersistedQuotaBackoffMs();
 let quotaProbeTimer: number | null = null;
 const SDK_WRITE_DEGRADED_COOLDOWN_MS = 60_000;
 let sdkWriteDegradedUntil = 0;
+let vercelKvPrimaryStorage: boolean | null = null;
+let storageModeCheck: Promise<boolean> | null = null;
+
+const isVercelKvPrimaryStorage = (): Promise<boolean> => {
+  if (vercelKvPrimaryStorage !== null) return Promise.resolve(vercelKvPrimaryStorage);
+  if (storageModeCheck) return storageModeCheck;
+
+  storageModeCheck = safeFetchApiJson<{ ok?: boolean; backend?: string }>('/api/status?action=storage')
+    .then(({ ok, data }) => {
+      if (ok && data?.ok) {
+        vercelKvPrimaryStorage = data.backend === 'vercel-kv';
+      }
+      return vercelKvPrimaryStorage === true;
+    })
+    .finally(() => {
+      storageModeCheck = null;
+    });
+
+  return storageModeCheck;
+};
+
+void isVercelKvPrimaryStorage();
 
 export type SyncStatusPhase = 'idle' | 'syncing' | 'synced' | 'offline' | 'quota';
 export interface SyncStatus {
@@ -4360,7 +4382,10 @@ const withWriteTimeout = async <T>(promise: Promise<T>, timeoutMs = 15_000): Pro
 };
 
 const shouldBypassSdkWrites = (): boolean =>
-  isFirestoreSdkUnavailable() || isQuotaSaverModeEnabled() || sdkWriteDegradedUntil > Date.now();
+  vercelKvPrimaryStorage === true ||
+  isFirestoreSdkUnavailable() ||
+  isQuotaSaverModeEnabled() ||
+  sdkWriteDegradedUntil > Date.now();
 
 const markSdkWriteDegradedIfTimeoutOrNetwork = (err: unknown): boolean => {
   const msg = err instanceof Error ? err.message.toLowerCase() : String(err || '').toLowerCase();
@@ -6214,7 +6239,7 @@ const attachStoreListeners = (
   detachStoreSdkListeners(true);
   if (token !== storeSubToken) return;
 
-  if (isFirestoreSdkUnavailable() || isQuotaSaverModeEnabled()) {
+  if (vercelKvPrimaryStorage === true || isFirestoreSdkUnavailable() || isQuotaSaverModeEnabled()) {
     if (isQuotaSaverModeEnabled()) {
       void pauseFirestoreNetwork();
     }
@@ -6670,13 +6695,16 @@ export const subscribeToFirebaseStore = (
   const latest = getLatestStore();
   if (latest) onUpdate(latest);
   if (typeof window !== 'undefined') {
-    if (!isRemoteSyncQuotaBlocked()) {
-      attachStoreListeners(myToken, onUpdate, activeFilterStudentId);
-    } else {
-      void pauseFirestoreNetwork();
-      startStoreRestFallbackPolling(onUpdate, activeFilterStudentId, { skipImmediate: true });
-      scheduleQuotaProbe(Math.max(getRemainingQuotaBlockMs(), INITIAL_QUOTA_COOLDOWN_MS) + 2000);
-    }
+    void isVercelKvPrimaryStorage().then(() => {
+      if (myToken !== storeSubToken) return;
+      if (!isRemoteSyncQuotaBlocked()) {
+        attachStoreListeners(myToken, onUpdate, activeFilterStudentId);
+      } else {
+        void pauseFirestoreNetwork();
+        startStoreRestFallbackPolling(onUpdate, activeFilterStudentId, { skipImmediate: true });
+        scheduleQuotaProbe(Math.max(getRemainingQuotaBlockMs(), INITIAL_QUOTA_COOLDOWN_MS) + 2000);
+      }
+    });
   }
   return () => {
     if (activeStoreListenerCallback === onUpdate) {

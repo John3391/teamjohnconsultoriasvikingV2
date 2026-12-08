@@ -161,8 +161,21 @@ export function toFirestoreDocumentFields(obj: Record<string, any>): { fields: R
 
 // Optional Vercel KV / Upstash Redis edge cache helper
 function getKvCredentials(): { url: string; token: string } | null {
-  const url = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL || '';
-  const token = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN || '';
+  const entries = Object.entries(process.env);
+  const prefixedCredentials = entries
+    .filter(([key, value]) => key.endsWith('_KV_REST_API_URL') && Boolean(value))
+    .map(([urlKey, urlValue]) => {
+      const prefix = urlKey.slice(0, -'_KV_REST_API_URL'.length);
+      const tokenValue = process.env[`${prefix}_KV_REST_API_TOKEN`];
+      return tokenValue
+        ? { url: String(urlValue), token: String(tokenValue) }
+        : null;
+    })
+    .filter((credentials): credentials is { url: string; token: string } => Boolean(credentials));
+  const directUrl = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
+  const directToken = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
+  const url = directUrl || (prefixedCredentials.length === 1 ? prefixedCredentials[0].url : '');
+  const token = directToken || (prefixedCredentials.length === 1 ? prefixedCredentials[0].token : '');
   if (!url || !token) return null;
   return { url: url.replace(/\/$/, ''), token };
 }
@@ -170,6 +183,14 @@ function getKvCredentials(): { url: string; token: string } | null {
 export function hasKvConfigured(): boolean {
   return Boolean(getKvCredentials());
 }
+
+const isKvTombstone = (value: unknown): boolean =>
+  Boolean(value && typeof value === 'object' && (value as Record<string, unknown>).__tjKvDeleted === true);
+
+const isKvBackedCollection = (collectionName: string): boolean =>
+  ['students', 'pending_students', 'exercise_library', 'workout_templates', 'team_config'].includes(
+    collectionName
+  );
 
 async function fetchWithTimeout(
   url: string,
@@ -240,6 +261,67 @@ async function kvDelete(key: string): Promise<boolean> {
   try {
     const res = await fetchWithTimeout(
       `${kv.url}/del/${encodeURIComponent(key)}`,
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${kv.token}` },
+      },
+      5000
+    );
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function kvGetSetMembers(key: string): Promise<string[] | null> {
+  const kv = getKvCredentials();
+  if (!kv) return null;
+  try {
+    const res = await fetchWithTimeout(
+      `${kv.url}/smembers/${encodeURIComponent(key)}`,
+      { headers: { Authorization: `Bearer ${kv.token}` } },
+      5000
+    );
+    if (!res.ok) return null;
+    const data = (await res.json()) as { result?: unknown };
+    return Array.isArray(data?.result) ? data.result.map(String) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function kvAddSetMembers(key: string, members: string[]): Promise<boolean> {
+  if (members.length === 0) return true;
+  const kv = getKvCredentials();
+  if (!kv) return false;
+  for (let start = 0; start < members.length; start += 25) {
+    try {
+      const encodedMembers = members
+        .slice(start, start + 25)
+        .map(encodeURIComponent)
+        .join('/');
+      const res = await fetchWithTimeout(
+        `${kv.url}/sadd/${encodeURIComponent(key)}/${encodedMembers}`,
+        {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${kv.token}` },
+        },
+        5000
+      );
+      if (!res.ok) return false;
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}
+
+async function kvRemoveSetMember(key: string, member: string): Promise<boolean> {
+  const kv = getKvCredentials();
+  if (!kv) return false;
+  try {
+    const res = await fetchWithTimeout(
+      `${kv.url}/srem/${encodeURIComponent(key)}/${encodeURIComponent(member)}`,
       {
         method: 'POST',
         headers: { Authorization: `Bearer ${kv.token}` },
@@ -383,7 +465,7 @@ export async function readDocWithCache<T = Record<string, any>>(
   const cacheKey = `doc:${collectionName}:${docId}`;
 
   // 1. Check warm-instance memory cache and negative 404 cache unless forced bypass
-  if (!options?.bypassMemory) {
+  if (!options?.bypassMemory && !hasKvConfigured()) {
     const mem = getFreshMemory<T>(cacheKey);
     if (mem) {
       return { ok: true, data: mem, source: 'memory-cache' };
@@ -405,6 +487,9 @@ export async function readDocWithCache<T = Record<string, any>>(
     // 2. Check Vercel KV / Upstash Redis first if configured (ultra-fast, zero Firestore quota cost)
     if (hasKvConfigured()) {
       const kvData = await kvGetJson<T>(cacheKey);
+      if (isKvTombstone(kvData)) {
+        return { ok: true, data: null, source: 'vercel-kv' };
+      }
       if (kvData) {
         setMemory(cacheKey, kvData);
         return { ok: true, data: kvData, source: 'vercel-kv' };
@@ -522,7 +607,7 @@ export async function listCollectionWithCache<T = Record<string, any>>(
 ): Promise<FirestoreReadResult<T[]>> {
   const cacheKey = `col:${collectionName}`;
 
-  if (!options?.bypassMemory) {
+  if (!options?.bypassMemory && !hasKvConfigured()) {
     const mem = getFreshMemory<T[]>(cacheKey);
     if (mem) {
       return { ok: true, data: mem, source: 'memory-cache' };
@@ -538,10 +623,53 @@ export async function listCollectionWithCache<T = Record<string, any>>(
 
   const job = (async (): Promise<FirestoreReadResult<T[]>> => {
     if (hasKvConfigured()) {
-      const kvData = await kvGetJson<T[]>(cacheKey);
-      if (Array.isArray(kvData) && kvData.length > 0) {
-        setMemory(cacheKey, kvData);
-        return { ok: true, data: kvData, source: 'vercel-kv' };
+      const indexedIds = await kvGetSetMembers(`colids:${collectionName}`);
+      if (indexedIds && indexedIds.length > 0) {
+        const records = await runWithConcurrency(indexedIds, 8, async (id) =>
+          readDocWithCache<T>(collectionName, id)
+        );
+        const cachedDocs = records
+          .map((record) => record.data)
+          .filter((record): record is T => Boolean(record) && !isKvTombstone(record));
+        setMemory(cacheKey, cachedDocs);
+        return { ok: true, data: cachedDocs, source: 'vercel-kv' };
+      }
+
+      const kvData = await kvGetJson<unknown[]>(cacheKey);
+      if (Array.isArray(kvData)) {
+        let cachedDocs: T[];
+        if (kvData.every((item) => typeof item === 'string')) {
+          await kvAddSetMembers(`colids:${collectionName}`, kvData as string[]);
+          const records = await runWithConcurrency(kvData as string[], 8, async (id) =>
+            readDocWithCache<T>(collectionName, id)
+          );
+          cachedDocs = records
+            .map((record) => record.data)
+            .filter((record): record is T => Boolean(record) && !isKvTombstone(record));
+        } else {
+          cachedDocs = kvData.filter(
+            (item): item is T =>
+              Boolean(item) &&
+              typeof item === 'object' &&
+              !isKvTombstone(item) &&
+              (item as Record<string, unknown>).__tjKvDeleted !== true
+          );
+          const legacyDocs = cachedDocs
+            .map((item) => ({
+              id: String((item as Record<string, any>)?.id || (item as Record<string, any>)?._docId || ''),
+              data: item,
+            }))
+            .filter((item) => item.id);
+          const ids = legacyDocs.map((item) => item.id);
+          const docWrites = await runWithConcurrency(legacyDocs, 8, ({ id, data }) =>
+            kvSetJson(`doc:${collectionName}:${id}`, data)
+          );
+          if (legacyDocs.length === cachedDocs.length && docWrites.every(Boolean)) {
+            await kvAddSetMembers(`colids:${collectionName}`, ids);
+          }
+        }
+        setMemory(cacheKey, cachedDocs);
+        return { ok: true, data: cachedDocs, source: 'vercel-kv' };
       }
     }
 
@@ -628,7 +756,23 @@ export async function listCollectionWithCache<T = Record<string, any>>(
       resetServerFirestoreQuota();
       setMemory(cacheKey, docs);
       if (hasKvConfigured()) {
-        void kvSetJson(cacheKey, docs);
+        const docWrites = await runWithConcurrency(docs, 8, async (docData) => {
+          const id =
+            (docData as Record<string, any>)?.id ||
+            (docData as Record<string, any>)?._docId;
+          return id
+            ? kvSetJson(`doc:${collectionName}:${String(id)}`, docData)
+            : false;
+        });
+        if (docWrites.every(Boolean)) {
+          const ids = docs
+            .map((docData) =>
+              String((docData as Record<string, any>)?.id || (docData as Record<string, any>)?._docId || '')
+            )
+            .filter(Boolean);
+          await kvSetJson(cacheKey, ids);
+          await kvAddSetMembers(`colids:${collectionName}`, ids);
+        }
       }
       return { ok: true, data: docs, source: 'firestore' };
     } catch (err: any) {
@@ -646,6 +790,39 @@ export async function listCollectionWithCache<T = Record<string, any>>(
 
   inFlightListPromises.set(flightKey, job);
   return job;
+}
+
+async function getCollectionIdsForKv(
+  collectionName: string
+): Promise<{ ids: string[]; needsSeed: boolean } | null> {
+  const indexKey = `colids:${collectionName}`;
+  const indexedIds = await kvGetSetMembers(indexKey);
+  if (indexedIds && indexedIds.length > 0) return { ids: indexedIds, needsSeed: false };
+
+  const cachedIds = await kvGetJson<unknown[]>(`col:${collectionName}`);
+  if (Array.isArray(cachedIds)) {
+    return {
+      ids: cachedIds
+        .map((item) =>
+          typeof item === 'string'
+            ? item
+            : String((item as Record<string, any>)?.id || (item as Record<string, any>)?._docId || '')
+        )
+        .filter(Boolean),
+      needsSeed: true,
+    };
+  }
+
+  const collection = await listCollectionWithCache<Record<string, any>>(collectionName);
+  if (collection.source !== 'firestore' && collection.source !== 'vercel-kv') return null;
+  return Array.isArray(collection.data)
+    ? {
+        ids: collection.data
+          .map((item) => String(item?.id || item?._docId || ''))
+          .filter(Boolean),
+        needsSeed: true,
+      }
+    : null;
 }
 
 export interface FirestoreWriteResult {
@@ -676,13 +853,18 @@ export async function writeDocWithCache(
       collectionName === 'workout_templates'
     ) {
       const colKey = `col:${collectionName}`;
-      const existingList = (await kvGetJson<Record<string, any>[]>(colKey)) || [];
-      const idx = existingList.findIndex((s) => (s?.id || s?._docId) === docId);
-      const nextList =
-        idx >= 0
-          ? existingList.map((s, i) => (i === idx ? data : s))
-          : [...existingList, data];
-      void kvSetJson(colKey, nextList);
+      const collectionIndex = await getCollectionIdsForKv(collectionName);
+      if (collectionIndex) {
+        const ids = Array.from(new Set([...collectionIndex.ids, docId]));
+        const indexSeeded = collectionIndex.needsSeed
+          ? await kvAddSetMembers(`colids:${collectionName}`, collectionIndex.ids)
+          : true;
+        const indexSynced = await kvAddSetMembers(`colids:${collectionName}`, [docId]);
+        const collectionSynced = await kvSetJson(colKey, ids);
+        kvSynced = indexSeeded && indexSynced && collectionSynced && kvSynced;
+      } else {
+        kvSynced = false;
+      }
     }
   }
 
@@ -705,10 +887,14 @@ export async function writeDocWithCache(
 
   if (options?.skipFirestore) {
     return {
-      ok: true,
+      ok: kvSynced,
       firestoreSynced: false,
       kvSynced,
     };
+  }
+
+  if (kvSynced && hasKvConfigured() && isKvBackedCollection(collectionName)) {
+    return { ok: true, firestoreSynced: false, kvSynced: true };
   }
 
   const incomingSig = docDedupSignature(data);
@@ -787,9 +973,9 @@ export async function writeDocWithCache(
           ? `Documento ou banco Firestore não encontrado (HTTP 404 · db: ${cfg.firestoreDatabaseId}).`
           : txt.slice(0, 300);
       return {
-        ok: true, // Memory/disk cache succeeded on server
+        ok: kvSynced,
         firestoreSynced: false,
-        kvSynced: true,
+        kvSynced,
         quotaExceeded: isQuota,
         error: friendlyError,
       };
@@ -805,9 +991,9 @@ export async function writeDocWithCache(
     };
   } catch (err: any) {
     return {
-      ok: true, // Memory/disk cache succeeded on server
+      ok: kvSynced,
       firestoreSynced: false,
-      kvSynced: true,
+      kvSynced,
       error: err?.message || 'Erro de rede ao gravar no Firestore.',
     };
   }
@@ -819,6 +1005,32 @@ export async function deleteDocWithCache(
   options?: { skipFirestore?: boolean }
 ): Promise<FirestoreWriteResult> {
   const cacheKey = `doc:${collectionName}:${docId}`;
+
+  let kvSynced = false;
+  if (hasKvConfigured()) {
+    if (
+      collectionName === 'students' ||
+      collectionName === 'pending_students' ||
+      collectionName === 'exercise_library' ||
+      collectionName === 'workout_templates'
+    ) {
+      const colKey = `col:${collectionName}`;
+      const collectionIndex = await getCollectionIdsForKv(collectionName);
+      if (collectionIndex) {
+        const ids = collectionIndex.ids.filter((id) => id !== docId);
+        kvSynced = await kvSetJson(cacheKey, { __tjKvDeleted: true });
+        const indexSeeded = collectionIndex.needsSeed
+          ? await kvAddSetMembers(`colids:${collectionName}`, collectionIndex.ids)
+          : true;
+        const indexUpdated = await kvRemoveSetMember(`colids:${collectionName}`, docId);
+        const collectionSynced = await kvSetJson(colKey, ids);
+        kvSynced = indexSeeded && indexUpdated && collectionSynced && kvSynced;
+      }
+    } else {
+      kvSynced = await kvSetJson(cacheKey, { __tjKvDeleted: true });
+    }
+  }
+
   memoryCache.delete(cacheKey);
   lastConfirmedFirestoreDocJson.delete(cacheKey);
 
@@ -838,35 +1050,12 @@ export async function deleteDocWithCache(
     }
   }
 
-  let kvSynced = false;
-  if (hasKvConfigured()) {
-    const kv = getKvCredentials();
-    if (kv) {
-      try {
-        const res = await fetch(`${kv.url}/del/${encodeURIComponent(cacheKey)}`, {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${kv.token}` },
-        });
-        kvSynced = res.ok;
-      } catch {}
-    }
-    if (
-      collectionName === 'students' ||
-      collectionName === 'pending_students' ||
-      collectionName === 'exercise_library' ||
-      collectionName === 'workout_templates'
-    ) {
-      const colKey = `col:${collectionName}`;
-      const existingList = (await kvGetJson<Record<string, any>[]>(colKey)) || [];
-      void kvSetJson(
-        colKey,
-        existingList.filter((s) => (s?.id || s?._docId) !== docId)
-      );
-    }
+  if (options?.skipFirestore) {
+    return { ok: kvSynced, firestoreSynced: false, kvSynced };
   }
 
-  if (options?.skipFirestore) {
-    return { ok: true, firestoreSynced: false, kvSynced };
+  if (kvSynced && hasKvConfigured() && isKvBackedCollection(collectionName)) {
+    return { ok: true, firestoreSynced: false, kvSynced: true };
   }
 
   if (isServerFirestoreQuotaBlocked()) {
@@ -921,18 +1110,18 @@ export async function deleteDocWithCache(
     if (!res.ok) {
       const txt = await res.text();
       return {
-        ok: true,
+        ok: kvSynced,
         firestoreSynced: false,
-        kvSynced: true,
+        kvSynced,
         error: txt.slice(0, 300),
       };
     }
     return { ok: true, firestoreSynced: true, kvSynced };
   } catch (err: any) {
     return {
-      ok: true,
+      ok: kvSynced,
       firestoreSynced: false,
-      kvSynced: true,
+      kvSynced,
       error: err?.message || 'Erro de rede ao excluir no Firestore.',
     };
   }

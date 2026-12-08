@@ -20,6 +20,13 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     : req.query?.action;
 
   try {
+    if (action === 'storage') {
+      return sendJson(res, 200, {
+        ok: true,
+        backend: hasKvConfigured() ? 'vercel-kv' : 'firestore',
+      });
+    }
+
     if (action === 'quota') {
       return sendJson(res, 200, {
         ok: true,
