@@ -1650,6 +1650,8 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
       },
       {
         immediate: options?.immediate,
+        // Keep coach edits local until the explicit save-and-deliver action.
+        deferRemoteSync: !readOnly && !studentHomeEmbedded,
       }
     );
     if (updatedStore) {

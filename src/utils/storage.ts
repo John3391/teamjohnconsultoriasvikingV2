@@ -2155,6 +2155,7 @@ const normalizeStudentRecord = (
 
 const UNSYNCED_FLAG_KEY = 'tj_local_unsynced_v1';
 const UNSYNCED_STUDENTS_KEY = 'tj_local_unsynced_students_v1';
+const DEFERRED_WORKOUT_STUDENTS_KEY = 'tj_deferred_workout_students_v1';
 const UNSYNCED_LIB_KEY = 'tj_local_unsynced_lib_v1';
 const UNSYNCED_TEMPLATES_KEY = 'tj_local_unsynced_templates_v1';
 const CHAT_OUTBOX_KEY = 'tj_chat_outbox_v1';
@@ -2910,6 +2911,38 @@ const writeUnsyncedStudentIds = (ids: Set<string>) => {
       localStorage.setItem(UNSYNCED_STUDENTS_KEY, JSON.stringify(Array.from(ids)));
     }
   } catch {}
+};
+
+const readDeferredWorkoutStudentIds = (): Set<string> => {
+  try {
+    const raw = localStorage.getItem(DEFERRED_WORKOUT_STUDENTS_KEY);
+    if (!raw) return new Set();
+    const ids = JSON.parse(raw);
+    return Array.isArray(ids) ? new Set(ids.filter((id) => typeof id === 'string')) : new Set();
+  } catch {
+    return new Set();
+  }
+};
+
+const writeDeferredWorkoutStudentIds = (ids: Set<string>) => {
+  try {
+    if (ids.size === 0) {
+      localStorage.removeItem(DEFERRED_WORKOUT_STUDENTS_KEY);
+    } else {
+      localStorage.setItem(DEFERRED_WORKOUT_STUDENTS_KEY, JSON.stringify(Array.from(ids)));
+    }
+  } catch {}
+};
+
+const clearDeferredWorkoutStudentIds = (studentIds: string[]) => {
+  const deferredIds = readDeferredWorkoutStudentIds();
+  let changed = false;
+  studentIds.forEach((id) => {
+    changed = deferredIds.delete(id) || changed;
+  });
+  if (changed) {
+    writeDeferredWorkoutStudentIds(deferredIds);
+  }
 };
 
 interface UnsyncedLibState {
@@ -3828,6 +3861,7 @@ const buildMergedRemoteStore = (
     }
   })();
   const unsyncedStudentIds = readUnsyncedStudentIds();
+  const deferredWorkoutStudentIds = readDeferredWorkoutStudentIds();
   const persistedDeletedIds = readPersistedDeletedStudentIds();
   const isStudentDeleted = (id: string) =>
     pendingDeletedStudentIds.has(id) ||
@@ -3964,6 +3998,10 @@ const buildMergedRemoteStore = (
     if (isStudentDeleted(id)) return;
     if (localSt.photo) {
       rememberStudentPhoto(id, localSt.photo);
+    }
+    if (deferredWorkoutStudentIds.has(id)) {
+      setMergedStudent(localSt);
+      return;
     }
     const pendingStudent = pendingStudentMap.get(id);
     if (pendingStudent) {
@@ -6706,7 +6744,13 @@ const scheduleRemoteFlush = (immediate?: boolean) => {
 export const updateStudentInStore = (
   studentId: string,
   mutator: (draft: Student) => Student | void,
-  options?: { immediate?: boolean; force?: boolean; skipRemoteSync?: boolean; skipUpdatedAt?: boolean }
+  options?: {
+    immediate?: boolean;
+    force?: boolean;
+    skipRemoteSync?: boolean;
+    deferRemoteSync?: boolean;
+    skipUpdatedAt?: boolean;
+  }
 ): TeamStore => {
   const prevStore = getLatestStore();
   const nowIso = new Date().toISOString();
@@ -6734,11 +6778,17 @@ export const updateStudentInStore = (
     students: updatedStudents,
   };
 
-  if (options?.skipRemoteSync) {
+  if (options?.skipRemoteSync || options?.deferRemoteSync) {
     persistLocalStoreSnapshot(nextStore, false);
+    if (options.deferRemoteSync) {
+      const deferredIds = readDeferredWorkoutStudentIds();
+      deferredIds.add(studentId);
+      writeDeferredWorkoutStudentIds(deferredIds);
+    }
     return nextStore;
   }
 
+  clearDeferredWorkoutStudentIds([studentId]);
   storeMutationSeq += 1;
   pendingStudentMap.set(studentId, updatedStudent);
   persistLocalStoreSnapshot(nextStore, false, [studentId]);
@@ -7229,6 +7279,7 @@ export const updateStudentsBatchInStore = (
   const configChanged = typeof options?.bumpPubm === 'number' && options.bumpPubm !== prevStore.pubm;
   if (changedIds.length === 0 && !configChanged) return prevStore;
 
+  clearDeferredWorkoutStudentIds(changedIds);
   const nextStore: TeamStore = {
     ...prevStore,
     ...(typeof options?.bumpPubm === 'number' ? { pubm: options.bumpPubm } : {}),
@@ -7262,6 +7313,7 @@ export const deleteStudentFromStore = (studentId: string): TeamStore => {
   const unsynced = readUnsyncedStudentIds();
   unsynced.delete(studentId);
   writeUnsyncedStudentIds(unsynced);
+  clearDeferredWorkoutStudentIds([studentId]);
 
   persistLocalStoreSnapshot(nextStore, true);
   void safeFetchApiJson(
@@ -7796,6 +7848,7 @@ export const saveStore = (store: TeamStore, options?: { immediate?: boolean }): 
   }
 
   storeMutationSeq += 1;
+  clearDeferredWorkoutStudentIds(changedIds);
   modifiedStudents.forEach((st, id) => {
     pendingStudentMap.set(id, st);
     clearPersistedDeletedStudentId(id);
