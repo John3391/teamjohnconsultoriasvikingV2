@@ -4,6 +4,8 @@
 - O aluno pode escolher entre ver todas as semanas ou apenas a semana atual.
 - Semanas concluídas ficam minimizadas por padrão e podem ser expandidas.
 - O histórico de novidades passa a ficar disponível dentro do aplicativo.
+- Correção na confirmação do salvamento do treino quando já há uma sincronização em andamento.
+- Aba interna de novidades removida para simplificar a navegação; a ação “Atualizar App” continua disponível.
 
 ## 2026-12-07 — Sincronização e entrega de treinos
 - Melhorias na sincronização de dados e na priorização do armazenamento.

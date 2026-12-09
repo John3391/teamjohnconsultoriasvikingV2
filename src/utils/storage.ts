@@ -5772,7 +5772,16 @@ const scheduleRetryBackoffIfOnline = () => {
 
 const flushPendingStoreSyncInternal = async (allowFollowup: boolean): Promise<boolean> => {
   if (inFlightSyncPromise) {
-    return inFlightSyncPromise;
+    const activeFlush = inFlightSyncPromise;
+    if (storeMutationSeq <= activeFlushStartSeq || !hasPendingStoreWork()) {
+      return activeFlush;
+    }
+
+    followupFlushNeeded = true;
+    return activeFlush.then((ok) => {
+      if (!ok || !hasPendingStoreWork()) return ok;
+      return flushPendingStoreSyncInternal(allowFollowup);
+    });
   }
 
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {

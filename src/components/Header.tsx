@@ -32,7 +32,6 @@ import { StoreSyncFootprint } from '../utils/firebaseQuota';
 import { appConfirm } from './AppDialogHost';
 import { PWAInstallButton } from './PWAInstallButton';
 import { FirebaseQuotaWidget } from './FirebaseQuotaWidget';
-import { UpdatesModal } from './UpdatesModal';
 
 interface HeaderProps {
   title: string;
@@ -131,7 +130,6 @@ export const Header: React.FC<HeaderProps> = ({
   const [showNotifications, setShowNotifications] = useState(false);
   const [showToolsMenu, setShowToolsMenu] = useState(false);
   const [showQuotaPopover, setShowQuotaPopover] = useState(false);
-  const [showUpdatesModal, setShowUpdatesModal] = useState(false);
   const [browserNotifPerm, setBrowserNotifPerm] = useState<NotificationPermission | 'unsupported'>(() => {
     if (typeof Notification === 'undefined') return 'unsupported';
     return Notification.permission;
@@ -642,16 +640,6 @@ export const Header: React.FC<HeaderProps> = ({
       <div className="hidden xl:flex items-center gap-1.5 2xl:gap-2 shrink-0">
         <PWAInstallButton variant="compact" />
 
-        <button
-          type="button"
-          onClick={() => setShowUpdatesModal(true)}
-          className="flex items-center gap-1.5 px-2.5 2xl:px-3 min-h-[40px] rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c] hover:text-[#d9ac3c] transition-colors text-xs font-semibold cursor-pointer whitespace-nowrap"
-          title="Ver histórico de novidades do aplicativo"
-        >
-          <Sparkles className="w-4 h-4 text-[#d9ac3c]" />
-          <span>Novidades</span>
-        </button>
-
         {updateAvailable && onApplyAppUpdate && (
           <button
             type="button"
@@ -828,18 +816,6 @@ export const Header: React.FC<HeaderProps> = ({
               </button>
             </div>
 
-            <button
-              type="button"
-              onClick={() => {
-                setShowToolsMenu(false);
-                setShowUpdatesModal(true);
-              }}
-              className="w-full flex items-center gap-2.5 px-3 py-2.5 min-h-[44px] rounded-xl bg-[#211312] border border-[#d9ac3c]/50 text-[#f2e8d2] hover:border-[#d9ac3c] text-xs font-semibold cursor-pointer text-left"
-            >
-              <Sparkles className="w-4 h-4 text-[#d9ac3c] shrink-0" />
-              <span>Novidades e atualizações</span>
-            </button>
-
             {updateAvailable && onApplyAppUpdate && (
               <button
                 type="button"
@@ -973,7 +949,6 @@ export const Header: React.FC<HeaderProps> = ({
           </div>
         )}
       </div>
-      {showUpdatesModal && <UpdatesModal onClose={() => setShowUpdatesModal(false)} />}
     </header>
   );
 };
