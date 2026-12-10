@@ -3162,7 +3162,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
         delete x.wl;
         delete x.wlCustom;
       }
-    });
+    }, { immediate: readOnly });
   };
 
   const handleUpdateAccessoryDetails = (
@@ -3195,7 +3195,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
         weekIndex: weekIdx,
         tab: x.d,
       });
-    });
+    }, { immediate: readOnly });
   };
 
   const handleUpdateTargetLoadGoal = (
@@ -3212,7 +3212,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
         delete x.targetLoadGoal;
       }
       x.ku = new Date().toISOString();
-    });
+    }, { immediate: readOnly });
   };
 
   const handleUpdateExerciseTrainingNotes = (
