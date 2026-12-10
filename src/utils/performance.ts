@@ -130,12 +130,58 @@ export interface UnifiedPerformanceSession {
   e1rm: number;
   tonnageKg: number;
   avgRpe: number | null;
-  source: 'log' | 'workout';
+  source: 'log' | 'workout' | 'assessment';
   weekIndex?: number;
   notes?: string;
 }
 
 const VALID_DATE_RE = /^\d{4}-\d{2}-\d{2}/;
+
+export const recordLoadAssessment = (
+  student: Student,
+  liftName: string,
+  loadKg: number,
+  dateISO = iso(new Date())
+): void => {
+  const date = String(dateISO).slice(0, 10);
+  const dateValue = new Date(`${date}T00:00:00.000Z`);
+  if (
+    !liftName.trim() ||
+    !Number.isFinite(loadKg) ||
+    loadKg <= 0 ||
+    !VALID_DATE_RE.test(date) ||
+    Number.isNaN(dateValue.getTime()) ||
+    dateValue.toISOString().slice(0, 10) !== date
+  ) {
+    return;
+  }
+
+  const roundedLoad = Math.round(loadKg * 10) / 10;
+  const logs = Array.isArray(student.logs) ? [...student.logs] : [];
+  const existingIndex = logs.findIndex(
+    (log) =>
+      log.source === 'assessment' &&
+      log.d === date &&
+      log.l.trim().toLowerCase() === liftName.trim().toLowerCase()
+  );
+  const assessment = {
+    d: date,
+    l: liftName.trim(),
+    k: roundedLoad,
+    r: 1,
+    source: 'assessment' as const,
+  };
+
+  if (existingIndex >= 0) {
+    logs[existingIndex] = { ...logs[existingIndex], ...assessment };
+  } else {
+    logs.push(assessment);
+  }
+
+  logs.sort((a, b) => a.d.localeCompare(b.d) || a.l.localeCompare(b.l));
+  student.rm = { ...(student.rm || {}), [liftName.trim()]: roundedLoad };
+  student.logs = logs;
+};
 
 export const resolveWeekReferenceDate = (
   student: Student,
@@ -573,7 +619,10 @@ export const extractUnifiedExerciseSessions = (
     const sets = Math.max(1, Math.round(Number(log.sets) || 1));
     const weight = Number(log.k) || 0;
     const est = Math.round(e1(weight, reps) * 10) / 10;
-    manualKeys.add(`${dateISO}::${log.l.trim().toLowerCase()}`);
+    const isAssessment = log.source === 'assessment';
+    if (!isAssessment) {
+      manualKeys.add(`${dateISO}::${log.l.trim().toLowerCase()}`);
+    }
 
     sessions.push({
       dateISO,
@@ -582,9 +631,9 @@ export const extractUnifiedExerciseSessions = (
       reps,
       sets,
       e1rm: est,
-      tonnageKg: Math.round(weight * reps * sets),
+      tonnageKg: isAssessment ? 0 : Math.round(weight * reps * sets),
       avgRpe: null,
-      source: 'log',
+      source: isAssessment ? 'assessment' : 'log',
       weekIndex: log.weekIndex,
       notes: log.notes,
     });

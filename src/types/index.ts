@@ -214,7 +214,7 @@ export interface LogEntry {
   r: number; // reps (0 for subjective daily entries)
   sets?: number; // sets performed
   kind?: 'lift' | 'diario'; // Entry discriminator
-  source?: 'accessory' | 'workout' | 'manual'; // Origin of log record
+  source?: 'accessory' | 'workout' | 'manual' | 'assessment'; // Origin of log record
   weekIndex?: number; // Optional week index
   tab?: string; // Optional workout tab label (A, B, C...)
   sleepQuality?: number; // 1-5 subjective sleep quality

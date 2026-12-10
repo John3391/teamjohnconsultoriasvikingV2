@@ -131,6 +131,7 @@ const aggregateMonth = (
     (s) =>
       s.dateISO.startsWith(yearMonth) &&
       s.weight > 0 &&
+      s.source !== 'assessment' &&
       !(s.source === 'workout' && s.tonnageKg === 0)
   );
 
@@ -144,7 +145,7 @@ const aggregateMonth = (
 
   const totalVolumeKg = Math.round(
     sessions
-      .filter((s) => s.dateISO.startsWith(yearMonth))
+      .filter((s) => s.dateISO.startsWith(yearMonth) && s.source !== 'assessment')
       .reduce((acc, s) => acc + (s.tonnageKg || 0), 0)
   );
 

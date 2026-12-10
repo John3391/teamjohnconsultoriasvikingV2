@@ -6,6 +6,7 @@
 - O histórico de novidades passa a ficar disponível dentro do aplicativo.
 - Correção na confirmação do salvamento do treino quando já há uma sincronização em andamento.
 - Aba interna de novidades removida para simplificar a navegação; a ação “Atualizar App” continua disponível.
+- Cabeçalho mais compacto em telas intermediárias para evitar cortes no título.
 
 ## 2026-12-07 — Sincronização e entrega de treinos
 - Melhorias na sincronização de dados e na priorização do armazenamento.

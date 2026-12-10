@@ -522,6 +522,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
   >('semanas');
   const [showDeliveryDetails, setShowDeliveryDetails] = useState<boolean>(false);
   const [isEmbeddedWorkoutExpanded, setIsEmbeddedWorkoutExpanded] = useState<boolean>(false);
+  const [expandedWorkoutWeekIndex, setExpandedWorkoutWeekIndex] = useState<number | null>(null);
   const [calendarYear, setCalendarYear] = useState<number>(new Date().getFullYear());
   const [calendarMonth, setCalendarMonth] = useState<number>(new Date().getMonth());
   const [calendarModalDate, setCalendarModalDate] = useState<string | null>(null);
@@ -537,7 +538,6 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
     'published_only'
   );
   const [expandedLogWeeks, setExpandedLogWeeks] = useState<Record<number, boolean>>({});
-  const [expandedCompletedWeeks, setExpandedCompletedWeeks] = useState<Record<number, boolean>>({});
   const studentWeeksVisibilityKey = `tj_student_weeks_visibility_v1_${student.id}`;
   const [showAllStudentWeeks, setShowAllStudentWeeks] = useState<boolean>(() => {
     try {
@@ -547,7 +547,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
     }
   });
   useEffect(() => {
-    setExpandedCompletedWeeks({});
+    setExpandedWorkoutWeekIndex(null);
     try {
       setShowAllStudentWeeks(localStorage.getItem(studentWeeksVisibilityKey) !== 'current');
     } catch {
@@ -6495,15 +6495,18 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
 
           {/* Responsive Grid of Viking Parchment Workout Folders ("Pastas Pergaminho Viking") */}
           {displayedWeekEntries.length > 0 && (
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <>
+            <p className="text-[11px] sm:text-xs text-[#ab9a86]">
+              Selecione uma semana para ver os treinos. Apenas uma semana fica aberta por vez.
+            </p>
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 sm:gap-4">
               {visibleWeekEntries.map(({ w, originalIndex }, i) => {
                 const isPrevCycle = i > 0 && visibleWeekEntries[i - 1].w.cy !== w.cy;
                 const weekDivMeta = w.division ? getDivisionMeta(w.division) : null;
                 const wkPct = getWeekPctMetrics(w);
                 const totalExercisesInWeek = w.ex.length;
                 const completedTabsCount = w.tr.filter((L) => Boolean(w.completedTabs?.includes(L))).length;
-                const isCompletedFolderCollapsed =
-                  readOnly && Boolean(w.fin) && !expandedCompletedWeeks[originalIndex];
+                const isWorkoutWeekExpanded = expandedWorkoutWeekIndex === originalIndex;
 
                 return (
                   <React.Fragment key={originalIndex}>
@@ -6518,45 +6521,37 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
 
                     {/* Viking Parchment Folder Card */}
                     <div
-                      onClick={() => {
-                        setActiveWeekIndex(originalIndex);
-                        setActiveTab(w.tr[0] || 'A');
-                      }}
-                      className="viking-folder-wrapper cursor-pointer group"
+                      className="viking-folder-wrapper group"
                     >
                       {/* Folder Top Tab Row */}
-                      <div className="flex items-end justify-between gap-2 pr-1">
-                        <div className="viking-folder-tab max-w-[78%] min-w-0">
-                          <FolderOpen className="w-4 h-4 text-[#e8c056] shrink-0" />
-                          <b className="font-cinzel text-sm sm:text-base text-[#f5ebd3] truncate">
-                            Semana {originalIndex + 1}
-                          </b>
-                          {w.fin && readOnly ? (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setExpandedCompletedWeeks((prev) => ({
-                                  ...prev,
-                                  [originalIndex]: !prev[originalIndex],
-                                }));
-                              }}
-                              aria-expanded={!isCompletedFolderCollapsed}
-                              aria-label={`${isCompletedFolderCollapsed ? 'Expandir' : 'Recolher'} conteúdo da Semana ${originalIndex + 1} concluída`}
-                              className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-300 whitespace-nowrap shrink-0 cursor-pointer"
-                            >
-                              · Concluída
-                              {isCompletedFolderCollapsed ? (
-                                <ChevronDown className="w-3 h-3" />
-                              ) : (
-                                <ChevronUp className="w-3 h-3" />
-                              )}
-                            </button>
-                          ) : w.fin ? (
-                            <span className="text-[10px] font-bold text-emerald-300 whitespace-nowrap shrink-0">
-                              · Concluída
-                            </span>
-                          ) : null}
+                      <div className="flex flex-wrap items-center justify-between gap-1 pr-1">
+                        <div className="viking-folder-tab max-w-full min-w-0">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedWorkoutWeekIndex((previous) =>
+                                previous === originalIndex ? null : originalIndex
+                              )
+                            }
+                            aria-expanded={isWorkoutWeekExpanded}
+                            aria-controls={`workout-week-${originalIndex}`}
+                            className="inline-flex min-w-0 items-center gap-2 text-left cursor-pointer"
+                          >
+                            <FolderOpen className="w-4 h-4 text-[#e8c056] shrink-0" />
+                            <b className="font-cinzel text-sm sm:text-base text-[#f5ebd3] truncate">
+                              Semana {originalIndex + 1}
+                            </b>
+                            {w.fin && (
+                              <span className="text-[10px] font-bold text-emerald-300 whitespace-nowrap shrink-0">
+                                · Concluída
+                              </span>
+                            )}
+                            {isWorkoutWeekExpanded ? (
+                              <ChevronUp className="w-3.5 h-3.5 text-[#d9ac3c] shrink-0" />
+                            ) : (
+                              <ChevronDown className="w-3.5 h-3.5 text-[#d9ac3c] shrink-0" />
+                            )}
+                          </button>
                           {!readOnly && (
                             <button
                               type="button"
@@ -6581,7 +6576,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                         </div>
 
                         {/* Intensity & RPE Wax-Seal Stamp */}
-                        <div className="pb-1.5 flex items-center gap-2 text-[11px] text-[#d8c6a6] tabular-nums shrink-0 whitespace-nowrap">
+                        <div className="ml-auto pb-1.5 flex items-center gap-2 text-[10px] sm:text-[11px] text-[#d8c6a6] tabular-nums shrink-0 whitespace-nowrap">
                           <span className="font-bold text-[#e8c056]">{wkPct.effectivePct}% 1RM</span>
                           <span aria-hidden="true" className="text-[#694c31]">·</span>
                           <span>RPE {w.r}</span>
@@ -6590,8 +6585,9 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
 
                       {/* Aged Parchment Folder Body */}
                       <div
-                        className={`viking-parchment-folder p-4 pt-4.5 flex flex-col justify-between gap-3.5 flex-1 ${
-                          isCompletedFolderCollapsed ? 'hidden' : ''
+                        id={`workout-week-${originalIndex}`}
+                        className={`viking-parchment-folder p-3 sm:p-4 pt-4 flex flex-col justify-between gap-3.5 flex-1 ${
+                          isWorkoutWeekExpanded ? '' : 'hidden'
                         }`}
                       >
                         {/* Corner Viking Bracket Accents (Decorative SVG) */}
@@ -6810,7 +6806,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                         </div>
 
                         {/* Compact Per-Week Log Strip */}
-                        {!isCompletedFolderCollapsed && (w.firstPublishedAt || w.pub || w.firstDeliveredAt || (w.activityLog && w.activityLog.length > 0)) && (() => {
+                        {(w.firstPublishedAt || w.pub || w.firstDeliveredAt || (w.activityLog && w.activityLog.length > 0)) && (() => {
                           const firstPub = w.firstPublishedAt || w.pub;
                           const logEntries = w.activityLog || [];
                           const isLogExpanded = Boolean(expandedLogWeeks[originalIndex]);
@@ -6907,6 +6903,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                 );
               })}
             </div>
+            </>
           )}
         </div>
       )}

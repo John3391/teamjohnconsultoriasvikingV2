@@ -734,6 +734,7 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
 
     const recentMainLiftSessions = unifiedSessions.filter(
       (sess) =>
+        sess.source !== 'assessment' &&
         mainLiftNames.some((l) => sess.liftName.toLowerCase().includes(l.toLowerCase())) &&
         sess.dateISO >= fourWeeksAgoStr
     );
@@ -2428,12 +2429,18 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
                           <td className="py-2 px-2">
                             <span
                               className={`px-2 py-0.5 rounded text-[10px] font-semibold border ${
-                                sess.source === 'workout'
+                                sess.source === 'assessment'
+                                  ? 'bg-sky-500/15 text-sky-300 border-sky-500/40'
+                                  : sess.source === 'workout'
                                   ? 'bg-[#10b981]/15 text-[#10b981] border-[#10b981]/40'
                                   : 'bg-[#d9ac3c]/15 text-[#d9ac3c] border-[#d9ac3c]/40'
                               }`}
                             >
-                              {sess.source === 'workout' ? 'Treino' : 'Manual'}
+                              {sess.source === 'assessment'
+                                ? 'Avaliação'
+                                : sess.source === 'workout'
+                                ? 'Treino'
+                                : 'Manual'}
                             </span>
                           </td>
                           <td className="py-2 px-2 text-[#d9ac3c] font-bold tabular-nums">

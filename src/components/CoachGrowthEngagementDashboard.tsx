@@ -124,13 +124,13 @@ const collectStudentWorkoutDaysByMonth = (
   addDate(student.lastWorkoutDate);
 
   (student.logs || []).forEach((l) => {
-    if (l.kind === 'diario' || l.l === 'Diário de Bordo') return;
+    if (l.kind === 'diario' || l.l === 'Diário de Bordo' || l.source === 'assessment') return;
     addDate(l.d);
   });
 
   const sessions = extractUnifiedExerciseSessions(student, lib);
   sessions.forEach((sess) => {
-    if (sess.sets > 0 || sess.tonnageKg > 0) {
+    if (sess.source !== 'assessment' && (sess.sets > 0 || sess.tonnageKg > 0)) {
       addDate(sess.dateISO);
     }
   });

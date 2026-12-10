@@ -283,6 +283,7 @@ export const WeeklySbdVolumeBarChart: React.FC<WeeklySbdVolumeBarChartProps> = (
 
     const executedEntries: BucketEntry[] = [];
     rangedSessions.forEach((sess) => {
+      if (sess.source === 'assessment') return;
       const vol = sess.tonnageKg || Math.round((sess.weight || 0) * (sess.reps || 1) * (sess.sets || 1));
       if (vol <= 0) return;
       const match = classifySbdLift(sess.liftName);

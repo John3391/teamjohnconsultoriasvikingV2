@@ -39,7 +39,7 @@ interface WeekLiftDetail {
   reps: number;
   sets: number;
   avgRpe: number | null;
-  source: 'log' | 'workout';
+  source: UnifiedPerformanceSession['source'];
   dateISO: string;
   exerciseName: string;
   sessionsInWeek: number;
@@ -201,6 +201,12 @@ const Custom12WeekTooltip: React.FC<CustomTooltipProps> = ({
                 <div className="pl-4 text-[11px] text-[#ab9a86] tabular-nums space-y-0.5">
                   <div className="flex items-center justify-between gap-2">
                     <span>
+                      {detail.source === 'assessment'
+                        ? 'Avaliação'
+                        : detail.source === 'workout'
+                        ? 'Treino'
+                        : 'Registro'}
+                      {' · '}
                       {detail.weight} kg × {detail.reps}{' '}
                       {detail.reps === 1 ? 'rep' : 'reps'}
                       {detail.e1rm > 0 ? ` · e1RM ${detail.e1rm} kg` : ''}

@@ -1631,7 +1631,7 @@ export default function App() {
 
         {/* View Main Wrapper */}
         <main
-          className={`px-2 py-2.5 sm:p-5 md:p-8 max-w-6xl mx-auto ${
+          className={`w-full px-3 py-3 sm:p-5 md:p-8 max-w-6xl mx-auto ${
             currentView === 'chat'
               ? 'pb-[calc(4.5rem+env(safe-area-inset-bottom,0px))] md:pb-4'
               : 'pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] md:pb-12'

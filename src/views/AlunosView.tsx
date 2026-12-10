@@ -14,6 +14,7 @@ import {
   normalizePersonName,
 } from '../utils/storage';
 import { IMAGE_ACCEPT_ATTR, compressImageToDataUrl } from '../utils/imageUpload';
+import { recordLoadAssessment } from '../utils/performance';
 import { Plus, Camera, Edit, Trash2, Calendar, TrendingUp, X, Target, Layers, AlertTriangle, Clock, Tag, Search, Link2, RefreshCw, ClipboardCheck, KeyRound, Phone, Check, Smartphone, CloudUpload, Loader2, StickyNote } from 'lucide-react';
 import { ApplyTemplateModal } from '../components/ApplyTemplateModal';
 import { StudentPasswordResetModal } from '../components/StudentPasswordResetModal';
@@ -316,6 +317,7 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
     const updatedStore = updateStudentInStore(
       editingStudent.id,
       (s) => {
+        const assessmentDate = iso();
         const updatedGoals: NonNullable<Student['rmGoals']> = { ...(s.rmGoals || {}) };
         LIFTS.forEach((L) => {
           updatedGoals[L] = {
@@ -332,6 +334,13 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
         s.tags = editTags;
         s.bw = editBw;
         s.rm = { ...s.rm, ...editRm };
+        LIFTS.forEach((lift) => {
+          const previousLoad = Number(editingStudent.rm?.[lift]) || 0;
+          const assessedLoad = Number(editRm[lift]) || 0;
+          if (assessedLoad > 0 && assessedLoad !== previousLoad) {
+            recordLoadAssessment(s, lift, assessedLoad, assessmentDate);
+          }
+        });
         s.rmTargets = { ...editRmTargets };
         s.rmGoals = updatedGoals;
         s.user = u;

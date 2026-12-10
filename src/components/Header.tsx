@@ -628,7 +628,7 @@ export const Header: React.FC<HeaderProps> = ({
         aria-label="Abrir chat"
       >
         <MessageSquare className="w-4 h-4 text-[#d9ac3c]" />
-        <span className="hidden sm:inline">Chat</span>
+        <span className="hidden 2xl:inline">Chat</span>
         {unreadChatCount > 0 && (
           <span className="absolute -top-1.5 -right-1.5 min-w-[20px] h-5 px-1 rounded-full bg-[#c0261c] text-white font-bold text-[10px] flex items-center justify-center border border-[#d9ac3c] shadow-md leading-none">
             {unreadChatCount > 99 ? '99+' : unreadChatCount}
@@ -790,7 +790,7 @@ export const Header: React.FC<HeaderProps> = ({
           aria-label="Abrir ferramentas e opções rápidas"
         >
           <SlidersHorizontal className="w-4 h-4" />
-          <span className="hidden sm:inline">Ferramentas</span>
+          <span className="hidden 2xl:inline">Ferramentas</span>
           {(updateAvailable || hasPendingSync || syncPhase === 'offline') && !showToolsMenu && (
             <span
               className={`absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full border border-[#0a0505] ${

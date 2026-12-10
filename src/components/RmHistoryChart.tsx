@@ -1,7 +1,10 @@
 import React, { useMemo, useState, useEffect } from 'react';
 import { ExerciseLibraryItem, Student } from '../types';
 import { LIFTS, formatDateBR } from '../utils/calc';
-import { extractUnifiedExerciseSessions } from '../utils/performance';
+import {
+  extractUnifiedExerciseSessions,
+  UnifiedPerformanceSession,
+} from '../utils/performance';
 import {
   ResponsiveContainer,
   LineChart,
@@ -52,7 +55,7 @@ interface DateLiftDetail {
   weight: number;
   reps: number;
   isPR: boolean;
-  source: 'log' | 'workout';
+  source: UnifiedPerformanceSession['source'];
   avgRpe: number | null;
 }
 
@@ -139,7 +142,12 @@ const RmCustomTooltip: React.FC<CustomTooltipProps> = ({
                 <div className="space-y-0.5 pl-4 text-[11px] text-[#ab9a86] tabular-nums">
                   <div className="flex items-center justify-between gap-2">
                     <span>
-                      {detail.source === 'workout' ? 'Treino' : 'Registro'}: {detail.weight} kg ×{' '}
+                      {detail.source === 'assessment'
+                        ? 'Avaliação'
+                        : detail.source === 'workout'
+                        ? 'Treino'
+                        : 'Registro'}
+                      : {detail.weight} kg ×{' '}
                       {detail.reps}
                       {detail.isPR ? ' · Novo PR' : ''}
                     </span>
@@ -238,7 +246,7 @@ export const RmHistoryChart: React.FC<RmHistoryChartProps> = ({
           bestRaw: number;
           bestWeight: number;
           bestReps: number;
-          source: 'log' | 'workout';
+          source: UnifiedPerformanceSession['source'];
           avgRpe: number | null;
         }
       >
