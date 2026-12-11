@@ -34,7 +34,6 @@ import { CumulativeLoadDashboard } from '../components/CumulativeLoadDashboard';
 import { WeeklyCheckpointCard } from '../components/WeeklyCheckpointCard';
 import { StudentPlanSummaryCard } from '../components/StudentPlanSummaryCard';
 import { AthleteNotesSection } from '../components/AthleteNotesSection';
-import { PeriodizacaoView } from './PeriodizacaoView';
 import {
   AlertTriangle,
   Bell,
@@ -281,12 +280,14 @@ export const InicioView: React.FC<InicioViewProps> = ({
     });
     return pendingIdx >= 0 ? pendingIdx : 0;
   })();
+  const nextTabExerciseCount = activeWeek
+    ? activeWeek.ex.filter((exercise) => exercise.d === smartNextTab).length
+    : 0;
 
   return (
     <div className="space-y-3 sm:space-y-4 animate-fade-in">
-      {/* Slim Hero Welcome Card + 1-Tap Workout Launcher */}
-      <div className="card-viking p-3.5 sm:p-5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 sm:gap-4">
-        <div className="flex items-center gap-3 sm:gap-4 min-w-0 flex-1">
+      <div className="card-viking p-3.5 sm:p-5 flex flex-wrap items-center justify-between gap-3 sm:gap-4">
+        <div className="order-1 flex items-center gap-3 sm:gap-4 min-w-0 flex-1">
           <div className="w-12 h-12 sm:w-16 sm:h-16 rounded-full border-2 border-[#d9ac3c] bg-[#211312] overflow-hidden flex items-center justify-center font-cinzel text-xl sm:text-2xl font-bold text-[#d9ac3c] flex-none shadow-md">
             {student.photo && !avatarLoadError ? (
               <img
@@ -318,16 +319,61 @@ export const InicioView: React.FC<InicioViewProps> = ({
           </div>
         </div>
 
+        {activeWeek && (
+          <div className="order-2 sm:order-3 w-full rounded-xl border border-[#d9ac3c]/25 bg-[#150c0c]/70 p-3 sm:p-3.5">
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <span className="block text-[10px] font-bold uppercase tracking-wider text-[#ab9a86]">
+                  Treino atual
+                </span>
+                <p className="truncate text-sm font-bold text-[#f2e8d2]">
+                  Semana {activeWeekIndex + 1}
+                  {activeWeek.ph ? ` · ${activeWeek.ph}` : ''}
+                </p>
+              </div>
+              <span className="shrink-0 rounded-full border border-[#d9ac3c]/40 bg-[#d9ac3c]/10 px-2.5 py-1 text-xs font-black tabular-nums text-[#d9ac3c]">
+                {offlineProgressPercent}%
+              </span>
+            </div>
+            <div
+              className="mt-2 h-1.5 overflow-hidden rounded-full bg-[#080505]"
+              role="progressbar"
+              aria-label="Progresso do treino semanal"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={offlineProgressPercent}
+            >
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-[#c0261c] via-[#d9ac3c] to-[#e8c056] transition-all duration-300"
+                style={{ width: `${offlineProgressPercent}%` }}
+              />
+            </div>
+            <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[10px] text-[#ab9a86]">
+              <span>{offlineDoneSets}/{offlineTotalSets} séries concluídas</span>
+              <span>
+                Próximo: Treino {smartNextTab} · {nextTabExerciseCount} exercícios
+              </span>
+            </div>
+          </div>
+        )}
+
+        {!activeWeek && (
+          <div className="order-2 w-full rounded-xl border border-[#3b1b18] bg-[#150c0c]/70 px-3.5 py-3 text-xs text-[#ab9a86]">
+            Aguardando seu treinador publicar o ciclo de treinos.
+          </div>
+        )}
+
         {activeWeek && activeWeekIndex >= 0 && (
           <button
             type="button"
             onClick={() =>
               onOpenWorkoutSheet(activeWeekIndex, smartNextTab, true, smartNextExIdx)
             }
-            className="w-full sm:w-auto min-h-[42px] px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] text-xs font-bold flex items-center justify-center gap-1.5 hover:brightness-110 shadow-md cursor-pointer shrink-0 whitespace-nowrap"
+            className="order-3 sm:order-2 w-full sm:w-auto min-h-[42px] px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] text-xs font-bold flex items-center justify-center gap-1.5 hover:brightness-110 shadow-md cursor-pointer shrink-0 whitespace-nowrap"
+            title={`Abrir apresentação focada do Treino ${smartNextTab}`}
           >
             <Smartphone className="w-4 h-4 shrink-0" />
-            <span>Abrir Treino {smartNextTab} (Tela Cheia)</span>
+            <span>Apresentação · Treino {smartNextTab}</span>
             <ChevronRight className="w-3.5 h-3.5 shrink-0" />
           </button>
         )}
@@ -958,31 +1004,6 @@ export const InicioView: React.FC<InicioViewProps> = ({
             canEdit={true}
             compact={true}
           />
-
-          {/* Active Workout (Clean Header + Collapsible List on Entry) */}
-          {activeWeek ? (
-            <PeriodizacaoView
-              store={store}
-              student={student}
-              readOnly={true}
-              viewerRole="a"
-              studentHomeEmbedded={true}
-              onUpdateStore={onUpdateStore}
-              onSelectStudentId={() => {}}
-              onTriggerRestTimer={onTriggerRestTimer || (() => {})}
-              onOpenVideoPlayer={onOpenVideoPlayer}
-              onOpenVideoEdit={() => {}}
-              onOpenImageZoom={onOpenImageZoom || (() => {})}
-              onOpenChatWithExercise={onOpenChatWithExercise}
-              onRequestFullscreen={(wkIdx, tabLabel, exIdx) =>
-                onOpenWorkoutSheet(wkIdx, tabLabel, true, exIdx)
-              }
-            />
-          ) : (
-            <div className="card-viking p-8 text-center text-[#ab9a86]">
-              Aguardando seu treinador publicar o ciclo de treinos.
-            </div>
-          )}
 
           {/* Checkpoint Semanal (Peso Corporal & Notas do Final de Semana) */}
           {activeWeek && (
