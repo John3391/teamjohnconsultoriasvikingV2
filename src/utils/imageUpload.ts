@@ -1,5 +1,3 @@
-import heic2any from 'heic2any';
-
 export const IMAGE_ACCEPT_ATTR =
   'image/jpeg,image/png,image/webp,image/heic,image/heif,image/gif,.jpg,.jpeg,.png,.webp,.heic,.heif,.gif';
 
@@ -196,6 +194,7 @@ const convertHeicBlob = async (
     };
   }
 
+  const { default: heic2any } = await import('heic2any');
   const converted = await heic2any({
     blob: file,
     toType: 'image/jpeg',

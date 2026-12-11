@@ -1,5 +1,4 @@
-import jsPDF from 'jspdf';
-import html2canvas from 'html2canvas';
+import type jsPDF from 'jspdf';
 import { DietDayKey, Student, StudentDietPlan, TeamStore, WeekPeriod } from '../types';
 import {
   LIFTS,
@@ -157,7 +156,8 @@ export const exportWorkoutPDF = async ({
   onlyPublished = false,
   includeResults = true,
 }: ExportWorkoutPDFOptions): Promise<PDFExportResult> => {
-  const doc = new jsPDF({
+  const { default: JsPDF } = await import('jspdf');
+  const doc = new JsPDF({
     orientation: 'portrait',
     unit: 'mm',
     format: 'a4',
@@ -673,7 +673,8 @@ export const exportWorkoutPDF = async ({
 
 // Vector Financial Summary Report PDF (PainelView)
 export const exportFinancialReportPDF = async (store: TeamStore): Promise<PDFExportResult> => {
-  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const { default: JsPDF } = await import('jspdf');
+  const doc = new JsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
   const marginX = 12;
@@ -956,6 +957,7 @@ const captureSanitizedElementCanvas = async ({
   windowWidth = 1100,
   scale = 2,
 }: CaptureSanitizedCanvasOptions): Promise<HTMLCanvasElement> => {
+  const { default: html2canvas } = await import('html2canvas');
   try {
     await (document as unknown as { fonts?: { ready: Promise<unknown> } }).fonts?.ready;
   } catch {}
@@ -1191,7 +1193,8 @@ export const exportHtmlElementToPDF = async ({
     throw new Error('Conteúdo com dimensão zero ao capturar PDF.');
   }
 
-  const pdf = new jsPDF({
+  const { default: JsPDF } = await import('jspdf');
+  const pdf = new JsPDF({
     orientation: 'portrait',
     unit: 'mm',
     format: 'a4',
@@ -1925,7 +1928,8 @@ export const exportNutritionReportPDF = async (
   student: Student,
   days: number = 7
 ): Promise<PDFExportResult> => {
-  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const { default: JsPDF } = await import('jspdf');
+  const doc = new JsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
   const marginX = 12;
@@ -2141,7 +2145,8 @@ export const exportPrescribedDietPDF = async (
   student: Student,
   dietPlan: StudentDietPlan
 ): Promise<PDFExportResult> => {
-  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const { default: JsPDF } = await import('jspdf');
+  const doc = new JsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
   const marginX = 12;
@@ -2416,7 +2421,8 @@ export const exportStrengthEvolutionPDF = async ({
   aggSeries,
   latestRmByLift,
 }: ExportStrengthEvolutionPDFOptions): Promise<PDFExportResult> => {
-  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const { default: JsPDF } = await import('jspdf');
+  const doc = new JsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
   const marginX = 12;
@@ -2909,7 +2915,8 @@ export const exportPersonalRecordsPDF = async ({
   prItems,
   latestRmByLift,
 }: ExportPersonalRecordsPDFOptions): Promise<PDFExportResult> => {
-  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const { default: JsPDF } = await import('jspdf');
+  const doc = new JsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
   const marginX = 12;

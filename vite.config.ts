@@ -144,6 +144,7 @@ export default defineConfig(() => {
             '**/vendor-charts-*.js',
             '**/vendor-export-*.js',
             '**/vendor-media-*.js',
+            '**/vendor-heic-*.js',
           ],
           navigateFallback: '/index.html',
           navigateFallbackDenylist: [/^\/api\//],
@@ -241,7 +242,7 @@ export default defineConfig(() => {
     ],
     build: {
       cssCodeSplit: true,
-      chunkSizeWarningLimit: 1200,
+      chunkSizeWarningLimit: 1400,
       rollupOptions: {
         output: {
           manualChunks(id) {
@@ -285,11 +286,10 @@ export default defineConfig(() => {
             ) {
               return 'vendor-export';
             }
-            if (
-              id.includes('/node_modules/heic2any/') ||
-              id.includes('/node_modules/canvas-confetti/') ||
-              id.includes('/node_modules/@google/genai/')
-            ) {
+            if (id.includes('/node_modules/heic2any/')) {
+              return 'vendor-heic';
+            }
+            if (id.includes('/node_modules/canvas-confetti/')) {
               return 'vendor-media';
             }
             return undefined;
