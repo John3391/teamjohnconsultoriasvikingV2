@@ -300,6 +300,7 @@ export default function App() {
     tab: string;
     singleExerciseMode?: boolean;
     initialExerciseIndex?: number;
+    simplifiedPresentation?: boolean;
     viewMode?: 'semanas' | 'mapa' | 'cargas' | 'calendario';
   } | null>(null);
 
@@ -1936,12 +1937,13 @@ export default function App() {
                 store={store}
                 student={currentStudent}
                 onUpdateStore={applyStoreCommit}
-                onOpenWorkoutSheet={(weekIdx, tab, singleExercise, exIdx) => {
+                onOpenWorkoutSheet={(weekIdx, tab, singleExercise, exIdx, simplifiedPresentation) => {
                   setWorkoutSheetConfig({
                     weekIndex: weekIdx,
                     tab,
-                    singleExerciseMode: singleExercise,
+                    singleExerciseMode: simplifiedPresentation ? true : singleExercise,
                     initialExerciseIndex: exIdx,
+                    simplifiedPresentation,
                   });
                   navigateTo('per');
                 }}

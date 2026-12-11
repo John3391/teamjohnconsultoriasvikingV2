@@ -410,6 +410,7 @@ interface PeriodizacaoViewProps {
     tab: string;
     singleExerciseMode?: boolean;
     initialExerciseIndex?: number;
+    simplifiedPresentation?: boolean;
     viewMode?: 'semanas' | 'mapa' | 'cargas' | 'calendario';
   } | null;
   onClearWorkoutConfig?: () => void;
@@ -445,6 +446,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
   const [activeWeekIndex, setActiveWeekIndex] = useState<number | null>(() =>
     studentHomeEmbedded && embeddedActiveWeekIndex !== null ? embeddedActiveWeekIndex : null
   );
+  const [simplifiedPresentation, setSimplifiedPresentation] = useState(false);
   const embeddedInitStudentRef = useRef<string | null>(null);
   const [activeTab, setActiveTab] = useState<string>(() => {
     if (studentHomeEmbedded && embeddedActiveWeekIndex !== null) {
@@ -1080,6 +1082,10 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
       return 'full';
     }
   });
+  const isSimplifiedStudentPresentation = readOnly && simplifiedPresentation;
+  const effectiveStudentExecutionView = isSimplifiedStudentPresentation
+    ? 'sets_only'
+    : studentExecutionView;
   const [cardInfoOverrides, setCardInfoOverrides] = useState<Record<number, boolean>>({});
   const [setsOnlyShowRpeFailure, setSetsOnlyShowRpeFailure] = useState<boolean>(() => {
     try {
@@ -1090,6 +1096,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
   });
   const setStudentExecutionViewMode = (mode: 'full' | 'sets_only') => {
     setStudentExecutionView(mode);
+    setSimplifiedPresentation(false);
     setCardInfoOverrides({});
     try {
       localStorage.setItem('tj_student_exec_view_v1', mode);
@@ -1384,6 +1391,12 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
 
   // Sync initial workout configuration if navigated from InicioView
   useEffect(() => {
+    if (activeWeekIndex === null) {
+      setSimplifiedPresentation(false);
+    }
+  }, [activeWeekIndex]);
+
+  useEffect(() => {
     if (initialWorkoutConfig) {
       if (
         initialWorkoutConfig.weekIndex >= 0 &&
@@ -1400,6 +1413,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
       if (initialWorkoutConfig.initialExerciseIndex !== undefined) {
         setCurrentExIndex(initialWorkoutConfig.initialExerciseIndex);
       }
+      setSimplifiedPresentation(Boolean(initialWorkoutConfig.simplifiedPresentation));
       if (initialWorkoutConfig.viewMode) {
         setPeriodizationViewMode(initialWorkoutConfig.viewMode);
       }
@@ -7132,13 +7146,39 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                 className={
                   studentHomeEmbedded
                     ? 'flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2.5 sm:px-5 sm:py-3'
+                    : isSimplifiedStudentPresentation
+                    ? 'relative flex flex-col items-center text-center lg:flex-row lg:items-center lg:justify-between gap-2.5 sm:gap-3 px-3.5 py-3 sm:px-5 sm:py-3.5 lg:px-6'
                     : 'flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5 sm:gap-3 px-3.5 py-3 sm:px-5 sm:py-3.5 lg:px-6'
                 }
               >
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
-                      <h2 className="font-cinzel text-base md:text-lg font-bold text-[#d9ac3c] truncate">
+                <div
+                  className={
+                    isSimplifiedStudentPresentation
+                      ? 'min-w-0 w-full flex-1 text-center lg:text-left'
+                      : 'min-w-0 flex-1'
+                  }
+                >
+                  <div
+                    className={
+                      isSimplifiedStudentPresentation
+                        ? 'relative flex items-start justify-center gap-2'
+                        : 'flex items-start justify-between gap-2'
+                    }
+                  >
+                    <div
+                      className={
+                        isSimplifiedStudentPresentation
+                          ? 'flex flex-wrap items-center justify-center gap-1.5 sm:gap-2 min-w-0 flex-1'
+                          : 'flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0 flex-1'
+                      }
+                    >
+                      <h2
+                        className={`font-cinzel font-bold text-[#d9ac3c] truncate ${
+                          isSimplifiedStudentPresentation
+                            ? 'text-lg sm:text-xl px-3 py-1 rounded-full bg-[#150c0c] border border-[#d9ac3c]/50'
+                            : 'text-base md:text-lg'
+                        }`}
+                      >
                         Semana {activeWeekIndex + 1}
                       </h2>
                       {!readOnly ? (
@@ -7229,15 +7269,24 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                           setIsSwiping(false);
                           setActiveWeekIndex(null);
                         }}
-                        className="sm:hidden min-w-[40px] min-h-[40px] -mt-1 -mr-1 flex items-center justify-center rounded-xl text-[#ab9a86] hover:text-[#f2e8d2] hover:bg-[#3b1b18] cursor-pointer shrink-0"
+                        className={`sm:hidden min-w-[40px] min-h-[40px] -mt-1 -mr-1 flex items-center justify-center rounded-xl text-[#ab9a86] hover:text-[#f2e8d2] hover:bg-[#3b1b18] cursor-pointer shrink-0 ${
+                          isSimplifiedStudentPresentation ? 'absolute right-0 top-0' : ''
+                        }`}
                         aria-label="Fechar treino"
                       >
                         <X className="w-5 h-5" />
                       </button>
                     )}
                   </div>
-                  <div className="flex items-center justify-between gap-1.5 text-[11px] sm:text-xs text-[#ab9a86] tabular-nums mt-0.5">
-                    {studentHomeEmbedded && !isEmbeddedWorkoutExpanded ? (
+                  <div
+                    className={`flex items-center gap-1.5 text-[11px] sm:text-xs text-[#ab9a86] tabular-nums mt-0.5 ${
+                      isSimplifiedStudentPresentation
+                        ? 'justify-center flex-wrap'
+                        : 'justify-between'
+                    }`}
+                  >
+                    {(studentHomeEmbedded && !isEmbeddedWorkoutExpanded) ||
+                    isSimplifiedStudentPresentation ? (
                       <span className="truncate">
                         Treino {activeTab} · <strong className="text-[#f2e8d2]">{tabCompletedExercises}/{tabExercises.length}</strong> exercícios ·{' '}
                         <strong className="text-[#f2e8d2]">{tabDoneSets}/{tabTotalSets}</strong> séries
@@ -9059,10 +9108,20 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
               ) : (
                 <>
                   {/* Workout Tabs A B C D E... & Completion Status */}
-                  <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-[#3b1b18]">
+                  <div
+                    className={`flex flex-wrap items-center gap-2 pb-1.5 border-b border-[#3b1b18] ${
+                      isSimplifiedStudentPresentation
+                        ? 'flex-col justify-center'
+                        : 'justify-between'
+                    }`}
+                  >
                     <div
                       data-no-day-swipe="true"
-                      className="flex gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar py-0.5 min-w-0 max-w-full flex-1"
+                      className={`flex gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar py-0.5 min-w-0 max-w-full ${
+                        isSimplifiedStudentPresentation
+                          ? 'w-full justify-center'
+                          : 'flex-1'
+                      }`}
                     >
                       {(() => {
                         const workoutAlphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
@@ -9709,9 +9768,10 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                         cardObsOverrides[j] !== undefined ? cardObsOverrides[j] : showObsDetails;
                       const isCardFullInfo =
                         !readOnly ||
-                        (cardInfoOverrides[j] !== undefined
-                          ? cardInfoOverrides[j]
-                          : studentExecutionView === 'full');
+                        (!isSimplifiedStudentPresentation &&
+                          (cardInfoOverrides[j] !== undefined
+                            ? cardInfoOverrides[j]
+                            : effectiveStudentExecutionView === 'full'));
                       const isCardSetsOnly = readOnly && !isCardFullInfo;
 
                       // Recorded RPE subtle green-to-red color-coding
@@ -14261,7 +14321,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                               <span className="text-[10px] font-semibold text-[#d9ac3c] bg-[#211312] border border-[#3b1b18] px-1.5 py-0.5 rounded whitespace-nowrap tabular-nums">
                                 {workoutViewMode === 'focus' ? 'Foco' : 'Sanfona'}
                                 {readOnly
-                                  ? ` · ${studentExecutionView === 'sets_only' ? 'Só Séries' : 'Com Info'}`
+                                  ? ` · ${effectiveStudentExecutionView === 'sets_only' ? 'Só Séries' : 'Com Info'}`
                                   : ''}
                                 {workoutViewMode === 'focus' && workoutExercises.length > 0
                                   ? ` · Ex. ${safeExIndex + 1}/${workoutExercises.length}`
@@ -14387,7 +14447,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                         type="button"
                                         onClick={() => setStudentExecutionViewMode('full')}
                                         className={`px-2 py-1.5 rounded-md text-[11px] font-bold flex items-center justify-center gap-1 transition-all cursor-pointer ${
-                                          studentExecutionView === 'full'
+                                          effectiveStudentExecutionView === 'full'
                                             ? 'bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] shadow-sm'
                                             : 'text-[#ab9a86] hover:text-[#f2e8d2]'
                                         }`}
@@ -14399,7 +14459,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                         type="button"
                                         onClick={() => setStudentExecutionViewMode('sets_only')}
                                         className={`px-2 py-1.5 rounded-md text-[11px] font-bold flex items-center justify-center gap-1 transition-all cursor-pointer ${
-                                          studentExecutionView === 'sets_only'
+                                          effectiveStudentExecutionView === 'sets_only'
                                             ? 'bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] shadow-sm'
                                             : 'text-[#ab9a86] hover:text-[#f2e8d2]'
                                         }`}
@@ -14510,7 +14570,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                     </span>
                                   </button>
 
-                                  {readOnly && studentExecutionView === 'sets_only' && (
+                                  {readOnly && effectiveStudentExecutionView === 'sets_only' && (
                                     <button
                                       type="button"
                                       onClick={toggleSetsOnlyRpeFailure}
@@ -14679,11 +14739,19 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                               <div className="space-y-2">
                                 {/* Exercise Tabs Bar (1 exercise at a time) */}
                                 <div className="space-y-1">
-                                  <div className="flex items-center justify-between gap-2 px-0.5">
+                                  <div
+                                    className={`flex items-center gap-2 px-0.5 ${
+                                      isSimplifiedStudentPresentation
+                                        ? 'justify-center text-center'
+                                        : 'justify-between'
+                                    }`}
+                                  >
                                     <span className="text-[11px] font-bold uppercase tracking-wider text-[#d9ac3c] truncate">
-                                      Treino {activeTab} · Exercício {safeExIndex + 1}/{workoutExercises.length}
+                                      Treino {activeTab} · Exercício {safeExIndex + 1}/
+                                      {workoutExercises.length}
                                     </span>
-                                    {workoutExercises.length > 1 && (
+                                    {workoutExercises.length > 1 &&
+                                      !isSimplifiedStudentPresentation && (
                                       <button
                                         type="button"
                                         onClick={() =>
@@ -14695,11 +14763,12 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                       </button>
                                     )}
                                   </div>
-                                  <div
-                                    ref={stepperContainerRef}
-                                    data-no-swipe="true"
-                                    className="flex md:flex-wrap gap-1.5 overflow-x-auto md:overflow-visible no-scrollbar py-0.5 scroll-smooth"
-                                  >
+                                  {!isSimplifiedStudentPresentation && (
+                                    <div
+                                      ref={stepperContainerRef}
+                                      data-no-swipe="true"
+                                      className="flex md:flex-wrap gap-1.5 overflow-x-auto md:overflow-visible no-scrollbar py-0.5 scroll-smooth"
+                                    >
                                   {workoutExercises.map(({ x: exItem }, idx) => {
                                     const total = getExerciseSetsCount(exItem, store.lib);
                                     const dnMap = exItem.dn || {};
@@ -14748,11 +14817,12 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                       </button>
                                     );
                                   })}
-                                  </div>
+                                    </div>
+                                  )}
                                 </div>
 
                                 {/* Slim Mobile Pagination Dots */}
-                                {workoutExercises.length > 1 && (
+                                {workoutExercises.length > 1 && !isSimplifiedStudentPresentation && (
                                   <div className="flex md:hidden items-center justify-center gap-1.5 px-1">
                                     {workoutExercises.map(({ x: dotEx }, dIdx) => {
                                       const total = getExerciseSetsCount(dotEx, store.lib);

@@ -59,7 +59,13 @@ interface InicioViewProps {
   store: TeamStore;
   student: Student;
   onUpdateStore: (newStore: TeamStore) => void;
-  onOpenWorkoutSheet: (weekIndex: number, tabLabel: string, singleExercise?: boolean, exerciseIndex?: number) => void;
+  onOpenWorkoutSheet: (
+    weekIndex: number,
+    tabLabel: string,
+    singleExercise?: boolean,
+    exerciseIndex?: number,
+    simplifiedPresentation?: boolean
+  ) => void;
   onOpenVideoPlayer: (exerciseName: string, fallbackVideoUrl?: string) => void;
   onOpenImageZoom?: (exerciseName: string) => void;
   onTriggerRestTimer?: (seconds: number) => void;
@@ -367,7 +373,7 @@ export const InicioView: React.FC<InicioViewProps> = ({
           <button
             type="button"
             onClick={() =>
-              onOpenWorkoutSheet(activeWeekIndex, smartNextTab, true, smartNextExIdx)
+              onOpenWorkoutSheet(activeWeekIndex, smartNextTab, true, smartNextExIdx, true)
             }
             className="order-3 sm:order-2 w-full sm:w-auto min-h-[42px] px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] text-xs font-bold flex items-center justify-center gap-1.5 hover:brightness-110 shadow-md cursor-pointer shrink-0 whitespace-nowrap"
             title={`Abrir apresentação focada do Treino ${smartNextTab}`}
