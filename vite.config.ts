@@ -139,7 +139,14 @@ export default defineConfig(() => {
           clientsClaim: true,
           // Precache critical app shell, stylesheets, core vendor chunks and fonts only;
           // icons are handled by includeAssets and heavy on-demand chunks are cached at runtime.
-          globPatterns: ['index.html', 'assets/*.{js,css,woff2}'],
+          globPatterns: [
+            'index.html',
+            'assets/index-*.{js,css}',
+            'assets/vendor-react-*.js',
+            'assets/vendor-firebase-*.js',
+            'assets/vendor-ui-*.js',
+            'assets/InicioView-*.js',
+          ],
           globIgnores: [
             '**/vendor-charts-*.js',
             '**/vendor-export-*.js',
