@@ -7452,17 +7452,16 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                         </span>
                         <span className="sm:hidden">Entregar</span>
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => handlePublishWeek(activeWeekIndex, !activeWeek.pub)}
-                        className={`flex-1 sm:flex-initial min-h-[36px] px-2.5 py-1.5 rounded-xl text-[11px] font-bold border cursor-pointer transition-colors whitespace-nowrap flex items-center justify-center gap-1 ${
+                      <span
+                        role="status"
+                        className={`min-h-[36px] px-2.5 py-1.5 rounded-xl text-[11px] font-bold border whitespace-nowrap flex items-center justify-center gap-1 ${
                           activeWeek.pub
                             ? 'bg-[#2a2008] border-[#d9ac3c] text-[#d9ac3c]'
                             : 'bg-[#150c0c] border-[#3b1b18] text-[#ab9a86]'
                         }`}
                       >
                         {activeWeek.pub ? '✔ Publicado' : 'Rascunho'}
-                      </button>
+                      </span>
                     </>
                   )}
                   {!studentHomeEmbedded && (
@@ -15292,32 +15291,19 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                               </span>
                             ) : (
                               <span className="text-[#ab9a86] block">
-                                Semana em rascunho — salve e entregue para liberar ao aluno.
+                                Rascunho: o aluno ainda não tem acesso a esta semana.
                               </span>
                             )}
                           </div>
-                          <div className="flex items-center gap-2">
+                          {activeWeek.pub && (
                             <button
                               type="button"
-                              disabled={isDelivering}
-                              onClick={() => void handleDeliverWorkout([activeWeekIndex])}
-                              className="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                              onClick={() => handlePublishWeek(activeWeekIndex, false)}
+                              className="min-h-[38px] px-3 py-1.5 rounded-lg bg-[#3b1b18] text-[#f2e8d2] cursor-pointer"
                             >
-                              <Send className="w-3.5 h-3.5" />
-                              <span>
-                                {isDelivering ? 'Entregando...' : 'Salvar e Entregar Semana ao Aluno'}
-                              </span>
+                              Despublicar
                             </button>
-                            {activeWeek.pub && (
-                              <button
-                                type="button"
-                                onClick={() => handlePublishWeek(activeWeekIndex, false)}
-                                className="min-h-[38px] px-3 py-1.5 rounded-lg bg-[#3b1b18] text-[#f2e8d2] cursor-pointer"
-                              >
-                                Despublicar
-                              </button>
-                            )}
-                          </div>
+                          )}
                         </div>
                       </div>
                     )}
@@ -15381,15 +15367,6 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                       <span>+ Exercício ({activeTab})</span>
                     </button>
 
-                    <button
-                      type="button"
-                      disabled={isDelivering}
-                      onClick={() => void handleDeliverWorkout([activeWeekIndex])}
-                      className="min-h-[42px] py-2 px-3 rounded-xl text-xs font-bold border border-emerald-400/70 bg-emerald-500/20 text-emerald-300 flex items-center justify-center gap-1 cursor-pointer flex-none disabled:opacity-60"
-                    >
-                      <Send className="w-3.5 h-3.5" />
-                      <span>{isDelivering ? 'Enviando...' : 'Entregar'}</span>
-                    </button>
                   </div>
                 );
               }
