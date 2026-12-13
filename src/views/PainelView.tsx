@@ -453,6 +453,8 @@ export const PainelView: React.FC<PainelViewProps> = ({
           'info'
         );
       }
+    } catch (err: any) {
+      appToast(err?.message || 'Erro ao entregar treinos. Tente novamente.', 'error');
     } finally {
       setIsReleasingBatch(false);
     }
@@ -564,6 +566,14 @@ export const PainelView: React.FC<PainelViewProps> = ({
     const timestamp = lastWorkoutTime
       ? new Date(lastWorkoutTime).getTime()
       : new Date((lastWorkoutDate || '') + 'T12:00:00').getTime();
+    if (!Number.isFinite(timestamp)) {
+      return {
+        text: 'Sem atividade registrada',
+        category: 'inactive' as const,
+        toneClass: 'text-[#ab9a86]',
+        dotClass: 'bg-[#ab9a86]',
+      };
+    }
     const diffMs = Date.now() - timestamp;
     const diffMinutes = Math.floor(diffMs / (60 * 1000));
     const diffHours = Math.floor(diffMs / (3600 * 1000));
@@ -1202,8 +1212,8 @@ export const PainelView: React.FC<PainelViewProps> = ({
                 </div>
               </div>
 
-              {/* Scrollable / Wrap Chip Bar */}
-              <div className="flex flex-wrap items-center gap-2">
+              {/* Scrollable / Wrap Chip Bar (desktop/tablet — mobile uses dropdown above) */}
+              <div className="hidden sm:flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={() => {
@@ -1555,21 +1565,27 @@ export const PainelView: React.FC<PainelViewProps> = ({
                       </button>
                     </div>
 
-                    <div className="flex flex-wrap gap-2 mt-3.5 pt-3.5 border-t border-[#3b1b18]">
+                    <div className="flex flex-wrap items-center gap-2 mt-3.5 pt-3.5 border-t border-[#3b1b18]">
                       <button
+                        type="button"
                         onClick={() => onSelectStudent(s.id, 'per')}
-                        className="px-3 py-1.5 rounded-lg bg-[#d9ac3c] text-black font-semibold text-xs flex items-center gap-1 hover:brightness-110 cursor-pointer"
+                        className="min-h-[36px] px-3 py-1.5 rounded-lg bg-[#d9ac3c] text-black font-semibold text-xs flex items-center gap-1 hover:brightness-110 cursor-pointer"
                       >
                         <Calendar className="w-3.5 h-3.5" /> Semanas
                       </button>
                       <button
+                        type="button"
                         onClick={() => onSelectStudent(s.id, 'evol')}
-                        className="px-3 py-1.5 rounded-lg border border-[#3b1b18] text-[#f2e8d2] font-semibold text-xs flex items-center gap-1 hover:border-[#d9ac3c] cursor-pointer"
+                        className="min-h-[36px] px-3 py-1.5 rounded-lg border border-[#3b1b18] text-[#f2e8d2] font-semibold text-xs flex items-center gap-1 hover:border-[#d9ac3c] cursor-pointer"
                       >
                         <TrendingUp className="w-3.5 h-3.5" /> Evolução
                       </button>
 
-                      <label className="p-1.5 rounded-lg border border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c] cursor-pointer flex items-center justify-center">
+                      <label
+                        title="Alterar foto do aluno"
+                        aria-label={`Alterar foto de ${s.name}`}
+                        className="min-w-[36px] min-h-[36px] p-1.5 rounded-lg border border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c] cursor-pointer flex items-center justify-center"
+                      >
                         <Camera className="w-4 h-4 text-[#d9ac3c]" />
                         <input
                           type="file"
@@ -1583,17 +1599,21 @@ export const PainelView: React.FC<PainelViewProps> = ({
                       </label>
 
                       <button
+                        type="button"
                         onClick={() => onEditStudent(s)}
-                        className="p-1.5 rounded-lg border border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c] cursor-pointer"
+                        className="min-w-[36px] min-h-[36px] p-1.5 rounded-lg border border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c] cursor-pointer flex items-center justify-center"
                         title="Editar aluno"
+                        aria-label={`Editar aluno ${s.name}`}
                       >
                         <Edit className="w-4 h-4 text-[#d9ac3c]" />
                       </button>
 
                       <button
+                        type="button"
                         onClick={() => onDeleteStudent(s.id)}
-                        className="p-1.5 rounded-lg border border-[#3b1b18] text-[#c0261c] hover:bg-[#c0261c] hover:text-white cursor-pointer"
+                        className="ml-auto min-w-[36px] min-h-[36px] p-1.5 rounded-lg border border-[#c0261c]/40 text-[#c0261c] hover:bg-[#c0261c] hover:text-white cursor-pointer flex items-center justify-center transition-colors"
                         title="Excluir aluno"
+                        aria-label={`Excluir aluno ${s.name}`}
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>

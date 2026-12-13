@@ -108,7 +108,7 @@ export const MediaModal: React.FC<MediaModalProps> = ({
       onClick={(e) => {
         if (e.target === e.currentTarget && !uploading) onClose();
       }}
-      className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+      className="fixed inset-0 z-[70] bg-black/80 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
     >
       <div className="bg-[#150c0c] border-t sm:border border-[#d9ac3c] rounded-t-2xl sm:rounded-2xl w-full max-w-xl overflow-hidden shadow-2xl">
         {/* Modal Header */}

@@ -908,7 +908,34 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
     setLogReps('');
   };
 
+  const findMatchingLogIndex = (
+    logs: Student['logs'] | undefined,
+    target: { d: string; l: string; k: number; r: number },
+    fallbackIdx: number
+  ) => {
+    const list = logs || [];
+    if (
+      fallbackIdx >= 0 &&
+      fallbackIdx < list.length &&
+      list[fallbackIdx].d === target.d &&
+      list[fallbackIdx].l === target.l &&
+      list[fallbackIdx].k === target.k &&
+      list[fallbackIdx].r === target.r
+    ) {
+      return fallbackIdx;
+    }
+    return list.findIndex(
+      (item) =>
+        item.d === target.d &&
+        item.l === target.l &&
+        item.k === target.k &&
+        item.r === target.r
+    );
+  };
+
   const handleDeleteLog = async (index: number) => {
+    const targetLog = (student.logs || [])[index];
+    if (!targetLog) return;
     if (
       await appConfirm('Deseja excluir este registro de carga?', {
         title: 'Excluir Registro',
@@ -918,7 +945,9 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
     ) {
       const committed = updateStudentInStore(student.id, (s) => {
         const newLogs = [...(s.logs || [])];
-        newLogs.splice(index, 1);
+        const targetIdx = findMatchingLogIndex(newLogs, targetLog, index);
+        if (targetIdx < 0 || targetIdx >= newLogs.length) return;
+        newLogs.splice(targetIdx, 1);
         s.logs = newLogs;
       });
       onUpdateStore(committed);
@@ -960,7 +989,9 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
 
     const committed = updateStudentInStore(student.id, (s) => {
       const newLogs = [...(s.logs || [])];
-      newLogs[index] = { ...log, k, r };
+      const targetIdx = findMatchingLogIndex(newLogs, log, index);
+      if (targetIdx < 0 || targetIdx >= newLogs.length) return;
+      newLogs[targetIdx] = { ...newLogs[targetIdx], k, r };
       s.logs = newLogs;
       s.rm = s.rm || {};
       s.rm[log.l] = Math.max(s.rm[log.l] || 0, Math.round(e1(k, r)));
@@ -1527,9 +1558,9 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
                   />
                   <Legend wrapperStyle={{ paddingTop: '10px', fontSize: '12px', fontWeight: 'bold' }} />
                   {focusedLift !== 'all' &&
-                    (student.rmTargets?.[focusedLift] ?? student.rmGoals?.[focusedLift]?.target) && (
+                    Number(student.rmTargets?.[focusedLift] ?? student.rmGoals?.[focusedLift]?.target) > 0 && (
                       <ReferenceLine
-                        y={student.rmTargets?.[focusedLift] ?? student.rmGoals?.[focusedLift]?.target}
+                        y={Number(student.rmTargets?.[focusedLift] ?? student.rmGoals?.[focusedLift]?.target)}
                         stroke="#34d399"
                         strokeDasharray="6 4"
                         strokeWidth={2}
@@ -2874,18 +2905,22 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
                       </td>
                       <td className="py-2 px-2 text-[#ab9a86] tabular-nums">{est1RM} kg</td>
                       <td className="py-2 px-2 text-right">
-                        <div className="flex justify-end gap-1">
+                        <div className="flex justify-end gap-1.5">
                           <button
+                            type="button"
                             onClick={() => handleEditLog(actualIdx)}
-                            className="p-1 text-[#d9ac3c] hover:bg-[#3b1b18] rounded"
+                            className="min-w-[36px] min-h-[36px] flex items-center justify-center text-[#d9ac3c] hover:bg-[#3b1b18] rounded-lg cursor-pointer"
                             title="Editar"
+                            aria-label="Editar registro"
                           >
                             <Edit className="w-3.5 h-3.5" />
                           </button>
                           <button
+                            type="button"
                             onClick={() => handleDeleteLog(actualIdx)}
-                            className="p-1 text-[#c0261c] hover:bg-[#c0261c]/20 rounded"
+                            className="min-w-[36px] min-h-[36px] flex items-center justify-center text-[#c0261c] hover:bg-[#c0261c]/20 rounded-lg cursor-pointer"
                             title="Excluir"
+                            aria-label="Excluir registro"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>

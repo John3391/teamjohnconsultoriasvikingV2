@@ -23,6 +23,7 @@ import {
 } from '../types';
 import { formatDateBR, iso, uid } from '../utils/calc';
 import {
+  getLatestStore,
   resolveExerciseVideoForPlayback,
   saveStore,
   updateStudentInStore,
@@ -973,33 +974,33 @@ export const CoachNutritionSection: React.FC<CoachNutritionSectionProps> = ({
   };
 
   const handleSaveCustomFood = (newFood: FoodItem) => {
-    const existing = store.customFoods || [];
+    const latest = getLatestStore();
+    const existing = latest.customFoods || [];
     const nextCustom = [newFood, ...existing.filter((f) => f.id !== newFood.id)];
-    const nextStore: TeamStore = { ...store, customFoods: nextCustom };
-    saveStore(nextStore);
-    onUpdateStore?.(nextStore);
+    const committed = saveStore({ ...latest, customFoods: nextCustom });
+    onUpdateStore?.(committed);
   };
 
   const handleToggleFavoriteTemplate = (templateId: string) => {
-    const prevFavs = store.favoriteDietTemplateIds || [];
+    const latest = getLatestStore();
+    const prevFavs = latest.favoriteDietTemplateIds || [];
     const nextFavs = prevFavs.includes(templateId)
       ? prevFavs.filter((id) => id !== templateId)
       : [templateId, ...prevFavs];
-    const nextStore: TeamStore = { ...store, favoriteDietTemplateIds: nextFavs };
-    saveStore(nextStore);
-    onUpdateStore?.(nextStore);
+    const committed = saveStore({ ...latest, favoriteDietTemplateIds: nextFavs });
+    onUpdateStore?.(committed);
   };
 
   const handleDeleteCustomTemplate = (templateId: string) => {
-    const nextTemplates = (store.customDietTemplates || []).filter((t) => t.id !== templateId);
-    const nextFavs = (store.favoriteDietTemplateIds || []).filter((id) => id !== templateId);
-    const nextStore: TeamStore = {
-      ...store,
+    const latest = getLatestStore();
+    const nextTemplates = (latest.customDietTemplates || []).filter((t) => t.id !== templateId);
+    const nextFavs = (latest.favoriteDietTemplateIds || []).filter((id) => id !== templateId);
+    const committed = saveStore({
+      ...latest,
       customDietTemplates: nextTemplates,
       favoriteDietTemplateIds: nextFavs,
-    };
-    saveStore(nextStore);
-    onUpdateStore?.(nextStore);
+    });
+    onUpdateStore?.(committed);
     appToast('Template personalizado removido.', 'info');
   };
 
@@ -1040,13 +1041,13 @@ export const CoachNutritionSection: React.FC<CoachNutritionSectionProps> = ({
       dayNotes: { ...draftDayNotes },
     };
 
-    const nextStore: TeamStore = {
-      ...store,
-      customDietTemplates: [tpl, ...(store.customDietTemplates || [])],
-      favoriteDietTemplateIds: [tpl.id, ...(store.favoriteDietTemplateIds || [])],
-    };
-    saveStore(nextStore);
-    onUpdateStore?.(nextStore);
+    const latest = getLatestStore();
+    const committed = saveStore({
+      ...latest,
+      customDietTemplates: [tpl, ...(latest.customDietTemplates || [])],
+      favoriteDietTemplateIds: [tpl.id, ...(latest.favoriteDietTemplateIds || [])],
+    });
+    onUpdateStore?.(committed);
     setSaveTemplateModalOpen(false);
     setCustomTemplateTitle('');
     appToast(`Template "${cleanTitle}" salvo na biblioteca de modelos!`, 'success');
@@ -1111,22 +1112,22 @@ export const CoachNutritionSection: React.FC<CoachNutritionSectionProps> = ({
     candFood: FoodItem,
     candGrams: number
   ) => {
-    let added = false;
+    const willAdd = !(swapModalState?.item.approvedSubstituteIds || []).includes(candFood.id);
     updateActiveDayMeals((prev) =>
       prev.map((meal) => {
         if (meal.id !== mealId) return meal;
         const updateItem = (it: MealFoodItem): MealFoodItem => {
           if (it.id !== itemId) return it;
           const curr = it.approvedSubstituteIds || [];
-          if (curr.includes(candFood.id)) {
+          if (!willAdd) {
             return { ...it, approvedSubstituteIds: curr.filter((x) => x !== candFood.id) };
           }
-          added = true;
+          if (curr.includes(candFood.id)) return it;
           return { ...it, approvedSubstituteIds: [...curr, candFood.id] };
         };
         const subTextHint = `${candGrams}g ${candFood.name}`;
         let nextSubs = meal.substitutions || '';
-        if (added && !nextSubs.includes(candFood.name)) {
+        if (willAdd && !nextSubs.includes(candFood.name)) {
           nextSubs = nextSubs ? `${nextSubs} | ${subTextHint}` : subTextHint;
         }
         if (optionId) {
@@ -1148,13 +1149,15 @@ export const CoachNutritionSection: React.FC<CoachNutritionSectionProps> = ({
     setSwapModalState((prev) => {
       if (!prev) return prev;
       const curr = prev.item.approvedSubstituteIds || [];
-      const next = curr.includes(candFood.id)
-        ? curr.filter((x) => x !== candFood.id)
-        : [...curr, candFood.id];
+      const next = willAdd
+        ? curr.includes(candFood.id)
+          ? curr
+          : [...curr, candFood.id]
+        : curr.filter((x) => x !== candFood.id);
       return { ...prev, item: { ...prev.item, approvedSubstituteIds: next } };
     });
     appToast(
-      added
+      willAdd
         ? `${candFood.name} marcada como troca aprovada para o aluno!`
         : `${candFood.name} removida das trocas aprovadas.`,
       'info'
@@ -2433,7 +2436,7 @@ export const CoachNutritionSection: React.FC<CoachNutritionSectionProps> = ({
                         <span className={`text-[11px] font-bold block ${group.accent}`}>
                           {group.title}
                         </span>
-                        <div className="grid grid-cols-4 gap-1.5">
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                           {(
                             [
                               { field: 'kcal' as const, label: 'Kcal' },
@@ -3173,7 +3176,7 @@ export const CoachNutritionSection: React.FC<CoachNutritionSectionProps> = ({
                 <button
                   type="button"
                   onClick={() => handleSaveDietPlan('unpublish')}
-                  className="min-h-[44px] px-4 py-2 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-amber-500/60 text-xs font-semibold text-[#ab9a86] hover:text-amber-300 flex items-center gap-1.5 cursor-pointer"
+                  className="sm:mr-auto min-h-[44px] px-4 py-2 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-amber-500/60 text-xs font-semibold text-[#ab9a86] hover:text-amber-300 flex items-center gap-1.5 cursor-pointer"
                 >
                   <EyeOff className="w-4 h-4" />
                   <span>Ocultar do Atleta</span>
@@ -3201,7 +3204,7 @@ export const CoachNutritionSection: React.FC<CoachNutritionSectionProps> = ({
               <button
                 type="button"
                 onClick={() => handleSaveDietPlan('publish')}
-                className="min-h-[44px] px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-xs sm:text-sm hover:brightness-110 flex items-center gap-2 cursor-pointer shadow-lg"
+                className="w-full sm:w-auto min-h-[44px] px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-xs sm:text-sm hover:brightness-110 flex items-center justify-center gap-2 cursor-pointer shadow-lg"
               >
                 <Send className="w-4 h-4" />
                 <span>
@@ -3271,7 +3274,10 @@ export const CoachNutritionSection: React.FC<CoachNutritionSectionProps> = ({
               store={store}
               student={selectedStudent}
               onUpdateStore={(next) => onUpdateStore?.(next)}
-              onOpenCalculator={() => {}}
+              onOpenCalculator={() => {
+                setCoachSectionTab('acompanhamento');
+                setEditingGoal(true);
+              }}
               readOnly={true}
               previewMode={true}
               initialMonitorTab="dieta"
@@ -3475,7 +3481,7 @@ export const CoachNutritionSection: React.FC<CoachNutritionSectionProps> = ({
               {draftPlannedMeals.map((slot, idx) => (
                 <div
                   key={slot.id || idx}
-                  className="flex items-center gap-1.5 p-2 rounded-lg bg-[#1c1010] border border-[#3b1b18]"
+                  className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 p-2 rounded-lg bg-[#1c1010] border border-[#3b1b18]"
                 >
                   <select
                     value={slot.period}
@@ -3950,7 +3956,7 @@ export const CoachNutritionSection: React.FC<CoachNutritionSectionProps> = ({
         >
           <form
             onSubmit={handleSaveAsCustomTemplate}
-            className="bg-[#150c0c] border border-[#d9ac3c] rounded-t-2xl sm:rounded-2xl w-full max-w-md p-5 space-y-4 shadow-2xl"
+            className="bg-[#150c0c] border border-[#d9ac3c] rounded-t-2xl sm:rounded-2xl w-full max-w-md max-h-[90dvh] overflow-y-auto p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] sm:pb-5 space-y-4 shadow-2xl"
           >
             <div className="flex items-center justify-between pb-2 border-b border-[#3b1b18]">
               <h3 className="font-cinzel text-base font-bold text-[#d9ac3c]">
@@ -4002,12 +4008,21 @@ export const CoachNutritionSection: React.FC<CoachNutritionSectionProps> = ({
                 </select>
               </div>
             </div>
-            <button
-              type="submit"
-              className="w-full min-h-[46px] rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] text-sm font-bold cursor-pointer hover:brightness-110"
-            >
-              Salvar na Biblioteca de Modelos
-            </button>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setSaveTemplateModalOpen(false)}
+                className="min-h-[46px] px-4 rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] text-sm font-semibold cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                className="flex-1 min-h-[46px] rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] text-sm font-bold cursor-pointer hover:brightness-110"
+              >
+                Salvar na Biblioteca
+              </button>
+            </div>
           </form>
         </div>
       )}

@@ -1590,7 +1590,7 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
                   <span className="text-[11px] text-[#ab9a86] block tabular-nums">
                     {
                       activePrescribedMeals.filter((m) =>
-                        isPrescribedSlotLoggedOnDate(student.mealLogs, selectedDate, m)
+                        isPrescribedSlotLoggedOnDate(effectiveMealLogs, selectedDate, m)
                       ).length
                     }{' '}
                     de {activePrescribedMeals.length} refeições registradas neste dia
@@ -1615,7 +1615,7 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
                     )
                     .map((slot) => {
                       const logged = isPrescribedSlotLoggedOnDate(
-                        student.mealLogs,
+                        effectiveMealLogs,
                         selectedDate,
                         slot
                       );
@@ -1906,17 +1906,17 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
                     placeholder="ml"
                   />
                   <button
-                    type="submit"
-                    className="px-2.5 py-1 rounded-lg bg-[#0284c7] hover:bg-[#0369a1] text-white text-[11px] font-bold cursor-pointer"
-                  >
-                    Salvar
-                  </button>
-                  <button
                     type="button"
                     onClick={() => setIsEditingWaterGoal(false)}
                     className="px-2 py-1 rounded-lg bg-[#211312] border border-[#3b1b18] text-[#ab9a86] text-[11px] cursor-pointer"
                   >
                     Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-2.5 py-1 rounded-lg bg-[#0284c7] hover:bg-[#0369a1] text-white text-[11px] font-bold cursor-pointer"
+                  >
+                    Salvar
                   </button>
                 </form>
               ) : null}
@@ -2327,7 +2327,7 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
 
           {/* Floating AI Voice + "+ Refeição" Action Buttons */}
           {!readOnly && (
-            <div className="sticky bottom-3 z-20 flex items-center justify-end gap-2 pointer-events-none pt-2">
+            <div className="sticky bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))] md:bottom-3 z-30 flex items-center justify-end gap-2 pointer-events-none pt-2">
               <button
                 type="button"
                 onClick={() => setAiLoggerFocusNonce((n) => n + 1)}
@@ -3384,7 +3384,7 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
                       </div>
                     </div>
 
-                    {day.goalCalories && day.totals.itemsCount > 0 && (
+                    {Boolean(day.goalCalories && day.goalCalories > 0) && day.totals.itemsCount > 0 && (
                       <div className="w-full h-1.5 rounded-full bg-[#241312] overflow-hidden">
                         <motion.div
                           className="h-full rounded-full"
@@ -3421,9 +3421,9 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
               setFoodModalState({ open: false, targetPeriod: 'cafe' });
             }
           }}
-          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 animate-fade-in"
+          className="fixed inset-0 z-[60] bg-black/85 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 animate-fade-in"
         >
-          <div className="bg-[#150c0c] border border-[#d9ac3c] rounded-t-2xl sm:rounded-2xl w-full max-w-xl h-[92dvh] sm:h-auto sm:max-h-[90dvh] flex flex-col shadow-2xl overflow-hidden">
+          <div className="bg-[#150c0c] border border-[#d9ac3c] rounded-t-2xl sm:rounded-2xl w-full max-w-xl h-[92dvh] sm:h-auto sm:max-h-[90dvh] flex flex-col shadow-2xl overflow-hidden pb-[env(safe-area-inset-bottom,0px)] sm:pb-0">
             <div className="px-4 py-3.5 border-b border-[#3b1b18] bg-[#211312] flex items-center justify-between gap-2 shrink-0">
               <div className="min-w-0">
                 <h3 className="font-cinzel text-base font-bold text-[#d9ac3c] truncate">
@@ -3676,7 +3676,7 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
                     </div>
 
                     {livePreview ? (
-                      <div className="grid grid-cols-5 gap-1.5 text-center tabular-nums">
+                      <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5 text-center tabular-nums">
                         <div className="p-2 rounded-xl bg-[#150c0c] border border-[#3b1b18]">
                           <span className="text-[10px] text-[#ab9a86] block">Kcal</span>
                           <strong className="text-sm font-bold text-[#f2e8d2]">
@@ -3715,16 +3715,25 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
                     )}
                   </div>
 
-                  <button
-                    type="submit"
-                    disabled={!livePreview}
-                    className="w-full min-h-[48px] py-3 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-base sm:text-sm hover:brightness-110 disabled:opacity-40 flex items-center justify-center gap-2 cursor-pointer"
-                  >
-                    <Check className="w-5 h-5" />
-                    <span>
-                      {foodModalState.editingItem ? 'Salvar alteração' : 'Confirmar alimento'}
-                    </span>
-                  </button>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setFoodModalState({ open: false, targetPeriod: 'cafe' })}
+                      className="min-h-[48px] px-4 rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] font-semibold text-sm cursor-pointer"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={!livePreview}
+                      className="flex-1 min-h-[48px] py-3 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-base sm:text-sm hover:brightness-110 disabled:opacity-40 flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      <Check className="w-5 h-5" />
+                      <span>
+                        {foodModalState.editingItem ? 'Salvar alteração' : 'Confirmar alimento'}
+                      </span>
+                    </button>
+                  </div>
                 </form>
               )}
             </div>
@@ -3738,11 +3747,11 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
           onClick={(e) => {
             if (e.target === e.currentTarget) setExtraMealModalOpen(false);
           }}
-          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 animate-fade-in"
+          className="fixed inset-0 z-[60] bg-black/80 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 animate-fade-in"
         >
           <form
             onSubmit={handleCreateExtraMeal}
-            className="bg-[#150c0c] border border-[#d9ac3c] rounded-t-2xl sm:rounded-2xl w-full max-w-md p-5 space-y-4 shadow-2xl"
+            className="bg-[#150c0c] border border-[#d9ac3c] rounded-t-2xl sm:rounded-2xl w-full max-w-md max-h-[90dvh] overflow-y-auto p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] sm:pb-5 space-y-4 shadow-2xl"
           >
             <div className="flex items-center justify-between pb-2 border-b border-[#3b1b18]">
               <h3 className="font-cinzel text-base font-bold text-[#d9ac3c]">
@@ -3796,13 +3805,22 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
               </div>
             </div>
 
-            <button
-              type="submit"
-              className="w-full min-h-[48px] py-3 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-base sm:text-sm hover:brightness-110 flex items-center justify-center gap-2 cursor-pointer"
-            >
-              <Plus className="w-5 h-5" />
-              <span>Criar Refeição e Adicionar Alimento</span>
-            </button>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setExtraMealModalOpen(false)}
+                className="min-h-[48px] px-4 rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] font-semibold text-sm cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                className="flex-1 min-h-[48px] py-3 px-3 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-sm hover:brightness-110 flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Plus className="w-4 h-4 shrink-0" />
+                <span>Criar Refeição</span>
+              </button>
+            </div>
           </form>
         </div>
       )}
@@ -3813,9 +3831,9 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
           onClick={(e) => {
             if (e.target === e.currentTarget) setSwapPickerState(null);
           }}
-          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 animate-fade-in"
+          className="fixed inset-0 z-[60] bg-black/85 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 animate-fade-in"
         >
-          <div className="bg-[#150c0c] border border-[#d9ac3c] rounded-t-2xl sm:rounded-2xl w-full max-w-lg max-h-[90dvh] flex flex-col shadow-2xl overflow-hidden">
+          <div className="bg-[#150c0c] border border-[#d9ac3c] rounded-t-2xl sm:rounded-2xl w-full max-w-lg max-h-[90dvh] flex flex-col shadow-2xl overflow-hidden pb-[env(safe-area-inset-bottom,0px)] sm:pb-0">
             <div className="px-4 py-3.5 border-b border-[#3b1b18] bg-[#211312] flex items-center justify-between gap-2 shrink-0">
               <div className="min-w-0">
                 <h3 className="font-cinzel text-base font-bold text-[#d9ac3c] truncate">
@@ -4070,9 +4088,9 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
           onClick={(e) => {
             if (e.target === e.currentTarget) setVersionModalOpen(false);
           }}
-          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 animate-fade-in"
+          className="fixed inset-0 z-[60] bg-black/85 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 animate-fade-in"
         >
-          <div className="bg-[#150c0c] border border-[#d9ac3c] rounded-t-2xl sm:rounded-2xl w-full max-w-lg max-h-[85dvh] flex flex-col shadow-2xl overflow-hidden">
+          <div className="bg-[#150c0c] border border-[#d9ac3c] rounded-t-2xl sm:rounded-2xl w-full max-w-lg max-h-[85dvh] flex flex-col shadow-2xl overflow-hidden pb-[env(safe-area-inset-bottom,0px)] sm:pb-0">
             <div className="px-4 py-3.5 border-b border-[#3b1b18] bg-[#211312] flex items-center justify-between gap-2">
               <h3 className="font-cinzel text-base font-bold text-[#d9ac3c]">
                 Histórico de Versões da Dieta
@@ -4114,7 +4132,7 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
           onClick={(e) => {
             if (e.target === e.currentTarget) setPrepVideoPreview(null);
           }}
-          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-xs flex items-center justify-center p-4 animate-fade-in"
+          className="fixed inset-0 z-[60] bg-black/85 backdrop-blur-xs flex items-center justify-center p-4 animate-fade-in"
         >
           <div className="bg-[#150c0c] border border-[#d9ac3c] rounded-2xl w-full max-w-xl overflow-hidden shadow-2xl">
             <div className="px-4 py-3 border-b border-[#3b1b18] bg-[#211312] flex items-center justify-between gap-2">

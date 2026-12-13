@@ -139,6 +139,8 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
           res.offline ? 'info' : 'error'
         );
       }
+    } catch (err: any) {
+      appToast(err?.message || 'Erro ao salvar biblioteca na nuvem.', 'error');
     } finally {
       setIsCloudSaving(false);
     }
@@ -315,8 +317,8 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
       removedLibNames: updatedRemoved,
     };
 
-    saveStore(updatedStore, { immediate: true });
-    onUpdateStore(updatedStore);
+    const committed = saveStore(updatedStore, { immediate: true });
+    onUpdateStore(committed);
     setRecentAddedNames((prev) => [newItem.n, ...prev.filter((n) => n !== newItem.n)].slice(0, 12));
     setNewExName('');
     setNewExVideoUrl('');
@@ -371,8 +373,8 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
       removedLibNames: updatedRemoved,
     };
 
-    saveStore(updatedStore, { immediate: true });
-    onUpdateStore(updatedStore);
+    const committed = saveStore(updatedStore, { immediate: true });
+    onUpdateStore(committed);
     setRecentAddedNames((prev) =>
       [...uniqueNewItems.map((i) => i.n), ...prev].slice(0, 15)
     );
@@ -483,8 +485,8 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
       removedLibNames: Array.from(nextRemoved),
     };
 
-    saveStore(updatedStore, { immediate: true });
-    onUpdateStore(updatedStore);
+    const committed = saveStore(updatedStore, { immediate: true });
+    onUpdateStore(committed);
     setEditingEx(null);
     setFeedbackBanner({
       msg: `Funções e dados de "${cleanedName}" salvos!`,
@@ -497,8 +499,8 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
       const latest = getLatestStore();
       const updatedLib = latest.lib.map((ex) => (ex.n === name ? { ...ex, im: url } : ex));
       const updatedStore = { ...latest, lib: updatedLib };
-      saveStore(updatedStore, { immediate: true });
-      onUpdateStore(updatedStore);
+      const committed = saveStore(updatedStore, { immediate: true });
+      onUpdateStore(committed);
     });
   };
 
@@ -514,8 +516,8 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
       const updatedLib = latest.lib.filter((ex) => ex.n !== name);
       const nextRemoved = Array.from(new Set([...(latest.removedLibNames || []), name]));
       const updatedStore = { ...latest, lib: updatedLib, removedLibNames: nextRemoved };
-      saveStore(updatedStore, { immediate: true });
-      onUpdateStore(updatedStore);
+      const committed = saveStore(updatedStore, { immediate: true });
+      onUpdateStore(committed);
       appToast(`"${name}" removido da biblioteca.`, 'info');
     }
   };
@@ -1508,42 +1510,47 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
                   </div>
 
                   {/* Action Controls */}
-                  <div className="flex flex-wrap items-center gap-1 pt-1 border-t border-[#3b1b18]">
+                  <div className="space-y-1.5 pt-1.5 border-t border-[#3b1b18]">
+                    <div className="flex items-center gap-1.5">
                       <button
                         type="button"
                         onClick={() => onOpenVideoPlayer(e.n)}
-                        className="p-1.5 rounded bg-[#d9ac3c] text-black font-bold text-xs cursor-pointer flex items-center gap-1"
+                        className="min-h-[32px] px-2 py-1 rounded bg-[#d9ac3c] text-black font-bold text-xs cursor-pointer flex items-center gap-1"
                         title="Ver vídeo demonstrativo"
                       >
                         <Play className="w-3.5 h-3.5 fill-current" />
                         {readOnly && <span className="text-[10px] font-bold">Vídeo</span>}
                       </button>
 
-                    {readOnly ? (
-                      <button
-                        type="button"
-                        onClick={() => openUnifiedEditor(e)}
-                        className="p-1.5 rounded border border-[#3b1b18] text-[#d9ac3c] hover:border-[#d9ac3c] cursor-pointer flex items-center gap-1 text-[10px] font-semibold"
-                        title="Ver opções de metodologias deste exercício"
-                      >
-                        <Flame className="w-3.5 h-3.5" />
-                        <span>Métodos</span>
-                      </button>
-                    ) : (
-                      <>
+                      {readOnly ? (
                         <button
                           type="button"
                           onClick={() => openUnifiedEditor(e)}
-                          className="flex-1 px-2 py-1 rounded border border-[#3b1b18] bg-[#211312] text-[#d9ac3c] hover:border-[#d9ac3c] cursor-pointer flex items-center justify-center gap-1 text-[10px] font-bold"
+                          className="min-h-[32px] px-2 py-1 rounded border border-[#3b1b18] text-[#d9ac3c] hover:border-[#d9ac3c] cursor-pointer flex items-center gap-1 text-[10px] font-semibold"
+                          title="Ver opções de metodologias deste exercício"
+                        >
+                          <Flame className="w-3.5 h-3.5" />
+                          <span>Métodos</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => openUnifiedEditor(e)}
+                          className="flex-1 min-h-[32px] px-2 py-1 rounded border border-[#3b1b18] bg-[#211312] text-[#d9ac3c] hover:border-[#d9ac3c] cursor-pointer flex items-center justify-center gap-1 text-[10px] font-bold"
                           title="Editar nome, grupo, métodos, descanso, foto e vídeo"
                         >
                           <Edit className="w-3 h-3" />
                           <span>Editar</span>
                         </button>
+                      )}
+                    </div>
 
+                    {!readOnly && (
+                      <div className="flex items-center gap-1.5">
                         <label
-                          className="p-1.5 rounded border border-[#3b1b18] text-[#d9ac3c] hover:border-[#d9ac3c] cursor-pointer"
+                          className="min-w-[32px] min-h-[32px] p-1.5 rounded border border-[#3b1b18] text-[#d9ac3c] hover:border-[#d9ac3c] cursor-pointer flex items-center justify-center"
                           title="Carregar foto rápida"
+                          aria-label={`Carregar foto de ${e.n}`}
                         >
                           <Camera className="w-3.5 h-3.5" />
                           <input
@@ -1560,8 +1567,9 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
                         <button
                           type="button"
                           onClick={() => onOpenVideoEdit(e.n)}
-                          className="p-1.5 rounded border border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c] cursor-pointer"
+                          className="min-w-[32px] min-h-[32px] p-1.5 rounded border border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c] cursor-pointer flex items-center justify-center"
                           title="Upload / Editar vídeo"
+                          aria-label={`Editar vídeo de ${e.n}`}
                         >
                           <Film className="w-3.5 h-3.5" />
                         </button>
@@ -1569,12 +1577,13 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
                         <button
                           type="button"
                           onClick={() => handleDeleteExercise(e.n)}
-                          className="p-1.5 rounded border border-[#3b1b18] text-[#c0261c] hover:bg-[#c0261c] hover:text-white cursor-pointer"
+                          className="ml-auto min-w-[32px] min-h-[32px] p-1.5 rounded border border-[#c0261c]/40 text-[#c0261c] hover:bg-[#c0261c] hover:text-white cursor-pointer flex items-center justify-center transition-colors"
                           title="Excluir"
+                          aria-label={`Excluir exercício ${e.n}`}
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
-                      </>
+                      </div>
                     )}
                   </div>
                 </div>
@@ -1733,7 +1742,7 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
           {/* Unified Full Exercise & Functions Editor Modal */}
           {editingEx && (
             <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4">
-              <div className="card-viking w-full max-w-2xl max-h-[92vh] overflow-y-auto p-5 space-y-4">
+              <div className="card-viking w-full max-w-2xl max-h-[90dvh] overflow-y-auto p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-4">
                 <div className="flex items-center justify-between border-b border-[#3b1b18] pb-3">
                   <div>
                     <h3 className="font-cinzel text-base sm:text-lg font-bold text-[#d9ac3c] flex items-center gap-2">
@@ -2212,7 +2221,8 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
                           <strong className="text-[#d9ac3c] text-xs block">
                             Critérios Técnicos Padrão (Biblioteca)
                           </strong>
-                          {(editingEx.g === 'Mobilidade' || editingEx.defaultRestSec) && (
+                          {(editingEx.g === 'Mobilidade' ||
+                            Boolean(editingEx.defaultRestSec && editingEx.defaultRestSec > 0)) && (
                             <p className="text-[11px] font-semibold text-[#d9ac3c]">
                               {editingEx.g === 'Mobilidade'
                                 ? `${

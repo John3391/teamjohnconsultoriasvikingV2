@@ -429,20 +429,20 @@ export const Header: React.FC<HeaderProps> = ({
                             </div>
                           </div>
 
-                          <div className="flex gap-2 pt-1 border-t border-[#3b1b18]/60">
+                          <div className="flex gap-2 pt-1.5 border-t border-[#3b1b18]/60">
+                            <button
+                              type="button"
+                              onClick={() => onRejectPending(p.id)}
+                              className="px-3 min-h-[38px] py-1.5 rounded-lg bg-[#211312] border border-[#c0261c]/70 text-[#f87171] font-bold text-xs flex items-center justify-center gap-1 hover:bg-[#c0261c] hover:text-white cursor-pointer transition-colors"
+                            >
+                              <X className="w-3.5 h-3.5" /> Recusar
+                            </button>
                             <button
                               type="button"
                               onClick={() => onAcceptPending(p.id)}
                               className="flex-1 min-h-[38px] py-1.5 rounded-lg bg-[#d9ac3c] text-black font-bold text-xs flex items-center justify-center gap-1 hover:brightness-110 cursor-pointer"
                             >
                               <Check className="w-3.5 h-3.5" /> Aceitar
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => onRejectPending(p.id)}
-                              className="flex-1 min-h-[38px] py-1.5 rounded-lg bg-[#c0261c] text-white font-bold text-xs flex items-center justify-center gap-1 hover:bg-[#a01f17] cursor-pointer"
-                            >
-                              <X className="w-3.5 h-3.5" /> Recusar
                             </button>
                           </div>
                         </div>
@@ -759,6 +759,7 @@ export const Header: React.FC<HeaderProps> = ({
           </button>
         )}
 
+        <span className="h-6 w-px bg-[#3b1b18] mx-0.5" aria-hidden="true" />
         <button
           type="button"
           onClick={handleConfirmLogout}
@@ -790,7 +791,7 @@ export const Header: React.FC<HeaderProps> = ({
           aria-label="Abrir ferramentas e opções rápidas"
         >
           <SlidersHorizontal className="w-4 h-4" />
-          <span className="hidden 2xl:inline">Ferramentas</span>
+          <span className="hidden sm:inline">Menu</span>
           {(updateAvailable || hasPendingSync || syncPhase === 'offline') && !showToolsMenu && (
             <span
               className={`absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full border border-[#0a0505] ${
@@ -938,14 +939,16 @@ export const Header: React.FC<HeaderProps> = ({
               onActionComplete={() => setShowToolsMenu(false)}
             />
 
-            <button
-              type="button"
-              onClick={handleConfirmLogout}
-              className="w-full flex items-center gap-2.5 px-3 py-2.5 min-h-[44px] rounded-xl bg-[#211312] border border-[#c0261c]/70 text-[#f87171] hover:bg-[#c0261c] hover:text-white text-xs font-bold cursor-pointer text-left transition-colors"
-            >
-              <LogOut className="w-4 h-4 shrink-0" />
-              <span>Sair do Aplicativo</span>
-            </button>
+            <div className="pt-2 border-t border-[#3b1b18]">
+              <button
+                type="button"
+                onClick={handleConfirmLogout}
+                className="w-full flex items-center gap-2.5 px-3 py-2.5 min-h-[44px] rounded-xl bg-[#211312] border border-[#c0261c]/70 text-[#f87171] hover:bg-[#c0261c] hover:text-white text-xs font-bold cursor-pointer text-left transition-colors"
+              >
+                <LogOut className="w-4 h-4 shrink-0" />
+                <span>Sair do Aplicativo</span>
+              </button>
+            </div>
           </div>
         )}
       </div>

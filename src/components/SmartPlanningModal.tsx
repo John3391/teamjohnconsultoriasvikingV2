@@ -224,7 +224,7 @@ export const SmartPlanningModal: React.FC<SmartPlanningModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in">
+    <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in">
       <div className="relative w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl bg-[#0e0808] border border-[#d9ac3c]/60 shadow-2xl p-6 space-y-6 text-[#f2e8d2]">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-[#3b1b18] pb-4">

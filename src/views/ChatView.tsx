@@ -555,7 +555,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
   const handleSendMessage = async (e?: React.FormEvent) => {
     e?.preventDefault();
-    if (sending) return;
+    if (sending || convertingMedia) return;
 
     const trimmedText = text.trim();
     const trimmedLink = linkUrl.trim();
@@ -997,20 +997,20 @@ export const ChatView: React.FC<ChatViewProps> = ({
                         </span>
                         {(isMine || viewerRole === 'c') &&
                           (confirmDeleteId === msg.id ? (
-                            <div className="flex items-center gap-1 text-[10px]">
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteMessage(msg.id)}
-                                className="px-1.5 py-0.5 rounded bg-[#c0261c] text-white font-bold cursor-pointer"
-                              >
-                                Excluir
-                              </button>
+                            <div className="flex items-center gap-1.5 text-[11px]">
                               <button
                                 type="button"
                                 onClick={() => setConfirmDeleteId(null)}
-                                className="px-1.5 py-0.5 rounded bg-[#211312] text-[#ab9a86] cursor-pointer"
+                                className="min-h-[32px] px-2.5 py-1 rounded-lg bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] font-semibold cursor-pointer"
                               >
                                 Não
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteMessage(msg.id)}
+                                className="min-h-[32px] px-2.5 py-1 rounded-lg bg-[#c0261c] text-white font-bold cursor-pointer"
+                              >
+                                Excluir
                               </button>
                             </div>
                           ) : (
@@ -1640,7 +1640,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
           {/* Staged Media Preview */}
           {stagedFile && (
-            <div className="p-2.5 rounded-xl bg-[#211312] border border-[#d9ac3c]/60 flex items-center gap-3">
+            <div className="p-2.5 rounded-xl bg-[#211312] border border-[#d9ac3c]/60 flex flex-wrap items-center gap-2.5 sm:gap-3">
               {stagedFile.mediaType === 'video' && (
                 <video
                   src={stagedFile.previewUrl}
@@ -1658,7 +1658,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 />
               )}
               {stagedFile.mediaType === 'audio' && (
-                <audio src={stagedFile.previewUrl} controls preload="metadata" className="h-8 max-w-[200px]" />
+                <audio src={stagedFile.previewUrl} controls preload="metadata" className="h-8 w-full sm:w-auto sm:max-w-[200px]" />
               )}
               <div className="flex-1 min-w-0">
                 <strong className="text-xs text-[#f2e8d2] block truncate">
@@ -1822,7 +1822,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                   ? 'Adicione uma observação sobre o arquivo...'
                   : 'Digite sua mensagem ou anexe um vídeo...'
               }
-              className="flex-1 bg-[#211312] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-xl px-3.5 py-2.5 text-base sm:text-sm text-[#f2e8d2] focus:outline-none resize-none max-h-28"
+              className="flex-1 min-w-0 bg-[#211312] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-xl px-3.5 py-2.5 text-base sm:text-sm text-[#f2e8d2] focus:outline-none resize-none max-h-28"
             />
 
             <button

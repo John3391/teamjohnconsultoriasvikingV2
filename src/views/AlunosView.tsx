@@ -244,6 +244,8 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
       setNewTags([]);
       setNewTagInput('');
       appToast(`Aluno "${newStudent.name}" criado (login: @${username}, senha padrão: 1234).`, 'success');
+    } catch (err: any) {
+      appToast(err?.message || 'Erro ao criar aluno. Tente novamente.', 'error');
     } finally {
       setIsCreatingStudent(false);
     }
@@ -460,6 +462,8 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
           'error'
         );
       }
+    } catch (err: any) {
+      appToast(err?.message || 'Erro ao sincronizar alunos com o Firebase.', 'error');
     } finally {
       setIsSyncingAllFirebase(false);
     }
@@ -684,6 +688,14 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
             <div className="flex flex-wrap items-center gap-2 shrink-0">
               <button
                 type="button"
+                onClick={() => setShowCreateModal(true)}
+                className="w-full sm:w-auto px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-xs sm:text-sm hover:brightness-110 flex items-center justify-center gap-1.5 shadow-md cursor-pointer shrink-0"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Novo Aluno</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => void handleSyncAllToFirebase()}
                 disabled={isSyncingAllFirebase}
                 className="px-3 py-2 rounded-xl bg-[#132c1d] border border-emerald-500/60 text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-60 font-bold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
@@ -717,13 +729,6 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
               >
                 <KeyRound className="w-3.5 h-3.5" />
                 <span>Senhas</span>
-              </button>
-              <button
-                onClick={() => setShowCreateModal(true)}
-                className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-xs sm:text-sm hover:brightness-110 flex items-center justify-center gap-1.5 shadow-md cursor-pointer shrink-0"
-              >
-                <Plus className="w-4 h-4" />
-                <span>Novo Aluno</span>
               </button>
             </div>
           )}
@@ -964,42 +969,70 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
                 </div>
               </div>
 
-              <div className="flex flex-wrap gap-2 mt-5 pt-4 border-t border-[#3b1b18]">
-                <button
-                  onClick={() => onSelectStudent(s.id, 'per')}
-                  className="px-3 py-1.5 rounded-lg bg-[#d9ac3c] text-black font-semibold text-xs flex items-center gap-1 hover:brightness-110"
-                >
-                  <Calendar className="w-3.5 h-3.5" /> Semanas
-                </button>
-                <button
-                  onClick={() => onSelectStudent(s.id, 'evol')}
-                  className="px-3 py-1.5 rounded-lg border border-[#3b1b18] text-[#f2e8d2] font-semibold text-xs flex items-center gap-1 hover:border-[#d9ac3c] cursor-pointer"
-                >
-                  <TrendingUp className="w-3.5 h-3.5" /> Evolução
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onSelectStudent(s.id, 'perfil')}
-                  className="px-3 py-1.5 rounded-lg border border-[#3b1b18] text-[#f2e8d2] font-semibold text-xs flex items-center gap-1 hover:border-[#d9ac3c] cursor-pointer"
-                  title="Abrir perfil e agendamento de anamnese"
-                >
-                  <ClipboardCheck className="w-3.5 h-3.5 text-[#d9ac3c]" /> Perfil & Anamnese
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setNotesModalStudentId(s.id)}
-                  className="px-3 py-1.5 rounded-lg border border-[#3b1b18] text-[#f2e8d2] font-semibold text-xs flex items-center gap-1 hover:border-[#d9ac3c] cursor-pointer"
-                  title="Adicionar ou visualizar anotações em cores deste atleta"
-                >
-                  <StickyNote className="w-3.5 h-3.5 text-[#d9ac3c]" />
-                  <span>
-                    Notas{(s.athleteNotes?.length || 0) > 0 ? ` (${s.athleteNotes?.length})` : ''}
-                  </span>
-                </button>
+              <div className="space-y-2 mt-5 pt-4 border-t border-[#3b1b18]">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => onSelectStudent(s.id, 'per')}
+                    className="min-h-[36px] px-3 py-1.5 rounded-lg bg-[#d9ac3c] text-black font-semibold text-xs flex items-center gap-1 hover:brightness-110 cursor-pointer"
+                  >
+                    <Calendar className="w-3.5 h-3.5" /> Semanas
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onSelectStudent(s.id, 'evol')}
+                    className="min-h-[36px] px-3 py-1.5 rounded-lg border border-[#3b1b18] text-[#f2e8d2] font-semibold text-xs flex items-center gap-1 hover:border-[#d9ac3c] cursor-pointer"
+                  >
+                    <TrendingUp className="w-3.5 h-3.5" /> Evolução
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onSelectStudent(s.id, 'perfil')}
+                    className="min-h-[36px] px-3 py-1.5 rounded-lg border border-[#3b1b18] text-[#f2e8d2] font-semibold text-xs flex items-center gap-1 hover:border-[#d9ac3c] cursor-pointer"
+                    title="Abrir perfil e agendamento de anamnese"
+                  >
+                    <ClipboardCheck className="w-3.5 h-3.5 text-[#d9ac3c]" /> Perfil & Anamnese
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setNotesModalStudentId(s.id)}
+                    className="min-h-[36px] px-3 py-1.5 rounded-lg border border-[#3b1b18] text-[#f2e8d2] font-semibold text-xs flex items-center gap-1 hover:border-[#d9ac3c] cursor-pointer"
+                    title="Adicionar ou visualizar anotações em cores deste atleta"
+                  >
+                    <StickyNote className="w-3.5 h-3.5 text-[#d9ac3c]" />
+                    <span>
+                      Notas{(s.athleteNotes?.length || 0) > 0 ? ` (${s.athleteNotes?.length})` : ''}
+                    </span>
+                  </button>
+                </div>
 
                 {!readOnly && (
-                  <>
-                    <label className="p-1.5 rounded-lg border border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c] cursor-pointer flex items-center justify-center">
+                  <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[#3b1b18]/50">
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyDirectAccessLink(s, false)}
+                      className="min-h-[36px] px-2.5 py-1.5 rounded-lg border border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c] hover:text-[#d9ac3c] text-xs font-semibold flex items-center gap-1 cursor-pointer"
+                      title="Copiar link de acesso direto (salva o login do aluno)"
+                    >
+                      <Link2 className="w-3.5 h-3.5 text-[#d9ac3c]" />
+                      <span>Link Direto</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setPasswordModalStudent(s)}
+                      className="min-h-[36px] px-2.5 py-1.5 rounded-lg border border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c] hover:text-[#d9ac3c] text-xs font-semibold flex items-center gap-1 cursor-pointer"
+                      title="Criar ou redefinir senha temporária e enviar via WhatsApp"
+                    >
+                      <KeyRound className="w-3.5 h-3.5 text-[#d9ac3c]" />
+                      <span>Senha</span>
+                    </button>
+
+                    <label
+                      title="Alterar foto do aluno"
+                      aria-label={`Alterar foto de ${s.name}`}
+                      className="min-w-[36px] min-h-[36px] p-1.5 rounded-lg border border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c] cursor-pointer flex items-center justify-center"
+                    >
                       <Camera className="w-4 h-4 text-[#d9ac3c]" />
                       <input
                         type="file"
@@ -1013,49 +1046,35 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
                     </label>
 
                     <button
+                      type="button"
                       onClick={() => setTemplateStudentId(s.id)}
-                      className="p-1.5 rounded-lg border border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c] cursor-pointer"
+                      className="min-w-[36px] min-h-[36px] p-1.5 rounded-lg border border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c] cursor-pointer flex items-center justify-center"
                       title="Aplicar estrutura (template)"
+                      aria-label={`Aplicar template em ${s.name}`}
                     >
                       <Layers className="w-4 h-4 text-[#d9ac3c]" />
                     </button>
 
                     <button
                       type="button"
-                      onClick={() => void handleCopyDirectAccessLink(s, false)}
-                      className="px-2.5 py-1.5 rounded-lg border border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c] hover:text-[#d9ac3c] text-xs font-semibold flex items-center gap-1 cursor-pointer"
-                      title="Copiar link de acesso direto (salva o login do aluno)"
-                    >
-                      <Link2 className="w-3.5 h-3.5 text-[#d9ac3c]" />
-                      <span>Link Direto</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setPasswordModalStudent(s)}
-                      className="px-2.5 py-1.5 rounded-lg border border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c] hover:text-[#d9ac3c] text-xs font-semibold flex items-center gap-1 cursor-pointer"
-                      title="Criar ou redefinir senha temporária e enviar via WhatsApp"
-                    >
-                      <KeyRound className="w-3.5 h-3.5 text-[#d9ac3c]" />
-                      <span>Senha</span>
-                    </button>
-
-                    <button
                       onClick={() => openEditModal(s)}
-                      className="p-1.5 rounded-lg border border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c]"
+                      className="min-w-[36px] min-h-[36px] p-1.5 rounded-lg border border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c] cursor-pointer flex items-center justify-center"
                       title="Editar aluno"
+                      aria-label={`Editar aluno ${s.name}`}
                     >
                       <Edit className="w-4 h-4 text-[#d9ac3c]" />
                     </button>
 
                     <button
+                      type="button"
                       onClick={() => handleDelete(s.id)}
-                      className="p-1.5 rounded-lg border border-[#3b1b18] text-[#c0261c] hover:bg-[#c0261c] hover:text-white"
+                      className="ml-auto min-w-[36px] min-h-[36px] p-1.5 rounded-lg border border-[#c0261c]/40 text-[#c0261c] hover:bg-[#c0261c] hover:text-white cursor-pointer flex items-center justify-center transition-colors"
                       title="Excluir aluno"
+                      aria-label={`Excluir aluno ${s.name}`}
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
-                  </>
+                  </div>
                 )}
               </div>
             </div>
@@ -1067,10 +1086,10 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
       {/* Create Modal */}
       {showCreateModal && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-[#150c0c] border border-[#d9ac3c] rounded-2xl w-full max-w-md max-h-[90dvh] overflow-y-auto p-6 space-y-4">
+          <div className="bg-[#150c0c] border border-[#d9ac3c] rounded-2xl w-full max-w-md max-h-[90dvh] overflow-y-auto p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] space-y-4">
             <div className="flex justify-between items-center pb-2 border-b border-[#3b1b18]">
               <h2 className="font-cinzel text-lg font-bold text-[#d9ac3c]">Novo Aluno</h2>
-              <button onClick={() => setShowCreateModal(false)} className="text-[#ab9a86]">
+              <button type="button" onClick={() => setShowCreateModal(false)} className="text-[#ab9a86] hover:text-[#f2e8d2] cursor-pointer">
                 <X className="w-5 h-5" />
               </button>
             </div>
@@ -1260,17 +1279,18 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
 
               <div className="flex gap-2 pt-2">
                 <button
-                  type="submit"
-                  className="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-sm hover:brightness-110"
-                >
-                  Criar Aluno
-                </button>
-                <button
                   type="button"
                   onClick={() => setShowCreateModal(false)}
-                  className="px-4 py-2.5 rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] font-semibold text-sm"
+                  className="px-4 py-2.5 rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] font-semibold text-sm cursor-pointer"
                 >
                   Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={isCreatingStudent}
+                  className="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-sm hover:brightness-110 disabled:opacity-60 cursor-pointer"
+                >
+                  {isCreatingStudent ? 'Criando...' : 'Criar Aluno'}
                 </button>
               </div>
             </form>
@@ -1281,10 +1301,10 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
       {/* Edit Modal */}
       {editingStudent && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-[#150c0c] border border-[#d9ac3c] rounded-2xl w-full max-w-md max-h-[90vh] overflow-y-auto p-6 space-y-4">
+          <div className="bg-[#150c0c] border border-[#d9ac3c] rounded-2xl w-full max-w-md max-h-[90dvh] overflow-y-auto p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] space-y-4">
             <div className="flex justify-between items-center pb-2 border-b border-[#3b1b18]">
               <h2 className="font-cinzel text-lg font-bold text-[#d9ac3c]">Editar Aluno</h2>
-              <button onClick={() => setEditingStudent(null)} className="text-[#ab9a86]">
+              <button type="button" onClick={() => setEditingStudent(null)} className="text-[#ab9a86] hover:text-[#f2e8d2] cursor-pointer">
                 <X className="w-5 h-5" />
               </button>
             </div>
@@ -1638,17 +1658,17 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
 
               <div className="flex gap-2 pt-2">
                 <button
-                  type="submit"
-                  className="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-sm hover:brightness-110"
-                >
-                  Salvar Alterações
-                </button>
-                <button
                   type="button"
                   onClick={() => setEditingStudent(null)}
-                  className="px-4 py-2.5 rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] font-semibold text-sm"
+                  className="px-4 py-2.5 rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] font-semibold text-sm cursor-pointer"
                 >
                   Cancelar
+                </button>
+                <button
+                  type="submit"
+                  className="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-sm hover:brightness-110 cursor-pointer"
+                >
+                  Salvar Alterações
                 </button>
               </div>
             </form>

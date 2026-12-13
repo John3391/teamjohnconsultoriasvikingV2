@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Student, PaymentPlan, PaymentMethod, TeamStore, StudentPayment } from '../types';
 import { formatBRL, formatDateBR, getPaymentStatus, addMonthsToISO, PLAN_MONTHS, iso, uid } from '../utils/calc';
-import { saveStore } from '../utils/storage';
+import { updateStudentInStore } from '../utils/storage';
 import { DollarSign, Check, Edit, History, X, Trash2 } from 'lucide-react';
 import { appConfirm, appPrompt, appToast } from '../components/AppDialogHost';
 import { RevenueChart } from '../components/RevenueChart';
@@ -41,15 +41,15 @@ export const FinanceiroView: React.FC<FinanceiroViewProps> = ({ store, onUpdateS
   store.students.forEach((s) => {
     const pay = s.pay;
     if (pay) {
-      pay.hist.forEach((h) => {
-        if (h.d.startsWith(currentMonthYear)) {
-          monthReceived += +h.v;
+      (pay.hist || []).forEach((h) => {
+        if (h.d?.startsWith(currentMonthYear)) {
+          monthReceived += Number(h.v) || 0;
         }
       });
 
       const stat = getPaymentStatus(s);
       if (stat.k === 'atr') {
-        overdueSum += +pay.val;
+        overdueSum += Number(pay.val) || 0;
         overdueCount++;
       }
       if (stat.k === 'ven') {
@@ -59,9 +59,10 @@ export const FinanceiroView: React.FC<FinanceiroViewProps> = ({ store, onUpdateS
   });
 
   const updateStudentPay = (studentId: string, mutator: (pay: StudentPayment) => void) => {
-    const updatedStudents = store.students.map((s) => {
-      if (s.id === studentId) {
-        const pay = s.pay || {
+    const committed = updateStudentInStore(
+      studentId,
+      (draft) => {
+        const pay = draft.pay || {
           plan: 'Mensal',
           val: 0,
           due: iso(new Date()),
@@ -69,25 +70,25 @@ export const FinanceiroView: React.FC<FinanceiroViewProps> = ({ store, onUpdateS
           hist: [],
         };
         const clonePay: StudentPayment = JSON.parse(JSON.stringify(pay));
+        clonePay.hist = Array.isArray(clonePay.hist) ? clonePay.hist : [];
         mutator(clonePay);
-        return { ...s, pay: clonePay, updatedAt: new Date().toISOString() };
-      }
-      return s;
-    });
-
-    const updatedStore = { ...store, students: updatedStudents };
-    saveStore(updatedStore, { immediate: true });
-    onUpdateStore(updatedStore);
+        draft.pay = clonePay;
+      },
+      { immediate: true }
+    );
+    onUpdateStore(committed);
   };
 
   const handleToggleBlockStudent = (student: Student) => {
     const nextBlocked = !student.blocked;
-    const updatedStudents = store.students.map((s) =>
-      s.id === student.id ? { ...s, blocked: nextBlocked, updatedAt: new Date().toISOString() } : s
+    const committed = updateStudentInStore(
+      student.id,
+      (draft) => {
+        draft.blocked = nextBlocked;
+      },
+      { immediate: true }
     );
-    const updatedStore = { ...store, students: updatedStudents };
-    saveStore(updatedStore, { immediate: true });
-    onUpdateStore(updatedStore);
+    onUpdateStore(committed);
     appToast(
       nextBlocked ? `Aluno ${student.name} bloqueado por inadimplência.` : `Aluno ${student.name} desbloqueado.`
     );
@@ -112,14 +113,14 @@ export const FinanceiroView: React.FC<FinanceiroViewProps> = ({ store, onUpdateS
     });
     if (!res || !res.msg) return;
 
-    const updatedStudents = store.students.map((s) =>
-      s.id === student.id
-        ? { ...s, overdueMessage: res.msg.trim() || undefined, updatedAt: new Date().toISOString() }
-        : s
+    const committed = updateStudentInStore(
+      student.id,
+      (draft) => {
+        draft.overdueMessage = res.msg.trim() || undefined;
+      },
+      { immediate: true }
     );
-    const updatedStore = { ...store, students: updatedStudents };
-    saveStore(updatedStore, { immediate: true });
-    onUpdateStore(updatedStore);
+    onUpdateStore(committed);
     appToast('Mensagem de alerta enviada e fixada no perfil do aluno!');
   };
 
@@ -133,7 +134,11 @@ export const FinanceiroView: React.FC<FinanceiroViewProps> = ({ store, onUpdateS
 
   const handleAddPayment = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedStudentId || payValue <= 0) return;
+    if (!selectedStudentId) return;
+    if (!Number.isFinite(payValue) || payValue <= 0) {
+      appToast('Informe um valor maior que zero para registrar o pagamento.', 'error');
+      return;
+    }
 
     updateStudentPay(selectedStudentId, (pay) => {
       pay.hist.push({
@@ -237,7 +242,8 @@ export const FinanceiroView: React.FC<FinanceiroViewProps> = ({ store, onUpdateS
         {store.students.map((s) => {
           const pay = s.pay;
           const stat = getPaymentStatus(s);
-          const lastPayment = pay?.hist.length ? pay.hist[pay.hist.length - 1] : null;
+          const payHist = pay?.hist || [];
+          const lastPayment = payHist.length ? payHist[payHist.length - 1] : null;
 
           return (
             <div key={s.id} className="card-viking p-5 flex flex-col space-y-4">
@@ -335,10 +341,10 @@ export const FinanceiroView: React.FC<FinanceiroViewProps> = ({ store, onUpdateS
       {/* Register Payment Modal */}
       {showPayModal && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-[#150c0c] border border-[#d9ac3c] rounded-2xl w-full max-w-md p-6 space-y-4">
+          <div className="bg-[#150c0c] border border-[#d9ac3c] rounded-2xl w-full max-w-md max-h-[90dvh] overflow-y-auto p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] space-y-4">
             <div className="flex justify-between items-center pb-2 border-b border-[#3b1b18]">
               <h2 className="font-cinzel text-lg font-bold text-[#d9ac3c]">Registrar Pagamento</h2>
-              <button onClick={() => setShowPayModal(false)} className="text-[#ab9a86]">
+              <button type="button" onClick={() => setShowPayModal(false)} className="text-[#ab9a86] hover:text-[#f2e8d2] cursor-pointer">
                 <X className="w-5 h-5" />
               </button>
             </div>
@@ -348,6 +354,7 @@ export const FinanceiroView: React.FC<FinanceiroViewProps> = ({ store, onUpdateS
                 <label className="block text-xs text-[#ab9a86] mb-1 font-medium">Valor (R$)</label>
                 <input
                   type="number"
+                  min="0.01"
                   step="0.01"
                   value={payValue}
                   onChange={(e) => setPayValue(+e.target.value || 0)}
@@ -387,17 +394,17 @@ export const FinanceiroView: React.FC<FinanceiroViewProps> = ({ store, onUpdateS
 
               <div className="flex gap-2 pt-2">
                 <button
-                  type="submit"
-                  className="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-sm hover:brightness-110"
-                >
-                  Salvar Pagamento
-                </button>
-                <button
                   type="button"
                   onClick={() => setShowPayModal(false)}
-                  className="px-4 py-2.5 rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] font-semibold text-sm"
+                  className="px-4 py-2.5 rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] font-semibold text-sm cursor-pointer"
                 >
                   Cancelar
+                </button>
+                <button
+                  type="submit"
+                  className="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-sm hover:brightness-110 cursor-pointer"
+                >
+                  Salvar Pagamento
                 </button>
               </div>
             </form>
@@ -408,10 +415,10 @@ export const FinanceiroView: React.FC<FinanceiroViewProps> = ({ store, onUpdateS
       {/* Plan Settings Modal */}
       {showPlanModal && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-[#150c0c] border border-[#d9ac3c] rounded-2xl w-full max-w-md p-6 space-y-4">
+          <div className="bg-[#150c0c] border border-[#d9ac3c] rounded-2xl w-full max-w-md max-h-[90dvh] overflow-y-auto p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] space-y-4">
             <div className="flex justify-between items-center pb-2 border-b border-[#3b1b18]">
               <h2 className="font-cinzel text-lg font-bold text-[#d9ac3c]">Plano do Aluno</h2>
-              <button onClick={() => setShowPlanModal(false)} className="text-[#ab9a86]">
+              <button type="button" onClick={() => setShowPlanModal(false)} className="text-[#ab9a86] hover:text-[#f2e8d2] cursor-pointer">
                 <X className="w-5 h-5" />
               </button>
             </div>
@@ -465,17 +472,17 @@ export const FinanceiroView: React.FC<FinanceiroViewProps> = ({ store, onUpdateS
 
               <div className="flex gap-2 pt-2">
                 <button
-                  type="submit"
-                  className="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-sm hover:brightness-110"
-                >
-                  Salvar Plano
-                </button>
-                <button
                   type="button"
                   onClick={() => setShowPlanModal(false)}
-                  className="px-4 py-2.5 rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] font-semibold text-sm"
+                  className="px-4 py-2.5 rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] font-semibold text-sm cursor-pointer"
                 >
                   Cancelar
+                </button>
+                <button
+                  type="submit"
+                  className="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-sm hover:brightness-110 cursor-pointer"
+                >
+                  Salvar Plano
                 </button>
               </div>
             </form>
@@ -486,12 +493,12 @@ export const FinanceiroView: React.FC<FinanceiroViewProps> = ({ store, onUpdateS
       {/* History Modal */}
       {showHistModal && currentSelectedStudent && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-[#150c0c] border border-[#d9ac3c] rounded-2xl w-full max-w-md p-6 space-y-4">
+          <div className="bg-[#150c0c] border border-[#d9ac3c] rounded-2xl w-full max-w-md max-h-[90dvh] overflow-y-auto p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] space-y-4">
             <div className="flex justify-between items-center pb-2 border-b border-[#3b1b18]">
               <h2 className="font-cinzel text-lg font-bold text-[#d9ac3c]">
                 Histórico · {currentSelectedStudent.name}
               </h2>
-              <button onClick={() => setShowHistModal(false)} className="text-[#ab9a86]">
+              <button type="button" onClick={() => setShowHistModal(false)} className="text-[#ab9a86] hover:text-[#f2e8d2] cursor-pointer">
                 <X className="w-5 h-5" />
               </button>
             </div>

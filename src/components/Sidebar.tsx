@@ -102,11 +102,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
       )}
 
       <aside
-        className={`fixed top-0 left-0 bottom-0 z-40 flex flex-col bg-gradient-to-b from-[#2a0907] to-[#0a0505] border-r border-[#d9ac3c] p-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] transition-all duration-300 ${
-          collapsed ? 'w-20' : 'w-68'
+        className={`fixed top-0 left-0 bottom-0 z-40 flex flex-col bg-gradient-to-b from-[#2a0907] to-[#0a0505] border-r border-[#d9ac3c] p-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] transition-all duration-300 w-72 ${
+          collapsed ? 'md:w-20' : 'md:w-68'
         } ${
           isOpenMobile
-            ? 'translate-x-0 shadow-2xl w-72'
+            ? 'translate-x-0 shadow-2xl'
             : '-translate-x-full md:translate-x-0'
         }`}
       >

@@ -73,6 +73,7 @@ interface PerfilViewProps {
   store: TeamStore;
   student: Student;
   readOnly?: boolean;
+  isCoachPreview?: boolean;
   viewerRole?: 'c' | 'a';
   onSelectStudentId?: (id: string) => void;
   onUpdateStore: (newStore: TeamStore) => void;
@@ -83,6 +84,7 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
   store,
   student,
   readOnly = true,
+  isCoachPreview = false,
   viewerRole,
   onSelectStudentId,
   onUpdateStore,
@@ -519,7 +521,7 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
           <button
             type="button"
             onClick={() => setActiveProfileTab('backups')}
-            className={`min-h-[44px] py-2.5 px-2 sm:px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+            className={`col-span-2 sm:col-span-1 min-h-[44px] py-2.5 px-2 sm:px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
               activeProfileTab === 'backups'
                 ? 'bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] shadow-md'
                 : 'text-[#ab9a86] hover:text-[#f2e8d2] hover:bg-[#211312]'
@@ -1377,7 +1379,7 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
             id="workout-reminder-section"
             student={student}
             onUpdateStore={onUpdateStore}
-            readOnly={effectiveViewerRole === 'c' && readOnly}
+            readOnly={isCoachPreview}
           />
 
           <NotificationPreferencesPanel
@@ -1389,7 +1391,7 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
             id="health-reminders-section"
             student={student}
             onUpdateStore={onUpdateStore}
-            readOnly={effectiveViewerRole === 'c' && readOnly}
+            readOnly={isCoachPreview}
           />
 
           <MealNotificationsPanel
@@ -1406,6 +1408,8 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
             student={student}
             onUpdateStore={onUpdateStore}
             onOpenCalculator={() => setActiveProfileTab('macros')}
+            readOnly={isCoachPreview}
+            previewMode={isCoachPreview}
           />
           <MealNotificationsPanel
             student={student}
@@ -1543,27 +1547,27 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
                 required
               />
             </div>
-            <div className="flex gap-2 items-end">
-              <div className="flex-1">
-                <label className="block text-[11px] text-[#ab9a86] mb-1 font-medium">
-                  Confirmar nova
-                </label>
-                <input
-                  type="password"
-                  value={confirmPassInput}
-                  onChange={(e) => setConfirmPassInput(e.target.value)}
-                  placeholder="Repita a nova senha"
-                  autoComplete="new-password"
-                  className="w-full bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-xl px-3 py-2 text-xs text-[#f2e8d2] focus:outline-none"
-                  required
-                />
-              </div>
+            <div>
+              <label className="block text-[11px] text-[#ab9a86] mb-1 font-medium">
+                Confirmar nova
+              </label>
+              <input
+                type="password"
+                value={confirmPassInput}
+                onChange={(e) => setConfirmPassInput(e.target.value)}
+                placeholder="Repita a nova senha"
+                autoComplete="new-password"
+                className="w-full bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-xl px-3 py-2 text-xs text-[#f2e8d2] focus:outline-none"
+                required
+              />
+            </div>
+            <div className="sm:col-span-3 flex justify-end pt-1">
               <button
                 type="submit"
-                className="min-h-[36px] px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-xs hover:brightness-110 flex items-center gap-1 cursor-pointer shrink-0"
+                className="w-full sm:w-auto min-h-[40px] px-4 py-2 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-xs hover:brightness-110 flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
               >
                 <ShieldCheck className="w-3.5 h-3.5" />
-                <span>Salvar</span>
+                <span>Salvar Nova Senha</span>
               </button>
             </div>
           </form>

@@ -361,11 +361,13 @@ export default function App() {
   useEffect(() => {
     const unsubscribeStatus = subscribeToSyncStatus(setSyncStatus);
     const unsubscribeAppUpdate = subscribeToAppUpdateState(setAppUpdate);
-    void restoreIndexedDBBackupIfNeeded().then((recovered) => {
-      if (recovered) {
-        setStore(recovered);
-      }
-    });
+    void restoreIndexedDBBackupIfNeeded()
+      .then((recovered) => {
+        if (recovered) {
+          setStore(recovered);
+        }
+      })
+      .catch(() => {});
 
     const filterStudentId = storeFilterStudentId;
 
@@ -380,9 +382,11 @@ export default function App() {
         setStore(remoteStore);
       },
       { force: false, filterStudentId }
-    ).finally(() => {
-      setHasSyncedServer(true);
-    });
+    )
+      .catch(() => {})
+      .finally(() => {
+        setHasSyncedServer(true);
+      });
 
     let lastResumeSyncAt = Date.now();
     const triggerResumeSync = () => {
@@ -486,6 +490,7 @@ export default function App() {
           setDirectAnamnesisStudent(fetched);
         }
       })
+      .catch(() => {})
       .finally(() => {
         if (active) setAnamnesisLookupDone(true);
       });
@@ -772,7 +777,7 @@ export default function App() {
       }
 
       const currentEntry = historyStack[historyIndex];
-      if (currentEntry.v !== view || currentEntry.s !== newStudentId) {
+      if (!currentEntry || currentEntry.v !== view || currentEntry.s !== newStudentId) {
         const newStack = historyStack.slice(0, historyIndex + 1);
         newStack.push({ v: view, s: newStudentId });
         setHistoryStack(newStack);
@@ -900,6 +905,8 @@ export default function App() {
       } else {
         appToast('Não foi possível conectar agora. Tente novamente em instantes.', 'error');
       }
+    } catch {
+      appToast('Erro ao sincronizar com o servidor. Tente novamente em instantes.', 'error');
     } finally {
       setIsSyncing(false);
     }
@@ -949,26 +956,34 @@ export default function App() {
   };
 
   const handleAcceptPendingStudent = (id: string) => {
-    void acceptPendingStudentInStore(id).then((res) => {
-      setStore(res.store);
-      if (res.ok && res.student) {
-        appToast(
-          res.alreadyExists
-            ? `Aluno "${res.student.name}" já estava cadastrado (solicitação removida sem duplicar).`
-            : `Aluno "${res.student.name}" aprovado e adicionado ao time!`,
-          'success'
-        );
-      }
-    });
+    void acceptPendingStudentInStore(id)
+      .then((res) => {
+        setStore(res.store);
+        if (res.ok && res.student) {
+          appToast(
+            res.alreadyExists
+              ? `Aluno "${res.student.name}" já estava cadastrado (solicitação removida sem duplicar).`
+              : `Aluno "${res.student.name}" aprovado e adicionado ao time!`,
+            'success'
+          );
+        }
+      })
+      .catch(() => {
+        appToast('Erro ao aprovar solicitação de cadastro.', 'error');
+      });
   };
 
   const handleRejectPendingStudent = (id: string) => {
-    void rejectPendingStudentInStore(id).then((res) => {
-      setStore(res.store);
-      if (res.ok) {
-        appToast('Solicitação de cadastro recusada.', 'info');
-      }
-    });
+    void rejectPendingStudentInStore(id)
+      .then((res) => {
+        setStore(res.store);
+        if (res.ok) {
+          appToast('Solicitação de cadastro recusada.', 'info');
+        }
+      })
+      .catch(() => {
+        appToast('Erro ao recusar solicitação de cadastro.', 'error');
+      });
   };
 
   // Unread chat count & workout completion notifications for current viewer
@@ -1874,35 +1889,6 @@ export default function App() {
               />
             )}
 
-            {/* Blocked Student Overlay */}
-            {session && session.r === 'a' && currentStudent.blocked && (
-              <div className="fixed inset-0 z-50 bg-black/95 backdrop-blur-md flex items-center justify-center p-4">
-                <div className="card-viking p-6 sm:p-8 max-w-md w-full text-center space-y-4 border-[#c0261c] bg-[#1a0808] shadow-2xl animate-fade-in">
-                  <div className="w-16 h-16 rounded-full bg-[#c0261c]/20 border border-[#c0261c] flex items-center justify-center mx-auto text-2xl font-bold">
-                    🔒
-                  </div>
-                  <h2 className="font-cinzel text-xl font-bold text-[#f2e8d2]">
-                    Acesso Temporariamente Bloqueado
-                  </h2>
-                  <p className="text-xs text-[#ab9a86] leading-relaxed">
-                    Seu acesso aos treinos foi temporariamente suspenso devido a uma pendência financeira em aberto. Entre em contato com seu treinador para regularizar o pagamento e desbloquear seu perfil.
-                  </p>
-                  {currentStudent.overdueMessage && (
-                    <div className="p-3 rounded-xl bg-[#211312] border border-[#c0261c]/50 text-xs text-[#f87171] italic">
-                      "{currentStudent.overdueMessage}"
-                    </div>
-                  )}
-                  <button
-                    type="button"
-                    onClick={handleLogout}
-                    className="w-full py-3 rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] font-bold text-xs hover:border-[#d9ac3c] cursor-pointer"
-                  >
-                    Sair / Trocar Conta
-                  </button>
-                </div>
-              </div>
-            )}
-
             {currentView === 'evol' && (
               <EvolucaoView
                 store={store}
@@ -1975,6 +1961,7 @@ export default function App() {
                 store={store}
                 student={currentStudent}
                 readOnly={readOnlyMode}
+                isCoachPreview={session?.r === 'c' && readOnlyMode}
                 viewerRole={isStudentViewer ? 'a' : 'c'}
                 onSelectStudentId={(id) => setSelectedStudentId(id)}
                 onUpdateStore={applyStoreCommit}
@@ -2066,6 +2053,35 @@ export default function App() {
         }}
         onUpdateExercise={handleUpdateExerciseLibraryItem}
       />
+
+      {/* Blocked Student Overlay (mounted at App root so view errors never bypass the lock) */}
+      {session && session.r === 'a' && currentStudent.blocked && (
+        <div className="fixed inset-0 z-[70] bg-black/95 backdrop-blur-md flex items-center justify-center p-4">
+          <div className="card-viking p-6 sm:p-8 max-w-md w-full max-h-[90dvh] overflow-y-auto text-center space-y-4 border-[#c0261c] bg-[#1a0808] shadow-2xl animate-fade-in">
+            <div className="w-16 h-16 rounded-full bg-[#c0261c]/20 border border-[#c0261c] flex items-center justify-center mx-auto text-2xl font-bold">
+              🔒
+            </div>
+            <h2 className="font-cinzel text-xl font-bold text-[#f2e8d2]">
+              Acesso Temporariamente Bloqueado
+            </h2>
+            <p className="text-xs text-[#ab9a86] leading-relaxed">
+              Seu acesso aos treinos foi temporariamente suspenso devido a uma pendência financeira em aberto. Entre em contato com seu treinador para regularizar o pagamento e desbloquear seu perfil.
+            </p>
+            {currentStudent.overdueMessage && (
+              <div className="p-3 rounded-xl bg-[#211312] border border-[#c0261c]/50 text-xs text-[#f87171] italic">
+                "{currentStudent.overdueMessage}"
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="w-full py-3 rounded-xl bg-[#211312] border border-[#3b1b18] text-[#f2e8d2] font-bold text-xs hover:border-[#d9ac3c] cursor-pointer"
+            >
+              Sair / Trocar Conta
+            </button>
+          </div>
+        </div>
+      )}
 
       {session?.r === 'a' &&
         currentStudent.id === session.id &&

@@ -168,6 +168,9 @@ export const InicioView: React.FC<InicioViewProps> = ({
   // Load any previously cached snapshot (CacheFirst) on mount / student switch
   useEffect(() => {
     let active = true;
+    setOfflineSnapshot(null);
+    setOfflineCacheSource('none');
+    lastSavedSnapshotSigRef.current = '';
     void loadOfflineWeekSnapshot(student.id).then(({ snapshot, source }) => {
       if (!active) return;
       if (snapshot) {
@@ -181,6 +184,9 @@ export const InicioView: React.FC<InicioViewProps> = ({
         });
         setOfflineSnapshot(snapshot);
         setOfflineCacheSource(source);
+      } else {
+        setOfflineSnapshot(null);
+        setOfflineCacheSource('none');
       }
     });
     return () => {
@@ -571,34 +577,64 @@ export const InicioView: React.FC<InicioViewProps> = ({
                   >
                     Todos ({offlineDisplayWeek.tr.length})
                   </button>
-                  {offlineDisplayWeek.tr.map((L) => {
-                    const count = offlineDisplayWeek.ex.filter((x) => x.d === L).length;
-                    const doneTab = Boolean(offlineDisplayWeek.completedTabs?.includes(L));
-                    return (
-                      <button
-                        key={L}
-                        type="button"
-                        onClick={() => setSelectedOfflineDay(L)}
-                        className={`min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-bold border cursor-pointer transition-colors ${
-                          selectedOfflineDay === L
-                            ? 'bg-[#d9ac3c] border-[#d9ac3c] text-[#17130a]'
-                            : 'bg-[#1a0f0e] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2]'
-                        }`}
-                      >
-                        Treino {L} ({count}){doneTab ? ' ✔' : ''}
-                      </button>
+                  {(() => {
+                    const firstIncompleteOfflineIdx = offlineDisplayWeek.tr.findIndex(
+                      (tab) => !offlineDisplayWeek.completedTabs?.includes(tab)
                     );
-                  })}
+                    const firstIncompleteOfflineTab =
+                      firstIncompleteOfflineIdx >= 0
+                        ? offlineDisplayWeek.tr[firstIncompleteOfflineIdx]
+                        : null;
+                    return offlineDisplayWeek.tr.map((L, tabIdx) => {
+                      const count = offlineDisplayWeek.ex.filter((x) => x.d === L).length;
+                      const doneTab = Boolean(offlineDisplayWeek.completedTabs?.includes(L));
+                      const isLockedOfflineTab =
+                        !doneTab &&
+                        firstIncompleteOfflineIdx >= 0 &&
+                        tabIdx > firstIncompleteOfflineIdx;
+                      return (
+                        <button
+                          key={L}
+                          type="button"
+                          disabled={isLockedOfflineTab}
+                          onClick={() => setSelectedOfflineDay(L)}
+                          title={
+                            isLockedOfflineTab && firstIncompleteOfflineTab
+                              ? `Conclua o Treino ${firstIncompleteOfflineTab} para liberar o Treino ${L}`
+                              : undefined
+                          }
+                          className={`min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors ${
+                            isLockedOfflineTab
+                              ? 'bg-[#120a0a] border-[#2c1513] text-[#7a6b5b] opacity-60 cursor-not-allowed'
+                              : selectedOfflineDay === L
+                              ? 'bg-[#d9ac3c] border-[#d9ac3c] text-[#17130a] cursor-pointer'
+                              : 'bg-[#1a0f0e] border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2] cursor-pointer'
+                          }`}
+                        >
+                          Treino {L} ({count})
+                          {doneTab ? ' ✔' : isLockedOfflineTab ? ' 🔒' : ''}
+                        </button>
+                      );
+                    });
+                  })()}
                 </div>
               </>
             )}
           </div>
 
           {/* Current Week Workouts List (100% Offline-Readable) */}
-          {offlineDisplayWeek ? (
-            offlineDisplayWeek.tr
+          {offlineDisplayWeek ? (() => {
+            const firstIncompleteOfflineIdx = offlineDisplayWeek.tr.findIndex(
+              (tab) => !offlineDisplayWeek.completedTabs?.includes(tab)
+            );
+            const firstIncompleteOfflineTab =
+              firstIncompleteOfflineIdx >= 0
+                ? offlineDisplayWeek.tr[firstIncompleteOfflineIdx]
+                : null;
+            return offlineDisplayWeek.tr
               .filter((L) => selectedOfflineDay === 'ALL' || selectedOfflineDay === L)
               .map((L) => {
+                const tabIdx = offlineDisplayWeek.tr.indexOf(L);
                 const dayEx = offlineDisplayWeek.ex.filter((x) => x.d === L);
                 const dayTotalSets = dayEx.reduce(
                   (acc, exItem) => acc + getExerciseSetsCount(exItem, store.lib),
@@ -609,9 +645,16 @@ export const InicioView: React.FC<InicioViewProps> = ({
                   return acc + Object.keys(dnMap).filter((k) => k.startsWith('s') && dnMap[k]).length;
                 }, 0);
                 const isTabCompleted = Boolean(offlineDisplayWeek.completedTabs?.includes(L));
+                const isTabLocked =
+                  !isTabCompleted &&
+                  firstIncompleteOfflineIdx >= 0 &&
+                  tabIdx > firstIncompleteOfflineIdx;
 
                 return (
-                  <div key={L} className="card-viking p-4 sm:p-5 space-y-3">
+                  <div
+                    key={L}
+                    className={`card-viking p-4 sm:p-5 space-y-3 ${isTabLocked ? 'opacity-75' : ''}`}
+                  >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2 flex-wrap">
                         <Calendar className="w-4 h-4 text-[#d9ac3c]" />
@@ -623,32 +666,39 @@ export const InicioView: React.FC<InicioViewProps> = ({
                             ✔ Concluído
                           </span>
                         )}
+                        {isTabLocked && firstIncompleteOfflineTab && (
+                          <span className="px-2 py-0.5 rounded bg-[#211312] border border-[#3b1b18] text-[#d9ac3c] text-[10px] font-semibold">
+                            🔒 Conclua o Treino {firstIncompleteOfflineTab} para liberar
+                          </span>
+                        )}
                         <span className="text-xs text-[#ab9a86] font-semibold tabular-nums">
                           {dayEx.length} ex · {dayDoneSets}/{dayTotalSets} séries
                         </span>
                       </div>
 
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onOpenWorkoutSheet(offlineDisplayWeekIndex, L, true, 0)
-                          }
-                          className="min-h-[42px] px-3 py-1.5 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] text-xs font-bold flex items-center gap-1.5 cursor-pointer hover:brightness-110"
-                        >
-                          <Smartphone className="w-3.5 h-3.5" />
-                          <span>1 por vez</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onOpenWorkoutSheet(offlineDisplayWeekIndex, L, false)
-                          }
-                          className="min-h-[42px] px-3 py-1.5 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#f2e8d2] text-xs font-bold cursor-pointer"
-                        >
-                          Abrir Lista
-                        </button>
-                      </div>
+                      {!isTabLocked && (
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onOpenWorkoutSheet(offlineDisplayWeekIndex, L, true, 0)
+                            }
+                            className="min-h-[42px] px-3 py-1.5 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] text-xs font-bold flex items-center gap-1.5 cursor-pointer hover:brightness-110"
+                          >
+                            <Smartphone className="w-3.5 h-3.5" />
+                            <span>1 por vez</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onOpenWorkoutSheet(offlineDisplayWeekIndex, L, false)
+                            }
+                            className="min-h-[42px] px-3 py-1.5 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#f2e8d2] text-xs font-bold cursor-pointer"
+                          >
+                            Abrir Lista
+                          </button>
+                        </div>
+                      )}
                     </div>
 
                     <div className="space-y-2">
@@ -689,6 +739,7 @@ export const InicioView: React.FC<InicioViewProps> = ({
                             <button
                               key={`${L}_${idx}_${x.n}`}
                               type="button"
+                              disabled={isTabLocked}
                               onClick={() =>
                                 onOpenWorkoutSheet(offlineDisplayWeekIndex, L, true, idx)
                               }
@@ -700,10 +751,12 @@ export const InicioView: React.FC<InicioViewProps> = ({
                                     }
                                   : undefined
                               }
-                              className={`w-full text-left p-3.5 rounded-xl border transition-colors flex items-center justify-between gap-3 cursor-pointer ${
-                                isAllDone
-                                  ? 'bg-[#2a2008] border-[#d9ac3c]/50'
-                                  : 'bg-[#211312] border-[#3b1b18] hover:border-[#d9ac3c]/60'
+                              className={`w-full text-left p-3.5 rounded-xl border transition-colors flex items-center justify-between gap-3 ${
+                                isTabLocked
+                                  ? 'bg-[#160d0c] border-[#2c1513] cursor-not-allowed'
+                                  : isAllDone
+                                  ? 'bg-[#2a2008] border-[#d9ac3c]/50 cursor-pointer'
+                                  : 'bg-[#211312] border-[#3b1b18] hover:border-[#d9ac3c]/60 cursor-pointer'
                               }`}
                             >
                               <div className="min-w-0 flex-1 space-y-1">
@@ -776,8 +829,8 @@ export const InicioView: React.FC<InicioViewProps> = ({
                     </div>
                   </div>
                 );
-              })
-          ) : (
+              });
+          })() : (
             <div className="card-viking p-8 text-center text-[#ab9a86] space-y-2">
               <p>Nenhum treino disponível offline no momento.</p>
               <p className="text-xs">
