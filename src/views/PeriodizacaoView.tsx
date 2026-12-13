@@ -457,6 +457,17 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
     }
     return 'A';
   });
+  const getFirstIncompleteTabIndex = (week: WeekPeriod) =>
+    week.tr.findIndex((tab) => !week.completedTabs?.includes(tab));
+  const canStudentOpenWorkoutTab = (week: WeekPeriod, tabLabel: string) => {
+    if (!readOnly) return true;
+    const tabIndex = week.tr.indexOf(tabLabel);
+    if (tabIndex < 0 || !week.tr.includes(tabLabel)) return false;
+    if (week.completedTabs?.includes(tabLabel)) return true;
+    const firstIncompleteTabIndex = getFirstIncompleteTabIndex(week);
+    return firstIncompleteTabIndex < 0 || tabIndex <= firstIncompleteTabIndex;
+  };
+  const previousActiveWeekIndexRef = useRef<number | null>(activeWeekIndex);
   useEffect(() => {
     if (!studentHomeEmbedded) return;
     setActiveWeekIndex(embeddedActiveWeekIndex);
@@ -692,6 +703,8 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
   }, [student.id, initialWorkoutConfig, student.weeks, studentHomeEmbedded]);
 
   useEffect(() => {
+    const weekChanged = previousActiveWeekIndexRef.current !== activeWeekIndex;
+    previousActiveWeekIndexRef.current = activeWeekIndex;
     if (activeWeekIndex === null) {
       setShowPicker(false);
       setReplacingExIndex(null);
@@ -701,12 +714,22 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
       setActiveWeekIndex(null);
     } else {
       const wk = student.weeks[activeWeekIndex];
-      if (wk && Array.isArray(wk.tr) && wk.tr.length > 0 && !wk.tr.includes(activeTab)) {
-        setActiveTab(wk.tr[0]);
-        setCurrentExIndex(0);
+      if (wk && Array.isArray(wk.tr) && wk.tr.length > 0) {
+        const firstIncompleteTab = wk.tr.find(
+          (tab) => !wk.completedTabs?.includes(tab)
+        );
+        const nextTab = firstIncompleteTab || wk.tr[0];
+        if (
+          !wk.tr.includes(activeTab) ||
+          (readOnly &&
+            (weekChanged || !canStudentOpenWorkoutTab(wk, activeTab)))
+        ) {
+          setActiveTab(nextTab);
+          setCurrentExIndex(0);
+        }
       }
     }
-  }, [activeWeekIndex, student.weeks, activeTab]);
+  }, [activeWeekIndex, student.weeks, activeTab, readOnly]);
 
   const studentRoundingStep = getStudentLoadRoundingStep(student);
   const ohpBaseInfo = getStudentOhpBaseRM(student);
@@ -1288,6 +1311,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
     if (targetIdx < 0 || targetIdx >= week.tr.length) return false;
 
     const targetLetter = week.tr[targetIdx];
+    if (!canStudentOpenWorkoutTab(week, targetLetter)) return false;
     setSlideDirection(null);
     setSwipeOffsetX(0);
     setIsSwiping(false);
@@ -2282,6 +2306,26 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
       },
       { immediate: true }
     );
+    if (!wasTabDone) {
+      const currentWeek = student.weeks[weekIndex];
+      if (currentWeek) {
+        const completedAfter = new Set(currentWeek.completedTabs || []);
+        completedAfter.add(tabLabel);
+        const nextTab = currentWeek.tr.find((tab) => !completedAfter.has(tab));
+        if (nextTab) {
+          setActiveTab(nextTab);
+          setCurrentExIndex(0);
+          const nextTabIndex = currentWeek.tr.indexOf(nextTab);
+          requestAnimationFrame(() => {
+            tabItemRefs.current[nextTabIndex]?.scrollIntoView({
+              behavior: 'smooth',
+              inline: 'center',
+              block: 'nearest',
+            });
+          });
+        }
+      }
+    }
     if (wasTabDone) {
       appToast(`Treino ${tabLabel} reaberto.`, 'info');
     } else if (completedWholeWeek) {
@@ -4061,6 +4105,21 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
   const isInactiveAlert = daysInactive >= 3;
 
   const activeWeek = activeWeekIndex !== null ? student.weeks[activeWeekIndex] : null;
+  const firstIncompleteActiveTabIndex = activeWeek
+    ? getFirstIncompleteTabIndex(activeWeek)
+    : -1;
+  const firstIncompleteActiveTab =
+    firstIncompleteActiveTabIndex >= 0
+      ? activeWeek?.tr[firstIncompleteActiveTabIndex] || null
+      : null;
+  const nextLockedWorkoutTab =
+    readOnly && activeWeek && firstIncompleteActiveTabIndex >= 0
+      ? activeWeek.tr.find(
+          (tab, index) =>
+            index > firstIncompleteActiveTabIndex &&
+            !activeWeek.completedTabs?.includes(tab)
+        ) || null
+      : null;
 
   return (
     <div className="space-y-3.5 sm:space-y-6 animate-fade-in">
@@ -6699,6 +6758,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                           <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                             {w.tr.map((L) => {
                               const isTabDone = Boolean(w.completedTabs?.includes(L));
+                              if (readOnly && !canStudentOpenWorkoutTab(w, L)) return null;
                               const exCount = w.ex.filter((x) => x.d === L).length;
                               return (
                                 <button
@@ -9153,6 +9213,9 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                             {activeWeek.tr.map((L, tabIdx) => {
                               const isActive = activeTab === L;
                               const isTabDone = Boolean(activeWeek.completedTabs?.includes(L));
+                              if (readOnly && !canStudentOpenWorkoutTab(activeWeek, L)) {
+                                return null;
+                              }
                               const canDeleteTab =
                                 canManageWorkoutTrash && activeWeek.tr.length > 1;
                               const canReorderTabs = !readOnly && activeWeek.tr.length > 1;
@@ -9317,6 +9380,13 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                         );
                       })()}
                     </div>
+
+                    {nextLockedWorkoutTab && firstIncompleteActiveTab && (
+                      <p className="w-full text-center text-[11px] font-medium text-[#d9ac3c]">
+                        Conclua o Treino {firstIncompleteActiveTab} para liberar o Treino{' '}
+                        {nextLockedWorkoutTab}.
+                      </p>
+                    )}
 
                     {/* Finish Current Workout Tab (Student only) vs Prescription Status (Coach) */}
                     {readOnly ? (
