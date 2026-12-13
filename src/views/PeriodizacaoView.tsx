@@ -7160,23 +7160,27 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                 >
                   <div
                     className={
-                      isSimplifiedStudentPresentation
-                        ? 'relative flex items-start justify-center gap-2'
-                        : 'flex items-start justify-between gap-2'
+                      studentHomeEmbedded
+                        ? 'flex items-start justify-between gap-2'
+                        : 'relative flex items-start justify-center gap-2 sm:justify-between'
                     }
                   >
                     <div
                       className={
-                        isSimplifiedStudentPresentation
-                          ? 'flex flex-wrap items-center justify-center gap-1.5 sm:gap-2 min-w-0 flex-1'
-                          : 'flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0 flex-1'
+                        studentHomeEmbedded
+                          ? 'flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0 flex-1'
+                          : isSimplifiedStudentPresentation
+                          ? 'flex flex-wrap items-center justify-center gap-2 min-w-0 flex-1 sm:gap-2'
+                          : 'flex flex-wrap items-center justify-center gap-2 min-w-0 flex-1 rounded-xl border border-[#d9ac3c]/50 bg-[#150c0c] px-2.5 py-2 shadow-sm sm:justify-start sm:gap-2 sm:rounded-none sm:border-0 sm:bg-transparent sm:p-0 sm:shadow-none'
                       }
                     >
                       <h2
                         className={`font-cinzel font-bold text-[#d9ac3c] truncate ${
                           isSimplifiedStudentPresentation
                             ? 'text-lg sm:text-xl px-3 py-1 rounded-full bg-[#150c0c] border border-[#d9ac3c]/50'
-                            : 'text-base md:text-lg'
+                            : studentHomeEmbedded
+                            ? 'text-base md:text-lg'
+                            : 'text-lg sm:text-base md:text-lg px-3 py-1 rounded-full bg-[#211312] border border-[#d9ac3c]/40 sm:px-0 sm:py-0 sm:rounded-none sm:bg-transparent sm:border-0'
                         }`}
                       >
                         Semana {activeWeekIndex + 1}
@@ -7214,7 +7218,11 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                         </div>
                       ) : (
                         <span
-                          className="px-2 py-0.5 rounded-full text-[11px] font-bold border"
+                          className={`rounded-full border font-bold ${
+                            studentHomeEmbedded
+                              ? 'px-2 py-0.5 text-[11px]'
+                              : 'px-2.5 py-1 text-xs'
+                          }`}
                           style={{
                             backgroundColor: (PHASE_COLORS[activeWeek.ph] || '#d9ac3c') + '22',
                             color: PHASE_COLORS[activeWeek.ph] || '#d9ac3c',
@@ -7255,7 +7263,13 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                         );
                       })()}
                       {tabExercises.length > 0 && (
-                        <span className="px-2 py-0.5 rounded-full bg-[#150c0c] border border-[#3b1b18] text-[10px] font-bold text-[#d9ac3c] tabular-nums whitespace-nowrap">
+                        <span
+                          className={`rounded-full bg-[#150c0c] border border-[#3b1b18] font-bold text-[#d9ac3c] tabular-nums whitespace-nowrap ${
+                            studentHomeEmbedded
+                              ? 'px-2 py-0.5 text-[10px]'
+                              : 'px-2.5 py-1 text-[11px]'
+                          }`}
+                        >
                           {tabProgressPct}%
                         </span>
                       )}
@@ -7269,9 +7283,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                           setIsSwiping(false);
                           setActiveWeekIndex(null);
                         }}
-                        className={`sm:hidden min-w-[40px] min-h-[40px] -mt-1 -mr-1 flex items-center justify-center rounded-xl text-[#ab9a86] hover:text-[#f2e8d2] hover:bg-[#3b1b18] cursor-pointer shrink-0 ${
-                          isSimplifiedStudentPresentation ? 'absolute right-0 top-0' : ''
-                        }`}
+                        className="sm:hidden absolute right-0 top-0 min-w-[40px] min-h-[40px] -mt-1 -mr-1 flex items-center justify-center rounded-xl text-[#ab9a86] hover:text-[#f2e8d2] hover:bg-[#3b1b18] cursor-pointer shrink-0"
                         aria-label="Fechar treino"
                       >
                         <X className="w-5 h-5" />
