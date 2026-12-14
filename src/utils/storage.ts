@@ -6237,7 +6237,11 @@ const startStoreRestFallbackPolling = (
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
     void refreshStoreFromServer(onUpdate, { force: false, filterStudentId });
-  }, isQuotaSaverModeEnabled() ? 180_000 : 120_000);
+  }, vercelKvPrimaryStorage === true && filterStudentId
+    ? 20_000
+    : isQuotaSaverModeEnabled()
+      ? 180_000
+      : 120_000);
 };
 
 const attachStoreListeners = (

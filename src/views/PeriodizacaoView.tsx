@@ -14971,7 +14971,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                     <div
                                       ref={stepperContainerRef}
                                       data-no-swipe="true"
-                                      className="hidden md:flex md:flex-wrap gap-1.5 overflow-x-auto md:overflow-visible no-scrollbar py-0.5 scroll-smooth"
+                                      className="grid grid-cols-2 sm:flex sm:flex-wrap justify-center gap-1.5 min-w-0 py-0.5"
                                     >
                                   {workoutExercises.map(({ x: exItem }, idx) => {
                                     const total = getExerciseSetsCount(exItem, store.lib);
@@ -14997,8 +14997,9 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                             ? { borderColor: itemRpeStyle.borderColor }
                                             : undefined
                                         }
-                                        className={`px-2.5 py-1.5 rounded-lg font-semibold flex items-center gap-1.5 whitespace-nowrap transition-all cursor-pointer flex-none ${
-                                          workoutFontScale === 'extra' ? 'min-h-[42px] text-sm font-bold' : 'min-h-[36px] text-xs'
+                                        title={exItem.n}
+                                        className={`min-w-0 w-full sm:w-auto px-2.5 py-1.5 rounded-lg font-semibold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                                          workoutFontScale === 'extra' ? 'min-h-[42px] text-sm font-bold' : 'min-h-[42px] text-xs'
                                         } ${
                                           isActive
                                             ? 'bg-[#d9ac3c] text-black font-bold shadow-md ring-1 ring-[#d9ac3c]/60'
@@ -15014,7 +15015,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                             title={`RPE ${itemRpeStats.effectiveRpe} (${itemRpeStyle.label})`}
                                           />
                                         )}
-                                        <span className="max-w-[140px] md:max-w-[230px] truncate">
+                                        <span className="min-w-0 max-w-full sm:max-w-[140px] md:max-w-[230px] truncate">
                                           {idx + 1}. {exItem.n}
                                         </span>
                                         {isDone && <span className="font-bold">✔</span>}
@@ -15024,40 +15025,6 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                     </div>
                                   )}
                                 </div>
-
-                                {/* Slim Mobile Pagination Dots */}
-                                {workoutExercises.length > 1 && !isSimplifiedStudentPresentation && (
-                                  <div className="flex md:hidden items-center justify-center gap-0 px-1">
-                                    {workoutExercises.map(({ x: dotEx }, dIdx) => {
-                                      const total = getExerciseSetsCount(dotEx, store.lib);
-                                      const dnMap = dotEx.dn || {};
-                                      const done = Object.keys(dnMap).filter(
-                                        (k) => k.startsWith('s') && dnMap[k]
-                                      ).length;
-                                      const dotDone = total > 0 && done >= total;
-                                      const dotActive = dIdx === safeExIndex;
-                                      return (
-                                        <button
-                                          key={dIdx}
-                                          type="button"
-                                          onClick={() => goToExercise(dIdx)}
-                                          aria-label={`Ir para exercício ${dIdx + 1}: ${dotEx.n}`}
-                                          className="flex h-7 w-7 items-center justify-center cursor-pointer"
-                                        >
-                                          <span
-                                            className={`h-1.5 rounded-full transition-all ${
-                                              dotActive
-                                                ? 'w-5 bg-[#d9ac3c]'
-                                                : dotDone
-                                                ? 'w-1.5 bg-emerald-400/80'
-                                                : 'w-1.5 bg-[#3b1b18] hover:bg-[#ab9a86]'
-                                            }`}
-                                          />
-                                        </button>
-                                      );
-                                    })}
-                                  </div>
-                                )}
 
                                 {/* Interactive Horizontal Touch-Drag Stage */}
                                 <div
