@@ -14905,7 +14905,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                     <div
                                       ref={stepperContainerRef}
                                       data-no-swipe="true"
-                                      className="flex md:flex-wrap gap-1.5 overflow-x-auto md:overflow-visible no-scrollbar py-0.5 scroll-smooth"
+                                      className="hidden md:flex md:flex-wrap gap-1.5 overflow-x-auto md:overflow-visible no-scrollbar py-0.5 scroll-smooth"
                                     >
                                   {workoutExercises.map(({ x: exItem }, idx) => {
                                     const total = getExerciseSetsCount(exItem, store.lib);
@@ -14961,7 +14961,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
 
                                 {/* Slim Mobile Pagination Dots */}
                                 {workoutExercises.length > 1 && !isSimplifiedStudentPresentation && (
-                                  <div className="flex md:hidden items-center justify-center gap-1.5 px-1">
+                                  <div className="flex md:hidden items-center justify-center gap-0 px-1">
                                     {workoutExercises.map(({ x: dotEx }, dIdx) => {
                                       const total = getExerciseSetsCount(dotEx, store.lib);
                                       const dnMap = dotEx.dn || {};
@@ -14976,14 +14976,18 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                           type="button"
                                           onClick={() => goToExercise(dIdx)}
                                           aria-label={`Ir para exercício ${dIdx + 1}: ${dotEx.n}`}
-                                          className={`h-1.5 rounded-full transition-all cursor-pointer ${
-                                            dotActive
-                                              ? 'w-5 bg-[#d9ac3c]'
-                                              : dotDone
-                                              ? 'w-1.5 bg-emerald-400/80'
-                                              : 'w-1.5 bg-[#3b1b18] hover:bg-[#ab9a86]'
-                                          }`}
-                                        />
+                                          className="flex h-7 w-7 items-center justify-center cursor-pointer"
+                                        >
+                                          <span
+                                            className={`h-1.5 rounded-full transition-all ${
+                                              dotActive
+                                                ? 'w-5 bg-[#d9ac3c]'
+                                                : dotDone
+                                                ? 'w-1.5 bg-emerald-400/80'
+                                                : 'w-1.5 bg-[#3b1b18] hover:bg-[#ab9a86]'
+                                            }`}
+                                          />
+                                        </button>
                                       );
                                     })}
                                   </div>
