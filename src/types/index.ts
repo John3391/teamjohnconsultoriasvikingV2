@@ -286,6 +286,7 @@ export interface Competition {
   n: string; // Name
   d: string; // YYYY-MM-DD
   l?: string; // Location
+  isMaxTest?: boolean;
 }
 
 export interface BodyWeightLog {

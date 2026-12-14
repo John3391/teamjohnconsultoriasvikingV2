@@ -675,7 +675,7 @@ export const PainelView: React.FC<PainelViewProps> = ({
   const upcomingComps: { date: string; studentName: string; compName: string }[] = [];
   students.forEach((s) => {
     (s.comps || []).forEach((c) => {
-      if (c.d >= todayIso) {
+      if (!c.isMaxTest && c.d >= todayIso) {
         upcomingComps.push({ date: c.d, studentName: s.name, compName: c.n });
       }
     });

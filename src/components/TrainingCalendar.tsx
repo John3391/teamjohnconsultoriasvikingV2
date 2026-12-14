@@ -65,6 +65,7 @@ interface CompetitionEvent {
   student: Student;
   name: string;
   location?: string;
+  isMaxTest?: boolean;
 }
 
 type DayEvents = {
@@ -297,6 +298,7 @@ export const TrainingCalendar: React.FC<TrainingCalendarProps> = ({
           student,
           name: c.n,
           location: c.l,
+          isMaxTest: c.isMaxTest,
         });
       });
     });
@@ -576,7 +578,7 @@ export const TrainingCalendar: React.FC<TrainingCalendarProps> = ({
           </strong>
         </div>
         <div className="p-2.5 rounded-xl bg-[#160d0d] border border-[#3b1b18]">
-          <span className="text-[10px] text-[#ab9a86] uppercase block">Competições</span>
+          <span className="text-[10px] text-[#ab9a86] uppercase block">Competições / Testes</span>
           <strong className="font-cinzel text-base text-[#d9ac3c] tabular-nums">
             {monthStats.competitions}
           </strong>
@@ -644,7 +646,11 @@ export const TrainingCalendar: React.FC<TrainingCalendarProps> = ({
                     <div className="flex items-center gap-0.5 text-[10px]">
                       {checkinsCount > 0 && <span title={`${checkinsCount} check-in(s)`}>📋</span>}
                       {intenseCount > 0 && <span title={`${intenseCount} treino(s) intenso(s)`}>🔥</span>}
-                      {compsCount > 0 && <span title="Competição">🏆</span>}
+                      {compsCount > 0 && (
+                        <span title="Competição ou teste máximo">
+                          {ev?.comps.some((comp) => comp.isMaxTest) ? '🏋️' : '🏆'}
+                        </span>
+                      )}
                     </div>
                   </div>
 
@@ -781,8 +787,12 @@ export const TrainingCalendar: React.FC<TrainingCalendarProps> = ({
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-bold text-[#d9ac3c] flex items-center gap-1.5">
-                    <Trophy className="w-3.5 h-3.5" />
-                    <span>Competição · {comp.student.name}</span>
+                    {comp.isMaxTest ? (
+                      <Dumbbell className="w-3.5 h-3.5" />
+                    ) : (
+                      <Trophy className="w-3.5 h-3.5" />
+                    )}
+                    <span>{comp.isMaxTest ? 'Teste máximo' : 'Competição'} · {comp.student.name}</span>
                   </span>
                 </div>
                 <p className="text-[#f2e8d2] font-semibold">{comp.name}</p>

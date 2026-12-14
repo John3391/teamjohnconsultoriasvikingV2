@@ -80,6 +80,7 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
   const [showMobileTransfer, setShowMobileTransfer] = useState(false);
   const [isSyncingAllFirebase, setIsSyncingAllFirebase] = useState(false);
   const [isCreatingStudent, setIsCreatingStudent] = useState(false);
+  const [isSavingStudent, setIsSavingStudent] = useState(false);
 
   // Edit Student state
   const [editName, setEditName] = useState('');
@@ -287,7 +288,7 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
 
   const handleSaveEdit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingStudent || !editName.trim() || !editUser.trim()) return;
+    if (isSavingStudent || !editingStudent || !editName.trim() || !editUser.trim()) return;
 
     const u = normalizeStudentUsername(editUser);
     if (!u) {
@@ -299,6 +300,11 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
       return;
     }
     const latest = getLatestStore();
+    if (!latest.students.some((s) => s.id === editingStudent.id)) {
+      appToast('Este aluno não está mais cadastrado. Atualize a tela e tente novamente.', 'error');
+      setEditingStudent(null);
+      return;
+    }
     const existsInStudents = latest.students.some(
       (s) => s.id !== editingStudent.id && normalizeStudentUsername(s.user) === u
     );
@@ -316,64 +322,82 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
       return;
     }
 
-    const updatedStore = updateStudentInStore(
-      editingStudent.id,
-      (s) => {
-        const assessmentDate = iso();
-        const updatedGoals: NonNullable<Student['rmGoals']> = { ...(s.rmGoals || {}) };
-        LIFTS.forEach((L) => {
-          updatedGoals[L] = {
-            ...(updatedGoals[L] || {}),
-            target: editRmTargets[L] || 0,
-            updatedAt: iso(),
-          };
-        });
-        s.name = editName.trim();
-        s.mod = editMod;
-        if (editMod === 'Powerlifting') {
-          s.division = editDivision;
-        }
-        s.tags = editTags;
-        s.bw = editBw;
-        s.rm = { ...s.rm, ...editRm };
-        LIFTS.forEach((lift) => {
-          const previousLoad = Number(editingStudent.rm?.[lift]) || 0;
-          const assessedLoad = Number(editRm[lift]) || 0;
-          if (assessedLoad > 0 && assessedLoad !== previousLoad) {
-            recordLoadAssessment(s, lift, assessedLoad, assessmentDate);
+    setIsSavingStudent(true);
+    try {
+      const updatedStore = updateStudentInStore(
+        editingStudent.id,
+        (s) => {
+          const assessmentDate = iso();
+          const updatedGoals: NonNullable<Student['rmGoals']> = { ...(s.rmGoals || {}) };
+          LIFTS.forEach((L) => {
+            const target = editRmTargets[L] || 0;
+            const currentGoal = updatedGoals[L];
+            if (!currentGoal || currentGoal.target !== target) {
+              updatedGoals[L] = {
+                ...currentGoal,
+                target,
+                updatedAt: assessmentDate,
+              };
+            }
+          });
+          s.name = editName.trim();
+          s.mod = editMod;
+          if (editMod === 'Powerlifting') {
+            s.division = editDivision;
           }
-        });
-        s.rmTargets = { ...editRmTargets };
-        s.rmGoals = updatedGoals;
-        s.user = u;
-        const cleanPhone = editPhone.trim();
-        if (cleanPhone) {
-          s.phone = cleanPhone;
-        } else {
-          delete s.phone;
-        }
-        if (cleanEditPass.length >= 4) {
-          const nowIso = new Date().toISOString();
-          s.ph = hashPassword(cleanEditPass);
-          s.mustChangePassword = editRequirePasswordChange;
-          s.passwordUpdatedAt = nowIso;
-          if (editRequirePasswordChange) {
-            s.tempPasswordUpdatedAt = nowIso;
-            s.tempPasswordPreview = cleanEditPass;
+          s.tags = editTags;
+          s.bw = editBw;
+          const currentRm = s.rm;
+          LIFTS.forEach((lift) => {
+            const previousLoad = Number(currentRm?.[lift]) || 0;
+            const assessedLoad = Number(editRm[lift]) || 0;
+            if (assessedLoad > 0 && assessedLoad !== previousLoad) {
+              recordLoadAssessment(s, lift, assessedLoad, assessmentDate);
+            }
+          });
+          s.rm = { ...currentRm, ...editRm };
+          s.rmTargets = { ...editRmTargets };
+          s.rmGoals = updatedGoals;
+          s.user = u;
+          const cleanPhone = editPhone.trim();
+          if (cleanPhone) {
+            s.phone = cleanPhone;
           } else {
-            delete s.tempPasswordUpdatedAt;
-            delete s.tempPasswordPreview;
+            delete s.phone;
           }
-        }
-      },
-      { immediate: true, force: Boolean(cleanEditPass.length >= 4) }
-    );
-    if (updatedStore) {
-      onUpdateStore(updatedStore);
-      void flushPendingStoreSync();
+          if (cleanEditPass.length >= 4) {
+            const nowIso = new Date().toISOString();
+            s.ph = hashPassword(cleanEditPass);
+            s.mustChangePassword = editRequirePasswordChange;
+            s.passwordUpdatedAt = nowIso;
+            if (editRequirePasswordChange) {
+              s.tempPasswordUpdatedAt = nowIso;
+              s.tempPasswordPreview = cleanEditPass;
+            } else {
+              delete s.tempPasswordUpdatedAt;
+              delete s.tempPasswordPreview;
+            }
+          }
+        },
+        { immediate: true, force: Boolean(cleanEditPass.length >= 4) }
+      );
+      if (updatedStore !== latest) {
+        onUpdateStore(updatedStore);
+        void flushPendingStoreSync();
+      }
+      setEditingStudent(null);
+      appToast(
+        updatedStore === latest ? 'Nenhuma alteração para salvar.' : 'Alterações salvas com sucesso!',
+        updatedStore === latest ? 'info' : 'success'
+      );
+    } catch (err) {
+      appToast(
+        err instanceof Error ? err.message : 'Erro ao salvar as alterações do aluno.',
+        'error'
+      );
+    } finally {
+      setIsSavingStudent(false);
     }
-    setEditingStudent(null);
-    appToast('Alterações salvas com sucesso!', 'success');
   };
 
   const handleDelete = async (id: string) => {
@@ -482,24 +506,50 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
     });
   };
 
-  const getDaysInactive = (s: Student): number => {
-    let lastDate: Date;
-    if (s.lastWorkoutTime) {
-      lastDate = new Date(s.lastWorkoutTime);
-    } else if (s.lastWorkoutDate) {
-      lastDate = new Date(s.lastWorkoutDate + 'T12:00:00');
-    } else if (s.logs && s.logs.some((l) => l.kind !== 'diario' && l.l !== 'Diário de Bordo' && l.k > 0)) {
-      const sorted = s.logs
-        .filter((l) => l.kind !== 'diario' && l.l !== 'Diário de Bordo' && l.k > 0)
-        .sort((a, b) => (a.d > b.d ? -1 : 1));
-      lastDate = new Date(sorted[0].d + 'T12:00:00');
-    } else {
-      lastDate = new Date((s.ps || iso()) + 'T12:00:00');
-    }
-    return Math.max(0, Math.floor((Date.now() - lastDate.getTime()) / 864e5));
-  };
-
-  const inactiveStudents = store.students.filter((s) => getDaysInactive(s) > 7);
+  const daysInactiveByStudentId = useMemo(() => {
+    const result = new Map<string, number>();
+    const now = Date.now();
+    store.students.forEach((s) => {
+      let lastWorkoutAt = s.lastWorkoutTime ? new Date(s.lastWorkoutTime).getTime() : NaN;
+      if (!Number.isFinite(lastWorkoutAt) && s.lastWorkoutDate) {
+        lastWorkoutAt = new Date(`${s.lastWorkoutDate}T12:00:00`).getTime();
+      }
+      if (!Number.isFinite(lastWorkoutAt)) {
+        let latestLogDate = '';
+        (s.logs || []).forEach((log) => {
+          if (
+            log.kind !== 'diario' &&
+            log.l !== 'Diário de Bordo' &&
+            log.k > 0 &&
+            log.d > latestLogDate
+          ) {
+            latestLogDate = log.d;
+          }
+        });
+        if (latestLogDate) {
+          lastWorkoutAt = new Date(`${latestLogDate}T12:00:00`).getTime();
+        }
+      }
+      if (!Number.isFinite(lastWorkoutAt)) {
+        lastWorkoutAt = new Date(`${s.ps || iso()}T12:00:00`).getTime();
+      }
+      result.set(
+        s.id,
+        Number.isFinite(lastWorkoutAt)
+          ? Math.max(0, Math.floor((now - lastWorkoutAt) / 864e5))
+          : 0
+      );
+    });
+    return result;
+  }, [store.students]);
+  const inactiveStudentsCount = useMemo(
+    () =>
+      store.students.reduce(
+        (count, s) => count + ((daysInactiveByStudentId.get(s.id) ?? 0) > 7 ? 1 : 0),
+        0
+      ),
+    [store.students, daysInactiveByStudentId]
+  );
 
   const usedTags = useMemo(() => {
     const tagSet = new Set<string>();
@@ -779,12 +829,12 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
         )}
       </div>
 
-      {inactiveStudents.length > 0 && (
+      {inactiveStudentsCount > 0 && (
         <div className="p-4 rounded-xl bg-amber-950/40 border border-amber-500/60 flex flex-wrap items-center justify-between gap-3 text-xs shadow-md">
           <div className="flex items-center gap-2.5">
             <AlertTriangle className="w-5 h-5 text-amber-400 flex-none" />
             <span className="text-amber-200">
-              Alerta de Inatividade: <strong>{inactiveStudents.length} aluno(s)</strong> sem registrar treinos há mais de 7 dias (destacados abaixo com borda de atenção).
+              Alerta de Inatividade: <strong>{inactiveStudentsCount} aluno(s)</strong> sem registrar treinos há mais de 7 dias (destacados abaixo com borda de atenção).
             </span>
           </div>
         </div>
@@ -818,7 +868,7 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
             0
           );
           const targetPct = totalTargetRm > 0 ? Math.min(100, Math.round((totalRm / totalTargetRm) * 100)) : 0;
-          const daysInactive = getDaysInactive(s);
+          const daysInactive = daysInactiveByStudentId.get(s.id) || 0;
           const isInactive = daysInactive > 7;
           return (
             <div
@@ -1666,9 +1716,10 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
                 </button>
                 <button
                   type="submit"
-                  className="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-sm hover:brightness-110 cursor-pointer"
+                  disabled={isSavingStudent}
+                  className="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-sm hover:brightness-110 disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
                 >
-                  Salvar Alterações
+                  {isSavingStudent ? 'Salvando...' : 'Salvar Alterações'}
                 </button>
               </div>
             </form>
