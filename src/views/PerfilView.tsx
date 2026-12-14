@@ -428,7 +428,7 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
 
       {effectiveViewerRole === 'a' && <PWAInstallButton variant="banner" />}
 
-      {/* Profile Navigation Tabs */}
+      {/* Profile Navigation Tabs (diferenciadas por função) */}
       <div
         className={`grid ${
           effectiveViewerRole === 'c' ? 'grid-cols-2 sm:grid-cols-5' : 'grid-cols-2 sm:grid-cols-4'
@@ -451,17 +451,17 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
           onClick={() => setActiveProfileTab('preferencias')}
           className={`min-h-[44px] py-2.5 px-2 sm:px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
             activeProfileTab === 'preferencias'
-              ? 'bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] shadow-md'
+              ? 'bg-[#0e1e2b] text-[#38bdf8] border border-[#38bdf8]/70 shadow-md'
               : 'text-[#ab9a86] hover:text-[#f2e8d2] hover:bg-[#211312]'
           }`}
         >
           <SlidersHorizontal className="w-4 h-4 flex-none" />
-          <span className="truncate">Preferências</span>
+          <span className="truncate">Lembretes</span>
           {workoutReminderSettings.enabled && (
             <span
               className={`hidden sm:inline-block px-1.5 py-0.5 rounded text-[10px] tabular-nums ${
                 activeProfileTab === 'preferencias'
-                  ? 'bg-[#17130a]/15 text-[#17130a]'
+                  ? 'bg-[#38bdf8]/20 text-[#bae6fd]'
                   : 'bg-emerald-500/15 border border-emerald-500/40 text-emerald-300'
               }`}
             >
@@ -474,19 +474,19 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
           onClick={() => setActiveProfileTab('refeicoes')}
           className={`min-h-[44px] py-2.5 px-2 sm:px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
             activeProfileTab === 'refeicoes'
-              ? 'bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] shadow-md'
+              ? 'bg-[#0e2118] text-[#34d399] border border-[#34d399]/70 shadow-md'
               : 'text-[#ab9a86] hover:text-[#f2e8d2] hover:bg-[#211312]'
           }`}
         >
           <Utensils className="w-4 h-4 flex-none" />
-          <span className="truncate">Minhas Refeições</span>
+          <span className="truncate">Refeições & IA</span>
           {student.dietPlan?.published &&
             student.dietPlan.publishedAt &&
             student.dietPlan.publishedAt !== student.dietPlanSeenAt && (
               <span
                 className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
                   activeProfileTab === 'refeicoes'
-                    ? 'bg-[#17130a]/20 text-[#17130a]'
+                    ? 'bg-[#34d399]/25 text-[#a7f3d0]'
                     : 'bg-emerald-500 text-[#0c1a10]'
                 }`}
               >
@@ -499,7 +499,7 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
           onClick={() => setActiveProfileTab('macros')}
           className={`min-h-[44px] py-2.5 px-2 sm:px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
             activeProfileTab === 'macros'
-              ? 'bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] shadow-md'
+              ? 'bg-[#281b0c] text-[#fbbf24] border border-[#f59e0b]/70 shadow-md'
               : 'text-[#ab9a86] hover:text-[#f2e8d2] hover:bg-[#211312]'
           }`}
         >
@@ -509,8 +509,8 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
             <span
               className={`hidden sm:inline-block px-1.5 py-0.5 rounded text-[10px] tabular-nums ${
                 activeProfileTab === 'macros'
-                  ? 'bg-[#17130a]/15 text-[#17130a]'
-                  : 'bg-[#211312] border border-[#3b1b18] text-[#d9ac3c]'
+                  ? 'bg-[#f59e0b]/25 text-[#fde68a]'
+                  : 'bg-[#211312] border border-[#3b1b18] text-[#fbbf24]'
               }`}
             >
               {student.macroGoal.calories}
@@ -523,7 +523,7 @@ export const PerfilView: React.FC<PerfilViewProps> = ({
             onClick={() => setActiveProfileTab('backups')}
             className={`col-span-2 sm:col-span-1 min-h-[44px] py-2.5 px-2 sm:px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
               activeProfileTab === 'backups'
-                ? 'bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] shadow-md'
+                ? 'bg-[#1d1329] text-[#c084fc] border border-[#a855f7]/70 shadow-md'
                 : 'text-[#ab9a86] hover:text-[#f2e8d2] hover:bg-[#211312]'
             }`}
           >

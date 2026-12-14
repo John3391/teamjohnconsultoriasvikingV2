@@ -686,34 +686,40 @@ export const PainelView: React.FC<PainelViewProps> = ({
 
   return (
     <div className="space-y-6 animate-fade-in">
-      {/* Coach Panel Top Tab Switcher */}
-      <div className="p-1.5 rounded-2xl bg-[#110909] border border-[#3b1b18] grid grid-cols-2 gap-2">
+      {/* Coach Panel Top Tab Switcher (Treinos [Gold] vs Dieta [Emerald]) */}
+      <div className="p-1.5 rounded-2xl bg-[#110909] border border-[#3b1b18] grid grid-cols-2 gap-1.5 sm:gap-2">
         <button
           type="button"
           onClick={() => setPainelTab('geral')}
-          className={`min-h-[46px] px-4 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
+          className={`min-h-[46px] px-2.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 sm:gap-2 transition-all cursor-pointer ${
             currentPainelTab === 'geral'
-              ? 'bg-[#211512] text-[#d9ac3c] border border-[#d9ac3c]/60 shadow-sm'
+              ? 'bg-[#241b0f] text-[#d9ac3c] border border-[#d9ac3c]/70 shadow-sm'
               : 'text-[#ab9a86] hover:text-[#f2e8d2]'
           }`}
         >
           <LayoutDashboard className="w-4 h-4 shrink-0" />
-          <span className="truncate">Visão Geral & Treinos</span>
+          <span className="truncate">
+            <span className="sm:hidden">Treinos</span>
+            <span className="hidden sm:inline">Visão Geral & Treinos</span>
+          </span>
         </button>
 
         <button
           type="button"
           onClick={() => setPainelTab('dieta')}
-          className={`min-h-[46px] px-4 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
+          className={`min-h-[46px] px-2.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 sm:gap-2 transition-all cursor-pointer ${
             currentPainelTab === 'dieta'
-              ? 'bg-[#211512] text-[#d9ac3c] border border-[#d9ac3c]/60 shadow-sm'
+              ? 'bg-[#0e2118] text-[#34d399] border border-[#34d399]/70 shadow-sm'
               : 'text-[#ab9a86] hover:text-[#f2e8d2]'
           }`}
         >
           <Utensils className="w-4 h-4 text-[#34d399] shrink-0" />
-          <span className="truncate">Prescrição de Dieta</span>
+          <span className="truncate">
+            <span className="sm:hidden">Dieta</span>
+            <span className="hidden sm:inline">Prescrição de Dieta</span>
+          </span>
           <span
-            className={`px-2 py-0.5 rounded-full text-[10px] font-bold border shrink-0 tabular-nums ${
+            className={`px-1.5 sm:px-2 py-0.5 rounded-full text-[10px] font-bold border shrink-0 tabular-nums ${
               publishedDietCount > 0
                 ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
                 : 'bg-[#1a1010] text-[#ab9a86] border-[#3b1b18]'
@@ -1081,21 +1087,24 @@ export const PainelView: React.FC<PainelViewProps> = ({
         }}
       />
 
-      {/* Sub-Tabs Navigation Bar ("Abas do Painel Técnico") */}
+      {/* Sub-Tabs Navigation Bar (Alunos [Gold] | Agenda [Sky] | Análises [Purple]) */}
       <div className="p-1.5 rounded-2xl bg-[#110909] border border-[#3b1b18] grid grid-cols-3 gap-1.5">
         <button
           type="button"
           onClick={() => setPainelSubTab('alunos')}
-          className={`min-h-[42px] px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+          className={`min-h-[48px] px-1.5 sm:px-3 py-1.5 rounded-xl text-[11px] sm:text-xs font-bold flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 transition-all cursor-pointer ${
             painelSubTab === 'alunos'
-              ? 'bg-[#d9ac3c] text-black shadow-md'
+              ? 'bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] shadow-md'
               : 'bg-[#170c0b] text-[#ab9a86] border border-[#3b1b18]/80 hover:text-[#f2e8d2]'
           }`}
         >
           <Users className="w-3.5 h-3.5 shrink-0" />
-          <span className="truncate">Clã & Alunos</span>
+          <span className="truncate">
+            <span className="sm:hidden">Alunos ({students.length})</span>
+            <span className="hidden sm:inline">Clã & Alunos</span>
+          </span>
           <span
-            className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold tabular-nums shrink-0 ${
+            className={`hidden sm:inline-block px-1.5 py-0.2 rounded-full text-[10px] font-bold tabular-nums shrink-0 ${
               painelSubTab === 'alunos'
                 ? 'bg-black/20 text-black'
                 : 'bg-[#211312] text-[#d9ac3c]'
@@ -1108,32 +1117,38 @@ export const PainelView: React.FC<PainelViewProps> = ({
         <button
           type="button"
           onClick={() => setPainelSubTab('agenda')}
-          className={`min-h-[42px] px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+          className={`min-h-[48px] px-1.5 sm:px-3 py-1.5 rounded-xl text-[11px] sm:text-xs font-bold flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 transition-all cursor-pointer ${
             painelSubTab === 'agenda'
-              ? 'bg-[#d9ac3c] text-black shadow-md'
+              ? 'bg-[#0e1e2b] text-[#38bdf8] border border-[#38bdf8]/70 shadow-md'
               : 'bg-[#170c0b] text-[#ab9a86] border border-[#3b1b18]/80 hover:text-[#f2e8d2]'
           }`}
         >
           <Calendar className="w-3.5 h-3.5 shrink-0" />
-          <span className="truncate">Agenda & Metas</span>
+          <span className="truncate">
+            <span className="sm:hidden">Agenda</span>
+            <span className="hidden sm:inline">Agenda & Metas</span>
+          </span>
         </button>
 
         <button
           type="button"
           onClick={() => setPainelSubTab('gestao')}
-          className={`min-h-[42px] px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+          className={`min-h-[48px] px-1.5 sm:px-3 py-1.5 rounded-xl text-[11px] sm:text-xs font-bold flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 transition-all cursor-pointer ${
             painelSubTab === 'gestao'
-              ? 'bg-[#d9ac3c] text-black shadow-md'
+              ? 'bg-[#1d1329] text-[#c084fc] border border-[#a855f7]/70 shadow-md'
               : 'bg-[#170c0b] text-[#ab9a86] border border-[#3b1b18]/80 hover:text-[#f2e8d2]'
           }`}
         >
           <BarChart2 className="w-3.5 h-3.5 shrink-0" />
-          <span className="truncate">Análises & Backups</span>
+          <span className="truncate">
+            <span className="sm:hidden">Análises</span>
+            <span className="hidden sm:inline">Análises & Backups</span>
+          </span>
           {(overdueStudents.length > 0 || inactiveStudents.length > 0) && (
             <span
-              className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold tabular-nums shrink-0 ${
+              className={`hidden sm:inline-block px-1.5 py-0.2 rounded-full text-[10px] font-bold tabular-nums shrink-0 ${
                 painelSubTab === 'gestao'
-                  ? 'bg-black/20 text-black'
+                  ? 'bg-[#a855f7]/30 text-[#f3e8ff]'
                   : 'bg-[#c0261c]/30 text-[#f87171]'
               }`}
             >

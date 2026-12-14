@@ -30,8 +30,10 @@ import {
   DIET_DAY_META,
   DIET_DAY_ORDER,
   MEAL_PERIOD_META,
+  getDietDayNote,
   getDietMealsForDay,
   getDietScopeBadgeLabel,
+  getEffectiveCycleWeeksCount,
   suggestDefaultFiberGoal,
   sumMealItems,
   summarizeDayMeals,
@@ -2211,43 +2213,6 @@ export const exportPrescribedDietPDF = async (
   }
 
   // Carb Cycling matrix if enabled
-  const weeklyMap = DIET_DAY_ORDER.reduce((acc, d) => {
-    acc[d] = getDietMealsForDay(dietPlan, d, 0);
-    return acc;
-  }, {} as Record<DietDayKey, ReturnType<typeof getDietMealsForDay>>);
-
-  if (dietPlan.carbCycle?.enabled) {
-    const ccSummary = computeCarbCycleWeeklySummary(weeklyMap, dietPlan.carbCycle);
-    ensureSpace(26);
-    doc.setFillColor(33, 19, 18);
-    doc.roundedRect(marginX, y, contentWidth, 21, 1.5, 1.5, 'F');
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(8.5);
-    doc.setTextColor(217, 172, 60);
-    doc.text(
-      cleanPdfText(
-        `Ciclo de Carboidratos (${dietPlan.carbCycle.pattern.toUpperCase()}) · Media semanal: ${ccSummary.weeklyAverages.kcal} kcal (P ${ccSummary.weeklyAverages.protein}g · C ${ccSummary.weeklyAverages.carbs}g · G ${ccSummary.weeklyAverages.fat}g)`
-      ),
-      marginX + 3.5,
-      y + 6
-    );
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(7.5);
-    doc.setTextColor(242, 232, 210);
-    const colW = (contentWidth - 7) / 7;
-    ccSummary.perDay.forEach((d, idx) => {
-      const x = marginX + 3.5 + idx * colW;
-      const meta = CARB_CYCLE_DAY_META[d.dayType];
-      doc.text(
-        cleanPdfText(`${DIET_DAY_META[d.day].shortLabel}: ${meta.shortLabel} (${d.totals.carbs}g C)`),
-        x,
-        y + 13
-      );
-      doc.text(cleanPdfText(`${d.totals.kcal} kcal`), x, y + 17.5);
-    });
-    y += 24;
-  }
-
   if (dietPlan.generalNotes?.trim()) {
     const noteLines = doc.splitTextToSize(
       cleanPdfText(`Conduta e Orientacoes Gerais: ${dietPlan.generalNotes.trim()}`),
@@ -2265,103 +2230,206 @@ export const exportPrescribedDietPDF = async (
     y += boxH + 4;
   }
 
-  // Deduplicate identical days when diet is uniform across the week
-  const daySignatures = DIET_DAY_ORDER.map((d) =>
-    JSON.stringify(
-      (weeklyMap[d] || []).map((s) => ({
-        t: s.title,
-        tm: s.time,
-        i: (s.items || []).map((it) => `${it.foodId}:${it.quantity}:${it.unitLabel}`),
-      }))
-    )
-  );
-  const allDaysIdentical = daySignatures.every((sig) => sig === daySignatures[0]);
-  const daysToPrint: Array<{ label: string; dayKey: DietDayKey }> = allDaysIdentical
-    ? [{ label: 'Cardapio Padrao (Segunda a Domingo)', dayKey: 'seg' }]
-    : DIET_DAY_ORDER.map((d) => ({ label: DIET_DAY_META[d].label, dayKey: d }));
+  const weekCount = getEffectiveCycleWeeksCount(dietPlan.scope, dietPlan.cycleWeeks);
+  for (let weekIndex = 0; weekIndex < weekCount; weekIndex++) {
+    const weeklyMap = DIET_DAY_ORDER.reduce((acc, dayKey) => {
+      acc[dayKey] = getDietMealsForDay(dietPlan, dayKey, weekIndex);
+      return acc;
+    }, {} as Record<DietDayKey, ReturnType<typeof getDietMealsForDay>>);
 
-  daysToPrint.forEach(({ label, dayKey }) => {
-    const slots = weeklyMap[dayKey] || [];
-    const dayTotals = sumMealItems(slots.flatMap((s) => s.items || []));
-    const ccType = dietPlan.carbCycle?.enabled ? dietPlan.carbCycle.dayTypes?.[dayKey] : null;
-    const ccLabel = ccType ? ` · ${CARB_CYCLE_DAY_META[ccType].badgeText}` : '';
-
-    ensureSpace(16);
-    doc.setFillColor(237, 228, 210);
-    doc.setDrawColor(184, 138, 34);
-    doc.roundedRect(marginX, y, contentWidth, 7.5, 1.2, 1.2, 'FD');
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(9);
-    doc.setTextColor(28, 22, 20);
-    doc.text(cleanPdfText(`${label}${ccLabel}`), marginX + 3, y + 5.1);
-    doc.setFontSize(7.8);
-    doc.text(
-      cleanPdfText(
-        `${dayTotals.kcal} kcal | P ${dayTotals.protein}g · C ${dayTotals.carbs}g · G ${dayTotals.fat}g · Fib ${dayTotals.fiber}g`
-      ),
-      pageWidth - marginX - 3,
-      y + 5.1,
-      { align: 'right' }
-    );
-    y += 9.5;
-
-    slots.forEach((slot) => {
-      const slotTotals = sumMealItems(slot.items || []);
+    if (weekCount > 1) {
+      const weekLabel = dietPlan.multiWeekPlans?.[weekIndex]?.label || `Semana ${weekIndex + 1}`;
       ensureSpace(12);
+      doc.setFillColor(33, 19, 18);
+      doc.roundedRect(marginX, y, contentWidth, 8, 1.2, 1.2, 'F');
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(8.4);
-      doc.setTextColor(150, 102, 14);
+      doc.setFontSize(9);
+      doc.setTextColor(217, 172, 60);
+      doc.text(cleanPdfText(weekLabel), marginX + 3, y + 5.4);
+      y += 10;
+    }
+
+    if (dietPlan.carbCycle?.enabled) {
+      const ccSummary = computeCarbCycleWeeklySummary(weeklyMap, dietPlan.carbCycle);
+      ensureSpace(26);
+      doc.setFillColor(33, 19, 18);
+      doc.roundedRect(marginX, y, contentWidth, 21, 1.5, 1.5, 'F');
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8.5);
+      doc.setTextColor(217, 172, 60);
       doc.text(
-        cleanPdfText(`${slot.time} - ${slot.title} (${slotTotals.kcal} kcal | P:${slotTotals.protein}g C:${slotTotals.carbs}g G:${slotTotals.fat}g)`),
-        marginX + 2,
-        y + 4
+        cleanPdfText(
+          `Ciclo de Carboidratos (${dietPlan.carbCycle.pattern.toUpperCase()}) · Media semanal: ${ccSummary.weeklyAverages.kcal} kcal (P ${ccSummary.weeklyAverages.protein}g · C ${ccSummary.weeklyAverages.carbs}g · G ${ccSummary.weeklyAverages.fat}g)`
+        ),
+        marginX + 3.5,
+        y + 6
       );
-      y += 5.2;
-
-      (slot.items || []).forEach((it) => {
-        ensureSpace(5);
-        doc.setFont('helvetica', 'normal');
-        doc.setFontSize(7.6);
-        doc.setTextColor(38, 30, 26);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(7.5);
+      doc.setTextColor(242, 232, 210);
+      const colW = (contentWidth - 7) / 7;
+      ccSummary.perDay.forEach((d, idx) => {
+        const x = marginX + 3.5 + idx * colW;
+        const meta = CARB_CYCLE_DAY_META[d.dayType];
         doc.text(
-          cleanPdfText(
-            `· ${it.foodName}: ${it.quantity} ${it.unitLabel} (${it.gramsEquivalent}g) - ${it.kcal} kcal (P ${it.protein}g / C ${it.carbs}g / G ${it.fat}g)`
-          ),
-          marginX + 5,
-          y + 3.2
+          cleanPdfText(`${DIET_DAY_META[d.day].shortLabel}: ${meta.shortLabel} (${d.totals.carbs}g C)`),
+          x,
+          y + 13
         );
-        y += 4.3;
+        doc.text(cleanPdfText(`${d.totals.kcal} kcal`), x, y + 17.5);
       });
+      y += 24;
+    }
 
-      if (slot.substitutions?.trim()) {
-        const subLines = doc.splitTextToSize(
-          cleanPdfText(`Trocas aprovadas: ${slot.substitutions.trim()}`),
-          contentWidth - 10
-        );
-        ensureSpace(subLines.length * 3.8 + 2);
-        doc.setFont('helvetica', 'italic');
-        doc.setFontSize(7.2);
-        doc.setTextColor(34, 120, 82);
-        doc.text(subLines, marginX + 5, y + 3);
-        y += subLines.length * 3.8 + 1;
-      }
+    const daySignatures = DIET_DAY_ORDER.map((dayKey) =>
+      JSON.stringify(
+        (weeklyMap[dayKey] || []).map((slot) => ({
+          t: slot.title,
+          tm: slot.time,
+          i: (slot.items || []).map((item) => `${item.foodId}:${item.quantity}:${item.unitLabel}`),
+          o: (slot.options || []).map((option) =>
+            option.items.map((item) => `${item.foodId}:${item.quantity}:${item.unitLabel}`)
+          ),
+        }))
+      )
+    );
+    const allDaysIdentical = daySignatures.every((sig) => sig === daySignatures[0]);
+    const daysToPrint: Array<{ label: string; dayKey: DietDayKey }> = allDaysIdentical
+      ? [{ label: 'Cardapio Padrao (Segunda a Domingo)', dayKey: 'seg' }]
+      : DIET_DAY_ORDER.map((dayKey) => ({
+          label: DIET_DAY_META[dayKey].label,
+          dayKey,
+        }));
 
-      if (slot.notes?.trim()) {
-        const commentLines = doc.splitTextToSize(
-          cleanPdfText(`Obs: ${slot.notes.trim()}`),
-          contentWidth - 10
-        );
-        ensureSpace(commentLines.length * 3.8 + 2);
+    daysToPrint.forEach(({ label, dayKey }) => {
+      const slots = weeklyMap[dayKey] || [];
+      const dayTotals = sumMealItems(slots.flatMap((slot) => slot.items || []));
+      const ccType = dietPlan.carbCycle?.enabled ? dietPlan.carbCycle.dayTypes?.[dayKey] : null;
+      const ccLabel = ccType ? ` · ${CARB_CYCLE_DAY_META[ccType].badgeText}` : '';
+
+      ensureSpace(16);
+      doc.setFillColor(237, 228, 210);
+      doc.setDrawColor(184, 138, 34);
+      doc.roundedRect(marginX, y, contentWidth, 7.5, 1.2, 1.2, 'FD');
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(9);
+      doc.setTextColor(28, 22, 20);
+      doc.text(cleanPdfText(`${label}${ccLabel}`), marginX + 3, y + 5.1);
+      doc.setFontSize(7.8);
+      doc.text(
+        cleanPdfText(
+          `${dayTotals.kcal} kcal | P ${dayTotals.protein}g · C ${dayTotals.carbs}g · G ${dayTotals.fat}g · Fib ${dayTotals.fiber}g`
+        ),
+        pageWidth - marginX - 3,
+        y + 5.1,
+        { align: 'right' }
+      );
+      y += 9.5;
+
+      const dayNote = getDietDayNote(dietPlan, dayKey, weekIndex)?.trim();
+      if (dayNote) {
+        const noteLines = doc.splitTextToSize(cleanPdfText(`Orientacao do dia: ${dayNote}`), contentWidth - 10);
+        const noteHeight = noteLines.length * 3.8 + 3;
+        ensureSpace(noteHeight + 1);
+        doc.setFillColor(254, 247, 228);
+        doc.setDrawColor(217, 172, 60);
+        doc.roundedRect(marginX, y, contentWidth, noteHeight, 1.2, 1.2, 'FD');
         doc.setFont('helvetica', 'italic');
         doc.setFontSize(7.2);
         doc.setTextColor(105, 92, 82);
-        doc.text(commentLines, marginX + 5, y + 3);
-        y += commentLines.length * 3.8 + 1;
+        doc.text(noteLines, marginX + 5, y + 3.5);
+        y += noteHeight + 1;
       }
+
+      slots.forEach((slot) => {
+        const slotTotals = sumMealItems(slot.items || []);
+        ensureSpace(12);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(8.4);
+        doc.setTextColor(150, 102, 14);
+        doc.text(
+          cleanPdfText(
+            `${slot.time} - ${slot.title} (${slotTotals.kcal} kcal | P:${slotTotals.protein}g C:${slotTotals.carbs}g G:${slotTotals.fat}g)`
+          ),
+          marginX + 2,
+          y + 4
+        );
+        y += 5.2;
+
+        const printItems = (items: typeof slot.items, heading?: string) => {
+          if (heading) {
+            const headingLines = doc.splitTextToSize(cleanPdfText(heading), contentWidth - 10);
+            ensureSpace(headingLines.length * 3.8 + 1);
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(7.2);
+            doc.setTextColor(34, 120, 82);
+            doc.text(headingLines, marginX + 5, y + 3);
+            y += headingLines.length * 3.8 + 0.5;
+          }
+          items.forEach((item) => {
+            const itemLines = doc.splitTextToSize(
+              cleanPdfText(
+                `· ${item.foodName}: ${item.quantity} ${item.unitLabel} (${item.gramsEquivalent}g) - ${item.kcal} kcal (P ${item.protein}g / C ${item.carbs}g / G ${item.fat}g)`
+              ),
+              contentWidth - 10
+            );
+            const itemHeight = itemLines.length * 3.8;
+            ensureSpace(itemHeight + 1);
+            doc.setFont('helvetica', 'normal');
+            doc.setFontSize(7.6);
+            doc.setTextColor(38, 30, 26);
+            doc.text(itemLines, marginX + 5, y + 3.2);
+            y += itemHeight;
+          });
+        };
+
+        printItems(slot.items || []);
+        (slot.options || []).forEach((option) => {
+          printItems(option.items || [], `Opcao: ${option.label}`);
+          if (option.notes?.trim()) {
+            const optionNoteLines = doc.splitTextToSize(
+              cleanPdfText(`Obs: ${option.notes.trim()}`),
+              contentWidth - 10
+            );
+            ensureSpace(optionNoteLines.length * 3.8 + 1);
+            doc.setFont('helvetica', 'italic');
+            doc.setFontSize(7.2);
+            doc.setTextColor(105, 92, 82);
+            doc.text(optionNoteLines, marginX + 5, y + 3);
+            y += optionNoteLines.length * 3.8;
+          }
+        });
+
+        if (slot.substitutions?.trim()) {
+          const subLines = doc.splitTextToSize(
+            cleanPdfText(`Trocas aprovadas: ${slot.substitutions.trim()}`),
+            contentWidth - 10
+          );
+          ensureSpace(subLines.length * 3.8 + 2);
+          doc.setFont('helvetica', 'italic');
+          doc.setFontSize(7.2);
+          doc.setTextColor(34, 120, 82);
+          doc.text(subLines, marginX + 5, y + 3);
+          y += subLines.length * 3.8 + 1;
+        }
+
+        if (slot.notes?.trim()) {
+          const commentLines = doc.splitTextToSize(
+            cleanPdfText(`Obs: ${slot.notes.trim()}`),
+            contentWidth - 10
+          );
+          ensureSpace(commentLines.length * 3.8 + 2);
+          doc.setFont('helvetica', 'italic');
+          doc.setFontSize(7.2);
+          doc.setTextColor(105, 92, 82);
+          doc.text(commentLines, marginX + 5, y + 3);
+          y += commentLines.length * 3.8 + 1;
+        }
+        y += 2;
+      });
       y += 2;
     });
-    y += 2;
-  });
+  }
 
   const totalPages = doc.getNumberOfPages();
   for (let p = 1; p <= totalPages; p++) {

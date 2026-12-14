@@ -11,7 +11,7 @@ import {
 import { firebaseApp } from './firebase';
 import type { MealPeriod } from '../types';
 
-export const FIREBASE_AI_DEFAULT_MODEL = 'gemini-2.5-flash';
+export const FIREBASE_AI_DEFAULT_MODEL = 'gemini-3.8-flash';
 
 let aiInstance: AI | null = null;
 

@@ -80,7 +80,7 @@ import { AppDialogHost, appConfirm, appToast } from './components/AppDialogHost'
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { ForceChangePasswordModal } from './components/ForceChangePasswordModal';
 import { SyncDiagnosticsModal } from './components/SyncDiagnosticsModal';
-import { Utensils, Calculator, Disc } from 'lucide-react';
+import { Utensils, Calculator, Disc, Mic } from 'lucide-react';
 import { LoginView } from './views/LoginView';
 
 import type { CalculatorTab } from './components/Powerlifting1RMCalculatorModal';
@@ -287,6 +287,7 @@ export default function App() {
   const [calculatorTab, setCalculatorTab] = useState<CalculatorTab>('1rm');
   const [showMacroDietModal, setShowMacroDietModal] = useState<boolean>(false);
   const [macroDietInitialTab, setMacroDietInitialTab] = useState<'dia' | 'dieta' | 'historico'>('dia');
+  const [macroDietAutoFocusAi, setMacroDietAutoFocusAi] = useState<boolean>(false);
 
   // Media Modal state
   const [mediaType, setMediaType] = useState<'zoom' | 'video_player' | 'video_edit' | null>(null);
@@ -1597,6 +1598,7 @@ export default function App() {
             setShow1RMCalculator(true);
           }}
           onOpenMacroDiet={() => {
+            setMacroDietAutoFocusAi(false);
             setMacroDietInitialTab(currentStudent.dietPlan?.published ? 'dieta' : 'dia');
             setShowMacroDietModal(true);
           }}
@@ -1655,17 +1657,40 @@ export default function App() {
         >
           {isStudentViewer && currentView === 'inicio' && (
             <section
-              aria-label="Dieta e Calculadoras"
+              aria-label="Atalhos de IA, Dieta e Calculadoras"
               className="rounded-xl sm:rounded-2xl bg-[#150c0c] border border-[#3b1b18] p-1.5 sm:p-3"
             >
-              <div className="grid grid-cols-3 gap-1.5 sm:gap-2.5">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 sm:gap-2.5">
                 <button
                   type="button"
                   onClick={() => {
+                    setMacroDietInitialTab('dia');
+                    setMacroDietAutoFocusAi(true);
+                    setShowMacroDietModal(true);
+                  }}
+                  className="flex flex-col sm:flex-row items-center justify-center sm:justify-start gap-1 sm:gap-2.5 px-2 py-2 sm:px-3 sm:py-2.5 min-h-[52px] sm:min-h-[48px] rounded-lg sm:rounded-xl bg-gradient-to-br from-[#12261c] to-[#17110f] border border-[#34d399]/70 hover:border-[#34d399] text-center sm:text-left transition-colors cursor-pointer min-w-0 shadow-sm"
+                >
+                  <span className="w-7 h-7 sm:w-9 sm:h-9 rounded-lg bg-[#34d399]/20 border border-[#34d399]/50 flex items-center justify-center shrink-0">
+                    <Mic className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#34d399]" />
+                  </span>
+                  <div className="min-w-0 w-full sm:flex-1">
+                    <strong className="text-[11px] sm:text-xs font-bold text-[#34d399] block truncate">
+                      Falar o que Comi (IA)
+                    </strong>
+                    <span className="hidden sm:block text-[11px] text-[#ab9a86] truncate">
+                      Fale ou digite p/ somar no dia
+                    </span>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMacroDietAutoFocusAi(false);
                     setMacroDietInitialTab(currentStudent.dietPlan?.published ? 'dieta' : 'dia');
                     setShowMacroDietModal(true);
                   }}
-                  className="flex flex-col sm:flex-row items-center justify-center sm:justify-start gap-1 sm:gap-3 px-2 py-2 sm:px-3.5 sm:py-2.5 min-h-[50px] sm:min-h-[46px] rounded-lg sm:rounded-xl bg-[#1c1110] border border-[#34d399]/50 hover:border-[#34d399] hover:bg-[#211513] text-center sm:text-left transition-colors cursor-pointer min-w-0"
+                  className="flex flex-col sm:flex-row items-center justify-center sm:justify-start gap-1 sm:gap-2.5 px-2 py-2 sm:px-3 sm:py-2.5 min-h-[52px] sm:min-h-[48px] rounded-lg sm:rounded-xl bg-[#1c1110] border border-[#34d399]/40 hover:border-[#34d399] hover:bg-[#211513] text-center sm:text-left transition-colors cursor-pointer min-w-0"
                 >
                   <span className="w-7 h-7 sm:w-9 sm:h-9 rounded-lg bg-[#34d399]/15 border border-[#34d399]/40 flex items-center justify-center shrink-0">
                     <Utensils className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#34d399]" />
@@ -1673,8 +1698,8 @@ export default function App() {
                   <div className="min-w-0 w-full sm:flex-1">
                     <div className="flex items-center justify-center sm:justify-start gap-1.5">
                       <strong className="text-[11px] sm:text-xs font-bold text-[#f2e8d2] block truncate">
-                        <span className="sm:hidden">Dieta</span>
-                        <span className="hidden sm:inline">Minha Dieta & Refeições</span>
+                        <span className="sm:hidden">Dieta & Macros</span>
+                        <span className="hidden sm:inline">Minha Dieta & Consumo</span>
                       </strong>
                       {currentStudent.dietPlan?.published && (
                         <span className="hidden sm:inline-block px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/50 text-[9px] font-bold text-emerald-300 shrink-0">
@@ -1693,12 +1718,12 @@ export default function App() {
                           .flatMap((m) => m.items || [])
                           .reduce((acc, it) => acc + (Number(it.kcal) || 0), 0);
                         if (currentStudent.macroGoal) {
-                          return `Hoje: ${todayKcal} / ${currentStudent.macroGoal.calories} kcal · P ${currentStudent.macroGoal.proteinG}g`;
+                          return `Hoje: ${todayKcal} / ${currentStudent.macroGoal.calories} kcal`;
                         }
                         if (todayKcal > 0) {
-                          return `Hoje: ${todayKcal} kcal registradas · Definir meta`;
+                          return `Hoje: ${todayKcal} kcal registradas`;
                         }
-                        return 'Ver dieta da semana e registrar refeições';
+                        return 'Ver cardápio e consumo diário';
                       })()}
                     </span>
                   </div>
@@ -2035,9 +2060,13 @@ export default function App() {
             store={store}
             student={currentStudent}
             onUpdateStore={applyStoreCommit}
-            onClose={() => setShowMacroDietModal(false)}
+            onClose={() => {
+              setShowMacroDietModal(false);
+              setMacroDietAutoFocusAi(false);
+            }}
             readOnly={session?.r === 'c' && readOnlyMode}
             initialMonitorTab={macroDietInitialTab}
+            autoFocusAiLogger={macroDietAutoFocusAi}
           />
         </Suspense>
       )}

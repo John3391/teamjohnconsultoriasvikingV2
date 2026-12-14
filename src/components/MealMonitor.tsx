@@ -58,14 +58,18 @@ import {
   Calendar,
   Check,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   ClipboardList,
   Clock,
   Droplet,
+  Download,
   Edit3,
   FileText,
   History,
+  Loader2,
   Mic,
   Minus,
   PlayCircle,
@@ -82,6 +86,7 @@ import {
 import { WeeklyNutritionBarChart } from './WeeklyNutritionBarChart';
 import { AIMealLoggerCard } from './AIMealLoggerCard';
 import { DailyRecipeSuggesterCard } from './DailyRecipeSuggesterCard';
+import { exportPrescribedDietPDF } from '../utils/pdf';
 
 interface MealMonitorProps {
   store: TeamStore;
@@ -95,6 +100,7 @@ interface MealMonitorProps {
   onChangeDate?: (date: string) => void;
   quickFoodRequest?: { food: FoodItem; nonce: number } | null;
   onConsumeQuickFoodRequest?: () => void;
+  autoFocusAiLogger?: boolean;
 }
 
 const FOOD_CATEGORIES = [
@@ -129,6 +135,7 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
   onChangeDate,
   quickFoodRequest,
   onConsumeQuickFoodRequest,
+  autoFocusAiLogger = false,
 }) => {
   const todayISO = useMemo(() => getLocalDateISO(), []);
   const [internalDate, setInternalDate] = useState<string>(todayISO);
@@ -144,6 +151,11 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
   const [monitorTab, setMonitorTab] = useState<'dia' | 'dieta' | 'historico'>(initialMonitorTab);
   const [historyDays, setHistoryDays] = useState<7 | 14>(7);
   const [selectedOptionBySlot, setSelectedOptionBySlot] = useState<Record<string, string>>({});
+  const [expandedMeals, setExpandedMeals] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    setExpandedMeals({});
+  }, [selectedDate]);
 
   useEffect(() => {
     setMonitorTab(initialMonitorTab);
@@ -198,6 +210,13 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
   const [extraMealTime, setExtraMealTime] = useState('18:00');
   const [aiLoggerFocusNonce, setAiLoggerFocusNonce] = useState(0);
 
+  useEffect(() => {
+    if (autoFocusAiLogger && !readOnly) {
+      setMonitorTab('dia');
+      setAiLoggerFocusNonce((n) => n + 1);
+    }
+  }, [autoFocusAiLogger, readOnly]);
+
   // Student-side day-level food swap overrides (persisted locally for the student, applied when logging)
   const swapStorageKey = `teamjohn_diet_swaps_v1_${student.id}`;
   const [localSwapsBySlotItem, setLocalSwapsBySlotItem] = useState<Record<string, MealFoodItem>>(() => {
@@ -243,6 +262,7 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
   const [swapCustomQty, setSwapCustomQty] = useState<string>('100');
   const [swapCustomUnitIdx, setSwapCustomUnitIdx] = useState<number>(0);
   const [versionModalOpen, setVersionModalOpen] = useState(false);
+  const [isExportingDietPDF, setIsExportingDietPDF] = useState(false);
   const [prepVideoPreview, setPrepVideoPreview] = useState<{
     title: string;
     resolvedUrl: string;
@@ -579,6 +599,22 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
       { immediate: true }
     );
     if (committed) onUpdateStore(committed);
+  };
+
+  const handleExportPublishedDiet = async () => {
+    if (!publishedDietPlan || isExportingDietPDF) return;
+    setIsExportingDietPDF(true);
+    try {
+      const result = await exportPrescribedDietPDF(_store, student, publishedDietPlan);
+      if (result.method !== 'cancelled') {
+        appToast('PDF da dieta prescrita gerado!', 'success');
+      }
+    } catch (error) {
+      console.error('Erro ao exportar a dieta prescrita:', error);
+      appToast('Não foi possível gerar o PDF da dieta prescrita.', 'error');
+    } finally {
+      setIsExportingDietPDF(false);
+    }
   };
 
   const handleSaveDailyNote = (
@@ -1456,34 +1492,37 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
         </div>
       )}
 
-      {/* Sub-navigation: Day vs Posted Diet vs History */}
-      <div className="grid grid-cols-3 gap-1.5 sm:gap-2 p-1 rounded-xl bg-[#110909] border border-[#3b1b18]">
+      {/* Sub-navigation: Diário & IA (Emerald) | Dieta Postada (Gold) | Histórico (Sky) */}
+      <div className="grid grid-cols-3 gap-1.5 sm:gap-2 p-1 rounded-2xl bg-[#110909] border border-[#3b1b18]">
         <button
           type="button"
           onClick={() => setMonitorTab('dia')}
-          className={`min-h-[46px] px-2 sm:px-3 rounded-lg text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+          className={`min-h-[48px] px-1.5 sm:px-3 py-1.5 rounded-xl text-[11px] sm:text-xs font-bold flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 transition-all cursor-pointer ${
             monitorTab === 'dia'
-              ? 'bg-[#211512] text-[#d9ac3c] border border-[#d9ac3c]/60 shadow-sm'
+              ? 'bg-[#102219] text-[#34d399] border border-[#34d399]/60 shadow-sm'
               : 'text-[#ab9a86] hover:text-[#f2e8d2]'
           }`}
         >
-          <Utensils className="w-4 h-4 shrink-0" />
-          <span className="truncate">Diário</span>
+          <Mic className="w-4 h-4 shrink-0" />
+          <span className="truncate">Diário & IA</span>
         </button>
         <button
           type="button"
           onClick={() => handleMarkDietPlanSeen(true)}
-          className={`min-h-[46px] px-2 sm:px-3 rounded-lg text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer relative ${
+          className={`min-h-[48px] px-1.5 sm:px-3 py-1.5 rounded-xl text-[11px] sm:text-xs font-bold flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 transition-all cursor-pointer relative ${
             monitorTab === 'dieta'
-              ? 'bg-[#211512] text-[#d9ac3c] border border-[#d9ac3c]/60 shadow-sm'
+              ? 'bg-[#241b0f] text-[#d9ac3c] border border-[#d9ac3c]/60 shadow-sm'
               : 'text-[#ab9a86] hover:text-[#f2e8d2]'
           }`}
         >
           <ClipboardList className="w-4 h-4 shrink-0" />
-          <span className="truncate">Dieta Postada</span>
+          <span className="truncate">
+            <span className="sm:hidden">Dieta</span>
+            <span className="hidden sm:inline">Dieta Postada</span>
+          </span>
           {publishedDietPlan && (
             <span
-              className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+              className={`px-1.5 py-0.5 rounded-full text-[9px] sm:text-[10px] font-bold shrink-0 ${
                 hasUnseenDietPlan
                   ? 'bg-emerald-500 text-[#0c1a10]'
                   : 'bg-[#d9ac3c]/20 text-[#d9ac3c]'
@@ -1502,25 +1541,18 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
         <button
           type="button"
           onClick={() => setMonitorTab('historico')}
-          className={`min-h-[46px] px-2 sm:px-3 rounded-lg text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+          className={`min-h-[48px] px-1.5 sm:px-3 py-1.5 rounded-xl text-[11px] sm:text-xs font-bold flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 transition-all cursor-pointer ${
             monitorTab === 'historico'
-              ? 'bg-[#211512] text-[#d9ac3c] border border-[#d9ac3c]/60 shadow-sm'
+              ? 'bg-[#0e1e2b] text-[#38bdf8] border border-[#38bdf8]/60 shadow-sm'
               : 'text-[#ab9a86] hover:text-[#f2e8d2]'
           }`}
         >
           <History className="w-4 h-4 shrink-0" />
-          <span className="truncate">Histórico ({rangeSummary.loggedDaysCount}d)</span>
+          <span className="truncate">
+            Histórico{rangeSummary.loggedDaysCount > 0 ? ` (${rangeSummary.loggedDaysCount}d)` : ''}
+          </span>
         </button>
       </div>
-
-      {/* Weekly Calories & Macronutrients Bar Chart */}
-      <WeeklyNutritionBarChart
-        student={student}
-        mealLogs={effectiveMealLogs}
-        referenceDate={selectedDate}
-        onSelectDate={(dateISO) => setSelectedDate(dateISO)}
-        onOpenCalculator={onOpenCalculator}
-      />
 
       {monitorTab === 'dia' ? (
         <>
@@ -1986,7 +2018,7 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
             </div>
           </div>
 
-          {/* AI Voice & Natural Text Meal Logger + Goal Calculator */}
+          {/* AI Voice & Natural Text Meal Logger + Daily Consumption Calculator */}
           {!readOnly && (
             <AIMealLoggerCard
               studentName={student.name}
@@ -2001,7 +2033,24 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
             />
           )}
 
-          {/* Chef IA · Sugerir Receita Diária (Firebase AI Logic) */}
+          {!readOnly && (
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => {
+                  setExtraMealName('Pré-treino');
+                  setExtraMealTime('18:00');
+                  setExtraMealModalOpen(true);
+                }}
+                className="min-h-[42px] w-full sm:w-auto px-4 py-2 rounded-xl bg-[#211312] border border-[#d9ac3c]/50 hover:border-[#d9ac3c] text-[#d9ac3c] font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Criar refeição personalizada manual</span>
+              </button>
+            </div>
+          )}
+
+          {/* Chef IA · Sugerir Receita Diária */}
           {!readOnly && (
             <DailyRecipeSuggesterCard
               currentTotals={daySummary.totals}
@@ -2016,6 +2065,7 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
               const existingMeal = daySummary.meals.find((m) => m.period === periodKey);
               const items = existingMeal?.items || [];
               const mealTotals = sumMealItems(items);
+              const isExpanded = expandedMeals[periodKey] ?? items.length > 0;
 
               return (
                 <div
@@ -2040,19 +2090,39 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
                       </div>
                     </div>
 
-                    {!readOnly && (
+                    <div className="flex items-center gap-2 shrink-0">
                       <button
                         type="button"
-                        onClick={() => openAddFoodModal(periodKey, existingMeal?.id)}
-                        className="min-h-[48px] px-4 py-2 rounded-xl bg-[#211312] border border-[#d9ac3c]/60 hover:border-[#d9ac3c] hover:bg-[#2b1a18] text-[#d9ac3c] text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors shrink-0"
+                        onClick={() =>
+                          setExpandedMeals((prev) => ({
+                            ...prev,
+                            [periodKey]: !isExpanded,
+                          }))
+                        }
+                        className="min-w-[44px] min-h-[44px] rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#ab9a86] hover:text-[#f2e8d2] flex items-center justify-center cursor-pointer"
+                        aria-label={`${isExpanded ? 'Recolher' : 'Expandir'} ${meta.label}`}
+                        aria-expanded={isExpanded}
                       >
-                        <Plus className="w-4 h-4" />
-                        <span>+ Adicionar alimento</span>
+                        {isExpanded ? (
+                          <ChevronUp className="w-4 h-4" />
+                        ) : (
+                          <ChevronDown className="w-4 h-4" />
+                        )}
                       </button>
-                    )}
+                      {!readOnly && (
+                        <button
+                          type="button"
+                          onClick={() => openAddFoodModal(periodKey, existingMeal?.id)}
+                          className="min-h-[48px] px-3 sm:px-4 py-2 rounded-xl bg-[#211312] border border-[#d9ac3c]/60 hover:border-[#d9ac3c] hover:bg-[#2b1a18] text-[#d9ac3c] text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors"
+                        >
+                          <Plus className="w-4 h-4" />
+                          <span>Adicionar alimento</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
 
-                  {items.length > 0 && (
+                  {isExpanded && items.length > 0 && (
                     <div className="space-y-2">
                       {items.map((item) => (
                         <div
@@ -2101,6 +2171,11 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
                       ))}
                     </div>
                   )}
+                  {isExpanded && items.length === 0 && (
+                    <p className="text-xs text-[#ab9a86]">
+                      Nenhum alimento nesta refeição. Use “Adicionar alimento” para registrar.
+                    </p>
+                  )}
                 </div>
               );
             })}
@@ -2109,6 +2184,8 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
             {extraMealsForDay.map((meal) => {
               const items = meal.items || [];
               const mealTotals = sumMealItems(items);
+              const mealKey = `extra-${meal.id}`;
+              const isExpanded = expandedMeals[mealKey] ?? items.length > 0;
               return (
                 <div
                   key={meal.id}
@@ -2137,30 +2214,50 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
                       </div>
                     </div>
 
-                    {!readOnly && (
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => openAddFoodModal('extra', meal.id, meal.title)}
-                          className="min-h-[48px] px-3.5 py-2 rounded-xl bg-[#211312] border border-[#d9ac3c]/60 hover:border-[#d9ac3c] text-[#d9ac3c] text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-                        >
-                          <Plus className="w-4 h-4" />
-                          <span>+ Adicionar alimento</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void handleDeleteExtraMeal(meal)}
-                          className="min-w-[48px] min-h-[48px] rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#c0261c] text-[#f87171] flex items-center justify-center cursor-pointer"
-                          title="Excluir refeição extra"
-                          aria-label="Excluir refeição extra"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                    )}
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedMeals((prev) => ({
+                            ...prev,
+                            [mealKey]: !isExpanded,
+                          }))
+                        }
+                        className="min-w-[44px] min-h-[44px] rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#ab9a86] hover:text-[#f2e8d2] flex items-center justify-center cursor-pointer"
+                        aria-label={`${isExpanded ? 'Recolher' : 'Expandir'} ${meal.title || 'Refeição Extra'}`}
+                        aria-expanded={isExpanded}
+                      >
+                        {isExpanded ? (
+                          <ChevronUp className="w-4 h-4" />
+                        ) : (
+                          <ChevronDown className="w-4 h-4" />
+                        )}
+                      </button>
+                      {!readOnly && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => openAddFoodModal('extra', meal.id, meal.title)}
+                            className="min-h-[48px] px-3.5 py-2 rounded-xl bg-[#211312] border border-[#d9ac3c]/60 hover:border-[#d9ac3c] text-[#d9ac3c] text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <Plus className="w-4 h-4" />
+                            <span>+ Adicionar alimento</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteExtraMeal(meal)}
+                            className="min-w-[48px] min-h-[48px] rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#c0261c] text-[#f87171] flex items-center justify-center cursor-pointer"
+                            title="Excluir refeição extra"
+                            aria-label="Excluir refeição extra"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </>
+                      )}
+                    </div>
                   </div>
 
-                  {items.length > 0 && (
+                  {isExpanded && items.length > 0 && (
                     <div className="space-y-2">
                       {items.map((item) => (
                         <div
@@ -2202,6 +2299,11 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
                         </div>
                       ))}
                     </div>
+                  )}
+                  {isExpanded && items.length === 0 && (
+                    <p className="text-xs text-[#ab9a86]">
+                      Refeição extra vazia. Adicione alimentos para preencher.
+                    </p>
                   )}
                 </div>
               );
@@ -2325,33 +2427,6 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
             )}
           </div>
 
-          {/* Floating AI Voice + "+ Refeição" Action Buttons */}
-          {!readOnly && (
-            <div className="sticky bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))] md:bottom-3 z-30 flex items-center justify-end gap-2 pointer-events-none pt-2">
-              <button
-                type="button"
-                onClick={() => setAiLoggerFocusNonce((n) => n + 1)}
-                className="pointer-events-auto min-h-[48px] px-4 py-3 rounded-full bg-gradient-to-r from-[#34d399] to-[#059669] text-[#071810] font-bold text-xs sm:text-sm shadow-xl border border-emerald-200/70 hover:brightness-110 flex items-center gap-1.5 cursor-pointer"
-                title="Falar ou escrever o que comeu com a IA nutricional"
-              >
-                <Mic className="w-4 h-4 shrink-0" />
-                <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                <span>Falar / IA</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setExtraMealName('Pré-treino');
-                  setExtraMealTime('18:00');
-                  setExtraMealModalOpen(true);
-                }}
-                className="pointer-events-auto min-h-[48px] px-5 py-3 rounded-full bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-sm shadow-xl border border-[#f8df94]/70 hover:brightness-110 flex items-center gap-2 cursor-pointer"
-              >
-                <Plus className="w-5 h-5" />
-                <span>+ Refeição</span>
-              </button>
-            </div>
-          )}
         </>
       ) : monitorTab === 'dieta' ? (
         /* Coach Posted Weekly Diet Tab — Mobile-First (>=16px labels, >=48px buttons, zero overflow) */
@@ -2585,6 +2660,20 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
                       </div>
 
                       <div className="flex flex-wrap gap-2 w-full sm:w-auto">
+                        <button
+                          type="button"
+                          onClick={() => void handleExportPublishedDiet()}
+                          disabled={isExportingDietPDF}
+                          aria-busy={isExportingDietPDF}
+                          className="min-h-[48px] flex-1 sm:flex-initial px-3.5 py-2 rounded-xl bg-[#211312] border border-[#34d399]/50 hover:border-[#34d399] text-emerald-300 font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 cursor-pointer transition-colors disabled:opacity-60 disabled:cursor-wait"
+                        >
+                          {isExportingDietPDF ? (
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                          ) : (
+                            <Download className="w-4 h-4" />
+                          )}
+                          <span>{isExportingDietPDF ? 'Gerando PDF…' : 'Baixar dieta PDF'}</span>
+                        </button>
                         {(publishedDietPlan.versions?.length || 0) > 0 && (
                           <button
                             type="button"
@@ -3275,7 +3364,14 @@ export const MealMonitor: React.FC<MealMonitorProps> = ({
       ) : (
         /* History Tab */
         <div className="space-y-4 animate-fade-in">
-          <div className="card-viking p-4 sm:p-5 space-y-4">
+          <WeeklyNutritionBarChart
+            student={student}
+            mealLogs={effectiveMealLogs}
+            referenceDate={selectedDate}
+            onSelectDate={(dateISO) => setSelectedDate(dateISO)}
+            onOpenCalculator={onOpenCalculator}
+          />
+          <div className="card-viking p-4 sm:p-5 space-y-4 border-[#38bdf8]/40">
             <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#3b1b18]">
               <div>
                 <h3 className="font-cinzel text-base sm:text-lg font-bold text-[#d9ac3c]">

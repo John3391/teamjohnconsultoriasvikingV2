@@ -1,4 +1,4 @@
-import { getGeminiClient } from './geminiClient.ts';
+import { runWithGeminiClientFallback } from './geminiClient.ts';
 
 export type VideoAspectRatio = '16:9' | '9:16';
 export type VideoResolution = '360p' | '720p' | '1080p';
@@ -78,8 +78,6 @@ export async function generateVideoWithOmni(
       ? input.referenceImageBase64.replace(/^data:[^;]+;base64,/, '').trim()
       : null;
 
-  const ai = getGeminiClient();
-
   const interactionInput: any = cleanRefImage
     ? [
         {
@@ -101,8 +99,10 @@ export async function generateVideoWithOmni(
     resolution,
   };
 
+  const omniModel = 'gemini-omni-1.1-flash';
+
   const interactionParams: Record<string, any> = {
-    model: 'gemini-omni-1.2-flash',
+    model: omniModel,
     input: interactionInput,
     background: false,
     store: true,
@@ -114,9 +114,11 @@ export async function generateVideoWithOmni(
     interactionParams.previous_interaction_id = previousInteractionId;
   }
 
-  const interaction = await (ai.interactions.create as any)(interactionParams, {
-    timeout: 300000,
-  });
+  const interaction = await runWithGeminiClientFallback<any>(undefined, (ai) =>
+    (ai.interactions.create as any)(interactionParams, {
+      timeout: 300000,
+    })
+  );
 
   const videoPart = interaction?.output_video;
   let videoBase64: string | null =
@@ -166,6 +168,6 @@ export async function generateVideoWithOmni(
     aspectRatio,
     duration,
     resolution,
-    model: 'gemini-omni-1.2-flash',
+    model: omniModel,
   };
 }

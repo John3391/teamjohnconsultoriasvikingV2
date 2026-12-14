@@ -400,9 +400,17 @@ export const AIMealLoggerCard: React.FC<AIMealLoggerCardProps> = ({
       }
 
       const mimeType = pickSupportedRecorderMimeType();
-      const recorder = mimeType
-        ? new MediaRecorder(stream, { mimeType })
-        : new MediaRecorder(stream);
+      let recorder: MediaRecorder;
+      try {
+        recorder = new MediaRecorder(stream, {
+          ...(mimeType ? { mimeType } : {}),
+          audioBitsPerSecond: 96_000,
+        });
+      } catch {
+        recorder = mimeType
+          ? new MediaRecorder(stream, { mimeType })
+          : new MediaRecorder(stream);
+      }
 
       mediaRecorderRef.current = recorder;
 
@@ -646,17 +654,23 @@ export const AIMealLoggerCard: React.FC<AIMealLoggerCardProps> = ({
     >
       {/* Header */}
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0 space-y-0.5">
-          <div className="flex items-center gap-2">
-            <span className="w-8 h-8 rounded-xl bg-emerald-500/15 border border-emerald-400/40 flex items-center justify-center shrink-0">
-              <Sparkles className="w-4 h-4 text-[#34d399]" />
+        <div className="min-w-0 space-y-0.5 flex-1">
+          <div className="flex items-center gap-2.5">
+            <span className="w-9 h-9 rounded-xl bg-emerald-500/20 border border-emerald-400/50 flex items-center justify-center shrink-0 shadow-sm">
+              <Mic className="w-4 h-4 text-[#34d399]" />
             </span>
-            <div>
-              <h4 className="font-cinzel text-sm sm:text-base font-bold text-[#34d399] leading-tight">
-                Registrar com IA · Voz ou Texto
-              </h4>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h4 className="font-cinzel text-sm sm:text-base font-bold text-[#34d399] leading-tight">
+                  Falar o que Comi · Consumo Diário
+                </h4>
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/40 text-[10px] font-bold text-emerald-200 uppercase tracking-wider">
+                  <Sparkles className="w-2.5 h-2.5" />
+                  <span>Gemini IA</span>
+                </span>
+              </div>
               <p className="text-[11px] sm:text-xs text-[#ab9a86]">
-                Fale ou descreva o que comeu em {selectedDateLabel} — a IA calcula os macros e quanto falta para bater a meta.
+                Fale ou digite o que comeu em {selectedDateLabel} — a IA calcula calorias e macros e soma direto no seu consumo do dia.
               </p>
             </div>
           </div>
@@ -738,6 +752,7 @@ export const AIMealLoggerCard: React.FC<AIMealLoggerCardProps> = ({
           <textarea
             ref={textareaRef}
             rows={2}
+            aria-label="Descreva os alimentos e quantidades consumidos"
             disabled={isAnalyzing}
             value={inputText}
             onChange={(e) => setInputText(e.target.value)}
@@ -747,16 +762,16 @@ export const AIMealLoggerCard: React.FC<AIMealLoggerCardProps> = ({
                 void callAiMealApi({ mode: 'parse', text: inputText.trim() });
               }
             }}
-            placeholder='Fale no microfone ou escreva: "Comi 3 ovos mexidos, 2 fatias de pão integral, 1 banana e café com leite..."'
+            placeholder='Escreva o que comeu e as quantidades: "3 ovos mexidos, 2 fatias de pão e 1 banana"...'
             className="w-full px-3.5 py-2.5 rounded-xl bg-[#120b0b] border border-[#3b1b18] focus:border-[#34d399] text-sm text-[#f2e8d2] placeholder:text-[#ab9a86]/65 focus:outline-none resize-none"
           />
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="grid grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:items-center">
             <button
               type="button"
               disabled={isAnalyzing}
               onClick={() => void handleStartRecording()}
-              className="min-h-[44px] px-4 py-2 rounded-xl bg-[#182c21] border border-[#34d399]/70 hover:bg-[#1f3b2c] hover:border-[#34d399] text-[#34d399] font-bold text-xs sm:text-sm flex items-center justify-center gap-2 cursor-pointer transition-colors disabled:opacity-50 whitespace-nowrap"
+              className="min-h-[46px] w-full sm:w-auto flex-1 px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#34d399] to-[#059669] text-[#071810] font-bold text-xs sm:text-sm flex items-center justify-center gap-2 cursor-pointer hover:brightness-110 transition-all disabled:opacity-50 whitespace-nowrap shadow-md"
             >
               <Mic className="w-4 h-4 shrink-0" />
               <span>Falar o que comi</span>
@@ -766,14 +781,14 @@ export const AIMealLoggerCard: React.FC<AIMealLoggerCardProps> = ({
               type="button"
               disabled={isAnalyzing || !inputText.trim()}
               onClick={() => void callAiMealApi({ mode: 'parse', text: inputText.trim() })}
-              className="min-h-[44px] flex-1 sm:flex-initial px-4 py-2 rounded-xl bg-gradient-to-r from-[#34d399] to-[#059669] text-[#071810] font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 cursor-pointer hover:brightness-110 transition-all disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap"
+              className="min-h-[46px] w-full sm:w-auto px-4 py-2.5 rounded-xl bg-[#182c21] border border-[#34d399]/70 hover:bg-[#1f3b2c] hover:border-[#34d399] text-[#34d399] font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 cursor-pointer transition-colors disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap"
             >
               {isAnalyzing ? (
                 <Loader2 className="w-4 h-4 animate-spin shrink-0" />
               ) : (
                 <Send className="w-4 h-4 shrink-0" />
               )}
-              <span>{isAnalyzing ? 'Calculando...' : 'Calcular com IA'}</span>
+              <span>{isAnalyzing ? 'Calculando...' : 'Calcular texto'}</span>
             </button>
 
             <button
@@ -785,11 +800,11 @@ export const AIMealLoggerCard: React.FC<AIMealLoggerCardProps> = ({
                   text: inputText.trim() || undefined,
                 })
               }
-              className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[#211510] border border-[#d9ac3c]/60 hover:border-[#d9ac3c] hover:bg-[#2c1c13] text-[#d9ac3c] font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-colors disabled:opacity-50 whitespace-nowrap sm:ml-auto"
+              className="min-h-[44px] w-full sm:w-auto max-w-full px-3.5 py-2 rounded-xl bg-[#211510] border border-[#d9ac3c]/60 hover:border-[#d9ac3c] hover:bg-[#2c1c13] text-[#d9ac3c] font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-colors disabled:opacity-50 text-center leading-tight sm:ml-auto"
               title="A IA calcula exatamente o que comer agora para fechar suas calorias e macros restantes do dia"
             >
               <Target className="w-4 h-4 shrink-0" />
-              <span>O que comer para bater a meta?</span>
+              <span>Sugerir p/ bater a meta</span>
             </button>
           </div>
         </div>
@@ -933,82 +948,100 @@ export const AIMealLoggerCard: React.FC<AIMealLoggerCardProps> = ({
             </div>
           )}
 
-          {/* Projected Daily Goal Impact */}
-          {goalKcal && macroGoal && (
+          {/* Live Daily Consumption Impact (Before -> After) */}
+          {analysis.items.length > 0 && (
             <div className="p-3.5 rounded-xl bg-[#101914] border border-[#34d399]/35 space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <strong className="text-[#34d399] flex items-center gap-1.5">
                   <Target className="w-4 h-4 shrink-0" />
-                  <span>Projeção na Meta de Hoje</span>
+                  <span>
+                    {goalKcal ? 'Impacto no Consumo Diário & Meta' : 'Novo Total do Consumo Diário'}
+                  </span>
                 </strong>
                 <span className="font-mono tabular-nums font-bold text-[#f2e8d2]">
-                  {projectedTotals.kcal} / {goalKcal} kcal ({projectedKcalPct}%)
+                  {currentTotals.kcal} → {projectedTotals.kcal} kcal
+                  {goalKcal ? ` / ${goalKcal} (${projectedKcalPct}%)` : ''}
                 </span>
               </div>
 
-              <div className="w-full h-2 rounded-full bg-[#1a1110] border border-[#3b1b18] overflow-hidden">
-                <div
-                  className={`h-full rounded-full transition-all duration-300 ${
-                    projectedTotals.kcal > goalKcal * 1.1
-                      ? 'bg-red-400'
-                      : projectedKcalPct >= 90
-                      ? 'bg-emerald-400'
-                      : 'bg-[#d9ac3c]'
-                  }`}
-                  style={{ width: `${Math.min(100, projectedKcalPct)}%` }}
-                />
-              </div>
+              {goalKcal && (
+                <div className="w-full h-2 rounded-full bg-[#1a1110] border border-[#3b1b18] overflow-hidden">
+                  <div
+                    className={`h-full rounded-full transition-all duration-300 ${
+                      projectedTotals.kcal > goalKcal * 1.1
+                        ? 'bg-red-400'
+                        : projectedKcalPct >= 90
+                        ? 'bg-emerald-400'
+                        : 'bg-[#d9ac3c]'
+                    }`}
+                    style={{ width: `${Math.min(100, projectedKcalPct)}%` }}
+                  />
+                </div>
+              )}
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] tabular-nums">
                 {[
                   {
                     label: 'Calorias',
-                    diff: goalKcal - projectedTotals.kcal,
+                    before: currentTotals.kcal,
+                    after: projectedTotals.kcal,
+                    diff: goalKcal ? goalKcal - projectedTotals.kcal : null,
                     unit: 'kcal',
                     color: 'text-[#f2e8d2]',
                   },
                   {
                     label: 'Proteína',
-                    diff: round1(macroGoal.proteinG - projectedTotals.protein),
+                    before: currentTotals.protein,
+                    after: projectedTotals.protein,
+                    diff: macroGoal ? round1(macroGoal.proteinG - projectedTotals.protein) : null,
                     unit: 'g',
                     color: 'text-[#d9ac3c]',
                   },
                   {
                     label: 'Carboidrato',
-                    diff: round1(macroGoal.carbsG - projectedTotals.carbs),
+                    before: currentTotals.carbs,
+                    after: projectedTotals.carbs,
+                    diff: macroGoal ? round1(macroGoal.carbsG - projectedTotals.carbs) : null,
                     unit: 'g',
                     color: 'text-[#6fa8bf]',
                   },
                   {
                     label: 'Gordura',
-                    diff: round1(macroGoal.fatG - projectedTotals.fat),
+                    before: currentTotals.fat,
+                    after: projectedTotals.fat,
+                    diff: macroGoal ? round1(macroGoal.fatG - projectedTotals.fat) : null,
                     unit: 'g',
                     color: 'text-[#e67e22]',
                   },
                 ].map((m) => {
-                  const isDone = Math.abs(m.diff) <= (m.unit === 'kcal' ? 60 : 5);
-                  const isOver = !isDone && m.diff < 0;
+                  const isDone = m.diff !== null && Math.abs(m.diff) <= (m.unit === 'kcal' ? 60 : 5);
+                  const isOver = m.diff !== null && !isDone && m.diff < 0;
                   return (
                     <div
                       key={m.label}
                       className="px-2.5 py-2 rounded-lg bg-[#160d0d] border border-[#3b1b18]"
                     >
                       <span className={`font-bold block ${m.color}`}>{m.label}</span>
-                      <span
-                        className={`font-mono font-semibold block mt-0.5 ${
-                          isDone
-                            ? 'text-emerald-300'
-                            : isOver
-                            ? 'text-red-300'
-                            : 'text-[#e7dcc7]'
-                        }`}
-                      >
-                        {isDone
-                          ? 'Meta batida!'
-                          : isOver
-                          ? `+${Math.abs(m.diff)}${m.unit} acima`
-                          : `Faltam ${m.diff}${m.unit}`}
+                      <span className="font-mono text-[10px] text-[#ab9a86] block">
+                        {m.before} → <strong className="text-[#f2e8d2]">{m.after}{m.unit}</strong>
                       </span>
+                      {m.diff !== null && (
+                        <span
+                          className={`font-mono font-semibold block mt-0.5 ${
+                            isDone
+                              ? 'text-emerald-300'
+                              : isOver
+                              ? 'text-red-300'
+                              : 'text-[#e7dcc7]'
+                          }`}
+                        >
+                          {isDone
+                            ? 'Meta batida!'
+                            : isOver
+                            ? `+${Math.abs(m.diff)}${m.unit} acima`
+                            : `Faltam ${m.diff}${m.unit}`}
+                        </span>
+                      )}
                     </div>
                   );
                 })}
@@ -1082,7 +1115,7 @@ export const AIMealLoggerCard: React.FC<AIMealLoggerCardProps> = ({
               >
                 <Check className="w-4 h-4" />
                 <span>
-                  Registrar em {MEAL_PERIOD_META[targetPeriodOverride].label} (+{draftTotals.kcal} kcal)
+                  Somar ao Consumo Diário · {MEAL_PERIOD_META[targetPeriodOverride].label} (+{draftTotals.kcal} kcal)
                 </span>
               </button>
             </div>

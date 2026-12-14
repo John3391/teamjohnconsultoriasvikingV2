@@ -48,14 +48,43 @@ function normalizeEnvKey(raw?: string): string | null {
   return cleaned;
 }
 
+export const GEMINI_PRIMARY_MODEL = 'gemini-3.8-flash';
+export const GEMINI_TRANSCRIBE_MODEL = 'gemini-3.5-transcribe';
+export const GEMINI_FALLBACK_MODELS = [
+  'gemini-3.8-flash',
+  'gemini-3.5-flash-lite',
+  'gemini-3.1-flash-lite',
+] as const;
+
+const CANDIDATE_ENV_NAMES_LOWER = [
+  'gemini_api_key',
+  'google_api_key',
+  'google_generative_ai_api_key',
+];
+
 function collectCandidateApiKeys(): string[] {
-  const ordered = [
+  const ordered: Array<string | null> = [
     normalizeEnvKey(process.env.GEMINI_API_KEY),
+    normalizeEnvKey(process.env.Gemini_API_Key),
     normalizeEnvKey(process.env.GOOGLE_API_KEY),
     normalizeEnvKey(process.env.GOOGLE_GENERATIVE_AI_API_KEY),
-  ].filter((k): k is string => Boolean(k));
+  ];
 
-  return Array.from(new Set(ordered));
+  // Case-insensitive scan so Vercel/Linux env vars like "Gemini_API_Key" or "gemini_api_key" are always found
+  try {
+    const entries = Object.entries(process.env);
+    for (const targetLower of CANDIDATE_ENV_NAMES_LOWER) {
+      for (const [envName, envVal] of entries) {
+        if (envName.toLowerCase() === targetLower && envVal) {
+          ordered.push(normalizeEnvKey(envVal));
+        }
+      }
+    }
+  } catch {
+    // Ignore restricted process.env enumeration
+  }
+
+  return Array.from(new Set(ordered.filter((k): k is string => Boolean(k))));
 }
 
 function readCandidateApiKey(): string | null {
@@ -114,11 +143,6 @@ function getClientForKey(apiKey: string, apiVersion?: string): GoogleGenAI {
   const client = new GoogleGenAI({
     apiKey,
     ...(apiVersion ? { apiVersion } : {}),
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
   });
 
   // Prevent unbounded growth if env rotates during long process lifetime
@@ -221,6 +245,57 @@ export async function runWithGeminiClientFallback<T>(
     }
   }
 
+  throw lastErr;
+}
+
+/**
+ * Detects model-not-found / unsupported-model / temporary overload errors where trying
+ * the next official Gemini model in a fallback list makes sense.
+ */
+export function isGeminiModelUnavailableError(err: any): boolean {
+  if (!err || isGeminiAuthOrConfigError(err)) return false;
+  const status = err?.status;
+  const combined = extractCombinedErrorText(err);
+  return (
+    status === 404 ||
+    status === 400 ||
+    status === 503 ||
+    combined.includes('NOT_FOUND') ||
+    combined.includes('MODEL') && combined.includes('NOT FOUND') ||
+    combined.includes('NOT SUPPORTED') ||
+    combined.includes('UNAVAILABLE') ||
+    combined.includes('UNSUPPORTED')
+  );
+}
+
+/**
+ * Runs a Gemini operation across an ordered list of models, falling back cleanly
+ * if a model is unavailable on the configured API key/tier while never masking auth errors.
+ */
+export async function runWithGeminiModelFallback<T>(
+  models: readonly string[],
+  apiVersion: string | undefined,
+  operation: (client: GoogleGenAI, model: string) => Promise<T>
+): Promise<{ result: T; model: string }> {
+  let lastErr: unknown = null;
+  for (let i = 0; i < models.length; i++) {
+    const model = models[i];
+    try {
+      const result = await runWithGeminiClientFallback(apiVersion, (client) =>
+        operation(client, model)
+      );
+      return { result, model };
+    } catch (err: any) {
+      lastErr = err;
+      if (isGeminiAuthOrConfigError(err) || i === models.length - 1) {
+        throw err;
+      }
+      if (!isGeminiModelUnavailableError(err)) {
+        throw err;
+      }
+      console.warn(`[geminiClient] model "${model}" unavailable, trying next fallback:`, err?.message || err);
+    }
+  }
   throw lastErr;
 }
 

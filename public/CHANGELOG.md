@@ -1,5 +1,10 @@
 # Histórico de atualizações
 
+## 2026-12-14 — Gemini IA por voz no consumo diário e abas mais limpas
+- Integração corrigida com a chave paga da API do Gemini no Vercel (`Gemini_API_Key` / `GEMINI_API_KEY`) e atualização para os modelos atuais (`gemini-3.8-flash`, `gemini-3.5-transcribe` e fallback `gemini-3.5-flash-lite`).
+- Novo atalho direto **“Falar o que Comi (IA)”** na tela inicial do aluno e prévia **Antes → Depois no Consumo Diário** antes de somar calorias e macros do dia.
+- Limpeza visual da janela de Dieta e diferenciação clara por cores e funções em todas as abas do aplicativo (Treinos, Mapa & Eventos, 1RMs, Calendário, Diário & IA, Dieta Postada, Histórico, Painel, Evolução e Perfil).
+
 ## 2026-12-13 — Correções mobile, estabilidade, ordem de botões e testes máximos
 - Correção da visualização da ficha de treino no celular: modal em tela cheia via portal com safe-area no topo/rodapé, botão fechar sem sobreposição e histórico rolável para liberar mais espaço para as séries.
 - Correção do contexto de empilhamento (stacking context) em animações CSS e ajuste de camadas (`z-index`) para timer de descanso, mídia, notas rápidas e planejamento inteligente.

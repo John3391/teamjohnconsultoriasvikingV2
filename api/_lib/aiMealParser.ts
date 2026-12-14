@@ -1,5 +1,11 @@
-import { ThinkingLevel, Type } from '@google/genai';
-import { isGeminiAuthOrConfigError, runWithGeminiClientFallback } from './geminiClient.ts';
+import { Type } from '@google/genai';
+import {
+  GEMINI_FALLBACK_MODELS,
+  GEMINI_TRANSCRIBE_MODEL,
+  isGeminiAuthOrConfigError,
+  runWithGeminiClientFallback,
+  runWithGeminiModelFallback,
+} from './geminiClient.ts';
 
 export type MealPeriodKey = 'cafe' | 'almoco' | 'lanches' | 'jantar' | 'extra';
 
@@ -62,6 +68,7 @@ export interface AiMealResponsePayload {
   transcript: string;
   detectedPeriod: MealPeriodKey;
   mealTitle: string;
+  modelUsed?: string;
   items: AiParsedMealItem[];
   mealTotals: AiMealMacroTotals;
   goalAnalysis: {
@@ -128,7 +135,7 @@ function extractResponseText(response: any): string {
 function isNonSpeechPlaceholder(text: string): boolean {
   const cleaned = text.trim();
   if (!cleaned) return true;
-  return /^[\[\(\s\-–—]*(sil[eê]ncio|silence|inaud[ií]vel|inaudible|sem\s+fala|sem\s+[aá]udio|no\s+speech|nenhuma\s+fala|ru[ií]do|noise|empty|blank_audio)[\]\)\s\.!\-–—]*$/i.test(
+  return /^[\[\(\s\-–—]*(sil[eê]ncio|silence|inaud[ií]vel|inaudible|sem[_\s]+fala|sem\s+[aá]udio|no\s+speech|nenhuma\s+fala|ru[ií]do|noise|empty|blank_audio)[\]\)\s\.!\-–—]*$/i.test(
     cleaned
   );
 }
@@ -216,9 +223,14 @@ export async function processAiMealLog(input: AiMealRequestInput): Promise<AiMea
         const transcribeRes = await withTransientRetry(() =>
           runWithGeminiClientFallback('v1beta', (betaAi) =>
             betaAi.models.generateContent({
-              model: 'gemini-3.5-transcribe',
+              model: GEMINI_TRANSCRIBE_MODEL,
               contents: {
-                parts: [audioPart, { text: 'Transcribe this audio in Brazilian Portuguese.' }],
+                parts: [
+                  audioPart,
+                  {
+                    text: 'Transcreva em português brasileiro, preservando exatamente os alimentos, quantidades, unidades, preparo e período de refeição mencionados. Não invente nem complete trechos inaudíveis. Retorne somente a transcrição; se não houver fala compreensível, retorne SEM_FALA.',
+                  },
+                ],
               },
             })
           )
@@ -233,18 +245,18 @@ export async function processAiMealLog(input: AiMealRequestInput): Promise<AiMea
         }
         lastAudioErr = transcribeErr;
         console.warn(
-          '[aiMealParser] gemini-3.5-transcribe unavailable or failed, falling back to gemini-4-hydrogen:',
+          '[aiMealParser] gemini-3.5-transcribe unavailable or failed, falling back to multimodal Gemini Flash:',
           transcribeErr?.message || transcribeErr
         );
       }
 
-      // Fallback: multimodal gemini-4-hydrogen handles noisy/short/browser-encoded clips reliably
+      // Fallback: multimodal Gemini 3.8 Flash handles noisy/short/browser-encoded clips reliably
       if (!heard) {
         try {
-          const fallbackRes = await withTransientRetry(() =>
-            runWithGeminiClientFallback(undefined, (ai) =>
+          const { result: fallbackRes } = await withTransientRetry(() =>
+            runWithGeminiModelFallback(GEMINI_FALLBACK_MODELS, undefined, (ai, model) =>
               ai.models.generateContent({
-                model: 'gemini-4-hydrogen',
+                model,
                 contents: {
                   parts: [
                     audioPart,
@@ -252,9 +264,6 @@ export async function processAiMealLog(input: AiMealRequestInput): Promise<AiMea
                       text: 'Ouça o áudio em Português do Brasil e transcreva exatamente o que a pessoa disse ter comido ou bebido (alimentos, quantidades, medidas e refeição). Retorne APENAS a transcrição falada. Se não houver nenhuma fala audível no áudio, responda apenas: SEM_FALA',
                     },
                   ],
-                },
-                config: {
-                  thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
                 },
               })
             )
@@ -274,7 +283,7 @@ export async function processAiMealLog(input: AiMealRequestInput): Promise<AiMea
           }
           lastAudioErr = fallbackErr;
           console.warn(
-            '[aiMealParser] gemini-4-hydrogen audio fallback failed:',
+            '[aiMealParser] multimodal Gemini audio fallback failed:',
             fallbackErr?.message || fallbackErr
           );
         }
@@ -418,14 +427,13 @@ Extraia cada alimento consumido com seus macros reais e calcule quanto faltará 
     ],
   };
 
-  const response = await withTransientRetry(() =>
-    runWithGeminiClientFallback(undefined, (ai) =>
+  const { result: response, model: modelUsed } = await withTransientRetry(() =>
+    runWithGeminiModelFallback(GEMINI_FALLBACK_MODELS, undefined, (ai, model) =>
       ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
+        model,
         contents: promptText,
         config: {
           systemInstruction,
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
@@ -558,6 +566,7 @@ Extraia cada alimento consumido com seus macros reais e calcule quanto faltará 
     transcript,
     detectedPeriod,
     mealTitle,
+    modelUsed,
     items,
     mealTotals,
     goalAnalysis: {

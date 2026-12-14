@@ -4199,14 +4199,14 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
         </div>
       )}
 
-      {/* Workspace Navigation Tabs ("Abas de Direcionamento") */}
+      {/* Workspace Navigation Tabs ("Abas de Direcionamento" diferenciadas por função) */}
       <div className="p-1.5 rounded-2xl bg-[#110909] border border-[#3b1b18] grid grid-cols-2 sm:grid-cols-4 gap-1.5">
         <button
           type="button"
           onClick={() => setPeriodizationViewMode('semanas')}
-          className={`min-h-[42px] px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+          className={`min-h-[44px] px-2.5 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
             periodizationViewMode === 'semanas'
-              ? 'bg-[#d9ac3c] text-black shadow-md'
+              ? 'bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] shadow-md'
               : 'bg-[#170c0b] text-[#ab9a86] border border-[#3b1b18]/80 hover:text-[#f2e8d2] hover:border-[#d9ac3c]/40'
           }`}
         >
@@ -4226,20 +4226,20 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
         <button
           type="button"
           onClick={() => setPeriodizationViewMode('mapa')}
-          className={`min-h-[42px] px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+          className={`min-h-[44px] px-2.5 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
             periodizationViewMode === 'mapa'
-              ? 'bg-[#d9ac3c] text-black shadow-md'
-              : 'bg-[#170c0b] text-[#ab9a86] border border-[#3b1b18]/80 hover:text-[#f2e8d2] hover:border-[#d9ac3c]/40'
+              ? 'bg-[#2a1210] text-[#f87171] border border-[#c0261c]/80 shadow-md'
+              : 'bg-[#170c0b] text-[#ab9a86] border border-[#3b1b18]/80 hover:text-[#f2e8d2] hover:border-[#c0261c]/50'
           }`}
         >
           <TrendingUp className="w-3.5 h-3.5 shrink-0" />
-          <span className="truncate">Mapa & Competições</span>
+          <span className="truncate">Mapa & Eventos</span>
           {(student.comps || []).length > 0 && (
             <span
               className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold tabular-nums shrink-0 ${
                 periodizationViewMode === 'mapa'
-                  ? 'bg-black/20 text-black'
-                  : 'bg-[#211312] text-[#d9ac3c]'
+                  ? 'bg-[#c0261c]/30 text-[#fecaca]'
+                  : 'bg-[#211312] text-[#f87171]'
               }`}
             >
               {(student.comps || []).length}
@@ -4250,10 +4250,10 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
         <button
           type="button"
           onClick={() => setPeriodizationViewMode('cargas')}
-          className={`min-h-[42px] px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+          className={`min-h-[44px] px-2.5 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
             periodizationViewMode === 'cargas'
-              ? 'bg-[#d9ac3c] text-black shadow-md'
-              : 'bg-[#170c0b] text-[#ab9a86] border border-[#3b1b18]/80 hover:text-[#f2e8d2] hover:border-[#d9ac3c]/40'
+              ? 'bg-[#281b0c] text-[#fbbf24] border border-[#f59e0b]/70 shadow-md'
+              : 'bg-[#170c0b] text-[#ab9a86] border border-[#3b1b18]/80 hover:text-[#f2e8d2] hover:border-[#f59e0b]/40'
           }`}
         >
           <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
@@ -4263,10 +4263,10 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
         <button
           type="button"
           onClick={() => setPeriodizationViewMode('calendario')}
-          className={`min-h-[42px] px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+          className={`min-h-[44px] px-2.5 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
             periodizationViewMode === 'calendario'
-              ? 'bg-[#d9ac3c] text-black shadow-md'
-              : 'bg-[#170c0b] text-[#ab9a86] border border-[#3b1b18]/80 hover:text-[#f2e8d2] hover:border-[#d9ac3c]/40'
+              ? 'bg-[#0e1e2b] text-[#38bdf8] border border-[#38bdf8]/70 shadow-md'
+              : 'bg-[#170c0b] text-[#ab9a86] border border-[#3b1b18]/80 hover:text-[#f2e8d2] hover:border-[#38bdf8]/40'
           }`}
         >
           <Calendar className="w-3.5 h-3.5 shrink-0" />

@@ -1,4 +1,10 @@
-import { runWithGeminiClientFallback } from './geminiClient.ts';
+import {
+  GEMINI_FALLBACK_MODELS,
+  GEMINI_TRANSCRIBE_MODEL,
+  isGeminiAuthOrConfigError,
+  runWithGeminiClientFallback,
+  runWithGeminiModelFallback,
+} from './geminiClient.ts';
 
 export interface TranscribeAudioInput {
   audioBase64?: string;
@@ -55,7 +61,7 @@ function extractTextFromResponse(response: any): string {
 function isNonSpeechPlaceholder(text: string): boolean {
   const cleaned = text.trim();
   if (!cleaned) return true;
-  return /^[\[\(\s\-–—]*(sil[eê]ncio|silence|inaud[ií]vel|inaudible|sem\s+fala|sem\s+[aá]udio|no\s+speech|nenhuma\s+fala|ru[ií]do|noise|empty|blank_audio)[\]\)\s\.!\-–—]*$/i.test(
+  return /^[\[\(\s\-–—]*(sil[eê]ncio|silence|inaud[ií]vel|inaudible|sem[_\s]+fala|sem\s+[aá]udio|no\s+speech|nenhuma\s+fala|ru[ií]do|noise|empty|blank_audio)[\]\)\s\.!\-–—]*$/i.test(
     cleaned
   );
 }
@@ -119,8 +125,8 @@ export async function transcribeAudioWithGemini(
   const contextHint = String(input.context || '').trim();
 
   const prompt = contextHint
-    ? `Transcribe this audio accurately in ${languageLabel}. Context: ${contextHint}. Return only the spoken transcript without extra commentary.`
-    : `Transcribe this audio accurately in ${languageLabel}. Return only the spoken transcript without extra commentary.`;
+    ? `Transcribe this audio accurately in ${languageLabel}. Preserve names, quantities, units, and wording; do not guess inaudible speech. Context: ${contextHint}. Return only the spoken transcript. If there is no intelligible speech, return SEM_FALA.`
+    : `Transcribe this audio accurately in ${languageLabel}. Preserve names, quantities, units, and wording; do not guess inaudible speech. Return only the spoken transcript. If there is no intelligible speech, return SEM_FALA.`;
 
   const audioPart = {
     inlineData: {
@@ -129,18 +135,46 @@ export async function transcribeAudioWithGemini(
     },
   };
 
-  const response = await withTransientRetry(() =>
-    runWithGeminiClientFallback('v1beta', (betaAi) =>
-      betaAi.models.generateContent({
-        model: 'gemini-3.5-transcribe',
-        contents: {
-          parts: [audioPart, { text: prompt }],
-        },
-      })
-    )
-  );
+  let transcript = '';
+  let usedModel: string = GEMINI_TRANSCRIBE_MODEL;
 
-  const transcript = extractTextFromResponse(response);
+  try {
+    const response = await withTransientRetry(() =>
+      runWithGeminiClientFallback('v1beta', (betaAi) =>
+        betaAi.models.generateContent({
+          model: GEMINI_TRANSCRIBE_MODEL,
+          contents: {
+            parts: [audioPart, { text: prompt }],
+          },
+        })
+      )
+    );
+    const candidate = extractTextFromResponse(response);
+    if (candidate && !isNonSpeechPlaceholder(candidate)) {
+      transcript = candidate;
+    }
+  } catch (err: any) {
+    if (isGeminiAuthOrConfigError(err)) {
+      throw err;
+    }
+    console.warn('[aiTranscribeAudio] gemini-3.5-transcribe failed, falling back to Gemini Flash:', err?.message || err);
+  }
+
+  if (!transcript) {
+    const { result: fallbackResponse, model } = await withTransientRetry(() =>
+      runWithGeminiModelFallback(GEMINI_FALLBACK_MODELS, undefined, (ai, fallbackModel) =>
+        ai.models.generateContent({
+          model: fallbackModel,
+          contents: {
+            parts: [audioPart, { text: prompt }],
+          },
+        })
+      )
+    );
+    usedModel = model;
+    transcript = extractTextFromResponse(fallbackResponse);
+  }
+
   if (!transcript || isNonSpeechPlaceholder(transcript)) {
     const err = new Error(
       'Não foi possível identificar fala clara no áudio. Verifique o microfone e tente falar mais perto.'
@@ -152,6 +186,6 @@ export async function transcribeAudioWithGemini(
   return {
     transcript,
     mimeType,
-    model: 'gemini-3.5-transcribe',
+    model: usedModel,
   };
 }

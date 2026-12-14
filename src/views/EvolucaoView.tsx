@@ -1132,31 +1132,37 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
           <button
             type="button"
             onClick={() => setEvolTab('graficos')}
-            className={`min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+            className={`min-h-[46px] px-1.5 sm:px-3 py-1.5 rounded-xl text-[11px] sm:text-xs font-bold flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 transition-all cursor-pointer ${
               evolTab === 'graficos'
-                ? 'bg-[#d9ac3c] text-black shadow-md'
+                ? 'bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] shadow-md'
                 : 'bg-[#170c0b] text-[#ab9a86] border border-[#3b1b18]/80 hover:text-[#f2e8d2]'
             }`}
           >
             <LineChartIcon className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">Resumo & Gráficos</span>
+            <span className="truncate">
+              <span className="sm:hidden">Gráficos</span>
+              <span className="hidden sm:inline">Resumo & Gráficos</span>
+            </span>
           </button>
 
           <button
             type="button"
             onClick={() => setEvolTab('metas')}
-            className={`min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+            className={`min-h-[46px] px-1.5 sm:px-3 py-1.5 rounded-xl text-[11px] sm:text-xs font-bold flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 transition-all cursor-pointer ${
               evolTab === 'metas'
-                ? 'bg-[#d9ac3c] text-black shadow-md'
+                ? 'bg-[#281b0c] text-[#fbbf24] border border-[#f59e0b]/70 shadow-md'
                 : 'bg-[#170c0b] text-[#ab9a86] border border-[#3b1b18]/80 hover:text-[#f2e8d2]'
             }`}
           >
             <Medal className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">Metas, PRs & Rankings</span>
+            <span className="truncate">
+              <span className="sm:hidden">Metas & PRs</span>
+              <span className="hidden sm:inline">Metas, PRs & Rankings</span>
+            </span>
             {prModel.prCount > 0 && (
               <span
-                className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold tabular-nums shrink-0 ${
-                  evolTab === 'metas' ? 'bg-black/20 text-black' : 'bg-[#211312] text-[#d9ac3c]'
+                className={`hidden sm:inline-block px-1.5 py-0.2 rounded-full text-[10px] font-bold tabular-nums shrink-0 ${
+                  evolTab === 'metas' ? 'bg-[#f59e0b]/25 text-[#fde68a]' : 'bg-[#211312] text-[#fbbf24]'
                 }`}
               >
                 {prModel.prCount}
@@ -1167,14 +1173,17 @@ export const EvolucaoView: React.FC<EvolucaoViewProps> = ({
           <button
             type="button"
             onClick={() => setEvolTab('registros')}
-            className={`min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+            className={`min-h-[46px] px-1.5 sm:px-3 py-1.5 rounded-xl text-[11px] sm:text-xs font-bold flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 transition-all cursor-pointer ${
               evolTab === 'registros'
-                ? 'bg-[#d9ac3c] text-black shadow-md'
+                ? 'bg-[#0e2118] text-[#34d399] border border-[#34d399]/70 shadow-md'
                 : 'bg-[#170c0b] text-[#ab9a86] border border-[#3b1b18]/80 hover:text-[#f2e8d2]'
             }`}
           >
             <Dumbbell className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">Registrar & Histórico</span>
+            <span className="truncate">
+              <span className="sm:hidden">Registros</span>
+              <span className="hidden sm:inline">Registrar & Histórico</span>
+            </span>
           </button>
         </div>
 

@@ -6,7 +6,11 @@ import {
   readJsonBody,
   sendJson,
 } from './_lib/dbSync.ts';
-import { formatGeminiApiError, getGeminiClient } from './_lib/geminiClient.ts';
+import {
+  GEMINI_FALLBACK_MODELS,
+  formatGeminiApiError,
+  runWithGeminiModelFallback,
+} from './_lib/geminiClient.ts';
 
 export default async function handler(req: ApiRequest, res: ApiResponse) {
   if (handlePreflight(req, res)) return;
@@ -34,8 +38,6 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         error: 'Selecione ou informe o exercício do vídeo para gerar sugestões técnicas.',
       });
     }
-
-    const ai = getGeminiClient();
 
     const cleanFrameBase64 =
       typeof frameBase64 === 'string' && frameBase64.trim().length > 50
@@ -84,49 +86,55 @@ ${
       : textPrompt;
 
     const maxAttempts = 3;
-    let response: Awaited<ReturnType<typeof ai.models.generateContent>> | null = null;
+    let response: any = null;
     let lastErr: any = null;
 
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
-        response = await ai.models.generateContent({
-          model: 'gemini-4-hydrogen',
-          contents,
-          config: {
-            systemInstruction,
-            responseMimeType: 'application/json',
-            responseSchema: {
-              type: Type.OBJECT,
-              properties: {
-                postura: {
-                  type: Type.STRING,
-                  description: 'Correções básicas de postura, setup, bracing e alinhamento.',
-                },
-                profundidade: {
-                  type: Type.STRING,
-                  description:
-                    'Correções básicas de profundidade, amplitude e controle no ponto inferior.',
-                },
-                trajetoria: {
-                  type: Type.STRING,
-                  description:
-                    'Correções básicas de trajetória da barra/carga e simetria de movimento.',
-                },
-                checklist: {
-                  type: Type.ARRAY,
-                  items: { type: Type.STRING },
-                  description: 'Lista com 3 pontos rápidos de atenção durante a revisão do vídeo.',
-                },
-                resumoChat: {
-                  type: Type.STRING,
-                  description:
-                    'Mensagem curta e clara em Português pronta para responder ao aluno no chat.',
+        const { result } = await runWithGeminiModelFallback(
+          GEMINI_FALLBACK_MODELS,
+          undefined,
+          (ai, model) =>
+            ai.models.generateContent({
+              model,
+              contents,
+              config: {
+                systemInstruction,
+                responseMimeType: 'application/json',
+                responseSchema: {
+                  type: Type.OBJECT,
+                  properties: {
+                    postura: {
+                      type: Type.STRING,
+                      description: 'Correções básicas de postura, setup, bracing e alinhamento.',
+                    },
+                    profundidade: {
+                      type: Type.STRING,
+                      description:
+                        'Correções básicas de profundidade, amplitude e controle no ponto inferior.',
+                    },
+                    trajetoria: {
+                      type: Type.STRING,
+                      description:
+                        'Correções básicas de trajetória da barra/carga e simetria de movimento.',
+                    },
+                    checklist: {
+                      type: Type.ARRAY,
+                      items: { type: Type.STRING },
+                      description: 'Lista com 3 pontos rápidos de atenção durante a revisão do vídeo.',
+                    },
+                    resumoChat: {
+                      type: Type.STRING,
+                      description:
+                        'Mensagem curta e clara em Português pronta para responder ao aluno no chat.',
+                    },
+                  },
+                  required: ['postura', 'profundidade', 'trajetoria', 'checklist', 'resumoChat'],
                 },
               },
-              required: ['postura', 'profundidade', 'trajetoria', 'checklist', 'resumoChat'],
-            },
-          },
-        });
+            })
+        );
+        response = result;
         break;
       } catch (err: any) {
         lastErr = err;

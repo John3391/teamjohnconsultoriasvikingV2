@@ -16,6 +16,7 @@ interface MacroDietModalProps {
   onClose: () => void;
   readOnly?: boolean;
   initialMonitorTab?: 'dia' | 'dieta' | 'historico';
+  autoFocusAiLogger?: boolean;
 }
 
 export const MacroDietModal: React.FC<MacroDietModalProps> = ({
@@ -26,6 +27,7 @@ export const MacroDietModal: React.FC<MacroDietModalProps> = ({
   onClose,
   readOnly = false,
   initialMonitorTab,
+  autoFocusAiLogger = false,
 }) => {
   const [activeTab, setActiveTab] = useState<'refeicoes' | 'calculadora'>('refeicoes');
   const [selectedDate, setSelectedDate] = useState<string>(() => getLocalDateISO());
@@ -48,6 +50,15 @@ export const MacroDietModal: React.FC<MacroDietModalProps> = ({
     }
   }, [isOpen]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   const todayTotals = summarizeDayMeals(student.mealLogs, selectedDate).totals;
@@ -65,16 +76,21 @@ export const MacroDietModal: React.FC<MacroDietModalProps> = ({
       }}
       className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 animate-fade-in"
     >
-      <div className="bg-[#150c0c] border border-[#34d399]/70 rounded-t-2xl sm:rounded-2xl w-full max-w-2xl h-[94dvh] sm:h-auto sm:max-h-[92dvh] flex flex-col shadow-2xl overflow-hidden">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="macro-diet-modal-title"
+        className="bg-[#150c0c] border border-[#34d399]/70 rounded-t-2xl sm:rounded-2xl w-full max-w-2xl h-[94dvh] sm:h-auto sm:max-h-[92dvh] min-h-0 flex flex-col shadow-2xl overflow-hidden"
+      >
         {/* Header */}
-        <div className="flex items-center justify-between px-4 sm:px-5 py-3.5 border-b border-[#3b1b18] bg-[#16221b] shrink-0">
+        <div className="flex items-center justify-between gap-2 px-4 sm:px-5 py-3.5 border-b border-[#3b1b18] bg-[#16221b] shrink-0">
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-10 h-10 rounded-full border border-[#34d399] bg-[#0e1e16] flex items-center justify-center shrink-0">
               <Utensils className="w-5 h-5 text-[#34d399]" />
             </div>
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <h2 className="font-cinzel text-base sm:text-lg font-bold text-[#34d399] truncate">
+                <h2 id="macro-diet-modal-title" className="font-cinzel text-base sm:text-lg font-bold text-[#34d399] truncate">
                   Minha Dieta & Refeições
                 </h2>
                 <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/40 text-[10px] font-bold text-emerald-300 uppercase">
@@ -98,65 +114,38 @@ export const MacroDietModal: React.FC<MacroDietModalProps> = ({
           </button>
         </div>
 
-        {/* Segmented Navigation: Minhas Refeições | Calculadora */}
+        {/* Segmented Navigation: Refeições & IA (Emerald) | Calculadora & Metas (Amber) */}
         <div className="px-4 sm:px-6 pt-3 pb-2 bg-[#150c0c] border-b border-[#3b1b18] shrink-0">
           <div className="grid grid-cols-2 gap-2 p-1 rounded-2xl bg-[#110909] border border-[#3b1b18]">
             <button
               type="button"
               onClick={() => setActiveTab('refeicoes')}
-              className={`min-h-[48px] px-3 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
+              className={`min-h-[46px] px-3 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
                 activeTab === 'refeicoes'
                   ? 'bg-gradient-to-r from-[#34d399] to-[#059669] text-[#071810] shadow-md'
                   : 'text-[#ab9a86] hover:text-[#f2e8d2] hover:bg-[#211312]'
               }`}
             >
               <Utensils className="w-4 h-4 shrink-0" />
-              <span className="truncate">Minhas Refeições & Dieta</span>
+              <span className="truncate">Consumo & Dieta</span>
             </button>
             <button
               type="button"
               onClick={() => setActiveTab('calculadora')}
-              className={`min-h-[48px] px-3 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
+              className={`min-h-[46px] px-3 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
                 activeTab === 'calculadora'
-                  ? 'bg-gradient-to-r from-[#34d399] to-[#059669] text-[#071810] shadow-md'
+                  ? 'bg-gradient-to-r from-[#f59e0b] to-[#d97706] text-[#17130a] shadow-md'
                   : 'text-[#ab9a86] hover:text-[#f2e8d2] hover:bg-[#211312]'
               }`}
             >
               <Calculator className="w-4 h-4 shrink-0" />
-              <span className="truncate">Calculadora</span>
+              <span className="truncate">Calculadora & Metas</span>
             </button>
           </div>
         </div>
 
         {/* Scrollable Body */}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4">
-          {activeTab === 'refeicoes' && (
-            <AutoMacroSuggestionCard
-              store={store}
-              student={student}
-              readOnly={readOnly}
-              onUpdateStore={onUpdateStore}
-              onOpenCalculatorWithPreset={(preset) => {
-                setCalculatorPreset({ ...preset, nonce: Date.now() });
-                setActiveTab('calculadora');
-              }}
-            />
-          )}
-
-          <SmartNutritionTips
-            key={selectedDate}
-            student={student}
-            selectedDate={selectedDate}
-            onOpenCalculator={() => setActiveTab('calculadora')}
-            onSelectSuggestedFood={readOnly ? undefined : handleSelectSuggestedFood}
-          />
-
-          <MacroDistributionPieCard
-            student={student}
-            selectedDate={selectedDate}
-            onOpenCalculator={() => setActiveTab('calculadora')}
-          />
-
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-6 space-y-4">
           {activeTab === 'refeicoes' ? (
             <MealMonitor
               store={store}
@@ -165,19 +154,46 @@ export const MacroDietModal: React.FC<MacroDietModalProps> = ({
               onOpenCalculator={() => setActiveTab('calculadora')}
               readOnly={readOnly}
               initialMonitorTab={initialMonitorTab}
+              autoFocusAiLogger={autoFocusAiLogger}
               selectedDate={selectedDate}
               onChangeDate={setSelectedDate}
               quickFoodRequest={quickFoodRequest}
               onConsumeQuickFoodRequest={() => setQuickFoodRequest(null)}
             />
           ) : (
-            <DietMacroCalculator
-              store={store}
-              student={student}
-              onUpdateStore={onUpdateStore}
-              onUseGoalAndMonitor={() => setActiveTab('refeicoes')}
-              presetOverride={calculatorPreset}
-            />
+            <div className="space-y-4 animate-fade-in">
+              <AutoMacroSuggestionCard
+                store={store}
+                student={student}
+                readOnly={readOnly}
+                onUpdateStore={onUpdateStore}
+                onOpenCalculatorWithPreset={(preset) => {
+                  setCalculatorPreset({ ...preset, nonce: Date.now() });
+                }}
+              />
+
+              <MacroDistributionPieCard
+                student={student}
+                selectedDate={selectedDate}
+                onOpenCalculator={() => setActiveTab('calculadora')}
+              />
+
+              <SmartNutritionTips
+                key={selectedDate}
+                student={student}
+                selectedDate={selectedDate}
+                onOpenCalculator={() => setActiveTab('calculadora')}
+                onSelectSuggestedFood={readOnly ? undefined : handleSelectSuggestedFood}
+              />
+
+              <DietMacroCalculator
+                store={store}
+                student={student}
+                onUpdateStore={onUpdateStore}
+                onUseGoalAndMonitor={() => setActiveTab('refeicoes')}
+                presetOverride={calculatorPreset}
+              />
+            </div>
           )}
         </div>
 
