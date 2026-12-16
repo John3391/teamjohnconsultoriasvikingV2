@@ -121,16 +121,51 @@ export interface ExerciseSetItem {
   fr?: string; // Coach reply to student feedback
   actualSets?: number; // Actual sets performed/adjusted by student
   actualReps?: number; // Actual reps performed/adjusted by student
+  actualLoadKg?: number; // Actual weight lifted by student (especially on %1RM lifts without altering base 1RM)
+  prescribedLoadSnapshot?: number; // Coach's prescribed kg before student load alteration
+  studentLoadUpdatedAt?: string; // ISO timestamp when student edited load/reps/sets
+  studentLoadSyncedAt?: string; // ISO timestamp when student load edit was confirmed in cloud
   targetLoadGoal?: number; // Meta de Carga (kg) para o dia dentro do monitoramento do exercício
   studentNotes?: string; // Student execution notes (e.g. drop-set, falhou na última série)
   progressionSuggestion?: {
+    id?: string;
+    category?: ProgressionIdeaCategory;
     text: string;
     suggestedLoadKg?: number;
     suggestedReps?: string;
+    suggestedSets?: number;
     date: string;
     coachName?: string;
     seenByStudent?: boolean;
+    appliedAt?: string;
+    appliedLoadKg?: number;
+    appliedReps?: number;
+    appliedSets?: number;
   } | null; // Coach progression suggestion sent to athlete
+}
+
+export type ProgressionIdeaCategory =
+  | 'increase_load'
+  | 'increase_reps'
+  | 'increase_sets'
+  | 'technique_density'
+  | 'deload_reduce';
+
+export interface StudentLoadChangeEntry {
+  id: string;
+  exerciseName: string;
+  weekIndex: number;
+  tab: string;
+  previousLoadKg: number;
+  newLoadKg: number;
+  prescribedLoadKg?: number;
+  reps?: number;
+  sets?: number;
+  avgRpe?: number | null;
+  notes?: string;
+  updatedAt: string; // ISO timestamp
+  cloudSyncedAt?: string; // ISO timestamp confirmed in cloud
+  seenByCoach?: boolean;
 }
 
 export type WeekActivityLogAction =
@@ -779,6 +814,8 @@ export interface Student {
   workoutDeliveryNotifications?: WorkoutDeliveryNotice[]; // Delivery log & notifications when coach saves/delivers workout
   lastWorkoutDelivery?: StudentLastWorkoutDelivery; // Latest workout delivery state for coach/student tracking
   lastWorkoutEditedAt?: string; // ISO timestamp of last coach prescription edit on workout/weeks
+  loadChangeLogs?: StudentLoadChangeEntry[]; // Structured cloud-synced history of student load alterations in workouts
+  lastStudentLoadSyncAt?: string; // ISO timestamp of last cloud-confirmed student load save
   accessToken?: string; // Coach-generated direct access token for 1-tap student login links
   anamnesis?: StudentAnamnesis; // Coach-scheduled initial health anamnesis & responses
   athleteNotes?: AthleteNote[]; // Color-coded coach annotations for athletes

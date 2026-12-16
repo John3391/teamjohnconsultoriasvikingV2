@@ -1,4 +1,4 @@
-import { TeamStore, Student, PendingStudent, ExerciseLibraryItem, UserSession, SavedStudentAccount, WorkoutTemplate, MuscleGroup, ChatMessage, HabitPillar, DailyHabitEntry, WorkoutDeliveryNotice, WorkoutDeliveryStatus, WeekPeriod, WeekActivityLogAction, WeekActivityLogEntry, StudentDietPlan, SyncLogEntry } from '../types';
+import { TeamStore, Student, PendingStudent, ExerciseLibraryItem, UserSession, SavedStudentAccount, WorkoutTemplate, MuscleGroup, ChatMessage, HabitPillar, DailyHabitEntry, WorkoutDeliveryNotice, WorkoutDeliveryStatus, WeekPeriod, WeekActivityLogAction, WeekActivityLogEntry, StudentDietPlan, SyncLogEntry, StudentLoadChangeEntry } from '../types';
 import { e1, iso, uid, hashPassword, genWeeks, COACH_HASH, isPowerliftingExercise, getExerciseStandardDescription, getExerciseSetsCount } from './calc';
 import {
   Bytes,
@@ -4355,6 +4355,9 @@ const compactStudentForRemote = (student: Student): Student => {
   if (Array.isArray(cloned.workoutDeliveryNotifications) && cloned.workoutDeliveryNotifications.length > 10) {
     cloned.workoutDeliveryNotifications = cloned.workoutDeliveryNotifications.slice(0, 10);
   }
+  if (Array.isArray(cloned.loadChangeLogs) && cloned.loadChangeLogs.length > 60) {
+    cloned.loadChangeLogs = cloned.loadChangeLogs.slice(0, 60);
+  }
   if (Array.isArray(cloned.weeks)) {
     cloned.weeks = cloned.weeks.map((w) => {
       if (Array.isArray(w.activityLog) && w.activityLog.length > 15) {
@@ -4443,6 +4446,39 @@ const prepareOutgoingStudentPayload = (student: Student): Student => {
     }
   }
 
+  // Stamp cloud sync confirmation onto pending student workout load alterations in the same single write
+  const hasUnsyncedLoadChanges =
+    (Array.isArray(cleanPayload.loadChangeLogs) &&
+      cleanPayload.loadChangeLogs.some((entry) => entry && !entry.cloudSyncedAt)) ||
+    (Array.isArray(cleanPayload.weeks) &&
+      cleanPayload.weeks.some((w) =>
+        (w?.ex || []).some(
+          (ex) =>
+            Boolean(ex?.studentLoadUpdatedAt) &&
+            (!ex.studentLoadSyncedAt || (ex.studentLoadUpdatedAt || '') > ex.studentLoadSyncedAt)
+        )
+      ));
+  if (hasUnsyncedLoadChanges) {
+    const loadSyncIso = new Date().toISOString();
+    cleanPayload.lastStudentLoadSyncAt = loadSyncIso;
+    if (Array.isArray(cleanPayload.loadChangeLogs)) {
+      cleanPayload.loadChangeLogs = cleanPayload.loadChangeLogs.map((entry) =>
+        entry && !entry.cloudSyncedAt ? { ...entry, cloudSyncedAt: loadSyncIso } : entry
+      );
+    }
+    if (Array.isArray(cleanPayload.weeks)) {
+      cleanPayload.weeks = cleanPayload.weeks.map((w) => ({
+        ...w,
+        ex: (w.ex || []).map((ex) =>
+          ex?.studentLoadUpdatedAt &&
+          (!ex.studentLoadSyncedAt || ex.studentLoadUpdatedAt > ex.studentLoadSyncedAt)
+            ? { ...ex, studentLoadSyncedAt: loadSyncIso }
+            : ex
+        ),
+      }));
+    }
+  }
+
   // Protect prescribed & executed workouts AND student profile photo against Firestore's 1 MiB UTF-8 byte ceiling
   // by trimming secondary bloat (version snapshots, old logs) first — never wiping the student's avatar photo prematurely.
   try {
@@ -4493,6 +4529,9 @@ const prepareOutgoingStudentPayload = (student: Student): Student => {
       }
       if (Array.isArray(cleanPayload.athleteNotes) && cleanPayload.athleteNotes.length > 15) {
         cleanPayload.athleteNotes = cleanPayload.athleteNotes.slice(0, 15);
+      }
+      if (Array.isArray(cleanPayload.loadChangeLogs) && cleanPayload.loadChangeLogs.length > 25) {
+        cleanPayload.loadChangeLogs = cleanPayload.loadChangeLogs.slice(0, 25);
       }
     }
     for (const maxLogs of [500, 250, 100, 50]) {
@@ -4546,14 +4585,28 @@ const applySyncedStudentToLocalState = (
     pendingStudentMap.delete(id);
     syncedStudentIds.push(id);
   }
-  if (latestAuthoritativeStore && syncedStudent.lastWorkoutDelivery?.cloudConfirmedAt) {
+  if (
+    latestAuthoritativeStore &&
+    (syncedStudent.lastWorkoutDelivery?.cloudConfirmedAt || syncedStudent.lastStudentLoadSyncAt)
+  ) {
     const idx = latestAuthoritativeStore.students.findIndex((item) => item.id === id);
     if (idx >= 0 && latestAuthoritativeStore.students[idx] === originalRef) {
       const nextStudents = [...latestAuthoritativeStore.students];
       nextStudents[idx] = {
         ...latestAuthoritativeStore.students[idx],
-        lastWorkoutDelivery: syncedStudent.lastWorkoutDelivery,
-        workoutDeliveryNotifications: syncedStudent.workoutDeliveryNotifications,
+        ...(syncedStudent.lastWorkoutDelivery?.cloudConfirmedAt
+          ? {
+              lastWorkoutDelivery: syncedStudent.lastWorkoutDelivery,
+              workoutDeliveryNotifications: syncedStudent.workoutDeliveryNotifications,
+            }
+          : {}),
+        ...(syncedStudent.lastStudentLoadSyncAt
+          ? {
+              lastStudentLoadSyncAt: syncedStudent.lastStudentLoadSyncAt,
+              loadChangeLogs: syncedStudent.loadChangeLogs,
+              weeks: syncedStudent.weeks,
+            }
+          : {}),
       };
       persistLocalStoreSnapshot(
         { ...latestAuthoritativeStore, students: nextStudents },
@@ -5423,8 +5476,19 @@ export const syncStoreToFirebase = async (_store: TeamStore): Promise<boolean> =
         const knownRemote = remoteStudentDocsMap.get(id);
         const lastWrittenSig = lastConfirmedStudentWriteSig.get(id);
         const isPendingDelivery = st.lastWorkoutDelivery?.status === 'pending_cloud';
+        const hasPendingStudentLoads =
+          (Array.isArray(st.loadChangeLogs) && st.loadChangeLogs.some((e) => e && !e.cloudSyncedAt)) ||
+          (Array.isArray(st.weeks) &&
+            st.weeks.some((w) =>
+              (w?.ex || []).some(
+                (ex) =>
+                  Boolean(ex?.studentLoadUpdatedAt) &&
+                  (!ex.studentLoadSyncedAt || (ex.studentLoadUpdatedAt || '') > ex.studentLoadSyncedAt)
+              )
+            ));
         if (
           !isPendingDelivery &&
+          !hasPendingStudentLoads &&
           ((lastWrittenSig && lastWrittenSig === payloadSig) ||
             (knownRemote &&
               !knownRemote.rosterSummaryOnly &&
@@ -6164,6 +6228,30 @@ if (typeof window !== 'undefined') {
     const now = Date.now();
     if (now - lastLifecycleFlushAt < 3000) return;
     lastLifecycleFlushAt = now;
+    // Best-effort keepalive relay for dirty student docs so mobile tab closes don't drop saved workout loads
+    if (
+      pendingStudentMap.size > 0 &&
+      typeof fetch !== 'undefined' &&
+      (typeof navigator === 'undefined' || navigator.onLine !== false)
+    ) {
+      pendingStudentMap.forEach((st, id) => {
+        try {
+          const payload = prepareOutgoingStudentPayload(st);
+          const body = JSON.stringify({
+            student: payload,
+            skipFirestore: isRemoteSyncQuotaBlocked() || isQuotaSaverModeEnabled(),
+          });
+          if (getUtf8ByteLength(body) < 60_000) {
+            void fetch(`/api/students/${encodeURIComponent(id)}`, {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/json' },
+              body,
+              keepalive: true,
+            }).catch(() => {});
+          }
+        } catch {}
+      });
+    }
     void flushPendingStoreSync();
   };
   window.addEventListener('visibilitychange', () => {
@@ -7028,6 +7116,175 @@ export const deliverStudentWorkoutToServer = async (
     notice: confirmedNotice,
     store: finalStore,
   };
+};
+
+export interface StudentLoadCloudSaveResult {
+  ok: boolean;
+  cloudConfirmedAt?: string;
+  offline?: boolean;
+  quota?: boolean;
+  store: TeamStore;
+}
+
+// Explicitly saves and verifies the student's workout load alterations in the cloud (Firestore + server relay)
+export const saveStudentWorkoutLoadsToCloud = async (
+  studentId: string
+): Promise<StudentLoadCloudSaveResult> => {
+  const currentStore = getLatestStore();
+  const targetStudent = currentStore.students.find((s) => s.id === studentId);
+  if (!targetStudent) {
+    return { ok: false, store: currentStore };
+  }
+
+  if (remoteSyncTimer !== null && typeof window !== 'undefined') {
+    window.clearTimeout(remoteSyncTimer);
+    remoteSyncTimer = null;
+  }
+
+  // Ensure student is queued in pendingStudentMap with fresh timestamp so flush pushes immediately
+  const stampedStore = updateStudentInStore(
+    studentId,
+    (draft) => {
+      const nowIso = new Date().toISOString();
+      draft.updatedAt = nowIso;
+      // Mark any load-edited exercises that haven't been cloud-confirmed yet
+      (draft.weeks || []).forEach((w) => {
+        (w.ex || []).forEach((ex) => {
+          if (ex.ku && !ex.studentLoadUpdatedAt) {
+            ex.studentLoadUpdatedAt = ex.ku;
+          }
+        });
+      });
+    },
+    { immediate: true, force: true }
+  );
+
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return { ok: false, offline: true, store: stampedStore };
+  }
+
+  const flushed = await flushPendingStoreSync();
+  const finalStore = getLatestStore();
+  const syncedStudent = finalStore.students.find((s) => s.id === studentId);
+  const cloudConfirmedAt =
+    syncedStudent?.lastStudentLoadSyncAt || (flushed ? new Date().toISOString() : undefined);
+
+  if (flushed) {
+    addSyncLog({
+      type: 'success',
+      source: 'studentLoadCloudSave',
+      message: `Alterações de carga de ${targetStudent.name} salvas na nuvem.`,
+    });
+    return {
+      ok: true,
+      cloudConfirmedAt,
+      store: finalStore,
+    };
+  }
+
+  return {
+    ok: false,
+    offline: currentSyncStatus.phase === 'offline',
+    quota: currentSyncStatus.phase === 'quota',
+    store: finalStore,
+  };
+};
+
+// Marks student cloud-saved load change entries as reviewed by coach
+export const markStudentLoadChangesSeen = (
+  studentId: string,
+  entryIds?: string[]
+): TeamStore => {
+  const idSet = entryIds && entryIds.length > 0 ? new Set(entryIds) : null;
+  return updateStudentInStore(
+    studentId,
+    (draft) => {
+      if (!Array.isArray(draft.loadChangeLogs) || draft.loadChangeLogs.length === 0) return;
+      draft.loadChangeLogs = draft.loadChangeLogs.map((entry) =>
+        !idSet || idSet.has(entry.id) ? { ...entry, seenByCoach: true } : entry
+      );
+    },
+    { immediate: true }
+  );
+};
+
+// Records or coalesces a student load alteration inside student.loadChangeLogs (cloud-synced)
+export const recordStudentLoadChange = (
+  student: Student,
+  params: {
+    exerciseName: string;
+    weekIndex: number;
+    tab: string;
+    previousLoadKg: number;
+    newLoadKg: number;
+    prescribedLoadKg?: number;
+    reps?: number;
+    sets?: number;
+    avgRpe?: number | null;
+    notes?: string;
+    updatedAt?: string;
+  }
+) => {
+  const cleanName = params.exerciseName.trim();
+  if (!cleanName) return;
+  const nowIso = params.updatedAt || new Date().toISOString();
+  const todayISO = nowIso.slice(0, 10);
+  const prevKg = Math.max(0, Math.round((Number(params.previousLoadKg) || 0) * 10) / 10);
+  const nextKg = Math.max(0, Math.round((Number(params.newLoadKg) || 0) * 10) / 10);
+  const prescribedKg =
+    params.prescribedLoadKg !== undefined && params.prescribedLoadKg > 0
+      ? Math.round(params.prescribedLoadKg * 10) / 10
+      : undefined;
+
+  const list: StudentLoadChangeEntry[] = Array.isArray(student.loadChangeLogs)
+    ? [...student.loadChangeLogs]
+    : [];
+
+  // Coalesce rapid adjustments to the same exercise on the same day, preserving original previousLoadKg
+  const existingIdx = list.findIndex(
+    (entry) =>
+      entry &&
+      entry.weekIndex === params.weekIndex &&
+      entry.tab === params.tab &&
+      entry.exerciseName.trim().toLowerCase() === cleanName.toLowerCase() &&
+      String(entry.updatedAt || '').slice(0, 10) === todayISO
+  );
+
+  if (existingIdx >= 0) {
+    const existing = list[existingIdx];
+    const updated: StudentLoadChangeEntry = {
+      ...existing,
+      newLoadKg: nextKg,
+      ...(prescribedKg !== undefined ? { prescribedLoadKg: prescribedKg } : {}),
+      ...(params.reps !== undefined ? { reps: params.reps } : {}),
+      ...(params.sets !== undefined ? { sets: params.sets } : {}),
+      ...(params.avgRpe !== undefined ? { avgRpe: params.avgRpe } : {}),
+      ...(params.notes?.trim() ? { notes: params.notes.trim() } : {}),
+      updatedAt: nowIso,
+      cloudSyncedAt: undefined,
+      seenByCoach: false,
+    };
+    list.splice(existingIdx, 1);
+    list.unshift(updated);
+  } else {
+    list.unshift({
+      id: `lc_${uid()}`,
+      exerciseName: cleanName,
+      weekIndex: params.weekIndex,
+      tab: params.tab,
+      previousLoadKg: prevKg,
+      newLoadKg: nextKg,
+      ...(prescribedKg !== undefined ? { prescribedLoadKg: prescribedKg } : {}),
+      ...(params.reps !== undefined ? { reps: params.reps } : {}),
+      ...(params.sets !== undefined ? { sets: params.sets } : {}),
+      ...(params.avgRpe !== undefined ? { avgRpe: params.avgRpe } : {}),
+      ...(params.notes?.trim() ? { notes: params.notes.trim() } : {}),
+      updatedAt: nowIso,
+      seenByCoach: false,
+    });
+  }
+
+  student.loadChangeLogs = list.slice(0, 60);
 };
 
 // Called automatically by the student's device when it receives a newly delivered workout
@@ -9258,6 +9515,7 @@ export const upsertAccessorySessionLog = (
     weekIndex?: number;
     tab?: string;
     dateISO?: string;
+    source?: 'accessory' | 'workout';
   }
 ) => {
   const dateISO = params.dateISO || iso(new Date());
@@ -9267,6 +9525,7 @@ export const upsertAccessorySessionLog = (
   const cleanLoad = Math.max(0, Math.round((Number(params.loadKg) || 0) * 10) / 10);
   const cleanReps = Math.max(1, Math.round(Number(params.reps) || 1));
   const cleanSets = Math.max(1, Math.round(Number(params.sets) || 1));
+  const entrySource = params.source || 'accessory';
 
   student.logs = student.logs || [];
   const existingIdx = student.logs.findIndex(
@@ -9275,6 +9534,7 @@ export const upsertAccessorySessionLog = (
       entry.d === dateISO &&
       entry.l.trim().toLowerCase() === cleanName.toLowerCase() &&
       (entry.source === 'accessory' ||
+        entry.source === 'workout' ||
         (params.weekIndex !== undefined && entry.weekIndex === params.weekIndex))
   );
 
@@ -9285,7 +9545,7 @@ export const upsertAccessorySessionLog = (
     r: cleanReps,
     sets: cleanSets,
     kind: 'lift' as const,
-    source: 'accessory' as const,
+    source: entrySource,
     ...(params.weekIndex !== undefined ? { weekIndex: params.weekIndex } : {}),
     ...(params.tab ? { tab: params.tab } : {}),
     ...(cleanNotes ? { notes: cleanNotes } : {}),

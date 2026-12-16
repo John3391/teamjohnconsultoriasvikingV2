@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import confetti from 'canvas-confetti';
 import {
@@ -94,6 +94,9 @@ import {
   flushPendingStoreSync,
   reconnectAndSyncNow,
   deliverStudentWorkoutToServer,
+  saveStudentWorkoutLoadsToCloud,
+  recordStudentLoadChange,
+  markStudentLoadChangesSeen,
   recordWeekActivity,
   upsertAccessorySessionLog,
   generateStudentAccessToken,
@@ -112,6 +115,14 @@ import {
 } from '../components/WorkoutExportModal';
 import { SmartPlanningModal } from '../components/SmartPlanningModal';
 import { SetCheckButton } from '../components/SetCheckButton';
+import {
+  analyzeStudentBlockFatigue,
+  analyzeExerciseBlockFatigue,
+  generateProgressionIdeasForStudent,
+  getEffectiveExecutedLoadKg,
+  PROGRESSION_CATEGORY_META,
+  type ProgressionIdea,
+} from '../utils/fatigueAndProgression';
 import {
   Plus,
   Trash2,
@@ -152,6 +163,8 @@ import {
   Image as ImageIcon,
   PenLine,
   CloudCheck,
+  CloudUpload,
+  ShieldAlert,
   RefreshCw,
   History,
   WifiOff,
@@ -311,6 +324,9 @@ const KgInput: React.FC<KgInputProps> = ({
 }) => {
   const [draft, setDraft] = useState<string>(value > 0 ? String(value) : '');
   const [isFocused, setIsFocused] = useState<boolean>(false);
+  const debounceTimerRef = useRef<number | null>(null);
+  const latestOnChangeRef = useRef(onChange);
+  latestOnChangeRef.current = onChange;
 
   useEffect(() => {
     if (!isFocused) {
@@ -318,24 +334,43 @@ const KgInput: React.FC<KgInputProps> = ({
     }
   }, [value, isFocused]);
 
+  useEffect(() => {
+    return () => {
+      if (debounceTimerRef.current !== null) {
+        window.clearTimeout(debounceTimerRef.current);
+      }
+    };
+  }, []);
+
+  const clearPendingDebounce = () => {
+    if (debounceTimerRef.current !== null) {
+      window.clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+  };
+
   const commit = (raw: string) => {
+    clearPendingDebounce();
     const cleaned = raw.replace(',', '.').replace(/[^0-9.]/g, '');
     if (!cleaned) {
       setDraft('');
-      onChange(0);
+      if (value !== 0) latestOnChangeRef.current(0);
       return;
     }
     const parsed = parseFloat(cleaned);
     if (!isNaN(parsed)) {
       const clamped = Math.max(0, Math.round(parsed * 10) / 10);
-      onChange(clamped);
+      if (clamped !== value) latestOnChangeRef.current(clamped);
     }
   };
 
   const stepBy = (delta: number) => {
-    const next = Math.max(0, Math.round(((value || 0) + delta) * 10) / 10);
+    clearPendingDebounce();
+    const base = draft.trim() ? parseFloat(draft.replace(',', '.')) : value || 0;
+    const safeBase = Number.isFinite(base) ? base : value || 0;
+    const next = Math.max(0, Math.round((safeBase + delta) * 10) / 10);
     setDraft(next > 0 ? String(next) : '');
-    onChange(next);
+    latestOnChangeRef.current(next);
   };
 
   return (
@@ -365,13 +400,22 @@ const KgInput: React.FC<KgInputProps> = ({
             const safeText =
               dotParts.length > 2 ? `${dotParts[0]}.${dotParts.slice(1).join('')}` : cleaned;
             setDraft(safeText);
-            if (safeText === '' || safeText === '.') {
-              onChange(0);
-            } else {
-              const parsed = parseFloat(safeText);
-              if (!isNaN(parsed)) {
-                onChange(Math.max(0, Math.round(parsed * 10) / 10));
+            clearPendingDebounce();
+            debounceTimerRef.current = window.setTimeout(() => {
+              debounceTimerRef.current = null;
+              if (safeText === '' || safeText === '.') {
+                latestOnChangeRef.current(0);
+              } else {
+                const parsed = parseFloat(safeText);
+                if (!isNaN(parsed)) {
+                  latestOnChangeRef.current(Math.max(0, Math.round(parsed * 10) / 10));
+                }
               }
+            }, 650);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.currentTarget.blur();
             }
           }}
           onBlur={() => {
@@ -550,7 +594,127 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
 
   const [syncStatus, setSyncStatus] = useState<SyncStatus>(getSyncStatus);
   const [isDelivering, setIsDelivering] = useState<boolean>(false);
+  const [isSavingStudentLoads, setIsSavingStudentLoads] = useState<boolean>(false);
+  const [showCoachMonitorPanel, setShowCoachMonitorPanel] = useState<boolean>(false);
   const [isRefreshingStatus, setIsRefreshingStatus] = useState<boolean>(false);
+
+  const fatigueOverview = useMemo(
+    () => analyzeStudentBlockFatigue(student, store.lib || []),
+    [student, store.lib]
+  );
+
+  const studentProgressionIdeas = useMemo(
+    () => generateProgressionIdeasForStudent(student, store.lib || []),
+    [student, store.lib]
+  );
+
+  const unreadLoadChangeCount = useMemo(
+    () => (student.loadChangeLogs || []).filter((entry) => !entry.seenByCoach).length,
+    [student.loadChangeLogs]
+  );
+
+  const hasUnsyncedStudentLoads = useMemo(() => {
+    const unsyncedLog = (student.loadChangeLogs || []).some((entry) => entry && !entry.cloudSyncedAt);
+    if (unsyncedLog) return true;
+    return (student.weeks || []).some((w) =>
+      (w.ex || []).some(
+        (ex) =>
+          Boolean(ex.studentLoadUpdatedAt) &&
+          (!ex.studentLoadSyncedAt || (ex.studentLoadUpdatedAt || '') > ex.studentLoadSyncedAt)
+      )
+    );
+  }, [student.loadChangeLogs, student.weeks]);
+
+  const handleSaveStudentLoadsToCloud = async (options?: { silent?: boolean }) => {
+    if (isSavingStudentLoads) return;
+    setIsSavingStudentLoads(true);
+    try {
+      const res = await saveStudentWorkoutLoadsToCloud(student.id);
+      onUpdateStore(res.store);
+      if (!options?.silent) {
+        if (res.ok) {
+          appToast(
+            'Alterações de cargas salvas na nuvem! Seu treinador já pode acompanhar.',
+            'success'
+          );
+        } else if (res.offline) {
+          appToast(
+            'Cargas salvas neste dispositivo. Sem internet agora — serão enviadas à nuvem assim que reconectar.',
+            'info'
+          );
+        } else if (res.quota) {
+          appToast(
+            'Cargas salvas no servidor local/dispositivo. Sincronização automática continuará em breve.',
+            'info'
+          );
+        } else {
+          appToast(
+            'Cargas salvas neste dispositivo. Toque novamente para confirmar envio à nuvem.',
+            'info'
+          );
+        }
+      }
+    } catch {
+      if (!options?.silent) {
+        appToast('Erro ao confirmar salvamento na nuvem. Seus dados foram mantidos localmente.', 'error');
+      }
+    } finally {
+      setIsSavingStudentLoads(false);
+    }
+  };
+
+  const handleQuickSendProgressionIdea = (idea: ProgressionIdea, applyToPrescription = false) => {
+    const todayStr = iso(new Date());
+    const committed = updateStudentInStore(
+      student.id,
+      (draft) => {
+        const wk = draft.weeks?.[idea.weekIndex];
+        const ex = wk?.ex?.[idea.exerciseIndex];
+        if (!ex) return;
+        ex.progressionSuggestion = {
+          id: `sug_${uid()}`,
+          category: idea.category,
+          text: idea.studentMessage,
+          ...(idea.suggestedLoadKg && idea.suggestedLoadKg > 0
+            ? { suggestedLoadKg: idea.suggestedLoadKg }
+            : {}),
+          ...(idea.suggestedReps ? { suggestedReps: idea.suggestedReps } : {}),
+          ...(idea.suggestedSets && idea.suggestedSets > 0
+            ? { suggestedSets: idea.suggestedSets }
+            : {}),
+          date: todayStr,
+          coachName: 'Treinador',
+          seenByStudent: false,
+        };
+        ex.progression = idea.studentMessage;
+        if (applyToPrescription) {
+          if (idea.suggestedPct && idea.isPercentLift) {
+            ex.p = idea.suggestedPct;
+          } else if (idea.suggestedLoadKg && idea.suggestedLoadKg > 0 && !idea.isPercentLift) {
+            ex.k = idea.suggestedLoadKg;
+          }
+          if (idea.suggestedSets || idea.suggestedReps) {
+            const parsed = parseExercisePrescription(ex.sr, false, false);
+            const nextSets = idea.suggestedSets || parsed.setsCount || 3;
+            const rawRep = idea.suggestedReps
+              ? parseInt(idea.suggestedReps.split('-').pop() || idea.suggestedReps, 10)
+              : parsed.repsOrMinutes || 8;
+            if (Number.isFinite(rawRep) && rawRep > 0) {
+              ex.sr = `${nextSets}x${rawRep}`;
+            }
+          }
+        }
+      },
+      { immediate: true }
+    );
+    onUpdateStore(committed);
+    appToast(
+      applyToPrescription
+        ? `Ideia aplicada na prescrição e enviada para ${student.name}!`
+        : `Sugestão de progressão (${PROGRESSION_CATEGORY_META[idea.category].shortLabel}) enviada na nuvem!`,
+      'success'
+    );
+  };
   const [copiedStudentLink, setCopiedStudentLink] = useState<boolean>(false);
   const [deliveryScope, setDeliveryScope] = useState<'published_only' | 'all_with_drafts'>(
     'published_only'
@@ -2258,6 +2422,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
     if (!wasFinished && weekIndex >= student.weeks.length - 1) {
       appToast('Última semana do ciclo concluída! Seu treinador foi notificado.', 'success');
     }
+    void handleSaveStudentLoadsToCloud({ silent: true });
   };
 
   const handleFinishWorkoutTab = (weekIndex: number, tabLabel: string) => {
@@ -2340,11 +2505,12 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
       appToast(`Treino ${tabLabel} reaberto.`, 'info');
     } else if (completedWholeWeek) {
       triggerWorkoutConfetti(`${student.id}:${weekIndex}:${tabLabel}`);
-      appToast(`Treino ${tabLabel} e Semana ${weekIndex + 1} concluídos! Treinador notificado.`, 'success');
+      appToast(`Treino ${tabLabel} e Semana ${weekIndex + 1} concluídos! Cargas salvas na nuvem e treinador notificado.`, 'success');
     } else {
       triggerWorkoutConfetti(`${student.id}:${weekIndex}:${tabLabel}`);
-      appToast(`Treino ${tabLabel} concluído! Treinador notificado.`, 'success');
+      appToast(`Treino ${tabLabel} concluído! Cargas salvas na nuvem e treinador notificado.`, 'success');
     }
+    void handleSaveStudentLoadsToCloud({ silent: true });
   };
 
   const handleResetWeekExecution = async (weekIndex: number) => {
@@ -3216,15 +3382,24 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
   };
 
   const handleAdjustAccessoryLoad = (weekIdx: number, exIdx: number, newKg: number) => {
+    const nowIso = new Date().toISOString();
     updateStudent((st) => {
       const x = st.weeks[weekIdx].ex[exIdx];
       const step = getStudentLoadRoundingStep(st);
       const cleanKg = Math.max(0, Math.round(newKg * 10) / 10);
+      const prevKg = x.k || 0;
+      if (readOnly && x.prescribedLoadSnapshot === undefined && prevKg > 0) {
+        x.prescribedLoadSnapshot = prevKg;
+      }
       x.k = cleanKg;
-      x.ku = new Date().toISOString();
+      x.ku = nowIso;
+      if (readOnly) {
+        x.studentLoadUpdatedAt = nowIso;
+      }
       const parsed = parseExercisePrescription(x.sr, false);
       const effectiveSets = Math.max(1, x.actualSets || parsed.setsCount || 1);
       const effectiveReps = Math.max(1, x.actualReps || parsed.repsOrMinutes || 1);
+      const rpeStats = getExerciseRecordedRpeStats(x);
       upsertAccessorySessionLog(st, {
         exerciseName: x.n,
         loadKg: cleanKg,
@@ -3233,7 +3408,23 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
         notes: x.studentNotes,
         weekIndex: weekIdx,
         tab: x.d,
+        source: 'accessory',
       });
+      if (readOnly && cleanKg > 0) {
+        recordStudentLoadChange(st, {
+          exerciseName: x.n,
+          weekIndex: weekIdx,
+          tab: x.d,
+          previousLoadKg: prevKg,
+          newLoadKg: cleanKg,
+          prescribedLoadKg: x.prescribedLoadSnapshot ?? prevKg,
+          reps: effectiveReps,
+          sets: effectiveSets,
+          avgRpe: rpeStats.avgRpe,
+          notes: x.studentNotes,
+          updatedAt: nowIso,
+        });
+      }
       if (x.wu && !isCardioExercise(x.n, store.lib) && !isMobilityExercise(x.n, store.lib)) {
         if (!x.wlCustom) {
           const load = getExerciseLoad(st, x);
@@ -3246,11 +3437,155 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
     }, { immediate: readOnly });
   };
 
+  const handleAdjustStudentPercentLiftLoad = (
+    weekIdx: number,
+    exIdx: number,
+    newKg: number | undefined
+  ) => {
+    const nowIso = new Date().toISOString();
+    updateStudent((st) => {
+      const x = st.weeks[weekIdx]?.ex[exIdx];
+      if (!x) return;
+      const prescribedKg = getExerciseLoad(st, x);
+      const prevKg =
+        typeof x.actualLoadKg === 'number' && x.actualLoadKg > 0 ? x.actualLoadKg : prescribedKg;
+      if (newKg === undefined || !Number.isFinite(newKg) || newKg <= 0) {
+        delete x.actualLoadKg;
+        x.ku = nowIso;
+        x.studentLoadUpdatedAt = nowIso;
+        return;
+      }
+      const cleanKg = Math.max(0, Math.round(newKg * 10) / 10);
+      if (x.prescribedLoadSnapshot === undefined && prescribedKg > 0) {
+        x.prescribedLoadSnapshot = prescribedKg;
+      }
+      x.actualLoadKg = cleanKg;
+      x.ku = nowIso;
+      x.studentLoadUpdatedAt = nowIso;
+      const parsed = parseExercisePrescription(x.sr, false);
+      const effectiveSets = Math.max(1, x.actualSets || parsed.setsCount || 1);
+      const effectiveReps = Math.max(1, x.actualReps || parsed.repsOrMinutes || 1);
+      const rpeStats = getExerciseRecordedRpeStats(x);
+      upsertAccessorySessionLog(st, {
+        exerciseName: x.n,
+        loadKg: cleanKg,
+        reps: effectiveReps,
+        sets: effectiveSets,
+        notes: x.studentNotes,
+        weekIndex: weekIdx,
+        tab: x.d,
+        source: 'workout',
+      });
+      recordStudentLoadChange(st, {
+        exerciseName: x.n,
+        weekIndex: weekIdx,
+        tab: x.d,
+        previousLoadKg: prevKg,
+        newLoadKg: cleanKg,
+        prescribedLoadKg: prescribedKg,
+        reps: effectiveReps,
+        sets: effectiveSets,
+        avgRpe: rpeStats.avgRpe,
+        notes: x.studentNotes,
+        updatedAt: nowIso,
+      });
+    }, { immediate: true });
+  };
+
+  const handleApplyProgressionSuggestion = async (
+    weekIdx: number,
+    exIdx: number,
+    isPercentLift: boolean
+  ) => {
+    const nowIso = new Date().toISOString();
+    updateStudent((st) => {
+      const x = st.weeks[weekIdx]?.ex[exIdx];
+      if (!x || !x.progressionSuggestion) return;
+      const sug = x.progressionSuggestion;
+      const prescribedKg = getExerciseLoad(st, x);
+      const prevKg = getEffectiveExecutedLoadKg(st, x);
+      let appliedLoadKg = prevKg;
+
+      if (sug.suggestedLoadKg && sug.suggestedLoadKg > 0) {
+        const cleanKg = Math.round(sug.suggestedLoadKg * 10) / 10;
+        if (isPercentLift) {
+          if (x.prescribedLoadSnapshot === undefined && prescribedKg > 0) {
+            x.prescribedLoadSnapshot = prescribedKg;
+          }
+          x.actualLoadKg = cleanKg;
+        } else {
+          if (x.prescribedLoadSnapshot === undefined && (x.k || 0) > 0) {
+            x.prescribedLoadSnapshot = x.k;
+          }
+          x.k = cleanKg;
+        }
+        appliedLoadKg = cleanKg;
+      }
+
+      if (sug.suggestedSets && sug.suggestedSets > 0) {
+        x.actualSets = Math.max(1, Math.round(sug.suggestedSets));
+      }
+
+      if (sug.suggestedReps) {
+        const repNum = parseInt(
+          sug.suggestedReps.split(/[-–]/).pop()?.replace(/[^0-9]/g, '') || '',
+          10
+        );
+        if (Number.isFinite(repNum) && repNum > 0) {
+          x.actualReps = repNum;
+        }
+      }
+
+      x.ku = nowIso;
+      x.studentLoadUpdatedAt = nowIso;
+      x.progressionSuggestion = {
+        ...sug,
+        seenByStudent: true,
+        appliedAt: nowIso,
+        ...(appliedLoadKg > 0 ? { appliedLoadKg } : {}),
+        ...(x.actualReps ? { appliedReps: x.actualReps } : {}),
+        ...(x.actualSets ? { appliedSets: x.actualSets } : {}),
+      };
+
+      const parsed = parseExercisePrescription(x.sr, false);
+      const effectiveSets = Math.max(1, x.actualSets || parsed.setsCount || 1);
+      const effectiveReps = Math.max(1, x.actualReps || parsed.repsOrMinutes || 1);
+      if (appliedLoadKg > 0) {
+        upsertAccessorySessionLog(st, {
+          exerciseName: x.n,
+          loadKg: appliedLoadKg,
+          reps: effectiveReps,
+          sets: effectiveSets,
+          notes: x.studentNotes,
+          weekIndex: weekIdx,
+          tab: x.d,
+          source: isPercentLift ? 'workout' : 'accessory',
+        });
+        recordStudentLoadChange(st, {
+          exerciseName: x.n,
+          weekIndex: weekIdx,
+          tab: x.d,
+          previousLoadKg: prevKg,
+          newLoadKg: appliedLoadKg,
+          prescribedLoadKg: prescribedKg,
+          reps: effectiveReps,
+          sets: effectiveSets,
+          avgRpe: getExerciseRecordedRpeStats(x).avgRpe,
+          notes: 'Aplicou sugestão de progressão do treinador',
+          updatedAt: nowIso,
+        });
+      }
+    }, { immediate: true });
+
+    await handleSaveStudentLoadsToCloud();
+  };
+
   const handleUpdateAccessoryDetails = (
     weekIdx: number,
     exIdx: number,
     patch: { actualSets?: number; actualReps?: number; studentNotes?: string }
   ) => {
+    const nowIso = new Date().toISOString();
     updateStudent((st) => {
       const x = st.weeks[weekIdx].ex[exIdx];
       if (patch.actualSets !== undefined) {
@@ -3262,11 +3597,14 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
       if (patch.studentNotes !== undefined) {
         x.studentNotes = patch.studentNotes;
       }
-      x.ku = new Date().toISOString();
+      x.ku = nowIso;
+      if (readOnly) {
+        x.studentLoadUpdatedAt = nowIso;
+      }
       const parsed = parseExercisePrescription(x.sr, false);
       const effectiveSets = Math.max(1, x.actualSets || parsed.setsCount || 1);
       const effectiveReps = Math.max(1, x.actualReps || parsed.repsOrMinutes || 1);
-      const effectiveLoad = getExerciseLoad(st, x);
+      const effectiveLoad = getEffectiveExecutedLoadKg(st, x);
       upsertAccessorySessionLog(st, {
         exerciseName: x.n,
         loadKg: effectiveLoad,
@@ -3276,6 +3614,21 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
         weekIndex: weekIdx,
         tab: x.d,
       });
+      if (readOnly && effectiveLoad > 0 && (patch.actualSets !== undefined || patch.actualReps !== undefined)) {
+        recordStudentLoadChange(st, {
+          exerciseName: x.n,
+          weekIndex: weekIdx,
+          tab: x.d,
+          previousLoadKg: effectiveLoad,
+          newLoadKg: effectiveLoad,
+          prescribedLoadKg: x.prescribedLoadSnapshot ?? getExerciseLoad(st, x),
+          reps: effectiveReps,
+          sets: effectiveSets,
+          avgRpe: getExerciseRecordedRpeStats(x).avgRpe,
+          notes: x.studentNotes,
+          updatedAt: nowIso,
+        });
+      }
     }, { immediate: readOnly });
   };
 
@@ -4791,6 +5144,71 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
           )}
         </div>
 
+        {/* Block Fatigue Alert Strip on Periodization Map */}
+        {fatigueOverview.alertBlocksCount > 0 && (
+          <div className="mb-4 space-y-2">
+            {fatigueOverview.blocks
+              .filter((blk) => blk.level !== 'ok')
+              .map((blk) => (
+                <div
+                  key={blk.blockId}
+                  className={`p-3 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 ${
+                    blk.level === 'critico'
+                      ? 'bg-[#2a0c0b] border-[#c0261c]/70 text-red-100'
+                      : 'bg-amber-950/35 border-amber-500/50 text-amber-100'
+                  }`}
+                >
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <div
+                      className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${
+                        blk.level === 'critico'
+                          ? 'bg-[#c0261c]/25 border border-[#c0261c] text-red-300'
+                          : 'bg-amber-500/20 border border-amber-500/60 text-amber-300'
+                      }`}
+                    >
+                      {blk.level === 'critico' ? (
+                        <ShieldAlert className="w-4 h-4" />
+                      ) : (
+                        <AlertTriangle className="w-4 h-4" />
+                      )}
+                    </div>
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <strong className="text-xs sm:text-sm font-bold">
+                          {blk.headline}
+                        </strong>
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-black uppercase tabular-nums ${
+                            blk.level === 'critico'
+                              ? 'bg-[#c0261c] text-white'
+                              : 'bg-amber-500/25 text-amber-200 border border-amber-400/50'
+                          }`}
+                        >
+                          Fadiga {blk.score}/100
+                        </span>
+                      </div>
+                      <p className="text-[11px] opacity-90 leading-relaxed">
+                        {readOnly ? blk.studentGuidance : blk.coachAction}
+                      </p>
+                      {blk.reasons.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5 pt-0.5">
+                          {blk.reasons.map((reason, rIdx) => (
+                            <span
+                              key={rIdx}
+                              className="px-2 py-0.5 rounded-md bg-black/30 border border-white/10 text-[10px] font-semibold"
+                            >
+                              {reason}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              ))}
+          </div>
+        )}
+
         {/* Banner when a new week is published */}
         {showNewPublicationBanner && latestNewPublishedWeek >= 0 && (
           <div className="mb-4 p-3.5 rounded-xl bg-gradient-to-r from-[#2c1c0a] via-[#21150a] to-[#1a100e] border border-[#d9ac3c] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-lg">
@@ -5290,6 +5708,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                       : null;
                     const selected = entry.originalIndex === fwIdx;
                     const pColor = PHASE_COLORS[entry.w.ph] || '#d9ac3c';
+                    const wkFatigue = fatigueOverview.weeksByIndex[entry.originalIndex];
                     return (
                       <button
                         key={entry.originalIndex}
@@ -5298,6 +5717,10 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                         className={`shrink-0 px-2.5 py-1.5 rounded-lg border text-left transition-all cursor-pointer ${
                           selected
                             ? 'bg-[#2a2008] border-[#d9ac3c] shadow-sm'
+                            : wkFatigue?.level === 'critico'
+                            ? 'bg-[#260d0c] border-[#c0261c]/70 hover:border-[#c0261c]'
+                            : wkFatigue?.level === 'atencao'
+                            ? 'bg-[#23190c] border-amber-500/50 hover:border-amber-400'
                             : 'bg-[#211312] border-[#3b1b18] hover:border-[#d9ac3c]/60'
                         }`}
                       >
@@ -5312,6 +5735,14 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                           <span className="text-xs font-extrabold text-[#d9ac3c] tabular-nums">
                             {entry.effectivePct}%
                           </span>
+                          {wkFatigue && wkFatigue.level !== 'ok' && (
+                            <AlertTriangle
+                              className={`w-3 h-3 shrink-0 ${
+                                wkFatigue.level === 'critico' ? 'text-red-400' : 'text-amber-400'
+                              }`}
+                              aria-label={wkFatigue.headline}
+                            />
+                          )}
                           {delta !== null && delta !== 0 && (
                             <span
                               className={`text-[9px] font-bold tabular-nums ${
@@ -6571,6 +7002,244 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
             })()}
           </div>
 
+          {/* Student Cloud Load Status Banner on Semanas View */}
+          {readOnly && (hasUnsyncedStudentLoads || student.lastStudentLoadSyncAt) && (
+            <div
+              className={`card-viking p-3 flex flex-wrap items-center justify-between gap-2.5 ${
+                hasUnsyncedStudentLoads
+                  ? 'border-[#d9ac3c]/70 bg-[#23170b]'
+                  : 'border-emerald-500/35 bg-[#101c15]'
+              }`}
+            >
+              <div className="flex items-center gap-2 text-xs min-w-0">
+                {hasUnsyncedStudentLoads ? (
+                  <CloudUpload className="w-4 h-4 text-[#d9ac3c] shrink-0" />
+                ) : (
+                  <CloudCheck className="w-4 h-4 text-emerald-400 shrink-0" />
+                )}
+                <div className="min-w-0">
+                  <strong className="text-[#f2e8d2] block truncate">
+                    {hasUnsyncedStudentLoads
+                      ? 'Você tem alterações de carga pendentes para salvar na nuvem'
+                      : 'Alterações de cargas salvas na nuvem'}
+                  </strong>
+                  <span className="text-[11px] text-[#ab9a86]">
+                    {hasUnsyncedStudentLoads
+                      ? 'Toque no botão ao lado para sincronizar agora com seu treinador.'
+                      : student.lastStudentLoadSyncAt
+                      ? `Última sincronização confirmada às ${new Date(
+                          student.lastStudentLoadSyncAt
+                        ).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`
+                      : 'Seu treinador já visualiza suas cargas atualizadas.'}
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={isSavingStudentLoads}
+                onClick={() => void handleSaveStudentLoadsToCloud()}
+                className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] text-xs font-bold flex items-center gap-1.5 hover:brightness-110 disabled:opacity-60 cursor-pointer shrink-0"
+              >
+                <CloudUpload className="w-3.5 h-3.5" />
+                <span>{isSavingStudentLoads ? 'Salvando...' : 'Salvar Cargas na Nuvem'}</span>
+              </button>
+            </div>
+          )}
+
+          {/* Coach Per-Student Monitoring Strip: Cloud Load Changes + Progression Ideas + Block Fatigue */}
+          {!readOnly &&
+            (studentProgressionIdeas.length > 0 ||
+              (student.loadChangeLogs && student.loadChangeLogs.length > 0) ||
+              fatigueOverview.alertBlocksCount > 0) && (
+              <div className="card-viking p-3.5 sm:p-4 border-[#d9ac3c]/45 bg-gradient-to-r from-[#1c100f] via-[#150c0c] to-[#120a09] space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2 min-w-0">
+                    <Sparkles className="w-4 h-4 text-[#d9ac3c] shrink-0" />
+                    <h4 className="font-cinzel text-sm sm:text-base font-bold text-[#d9ac3c]">
+                      Monitor de Progressão, Cargas na Nuvem &amp; Fadiga
+                    </h4>
+                    {unreadLoadChangeCount > 0 && (
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/60 text-[10px] font-black text-emerald-300 tabular-nums">
+                        {unreadLoadChangeCount} carga(s) salva(s)
+                      </span>
+                    )}
+                    {studentProgressionIdeas.length > 0 && (
+                      <span className="px-2 py-0.5 rounded-full bg-[#d9ac3c]/15 border border-[#d9ac3c]/50 text-[10px] font-bold text-[#e8c056] tabular-nums">
+                        {studentProgressionIdeas.length} ideia(s)
+                      </span>
+                    )}
+                    {fatigueOverview.alertBlocksCount > 0 && (
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-black tabular-nums ${
+                          fatigueOverview.criticalBlocksCount > 0
+                            ? 'bg-[#c0261c]/25 border border-[#c0261c] text-red-200'
+                            : 'bg-amber-500/20 border border-amber-400/60 text-amber-200'
+                        }`}
+                      >
+                        ⚠️ {fatigueOverview.alertBlocksCount} bloco(s) em fadiga
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowCoachMonitorPanel((prev) => !prev)}
+                    className="min-h-[34px] px-3 py-1 rounded-lg bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-xs font-bold text-[#f2e8d2] flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <span>{showCoachMonitorPanel ? 'Recolher' : 'Abrir Monitor'}</span>
+                    {showCoachMonitorPanel ? (
+                      <ChevronUp className="w-3.5 h-3.5 text-[#d9ac3c]" />
+                    ) : (
+                      <ChevronDown className="w-3.5 h-3.5 text-[#d9ac3c]" />
+                    )}
+                  </button>
+                </div>
+
+                {showCoachMonitorPanel && (
+                  <div className="space-y-3 pt-2 border-t border-[#3b1b18]">
+                    {/* Recent cloud-saved load alterations by this student */}
+                    {student.loadChangeLogs && student.loadChangeLogs.length > 0 && (
+                      <div className="space-y-1.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-300 flex items-center gap-1.5">
+                            <CloudCheck className="w-3.5 h-3.5" />
+                            <span>Alterações de Carga Salvas na Nuvem pelo Aluno</span>
+                          </span>
+                          {unreadLoadChangeCount > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const committed = markStudentLoadChangesSeen(student.id);
+                                onUpdateStore(committed);
+                                appToast('Alterações de carga marcadas como revisadas.', 'success');
+                              }}
+                              className="text-[11px] font-semibold text-[#d9ac3c] hover:underline cursor-pointer"
+                            >
+                              Marcar todas como revisadas
+                            </button>
+                          )}
+                        </div>
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                          {student.loadChangeLogs.slice(0, 4).map((lc) => {
+                            const delta = Math.round((lc.newLoadKg - lc.previousLoadKg) * 10) / 10;
+                            return (
+                              <div
+                                key={lc.id}
+                                className={`p-2.5 rounded-xl border text-xs flex items-center justify-between gap-2 ${
+                                  !lc.seenByCoach
+                                    ? 'bg-[#122019] border-emerald-500/45'
+                                    : 'bg-[#180f0e] border-[#3b1b18]'
+                                }`}
+                              >
+                                <div className="min-w-0">
+                                  <strong className="text-[#f2e8d2] block truncate">
+                                    {lc.exerciseName}
+                                  </strong>
+                                  <span className="text-[11px] text-[#ab9a86] tabular-nums block">
+                                    S{lc.weekIndex + 1} · Treino {lc.tab}
+                                    {lc.sets && lc.reps ? ` · ${lc.sets}×${lc.reps}` : ''}
+                                    {lc.avgRpe ? ` · RPE ${lc.avgRpe}` : ''}
+                                  </span>
+                                </div>
+                                <div className="text-right shrink-0 tabular-nums">
+                                  <div className="font-bold text-[#d9ac3c]">
+                                    {lc.previousLoadKg > 0 && lc.previousLoadKg !== lc.newLoadKg
+                                      ? `${lc.previousLoadKg} → ${lc.newLoadKg} kg`
+                                      : `${lc.newLoadKg} kg`}
+                                  </div>
+                                  <div className="text-[10px] flex items-center justify-end gap-1">
+                                    {delta !== 0 && (
+                                      <span
+                                        className={`font-bold ${
+                                          delta > 0 ? 'text-emerald-400' : 'text-red-400'
+                                        }`}
+                                      >
+                                        {delta > 0 ? `+${delta} kg` : `${delta} kg`}
+                                      </span>
+                                    )}
+                                    <span className="text-[#ab9a86]">
+                                      · {formatDateBR(lc.updatedAt.slice(0, 10))}
+                                    </span>
+                                  </div>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Smart Progression Ideas for this student */}
+                    {studentProgressionIdeas.length > 0 && (
+                      <div className="space-y-1.5">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-[#d9ac3c] block">
+                          Ideias Sugeridas de Progressão (Carga, Reps, Séries, Técnica &amp; Deload)
+                        </span>
+                        <div className="grid grid-cols-1 lg:grid-cols-2 gap-2">
+                          {studentProgressionIdeas.slice(0, 6).map((idea) => {
+                            const catMeta = PROGRESSION_CATEGORY_META[idea.category];
+                            return (
+                              <div
+                                key={idea.id}
+                                className="p-3 rounded-xl bg-[#160d0c] border border-[#3b1b18] space-y-2"
+                              >
+                                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                  <div className="min-w-0">
+                                    <strong className="text-xs sm:text-sm text-[#f2e8d2] truncate block">
+                                      {idea.exerciseName}
+                                    </strong>
+                                    <span className="text-[10px] text-[#ab9a86] tabular-nums">
+                                      S{idea.weekIndex + 1} · Treino {idea.tab} · Atual: {idea.currentLoadKg} kg ({idea.currentSets}×{idea.currentReps})
+                                      {idea.avgRpe ? ` · RPE ${idea.avgRpe}` : ''}
+                                    </span>
+                                  </div>
+                                  <span
+                                    className={`px-2 py-0.5 rounded-md border text-[10px] font-bold ${catMeta.badgeBg} ${catMeta.badgeBorder} ${catMeta.textColor}`}
+                                  >
+                                    {catMeta.shortLabel}
+                                  </span>
+                                </div>
+                                <p className="text-xs font-bold text-[#f2e8d2]">{idea.headline}</p>
+                                <p className="text-[11px] text-[#ab9a86] leading-relaxed">
+                                  {idea.rationale}
+                                </p>
+                                <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleQuickSendProgressionIdea(idea, false)}
+                                    className="min-h-[34px] px-3 py-1 rounded-lg bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] text-[11px] font-bold flex items-center gap-1 hover:brightness-110 cursor-pointer"
+                                  >
+                                    <Send className="w-3 h-3" />
+                                    <span>Enviar Ideia ao Aluno</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleQuickSendProgressionIdea(idea, true)}
+                                    className="min-h-[34px] px-2.5 py-1 rounded-lg bg-[#211312] border border-[#d9ac3c]/50 text-[#d9ac3c] hover:bg-[#d9ac3c] hover:text-black text-[11px] font-bold cursor-pointer transition-colors"
+                                  >
+                                    Aplicar na Semana
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setActiveWeekIndex(idea.weekIndex);
+                                      setActiveTab(idea.tab);
+                                    }}
+                                    className="min-h-[34px] px-2.5 py-1 rounded-lg bg-[#1a100e] border border-[#3b1b18] text-[#ab9a86] hover:text-[#f2e8d2] text-[11px] font-semibold cursor-pointer"
+                                  >
+                                    Abrir
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
           {displayedWeekEntries.length === 0 && (
             <div className="card-viking p-6 sm:p-8 text-center space-y-3 border-dashed">
               <p className="text-xs sm:text-sm text-[#ab9a86]">
@@ -6612,6 +7281,12 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                 const isPrevCycle = i > 0 && visibleWeekEntries[i - 1].w.cy !== w.cy;
                 const weekDivMeta = w.division ? getDivisionMeta(w.division) : null;
                 const wkPct = getWeekPctMetrics(w);
+                const weekFatigue = fatigueOverview.weeksByIndex[originalIndex];
+                const blockFatigue = fatigueOverview.blockByWeekIndex[originalIndex];
+                const isFirstWeekOfBlock =
+                  i === 0 ||
+                  fatigueOverview.blockByWeekIndex[visibleWeekEntries[i - 1].originalIndex]
+                    ?.blockId !== blockFatigue?.blockId;
                 const totalExercisesInWeek = w.ex.length;
                 const completedTabsCount = w.tr.filter((L) => Boolean(w.completedTabs?.includes(L))).length;
                 const isWorkoutWeekExpanded = expandedWorkoutWeekIndex === originalIndex;
@@ -6626,12 +7301,79 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
 
                 return (
                   <React.Fragment key={originalIndex}>
-                    {w.cy && (i === 0 || isPrevCycle) && (
-                      <div className="lg:col-span-2 flex items-center gap-3 pt-2">
-                        <h3 className="font-cinzel text-sm sm:text-base font-bold text-[#d9ac3c] whitespace-nowrap">
-                          {w.cy}
-                        </h3>
-                        <div className="h-px flex-1 bg-[#3b1b18]" />
+                    {((w.cy && (i === 0 || isPrevCycle)) ||
+                      (isFirstWeekOfBlock && blockFatigue && blockFatigue.level !== 'ok')) && (
+                      <div className="lg:col-span-2 space-y-2 pt-2">
+                        {w.cy && (i === 0 || isPrevCycle) && (
+                          <div className="flex items-center gap-3">
+                            <h3 className="font-cinzel text-sm sm:text-base font-bold text-[#d9ac3c] whitespace-nowrap">
+                              {w.cy}
+                            </h3>
+                            <div className="h-px flex-1 bg-[#3b1b18]" />
+                          </div>
+                        )}
+                        {isFirstWeekOfBlock && blockFatigue && blockFatigue.level !== 'ok' && (
+                          <div
+                            role="alert"
+                            className={`p-3 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 ${
+                              blockFatigue.level === 'critico'
+                                ? 'bg-gradient-to-r from-[#2c0c0b] to-[#1a0909] border-[#c0261c]/80 text-red-100'
+                                : 'bg-gradient-to-r from-amber-950/50 to-[#1a110a] border-amber-500/55 text-amber-100'
+                            }`}
+                          >
+                            <div className="flex items-start gap-2.5 min-w-0">
+                              <div
+                                className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${
+                                  blockFatigue.level === 'critico'
+                                    ? 'bg-[#c0261c]/25 border border-[#c0261c] text-red-300'
+                                    : 'bg-amber-500/20 border border-amber-400/60 text-amber-300'
+                                }`}
+                              >
+                                {blockFatigue.level === 'critico' ? (
+                                  <ShieldAlert className="w-4 h-4" />
+                                ) : (
+                                  <AlertTriangle className="w-4 h-4" />
+                                )}
+                              </div>
+                              <div className="min-w-0 space-y-1">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <strong className="text-xs sm:text-sm font-bold">
+                                    {blockFatigue.headline}
+                                  </strong>
+                                  <span
+                                    className={`px-1.5 py-0.5 rounded text-[10px] font-black uppercase tabular-nums ${
+                                      blockFatigue.level === 'critico'
+                                        ? 'bg-[#c0261c] text-white'
+                                        : 'bg-amber-500/25 text-amber-200 border border-amber-400/50'
+                                    }`}
+                                  >
+                                    {blockFatigue.level === 'critico'
+                                      ? 'Risco de Ceder'
+                                      : 'Atenção Fadiga'}{' '}
+                                    · {blockFatigue.score}/100
+                                  </span>
+                                </div>
+                                <p className="text-[11px] opacity-90 leading-relaxed">
+                                  {readOnly
+                                    ? blockFatigue.studentGuidance
+                                    : blockFatigue.coachAction}
+                                </p>
+                                {blockFatigue.reasons.length > 0 && (
+                                  <div className="flex flex-wrap gap-1.5 pt-0.5">
+                                    {blockFatigue.reasons.map((r, rIdx) => (
+                                      <span
+                                        key={rIdx}
+                                        className="px-2 py-0.5 rounded-md bg-black/30 border border-white/10 text-[10px] font-semibold"
+                                      >
+                                        {r}
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        )}
                       </div>
                     )}
 
@@ -6693,6 +7435,19 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
 
                         {/* Intensity & RPE Wax-Seal Stamp */}
                         <div className="ml-auto pb-1.5 flex items-center gap-2 text-[10px] sm:text-[11px] text-[#d8c6a6] tabular-nums shrink-0 whitespace-nowrap">
+                          {weekFatigue && weekFatigue.level !== 'ok' && (
+                            <span
+                              title={weekFatigue.headline}
+                              className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] font-black ${
+                                weekFatigue.level === 'critico'
+                                  ? 'bg-[#c0261c]/25 border-[#c0261c] text-red-200'
+                                  : 'bg-amber-500/20 border-amber-400/60 text-amber-200'
+                              }`}
+                            >
+                              <AlertTriangle className="w-3 h-3" />
+                              <span>{weekFatigue.level === 'critico' ? 'Fadiga Alta' : 'Fadiga'}</span>
+                            </span>
+                          )}
                           <span className="font-bold text-[#e8c056]">{wkPct.effectivePct}% 1RM</span>
                           <span aria-hidden="true" className="text-[#694c31]">·</span>
                           <span>RPE {w.r}</span>
@@ -6787,6 +7542,30 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                             {completedTabsCount}/{w.tr.length} treinos · {totalExercisesInWeek} ex
                           </div>
                         </div>
+
+                        {/* Per-Week Fatigue Warning inside Expanded Folder */}
+                        {weekFatigue && weekFatigue.level !== 'ok' && (
+                          <div
+                            onClick={(e) => e.stopPropagation()}
+                            className={`p-2.5 rounded-xl border text-[11px] flex items-start gap-2 ${
+                              weekFatigue.level === 'critico'
+                                ? 'bg-[#2a0c0b]/90 border-[#c0261c]/70 text-red-100'
+                                : 'bg-amber-950/45 border-amber-500/50 text-amber-100'
+                            }`}
+                          >
+                            <AlertTriangle
+                              className={`w-4 h-4 shrink-0 mt-0.5 ${
+                                weekFatigue.level === 'critico' ? 'text-red-300' : 'text-amber-300'
+                              }`}
+                            />
+                            <div className="space-y-0.5 min-w-0">
+                              <strong className="font-bold block">{weekFatigue.headline}</strong>
+                              <span className="block opacity-90 leading-snug">
+                                {readOnly ? weekFatigue.studentGuidance : weekFatigue.coachAction}
+                              </span>
+                            </div>
+                          </div>
+                        )}
 
                         {/* Workout Parchment Scrolls Inside the Folder */}
                         <div
@@ -7437,6 +8216,9 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                       <button
                         type="button"
                         onClick={() => {
+                          if (readOnly && hasUnsyncedStudentLoads) {
+                            void handleSaveStudentLoadsToCloud({ silent: true });
+                          }
                           setSlideDirection(null);
                           setSwipeOffsetX(0);
                           setIsSwiping(false);
@@ -7596,6 +8378,32 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                       <span>Sem.</span>
                     </button>
                   )}
+                  {readOnly && (
+                    <button
+                      type="button"
+                      disabled={isSavingStudentLoads}
+                      onClick={() => void handleSaveStudentLoadsToCloud()}
+                      className={`min-h-[36px] px-2.5 py-1.5 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer transition-all whitespace-nowrap shadow-sm disabled:opacity-60 ${
+                        hasUnsyncedStudentLoads
+                          ? 'bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] hover:brightness-110'
+                          : 'bg-[#102418] border border-emerald-500/45 text-emerald-300 hover:border-emerald-400'
+                      }`}
+                      title="Salvar em nuvem todas as alterações de cargas deste treino"
+                    >
+                      {hasUnsyncedStudentLoads ? (
+                        <CloudUpload className="w-3.5 h-3.5" />
+                      ) : (
+                        <CloudCheck className="w-3.5 h-3.5" />
+                      )}
+                      <span>
+                        {isSavingStudentLoads
+                          ? 'Salvando...'
+                          : hasUnsyncedStudentLoads
+                          ? 'Salvar Cargas'
+                          : 'Nuvem OK'}
+                      </span>
+                    </button>
+                  )}
                   {!readOnly && (
                     <>
                       <button
@@ -7627,6 +8435,9 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                     <button
                       type="button"
                       onClick={() => {
+                        if (readOnly && hasUnsyncedStudentLoads) {
+                          void handleSaveStudentLoadsToCloud({ silent: true });
+                        }
                         setSlideDirection(null);
                         setSwipeOffsetX(0);
                         setIsSwiping(false);
@@ -7659,6 +8470,79 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                   : 'flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 pb-[max(1rem,env(safe-area-inset-bottom))] sm:p-5 lg:p-6 space-y-3 sm:space-y-4'
               }
             >
+              {/* Active Block / Week Fatigue Alert inside Workout Sheet */}
+              {(() => {
+                const activeWkFatigue = fatigueOverview.weeksByIndex[activeWeekIndex];
+                const activeBlkFatigue = fatigueOverview.blockByWeekIndex[activeWeekIndex];
+                const alertReport =
+                  activeWkFatigue?.level === 'critico'
+                    ? activeWkFatigue
+                    : activeBlkFatigue?.level === 'critico'
+                    ? activeBlkFatigue
+                    : activeWkFatigue?.level === 'atencao'
+                    ? activeWkFatigue
+                    : activeBlkFatigue?.level === 'atencao'
+                    ? activeBlkFatigue
+                    : null;
+                if (!alertReport) return null;
+                return (
+                  <div
+                    role="alert"
+                    className={`p-3 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 ${
+                      alertReport.level === 'critico'
+                        ? 'bg-gradient-to-r from-[#2c0c0b] to-[#1a0a0a] border-[#c0261c]/80 text-red-100'
+                        : 'bg-gradient-to-r from-amber-950/50 to-[#19110a] border-amber-500/55 text-amber-100'
+                    }`}
+                  >
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <div
+                        className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${
+                          alertReport.level === 'critico'
+                            ? 'bg-[#c0261c]/25 border border-[#c0261c] text-red-300'
+                            : 'bg-amber-500/20 border border-amber-400/60 text-amber-300'
+                        }`}
+                      >
+                        {alertReport.level === 'critico' ? (
+                          <ShieldAlert className="w-4 h-4" />
+                        ) : (
+                          <AlertTriangle className="w-4 h-4" />
+                        )}
+                      </div>
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <strong className="text-xs sm:text-sm font-bold">
+                            {alertReport.headline}
+                          </strong>
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-black uppercase tabular-nums ${
+                              alertReport.level === 'critico'
+                                ? 'bg-[#c0261c] text-white'
+                                : 'bg-amber-500/25 text-amber-200 border border-amber-400/50'
+                            }`}
+                          >
+                            Não ceder · {alertReport.score}/100
+                          </span>
+                        </div>
+                        <p className="text-xs opacity-90 leading-relaxed">
+                          {readOnly ? alertReport.studentGuidance : alertReport.coachAction}
+                        </p>
+                        {alertReport.reasons.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5 pt-0.5">
+                            {alertReport.reasons.map((reason, rIdx) => (
+                              <span
+                                key={rIdx}
+                                className="px-2 py-0.5 rounded-md bg-black/30 border border-white/10 text-[10px] font-semibold"
+                              >
+                                {reason}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
               {!(studentHomeEmbedded && readOnly) && (activeWeek.firstPublishedAt || activeWeek.pub || activeWeek.firstDeliveredAt || (activeWeek.activityLog && activeWeek.activityLog.length > 0)) && (
                 <div
                   className={`${
@@ -11794,42 +12678,92 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                               )}
 
                               {/* Coach Progression Suggestion Banner */}
-                              {x.progressionSuggestion && (
-                                <div className="p-3.5 rounded-xl bg-[#102418] border border-[#34d399]/50 text-base space-y-2">
-                                  <div className="flex flex-wrap items-center justify-between gap-2">
-                                    <strong className="text-[#34d399] font-bold flex items-center gap-1.5">
-                                      <Sparkles className="w-4 h-4 flex-none" />
-                                      <span>Sugestão de Progressão do Treinador</span>
-                                    </strong>
-                                    <span className="text-xs text-[#c2b29d]">
-                                      {formatDateBR(x.progressionSuggestion.date)}
-                                    </span>
-                                  </div>
-                                  <p className="text-[#f2e8d2] text-base leading-relaxed">
-                                    {x.progressionSuggestion.text}
-                                  </p>
-                                  {readOnly &&
-                                    isAccessory &&
-                                    x.progressionSuggestion.suggestedLoadKg &&
-                                    x.progressionSuggestion.suggestedLoadKg > 0 && (
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          handleAdjustAccessoryLoad(
-                                            activeWeekIndex,
-                                            j,
-                                            x.progressionSuggestion!.suggestedLoadKg!
-                                          )
-                                        }
-                                        className="min-h-[48px] px-4 py-2 rounded-xl bg-[#34d399] text-[#0b1f14] font-bold text-sm hover:brightness-110 cursor-pointer"
-                                      >
-                                        Aplicar {x.progressionSuggestion.suggestedLoadKg} kg agora
-                                      </button>
+                              {x.progressionSuggestion && (() => {
+                                const sug = x.progressionSuggestion!;
+                                const sugCat = sug.category
+                                  ? PROGRESSION_CATEGORY_META[sug.category]
+                                  : PROGRESSION_CATEGORY_META.increase_load;
+                                const isApplied = Boolean(sug.appliedAt);
+                                const canApply = Boolean(
+                                  readOnly &&
+                                    ((sug.suggestedLoadKg && sug.suggestedLoadKg > 0) ||
+                                      sug.suggestedReps ||
+                                      (sug.suggestedSets && sug.suggestedSets > 0))
+                                );
+                                return (
+                                  <div className="p-3.5 rounded-xl bg-[#102418] border border-[#34d399]/50 text-base space-y-2">
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                      <div className="flex flex-wrap items-center gap-2">
+                                        <strong className="text-[#34d399] font-bold flex items-center gap-1.5 text-sm sm:text-base">
+                                          <Sparkles className="w-4 h-4 flex-none" />
+                                          <span>Sugestão de Progressão do Treinador</span>
+                                        </strong>
+                                        <span
+                                          className={`px-2 py-0.5 rounded-md border text-[11px] font-bold ${sugCat.badgeBg} ${sugCat.badgeBorder} ${sugCat.textColor}`}
+                                        >
+                                          {sugCat.shortLabel}
+                                        </span>
+                                      </div>
+                                      <span className="text-xs text-[#c2b29d]">
+                                        {formatDateBR(sug.date)}
+                                      </span>
+                                    </div>
+                                    <p className="text-[#f2e8d2] text-sm sm:text-base leading-relaxed">
+                                      {sug.text}
+                                    </p>
+                                    {(sug.suggestedLoadKg || sug.suggestedReps || sug.suggestedSets) && (
+                                      <div className="flex flex-wrap items-center gap-1.5 text-xs tabular-nums">
+                                        {sug.suggestedLoadKg && sug.suggestedLoadKg > 0 && (
+                                          <span className="px-2 py-0.5 rounded-lg bg-[#150c0c] border border-[#34d399]/40 text-[#34d399] font-bold">
+                                            Carga: {sug.suggestedLoadKg} kg
+                                          </span>
+                                        )}
+                                        {sug.suggestedSets && sug.suggestedSets > 0 && (
+                                          <span className="px-2 py-0.5 rounded-lg bg-[#150c0c] border border-[#d9ac3c]/40 text-[#e8c056] font-bold">
+                                            Séries: {sug.suggestedSets}
+                                          </span>
+                                        )}
+                                        {sug.suggestedReps && (
+                                          <span className="px-2 py-0.5 rounded-lg bg-[#150c0c] border border-sky-400/40 text-sky-300 font-bold">
+                                            Reps: {sug.suggestedReps}
+                                          </span>
+                                        )}
+                                      </div>
                                     )}
-                                </div>
-                              )}
+                                    {canApply && (
+                                      <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                                        <button
+                                          type="button"
+                                          disabled={isSavingStudentLoads}
+                                          onClick={() =>
+                                            void handleApplyProgressionSuggestion(
+                                              activeWeekIndex,
+                                              j,
+                                              !isAccessory
+                                            )
+                                          }
+                                          className="min-h-[44px] px-4 py-2 rounded-xl bg-[#34d399] text-[#0b1f14] font-bold text-sm hover:brightness-110 cursor-pointer flex items-center gap-1.5 disabled:opacity-60"
+                                        >
+                                          <CloudUpload className="w-4 h-4" />
+                                          <span>
+                                            {isApplied
+                                              ? 'Reaplicar & Salvar na Nuvem'
+                                              : 'Aplicar sugestão e salvar na nuvem'}
+                                          </span>
+                                        </button>
+                                        {isApplied && (
+                                          <span className="text-xs font-bold text-[#34d399] flex items-center gap-1">
+                                            <CloudCheck className="w-3.5 h-3.5" />
+                                            <span>Aplicada e salva na nuvem</span>
+                                          </span>
+                                        )}
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })()}
 
-                              {/* Student Exercise Monitoring: Carga, Meta de Carga & Execução */}
+                              {/* Student Exercise Monitoring: Carga, Meta de Carga, Execução & Cloud Save */}
                               {readOnly &&
                                 !isMobility &&
                                 (!isCardio || targetLoad > 0 || (x.targetLoadGoal ?? 0) > 0) && (() => {
@@ -11839,7 +12773,16 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                       : targetLoad > 0
                                       ? targetLoad
                                       : 0;
-                                  const currentLoadKg = isAccessory ? x.k || 0 : targetLoad;
+                                  const currentLoadKg = isAccessory
+                                    ? x.k || 0
+                                    : x.actualLoadKg && x.actualLoadKg > 0
+                                    ? x.actualLoadKg
+                                    : targetLoad;
+                                  const hasCustomPercentLoad =
+                                    !isAccessory &&
+                                    typeof x.actualLoadKg === 'number' &&
+                                    x.actualLoadKg > 0 &&
+                                    x.actualLoadKg !== targetLoad;
                                   const hasCustomGoal = Boolean(x.targetLoadGoal && x.targetLoadGoal > 0);
                                   const diffKg =
                                     effectiveGoalKg > 0 && currentLoadKg > 0
@@ -11849,6 +12792,17 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                     effectiveGoalKg > 0 &&
                                     currentLoadKg > 0 &&
                                     currentLoadKg >= effectiveGoalKg;
+                                  const isExerciseLoadPendingCloud = Boolean(
+                                    x.studentLoadUpdatedAt &&
+                                      (!x.studentLoadSyncedAt ||
+                                        x.studentLoadUpdatedAt > x.studentLoadSyncedAt)
+                                  );
+                                  const syncedTimeLabel = x.studentLoadSyncedAt
+                                    ? new Date(x.studentLoadSyncedAt).toLocaleTimeString('pt-BR', {
+                                        hour: '2-digit',
+                                        minute: '2-digit',
+                                      })
+                                    : null;
 
                                   return (
                                     <div className="p-3.5 rounded-xl bg-[#1a100e] border border-[#d9ac3c]/50 space-y-3 text-base">
@@ -11856,17 +12810,34 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                         <div className="flex items-center gap-2">
                                           <SlidersHorizontal className="w-4 h-4 text-[#d9ac3c] flex-none" />
                                           <strong className="text-[#f2e8d2] text-sm sm:text-base font-bold">
-                                            {isAccessory
-                                              ? 'Registro de Carga & Execução'
-                                              : 'Monitoramento & Meta de Carga'}
+                                            Registro de Carga &amp; Execução
                                           </strong>
                                         </div>
-                                        <span className="text-xs text-[#34d399] font-semibold">
-                                          Salvo auto
-                                        </span>
+                                        <div className="flex items-center gap-1.5">
+                                          {isSavingStudentLoads || syncStatus.phase === 'syncing' ? (
+                                            <span className="text-xs text-[#d9ac3c] font-semibold inline-flex items-center gap-1">
+                                              <RefreshCw className="w-3 h-3 animate-spin" />
+                                              <span>Salvando na nuvem...</span>
+                                            </span>
+                                          ) : isExerciseLoadPendingCloud || syncStatus.phase === 'offline' ? (
+                                            <span className="text-xs text-amber-300 font-semibold inline-flex items-center gap-1">
+                                              <CloudUpload className="w-3.5 h-3.5" />
+                                              <span>Pendente de nuvem</span>
+                                            </span>
+                                          ) : (
+                                            <span className="text-xs text-[#34d399] font-semibold inline-flex items-center gap-1 tabular-nums">
+                                              <CloudCheck className="w-3.5 h-3.5" />
+                                              <span>
+                                                {syncedTimeLabel
+                                                  ? `Nuvem ${syncedTimeLabel}`
+                                                  : 'Salvo na nuvem'}
+                                              </span>
+                                            </span>
+                                          )}
+                                        </div>
                                       </div>
 
-                                      {/* Load Monitoring Grid: Actual Load (or %1RM target) + Meta de Carga */}
+                                      {/* Load Monitoring Grid: Actual Load (Accessories & %1RM lifts!) + Meta de Carga */}
                                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
                                         {isAccessory ? (
                                           <div className="space-y-1">
@@ -11884,19 +12855,40 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                           </div>
                                         ) : (
                                           <div className="space-y-1">
-                                            <label className="block text-xs font-bold uppercase tracking-wider text-[#c2b29d]">
-                                              Carga Prescrita ({x.p}% 1RM)
-                                            </label>
-                                            <div className="min-h-[48px] sm:min-h-[40px] bg-[#150c0c] border border-[#3b1b18] rounded-xl px-3 flex items-center justify-between gap-2">
-                                              <span className="text-base sm:text-lg font-bold text-[#f2e8d2] tabular-nums">
-                                                {targetLoad > 0 ? `${targetLoad} kg` : 'Carga livre'}
-                                              </span>
-                                              {resolvedRm.sourceLift && resolvedRm.rm > 0 && (
-                                                <span className="text-[11px] text-[#ab9a86] truncate">
-                                                  Base {resolvedRm.sourceLift}
-                                                </span>
+                                            <div className="flex items-center justify-between gap-2">
+                                              <label className="block text-xs font-bold uppercase tracking-wider text-[#d9ac3c]">
+                                                Carga Realizada ({x.p}% · {targetLoad} kg)
+                                              </label>
+                                              {hasCustomPercentLoad && (
+                                                <button
+                                                  type="button"
+                                                  onClick={() =>
+                                                    handleAdjustStudentPercentLiftLoad(
+                                                      activeWeekIndex,
+                                                      j,
+                                                      undefined
+                                                    )
+                                                  }
+                                                  className="text-[10px] font-semibold text-[#ab9a86] hover:text-[#d9ac3c] underline cursor-pointer"
+                                                >
+                                                  Usar {targetLoad} kg
+                                                </button>
                                               )}
                                             </div>
+                                            <KgInput
+                                              value={currentLoadKg}
+                                              step={studentRoundingStep}
+                                              placeholder={
+                                                targetLoad > 0 ? `${targetLoad}` : 'Carga utilizada'
+                                              }
+                                              onChange={(val) =>
+                                                handleAdjustStudentPercentLiftLoad(
+                                                  activeWeekIndex,
+                                                  j,
+                                                  val > 0 ? val : undefined
+                                                )
+                                              }
+                                            />
                                           </div>
                                         )}
 
@@ -11958,7 +12950,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                               </strong>
                                             </span>
                                           </span>
-                                          {isAccessory && diffKg !== null && (
+                                          {diffKg !== null && (
                                             <span className="font-bold tabular-nums">
                                               {goalReached
                                                 ? diffKg > 0
@@ -11967,64 +12959,85 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                                 : `Faltam ${Math.abs(diffKg)} kg para a meta`}
                                             </span>
                                           )}
-                                          {!isAccessory && hasCustomGoal && targetLoad > 0 && x.targetLoadGoal !== targetLoad && (
-                                            <span className="text-[11px] font-semibold tabular-nums text-[#d9ac3c]">
-                                              {x.targetLoadGoal! > targetLoad
-                                                ? `+${Math.round((x.targetLoadGoal! - targetLoad) * 10) / 10} kg acima do prescrito`
-                                                : `${Math.round((x.targetLoadGoal! - targetLoad) * 10) / 10} kg vs prescrito`}
-                                            </span>
+                                        </div>
+                                      )}
+
+                                      {/* Sets & Reps Adjustments (Available for all exercises) */}
+                                      <div className="grid grid-cols-2 gap-2.5">
+                                        <div className="space-y-1">
+                                          <label className="block text-xs font-bold uppercase tracking-wider text-[#c2b29d]">
+                                            Séries Realizadas
+                                          </label>
+                                          <input
+                                            type="number"
+                                            min={1}
+                                            max={30}
+                                            inputMode="numeric"
+                                            value={x.actualSets ?? setsCount}
+                                            onChange={(e) => {
+                                              const n = parseInt(e.target.value, 10);
+                                              if (Number.isFinite(n) && n > 0) {
+                                                handleUpdateAccessoryDetails(activeWeekIndex, j, {
+                                                  actualSets: n,
+                                                });
+                                              }
+                                            }}
+                                            className="w-full min-h-[48px] sm:min-h-[40px] bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-xl px-3 text-base sm:text-lg font-bold text-[#f2e8d2] text-center tabular-nums focus:outline-none"
+                                          />
+                                        </div>
+
+                                        <div className="space-y-1">
+                                          <label className="block text-xs font-bold uppercase tracking-wider text-[#c2b29d]">
+                                            Repetições
+                                          </label>
+                                          <input
+                                            type="number"
+                                            min={1}
+                                            max={100}
+                                            inputMode="numeric"
+                                            value={x.actualReps ?? repsCount}
+                                            onChange={(e) => {
+                                              const n = parseInt(e.target.value, 10);
+                                              if (Number.isFinite(n) && n > 0) {
+                                                handleUpdateAccessoryDetails(activeWeekIndex, j, {
+                                                  actualReps: n,
+                                                });
+                                              }
+                                            }}
+                                            className="w-full min-h-[48px] sm:min-h-[40px] bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-xl px-3 text-base sm:text-lg font-bold text-[#f2e8d2] text-center tabular-nums focus:outline-none"
+                                          />
+                                        </div>
+                                      </div>
+
+                                      {/* Explicit Cloud Save Action Button */}
+                                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[#3b1b18]/70">
+                                        <span className="text-[11px] text-[#ab9a86]">
+                                          Alterações sincronizam com o painel do treinador na nuvem.
+                                        </span>
+                                        <button
+                                          type="button"
+                                          disabled={isSavingStudentLoads}
+                                          onClick={() => void handleSaveStudentLoadsToCloud()}
+                                          className={`min-h-[42px] px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all disabled:opacity-60 ${
+                                            isExerciseLoadPendingCloud || hasUnsyncedStudentLoads
+                                              ? 'bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] hover:brightness-110 shadow-md'
+                                              : 'bg-[#211312] border border-emerald-500/45 text-emerald-300 hover:border-emerald-400'
+                                          }`}
+                                        >
+                                          {isExerciseLoadPendingCloud || hasUnsyncedStudentLoads ? (
+                                            <CloudUpload className="w-4 h-4" />
+                                          ) : (
+                                            <CloudCheck className="w-4 h-4" />
                                           )}
-                                        </div>
-                                      )}
-
-                                      {/* Sets & Reps Adjustments for Accessory Exercises */}
-                                      {isAccessory && (
-                                        <div className="grid grid-cols-2 gap-2.5">
-                                          <div className="space-y-1">
-                                            <label className="block text-xs font-bold uppercase tracking-wider text-[#c2b29d]">
-                                              Séries
-                                            </label>
-                                            <input
-                                              type="number"
-                                              min={1}
-                                              max={30}
-                                              inputMode="numeric"
-                                              value={x.actualSets ?? setsCount}
-                                              onChange={(e) => {
-                                                const n = parseInt(e.target.value, 10);
-                                                if (Number.isFinite(n) && n > 0) {
-                                                  handleUpdateAccessoryDetails(activeWeekIndex, j, {
-                                                    actualSets: n,
-                                                  });
-                                                }
-                                              }}
-                                              className="w-full min-h-[48px] sm:min-h-[40px] bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-xl px-3 text-base sm:text-lg font-bold text-[#f2e8d2] text-center tabular-nums focus:outline-none"
-                                            />
-                                          </div>
-
-                                          <div className="space-y-1">
-                                            <label className="block text-xs font-bold uppercase tracking-wider text-[#c2b29d]">
-                                              Repetições
-                                            </label>
-                                            <input
-                                              type="number"
-                                              min={1}
-                                              max={100}
-                                              inputMode="numeric"
-                                              value={x.actualReps ?? repsCount}
-                                              onChange={(e) => {
-                                                const n = parseInt(e.target.value, 10);
-                                                if (Number.isFinite(n) && n > 0) {
-                                                  handleUpdateAccessoryDetails(activeWeekIndex, j, {
-                                                    actualReps: n,
-                                                  });
-                                                }
-                                              }}
-                                              className="w-full min-h-[48px] sm:min-h-[40px] bg-[#150c0c] border border-[#3b1b18] focus:border-[#d9ac3c] rounded-xl px-3 text-base sm:text-lg font-bold text-[#f2e8d2] text-center tabular-nums focus:outline-none"
-                                            />
-                                          </div>
-                                        </div>
-                                      )}
+                                          <span>
+                                            {isSavingStudentLoads
+                                              ? 'Salvando na nuvem...'
+                                              : isExerciseLoadPendingCloud || hasUnsyncedStudentLoads
+                                              ? 'Salvar Carga na Nuvem'
+                                              : 'Confirmar na Nuvem'}
+                                          </span>
+                                        </button>
+                                      </div>
                                     </div>
                                   );
                                 })()}
@@ -12969,6 +13982,44 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                 </div>
                               )}
 
+                              {/* Exercise / Methodology Block Fatigue Alert (Anti-Collapse Guard) */}
+                              {(() => {
+                                const exFatigueAlert = analyzeExerciseBlockFatigue(
+                                  x,
+                                  student,
+                                  fatigueOverview.weeksByIndex[activeWeekIndex],
+                                  fatigueOverview.blockByWeekIndex[activeWeekIndex]
+                                );
+                                if (!exFatigueAlert) return null;
+                                return (
+                                  <div
+                                    role="alert"
+                                    className={`p-3 rounded-xl border text-xs flex items-start gap-2.5 ${
+                                      exFatigueAlert.level === 'critico'
+                                        ? 'bg-[#2a0b0a] border-[#c0261c]/80 text-red-100'
+                                        : 'bg-amber-950/40 border-amber-500/55 text-amber-100'
+                                    }`}
+                                  >
+                                    {exFatigueAlert.level === 'critico' ? (
+                                      <ShieldAlert className="w-4 h-4 text-red-300 mt-0.5 flex-none" />
+                                    ) : (
+                                      <AlertTriangle className="w-4 h-4 text-amber-300 mt-0.5 flex-none" />
+                                    )}
+                                    <div className="space-y-0.5 min-w-0">
+                                      <strong className="font-bold block">
+                                        {exFatigueAlert.title}
+                                      </strong>
+                                      <span className="block opacity-95 leading-snug">
+                                        {exFatigueAlert.message}
+                                      </span>
+                                      <span className="block text-[11px] opacity-85">
+                                        💡 {exFatigueAlert.tip}
+                                      </span>
+                                    </div>
+                                  </div>
+                                );
+                              })()}
+
                               {/* Progression Instruction Guidance Box */}
                               {(readOnly ? isCardObsVisible : isCardObsVisible) && (
                                 <div className="p-2.5 rounded-lg bg-[#191210] border border-[#3b1b18] text-xs flex items-start gap-2.5">
@@ -13362,9 +14413,11 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                           studentRoundingStep
                                         )
                                       : null;
+                                  const effectiveActiveLoad =
+                                    x.actualLoadKg && x.actualLoadKg > 0 ? x.actualLoadKg : targetLoad;
                                   const displaySetLoad = waveInfo
-                                    ? waveInfo.kg || targetLoad
-                                    : targetLoad;
+                                    ? waveInfo.kg || effectiveActiveLoad
+                                    : effectiveActiveLoad;
                                   const isTopSetMethodRow =
                                     !isCardio &&
                                     !isMobility &&
@@ -13668,6 +14721,38 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                         </span>
                                       )}
                                     </div>
+
+                                    {(() => {
+                                      const seqFatigue = analyzeExerciseBlockFatigue(
+                                        x,
+                                        student,
+                                        fatigueOverview.weeksByIndex[activeWeekIndex],
+                                        fatigueOverview.blockByWeekIndex[activeWeekIndex]
+                                      );
+                                      if (!seqFatigue) return null;
+                                      return (
+                                        <div
+                                          role="alert"
+                                          className={`px-2.5 py-2 rounded-lg border text-[11px] flex items-start gap-2 ${
+                                            seqFatigue.level === 'critico'
+                                              ? 'bg-[#2a0b0a] border-[#c0261c]/80 text-red-100'
+                                              : 'bg-amber-950/45 border-amber-500/55 text-amber-100'
+                                          }`}
+                                        >
+                                          <AlertTriangle
+                                            className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${
+                                              seqFatigue.level === 'critico'
+                                                ? 'text-red-300'
+                                                : 'text-amber-300'
+                                            }`}
+                                          />
+                                          <span className="leading-snug">
+                                            <strong className="font-bold">Alerta de Fadiga no Bloco:</strong>{' '}
+                                            {seqFatigue.tip}
+                                          </span>
+                                        </div>
+                                      );
+                                    })()}
 
                                     {/* Coach quick-action buttons below working sets to add/configure calculated load sequences */}
                                     {!readOnly && !isCardio && !isMobility && (

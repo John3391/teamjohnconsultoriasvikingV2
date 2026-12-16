@@ -1,5 +1,11 @@
 # Histórico de atualizações
 
+## 2026-12-16 — Cargas na nuvem, monitor de progressão, alertas de fadiga e servidor atualizado
+- **Salvamento em nuvem das cargas editadas pelo aluno**: ajustes de carga em acessórios e exercícios em `%1RM` agora são persistidos automaticamente na nuvem com indicador real de sincronização, histórico (`loadChangeLogs`) e salvamento garantido ao sair do app.
+- **Monitoramento e ideias de progressão para o treinador**: novo painel unificado de progressão com sugestões inteligentes (aumento de carga, repetições, séries, técnica ou deload), histórico de cargas ajustadas pelos alunos e aplicação direta no treino.
+- **Alertas de fadiga por bloco e semana**: avisos visuais nos blocos, semanas, exercícios e tela inicial do aluno para sinalizar acúmulo de fadiga (RPE alto, sobrecarga e risco de ceder) antes de comprometer a performance.
+- **Servidor Express/Vite corrigido e otimizado**: nova rota `/api/status`, bloqueio `404` JSON para `/api/*` (evitando vazamento de código fonte no Vite), cache em memória com escrita atômica, sincronização não-bloqueante no boot, correção do fallback de modelos Gemini em `/api/ai-video-feedback` e modo produção (`npm run start:prod`).
+
 ## 2026-12-14 — Gemini IA por voz no consumo diário e abas mais limpas
 - Integração corrigida com a chave paga da API do Gemini no Vercel (`Gemini_API_Key` / `GEMINI_API_KEY`) e atualização para os modelos atuais (`gemini-3.8-flash`, `gemini-3.5-transcribe` e fallback `gemini-3.5-flash-lite`).
 - Novo atalho direto **“Falar o que Comi (IA)”** na tela inicial do aluno e prévia **Antes → Depois no Consumo Diário** antes de somar calorias e macros do dia.

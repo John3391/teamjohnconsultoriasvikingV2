@@ -102,6 +102,7 @@ function sanitizeStudentForFirestore(
       if (Array.isArray(out.bwLogs) && out.bwLogs.length > 120) out.bwLogs = out.bwLogs.slice(-120);
       if (out.pay && Array.isArray(out.pay.hist) && out.pay.hist.length > 24) out.pay.hist = out.pay.hist.slice(-24);
       if (Array.isArray(out.athleteNotes) && out.athleteNotes.length > 15) out.athleteNotes = out.athleteNotes.slice(0, 15);
+      if (Array.isArray(out.loadChangeLogs) && out.loadChangeLogs.length > 25) out.loadChangeLogs = out.loadChangeLogs.slice(0, 25);
     }
     for (const maxLogs of [500, 250, 100, 50]) {
       if (measureBytes() <= SAFE_UTF8_TARGET) break;

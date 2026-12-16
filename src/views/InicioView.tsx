@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { Student, TeamStore } from '../types';
 import {
   LIFTS,
@@ -34,6 +34,7 @@ import { CumulativeLoadDashboard } from '../components/CumulativeLoadDashboard';
 import { WeeklyCheckpointCard } from '../components/WeeklyCheckpointCard';
 import { StudentPlanSummaryCard } from '../components/StudentPlanSummaryCard';
 import { AthleteNotesSection } from '../components/AthleteNotesSection';
+import { analyzeStudentBlockFatigue } from '../utils/fatigueAndProgression';
 import {
   AlertTriangle,
   Bell,
@@ -96,6 +97,17 @@ export const InicioView: React.FC<InicioViewProps> = ({
   }
 
   const activeWeek = activeWeekIndex >= 0 ? weeks[activeWeekIndex] : null;
+  const activeBlockFatigueAlert = useMemo(() => {
+    if (activeWeekIndex < 0) return null;
+    const overview = analyzeStudentBlockFatigue(student, store.lib || []);
+    const wk = overview.weeksByIndex[activeWeekIndex];
+    const blk = overview.blockByWeekIndex[activeWeekIndex];
+    if (wk?.level === 'critico') return wk;
+    if (blk?.level === 'critico') return blk;
+    if (wk?.level === 'atencao') return wk;
+    if (blk?.level === 'atencao') return blk;
+    return null;
+  }, [student, store.lib, activeWeekIndex]);
 
   // Calculate new published weeks count since student last seen
   const unseenNewCount = weeks.filter(
@@ -372,6 +384,31 @@ export const InicioView: React.FC<InicioViewProps> = ({
         {!activeWeek && (
           <div className="order-2 w-full rounded-xl border border-[#3b1b18] bg-[#150c0c]/70 px-3.5 py-3 text-xs text-[#ab9a86]">
             Aguardando seu treinador publicar o ciclo de treinos.
+          </div>
+        )}
+
+        {activeWeek && activeBlockFatigueAlert && (
+          <div
+            role="alert"
+            className={`order-4 w-full rounded-xl border p-3 flex items-start gap-2.5 text-xs ${
+              activeBlockFatigueAlert.level === 'critico'
+                ? 'bg-[#2a0c0b] border-[#c0261c]/75 text-red-100'
+                : 'bg-amber-950/45 border-amber-500/55 text-amber-100'
+            }`}
+          >
+            <AlertTriangle
+              className={`w-4 h-4 shrink-0 mt-0.5 ${
+                activeBlockFatigueAlert.level === 'critico' ? 'text-red-300' : 'text-amber-300'
+              }`}
+            />
+            <div className="min-w-0 space-y-0.5">
+              <strong className="font-bold block">
+                {activeBlockFatigueAlert.headline}
+              </strong>
+              <p className="text-[11px] opacity-90 leading-snug">
+                {activeBlockFatigueAlert.studentGuidance}
+              </p>
+            </div>
           </div>
         )}
 

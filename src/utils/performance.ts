@@ -296,10 +296,14 @@ export const calculateStudentVolumeSummary = (
 
       const sets = Math.max(1, parsed.setsCount || 1);
       const reps = Math.max(1, parsed.repsOrMinutes || 1);
-      const load = getExerciseLoad(student, x);
+      const prescribedLoad = getExerciseLoad(student, x);
+      const load =
+        typeof x.actualLoadKg === 'number' && Number.isFinite(x.actualLoadKg) && x.actualLoadKg > 0
+          ? x.actualLoadKg
+          : prescribedLoad;
       const muscleGroup = resolveExerciseMuscleGroup(x.n, lib);
 
-      let exPrescribedKg = sets * reps * load;
+      let exPrescribedKg = sets * reps * prescribedLoad;
       let exExecutedKg = 0;
       let exTotalSets = sets;
 
@@ -661,7 +665,11 @@ export const extractUnifiedExerciseSessions = (
       const hasExecution = recordedSetCount > 0 || isCompleted || Boolean(x.ku);
       if (!hasExecution) return;
 
-      const load = getExerciseLoad(student, x);
+      const prescribedLoad = getExerciseLoad(student, x);
+      const load =
+        typeof x.actualLoadKg === 'number' && Number.isFinite(x.actualLoadKg) && x.actualLoadKg > 0
+          ? x.actualLoadKg
+          : prescribedLoad;
       if (load <= 0) return;
 
       const sets = Math.max(1, x.actualSets || parsed.setsCount || 1);

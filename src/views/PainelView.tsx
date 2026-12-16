@@ -60,7 +60,15 @@ import {
   KeyRound,
   Smartphone,
   Search,
+  CloudCheck,
+  Sparkles,
+  ShieldAlert,
 } from 'lucide-react';
+import {
+  analyzeStudentBlockFatigue,
+  collectCloudLoadChanges,
+  generateProgressionIdeasForStudent,
+} from '../utils/fatigueAndProgression';
 
 interface ModalityMeta {
   key: string;
@@ -652,24 +660,43 @@ export const PainelView: React.FC<PainelViewProps> = ({
     return days >= 3;
   });
 
-  // Load updates logged by students
-  const loadUpdates: { date: string; studentName: string; exercise: string; weight: number; week: number }[] = [];
-  students.forEach((s) => {
-    s.weeks.forEach((w, i) => {
-      w.ex.forEach((x) => {
-        if (x.ku) {
-          loadUpdates.push({
-            date: x.ku,
-            studentName: s.name,
-            exercise: x.n,
-            weight: x.k,
-            week: i + 1,
-          });
-        }
+  // Cloud-synced load updates logged by students (supports both accessories & %1RM actual loads)
+  const loadUpdates = useMemo(() => collectCloudLoadChanges(students), [students]);
+
+  // Quick team monitoring counters (progression ideas + block fatigue alerts + unread cloud load saves)
+  const coachMonitoringHighlights = useMemo(() => {
+    const unreadCloudLoads = loadUpdates.filter((u) => !u.seenByCoach).length;
+    let totalIdeas = 0;
+    let loadIdeas = 0;
+    let repIdeas = 0;
+    let deloadIdeas = 0;
+    let fatigueBlocksCount = 0;
+    let criticalBlocksCount = 0;
+
+    students.forEach((s) => {
+      const fatigue = analyzeStudentBlockFatigue(s, store.lib || []);
+      fatigueBlocksCount += fatigue.alertBlocksCount;
+      criticalBlocksCount += fatigue.criticalBlocksCount;
+
+      const ideas = generateProgressionIdeasForStudent(s, store.lib || []);
+      totalIdeas += ideas.length;
+      ideas.forEach((idea) => {
+        if (idea.category === 'increase_load') loadIdeas += 1;
+        else if (idea.category === 'increase_reps') repIdeas += 1;
+        else if (idea.category === 'deload_reduce') deloadIdeas += 1;
       });
     });
-  });
-  loadUpdates.sort((a, b) => (a.date < b.date ? 1 : -1));
+
+    return {
+      unreadCloudLoads,
+      totalIdeas,
+      loadIdeas,
+      repIdeas,
+      deloadIdeas,
+      fatigueBlocksCount,
+      criticalBlocksCount,
+    };
+  }, [students, store.lib, loadUpdates]);
 
   // Upcoming competitions
   const upcomingComps: { date: string; studentName: string; compName: string }[] = [];
@@ -1087,6 +1114,69 @@ export const PainelView: React.FC<PainelViewProps> = ({
         }}
       />
 
+      {/* 0e. Quick Coach Monitoring Highlight: Cloud Loads, Progression Ideas & Block Fatigue Alerts */}
+      {(coachMonitoringHighlights.unreadCloudLoads > 0 ||
+        coachMonitoringHighlights.totalIdeas > 0 ||
+        coachMonitoringHighlights.fatigueBlocksCount > 0) && (
+        <section className="card-viking p-3.5 sm:p-4 border-[#d9ac3c]/50 bg-gradient-to-r from-[#21130d] via-[#170c0c] to-[#130a0a] flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="space-y-1.5 min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <Sparkles className="w-4 h-4 text-[#d9ac3c] shrink-0" />
+              <strong className="font-cinzel text-sm sm:text-base font-bold text-[#d9ac3c]">
+                Radar de Progressão, Cargas na Nuvem &amp; Fadiga nos Blocos
+              </strong>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 text-xs tabular-nums">
+              {coachMonitoringHighlights.unreadCloudLoads > 0 && (
+                <span className="px-2 py-0.5 rounded-lg bg-emerald-500/15 border border-emerald-500/45 text-emerald-300 font-bold inline-flex items-center gap-1">
+                  <CloudCheck className="w-3.5 h-3.5" />
+                  <span>
+                    {coachMonitoringHighlights.unreadCloudLoads} carga(s) salva(s) na nuvem
+                  </span>
+                </span>
+              )}
+              {coachMonitoringHighlights.totalIdeas > 0 && (
+                <span className="px-2 py-0.5 rounded-lg bg-[#d9ac3c]/15 border border-[#d9ac3c]/45 text-[#e8c056] font-bold">
+                  {coachMonitoringHighlights.totalIdeas} ideia(s) de progressão (
+                  {coachMonitoringHighlights.loadIdeas} carga · {coachMonitoringHighlights.repIdeas}{' '}
+                  reps · {coachMonitoringHighlights.deloadIdeas} deload)
+                </span>
+              )}
+              {coachMonitoringHighlights.fatigueBlocksCount > 0 && (
+                <span
+                  className={`px-2 py-0.5 rounded-lg border font-bold inline-flex items-center gap-1 ${
+                    coachMonitoringHighlights.criticalBlocksCount > 0
+                      ? 'bg-[#c0261c]/20 border-[#c0261c]/70 text-red-200'
+                      : 'bg-amber-500/15 border-amber-500/50 text-amber-200'
+                  }`}
+                >
+                  <ShieldAlert className="w-3.5 h-3.5" />
+                  <span>
+                    {coachMonitoringHighlights.fatigueBlocksCount} bloco(s) em alerta de fadiga
+                  </span>
+                </span>
+              )}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setPainelSubTab('agenda');
+              window.setTimeout(() => {
+                document
+                  .getElementById('coach-progression-monitor-anchor')
+                  ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              }, 80);
+            }}
+            className="min-h-[42px] px-4 py-2 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-xs flex items-center justify-center gap-1.5 hover:brightness-110 cursor-pointer shrink-0 shadow-md"
+          >
+            <TrendingUp className="w-4 h-4" />
+            <span>Abrir Monitor de Progressão</span>
+            <ArrowUpRight className="w-3.5 h-3.5" />
+          </button>
+        </section>
+      )}
+
       {/* Sub-Tabs Navigation Bar (Alunos [Gold] | Agenda [Sky] | Análises [Purple]) */}
       <div className="p-1.5 rounded-2xl bg-[#110909] border border-[#3b1b18] grid grid-cols-3 gap-1.5">
         <button
@@ -1128,6 +1218,19 @@ export const PainelView: React.FC<PainelViewProps> = ({
             <span className="sm:hidden">Agenda</span>
             <span className="hidden sm:inline">Agenda & Metas</span>
           </span>
+          {(coachMonitoringHighlights.unreadCloudLoads > 0 ||
+            coachMonitoringHighlights.criticalBlocksCount > 0) && (
+            <span
+              className={`hidden sm:inline-block px-1.5 py-0.2 rounded-full text-[10px] font-bold tabular-nums shrink-0 ${
+                painelSubTab === 'agenda'
+                  ? 'bg-[#38bdf8]/25 text-[#38bdf8]'
+                  : 'bg-emerald-500/20 text-emerald-300'
+              }`}
+            >
+              {coachMonitoringHighlights.unreadCloudLoads +
+                coachMonitoringHighlights.criticalBlocksCount}
+            </span>
+          )}
         </button>
 
         <button
@@ -1816,17 +1919,19 @@ export const PainelView: React.FC<PainelViewProps> = ({
             onOpenMonthlyReport={() => setIsMonthlyReportModalOpen(true)}
           />
 
-          <ProgressionTrackerSection
-            store={filteredStore}
-            onUpdateStore={(nextStore) => onUpdateStore?.(nextStore)}
-            onOpenStudentWorkout={(studentId, weekIndex, tab) => {
-              if (onOpenWorkoutSheet && weekIndex !== undefined && tab) {
-                onOpenWorkoutSheet(studentId, weekIndex, tab);
-              } else {
-                onSelectStudent(studentId, 'per');
-              }
-            }}
-          />
+          <div id="coach-progression-monitor-anchor">
+            <ProgressionTrackerSection
+              store={filteredStore}
+              onUpdateStore={(nextStore) => onUpdateStore?.(nextStore)}
+              onOpenStudentWorkout={(studentId, weekIndex, tab) => {
+                if (onOpenWorkoutSheet && weekIndex !== undefined && tab) {
+                  onOpenWorkoutSheet(studentId, weekIndex, tab);
+                } else {
+                  onSelectStudent(studentId, 'per');
+                }
+              }}
+            />
+          </div>
 
           <CoachMacroGoalsSection
             store={filteredStore}
@@ -1842,26 +1947,48 @@ export const PainelView: React.FC<PainelViewProps> = ({
             >
               {loadUpdates.length > 0 && (
                 <div className="card-viking p-5">
-                  <h3 className="font-cinzel text-base font-bold text-[#d9ac3c] mb-3">
-                    Cargas Atualizadas pelos Alunos
+                  <h3 className="font-cinzel text-base font-bold text-[#d9ac3c] mb-3 flex items-center gap-2">
+                    <CloudCheck className="w-4 h-4 text-emerald-400" />
+                    <span>Cargas Salvas na Nuvem pelos Alunos</span>
                   </h3>
                   <div className="space-y-2">
-                    {loadUpdates.slice(0, 6).map((u, idx) => (
-                      <div
-                        key={idx}
-                        className="p-2.5 rounded-lg bg-[#211312] border border-[#3b1b18] text-xs flex items-center justify-between tabular-nums"
+                    {loadUpdates.slice(0, 6).map((u) => (
+                      <button
+                        type="button"
+                        key={u.id}
+                        onClick={() => {
+                          if (onOpenWorkoutSheet) {
+                            onOpenWorkoutSheet(u.studentId, u.weekIndex, u.tab);
+                          } else {
+                            onSelectStudent(u.studentId, 'per');
+                          }
+                        }}
+                        className="w-full text-left p-2.5 rounded-lg bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c]/60 text-xs flex items-center justify-between gap-2 tabular-nums transition-colors cursor-pointer"
                       >
-                        <div>
-                          <strong className="text-[#f2e8d2] block">{u.studentName}</strong>
-                          <span className="text-[#ab9a86]">{u.exercise}</span>
+                        <div className="min-w-0">
+                          <strong className="text-[#f2e8d2] block truncate">{u.studentName}</strong>
+                          <span className="text-[#ab9a86] block truncate">{u.exerciseName}</span>
                         </div>
-                        <div className="text-right">
-                          <span className="text-[#d9ac3c] font-bold block">{u.weight} kg</span>
+                        <div className="text-right shrink-0">
+                          <span className="text-[#d9ac3c] font-bold block">
+                            {u.previousLoadKg > 0 && u.previousLoadKg !== u.newLoadKg
+                              ? `${u.previousLoadKg} → ${u.newLoadKg} kg`
+                              : `${u.newLoadKg} kg`}
+                          </span>
                           <span className="text-[10px] text-[#ab9a86]">
-                            S{u.week} · {formatDateBR(u.date.slice(0, 10))}
+                            S{u.weekIndex + 1} · {formatDateBR(u.updatedAt.slice(0, 10))}
+                            {u.deltaKg !== 0 ? (
+                              <strong
+                                className={`ml-1 ${
+                                  u.deltaKg > 0 ? 'text-emerald-400' : 'text-red-400'
+                                }`}
+                              >
+                                ({u.deltaKg > 0 ? `+${u.deltaKg}` : u.deltaKg} kg)
+                              </strong>
+                            ) : null}
                           </span>
                         </div>
-                      </div>
+                      </button>
                     ))}
                   </div>
                 </div>

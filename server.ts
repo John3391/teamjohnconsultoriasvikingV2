@@ -31,11 +31,20 @@ import { processAiMealLog } from './api/_lib/aiMealParser';
 import { processAiDecisionTriage } from './api/_lib/aiDecisionTriage';
 import { transcribeAudioWithGemini } from './api/_lib/aiTranscribeAudio';
 import { generateVideoWithOmni } from './api/_lib/aiVideoGenerator';
-import { formatGeminiApiError, getGeminiClient } from './api/_lib/geminiClient';
+import {
+  GEMINI_FALLBACK_MODELS,
+  formatGeminiApiError,
+  runWithGeminiModelFallback,
+} from './api/_lib/geminiClient';
 
 const execFileAsync = promisify(execFile);
 
-dotenv.config();
+for (const envFile of ['.env.local', '.env']) {
+  const envPath = path.resolve(process.cwd(), envFile);
+  if (fs.existsSync(envPath)) {
+    dotenv.config({ path: envPath, override: false });
+  }
+}
 
 const CHAT_UPLOADS_DIR = path.resolve(process.cwd(), 'uploads', 'chat');
 const AI_VIDEOS_DIR = path.resolve(process.cwd(), 'uploads', 'ai-videos');
@@ -56,6 +65,162 @@ async function startServer() {
   const app = express();
   const httpServer = http.createServer(app);
   const port = Number(process.env.PORT) || 3000;
+  const host = process.env.HOST || '0.0.0.0';
+  const isProduction =
+    process.env.NODE_ENV === 'production' || process.argv.includes('--prod');
+
+  app.disable('x-powered-by');
+
+  // Shared CORS / preflight and no-store cache headers for API endpoints
+  app.use('/api', (req, res, next) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
+    res.setHeader(
+      'Access-Control-Allow-Headers',
+      'Content-Type, Authorization, Range, X-File-Name, X-Media-Kind, X-Actor-Role, X-Student-Id'
+    );
+    if (req.method === 'OPTIONS') {
+      return res.sendStatus(204);
+    }
+    if (!req.path.startsWith('/chat/media') && !req.path.startsWith('/ai-videos')) {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    }
+    next();
+  });
+
+  // mtime+size-aware JSON file cache to prevent repeated synchronous 5MB+ disk reads on Windows/OneDrive
+  const jsonFileCache = new Map<string, { mtimeMs: number; size: number; data: any }>();
+
+  const readJsonFileCached = <T>(filePath: string, fallback: T): T => {
+    try {
+      const stat = fs.statSync(filePath);
+      const cached = jsonFileCache.get(filePath);
+      if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+        return cached.data as T;
+      }
+      const raw = fs.readFileSync(filePath, 'utf-8');
+      const parsed = JSON.parse(raw);
+      jsonFileCache.set(filePath, { mtimeMs: stat.mtimeMs, size: stat.size, data: parsed });
+      return parsed as T;
+    } catch {
+      return fallback;
+    }
+  };
+
+  const writeJsonFileAtomic = (filePath: string, data: any): void => {
+    const serialized = JSON.stringify(data);
+    const tmpPath = `${filePath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+    try {
+      fs.writeFileSync(tmpPath, serialized, 'utf-8');
+      try {
+        fs.renameSync(tmpPath, filePath);
+      } catch {
+        // Fallback for Windows/OneDrive file locking during rename
+        fs.writeFileSync(filePath, serialized, 'utf-8');
+        try {
+          if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+        } catch {}
+      }
+    } catch {
+      try {
+        if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+      } catch {}
+      fs.writeFileSync(filePath, serialized, 'utf-8');
+    }
+    try {
+      const stat = fs.statSync(filePath);
+      jsonFileCache.set(filePath, { mtimeMs: stat.mtimeMs, size: stat.size, data });
+    } catch {
+      jsonFileCache.delete(filePath);
+    }
+  };
+
+  const raceWithSoftTimeout = async <T>(
+    promise: Promise<T>,
+    timeoutMs: number
+  ): Promise<{ timedOut: boolean; value: T | null }> => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    try {
+      return await Promise.race([
+        promise.then((value) => ({ timedOut: false, value })),
+        new Promise<{ timedOut: boolean; value: T | null }>((resolve) => {
+          timer = setTimeout(() => resolve({ timedOut: true, value: null }), timeoutMs);
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  };
+
+  const backupMetaCache = new Map<
+    string,
+    { mtimeMs: number; size: number; studentCount: number; totalWeeks: number }
+  >();
+  let latestAutoBackupCache: {
+    filename: string;
+    mtimeMs: number;
+    size: number;
+    data: Record<string, any>;
+  } | null = null;
+
+  const inspectBackupFileMeta = (filePath: string, filename: string) => {
+    const stat = fs.statSync(filePath);
+    const cached = backupMetaCache.get(filename);
+    if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+      return {
+        filename,
+        sizeBytes: stat.size,
+        mtime: stat.mtime.toISOString(),
+        studentCount: cached.studentCount,
+        totalWeeks: cached.totalWeeks,
+      };
+    }
+    let studentCount = 0;
+    let totalWeeks = 0;
+    try {
+      const parsed = JSON.parse(fs.readFileSync(filePath, 'utf-8'));
+      const students = Array.isArray(parsed?.students) ? parsed.students : [];
+      studentCount = students.length;
+      totalWeeks = students.reduce(
+        (total: number, student: any) =>
+          total + (Array.isArray(student?.weeks) ? student.weeks.length : 0),
+        0
+      );
+    } catch {}
+    backupMetaCache.set(filename, {
+      mtimeMs: stat.mtimeMs,
+      size: stat.size,
+      studentCount,
+      totalWeeks,
+    });
+    return {
+      filename,
+      sizeBytes: stat.size,
+      mtime: stat.mtime.toISOString(),
+      studentCount,
+      totalWeeks,
+    };
+  };
+
+  const getBackupHistoryList = (limit: number) => {
+    if (!fs.existsSync(UPLOADS_BACKUPS_DIR)) return [];
+    const files = fs.readdirSync(UPLOADS_BACKUPS_DIR).filter((file) => file.endsWith('.json'));
+    const existingSet = new Set(files);
+    for (const key of backupMetaCache.keys()) {
+      if (!existingSet.has(key)) backupMetaCache.delete(key);
+    }
+    return files
+      .map((filename) => {
+        try {
+          return inspectBackupFileMeta(path.resolve(UPLOADS_BACKUPS_DIR, filename), filename);
+        } catch {
+          return null;
+        }
+      })
+      .filter((item): item is NonNullable<typeof item> => Boolean(item))
+      .sort((a, b) => b.mtime.localeCompare(a.mtime))
+      .slice(0, limit);
+  };
 
   const videoCompatInFlight = new Map<string, Promise<string>>();
   const pendingBackupUploads = new Map<
@@ -968,8 +1133,6 @@ async function startServer() {
         });
       }
 
-      const ai = getGeminiClient();
-
       const cleanFrameBase64 =
         typeof frameBase64 === 'string' && frameBase64.trim().length > 50
           ? frameBase64.replace(/^data:[^;]+;base64,/, '').trim()
@@ -1017,46 +1180,52 @@ ${
         : textPrompt;
 
       const maxAttempts = 3;
-      let response: Awaited<ReturnType<typeof ai.models.generateContent>> | null = null;
+      let response: any = null;
       let lastErr: any = null;
 
       for (let attempt = 1; attempt <= maxAttempts; attempt++) {
         try {
-          response = await ai.models.generateContent({
-            model: 'gemini-4-hydrogen',
-            contents,
-            config: {
-              systemInstruction,
-              responseMimeType: 'application/json',
-              responseSchema: {
-                type: Type.OBJECT,
-                properties: {
-                  postura: {
-                    type: Type.STRING,
-                    description: 'Correções básicas de postura, setup, bracing e alinhamento.',
-                  },
-                  profundidade: {
-                    type: Type.STRING,
-                    description: 'Correções básicas de profundidade, amplitude e controle no ponto inferior.',
-                  },
-                  trajetoria: {
-                    type: Type.STRING,
-                    description: 'Correções básicas de trajetória da barra/carga e simetria de movimento.',
-                  },
-                  checklist: {
-                    type: Type.ARRAY,
-                    items: { type: Type.STRING },
-                    description: 'Lista com 3 pontos rápidos de atenção durante a revisão do vídeo.',
-                  },
-                  resumoChat: {
-                    type: Type.STRING,
-                    description: 'Mensagem curta e clara em Português pronta para responder ao aluno no chat.',
+          const { result } = await runWithGeminiModelFallback(
+            GEMINI_FALLBACK_MODELS,
+            undefined,
+            (ai, model) =>
+              ai.models.generateContent({
+                model,
+                contents,
+                config: {
+                  systemInstruction,
+                  responseMimeType: 'application/json',
+                  responseSchema: {
+                    type: Type.OBJECT,
+                    properties: {
+                      postura: {
+                        type: Type.STRING,
+                        description: 'Correções básicas de postura, setup, bracing e alinhamento.',
+                      },
+                      profundidade: {
+                        type: Type.STRING,
+                        description: 'Correções básicas de profundidade, amplitude e controle no ponto inferior.',
+                      },
+                      trajetoria: {
+                        type: Type.STRING,
+                        description: 'Correções básicas de trajetória da barra/carga e simetria de movimento.',
+                      },
+                      checklist: {
+                        type: Type.ARRAY,
+                        items: { type: Type.STRING },
+                        description: 'Lista com 3 pontos rápidos de atenção durante a revisão do vídeo.',
+                      },
+                      resumoChat: {
+                        type: Type.STRING,
+                        description: 'Mensagem curta e clara em Português pronta para responder ao aluno no chat.',
+                      },
+                    },
+                    required: ['postura', 'profundidade', 'trajetoria', 'checklist', 'resumoChat'],
                   },
                 },
-                required: ['postura', 'profundidade', 'trajetoria', 'checklist', 'resumoChat'],
-              },
-            },
-          });
+              })
+          );
+          response = result;
           break;
         } catch (err: any) {
           lastErr = err;
@@ -1114,38 +1283,31 @@ ${
 
   // Nutrition & Meal Tracking REST API
   const readMealsStore = (): Record<string, MealEntry[]> => {
-    try {
-      if (fs.existsSync(NUTRITION_STORE_FILE)) {
-        const raw = fs.readFileSync(NUTRITION_STORE_FILE, 'utf8');
-        const parsed = JSON.parse(raw);
-        if (parsed && typeof parsed === 'object') return parsed;
-      }
-    } catch {}
-    return {};
+    const raw = readJsonFileCached<Record<string, MealEntry[]> | null>(NUTRITION_STORE_FILE, null);
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+    const copy: Record<string, MealEntry[]> = {};
+    for (const [k, v] of Object.entries(raw)) {
+      copy[k] = Array.isArray(v) ? [...v] : [];
+    }
+    return copy;
   };
 
   const writeMealsStore = (data: Record<string, MealEntry[]>) => {
     try {
-      fs.writeFileSync(NUTRITION_STORE_FILE, JSON.stringify(data, null, 2));
+      writeJsonFileAtomic(NUTRITION_STORE_FILE, data);
     } catch (e) {
       console.error('Failed persisting nutrition_meals.json:', e);
     }
   };
 
   const readCustomFoods = (): FoodItem[] => {
-    try {
-      if (fs.existsSync(CUSTOM_FOODS_FILE)) {
-        const raw = fs.readFileSync(CUSTOM_FOODS_FILE, 'utf8');
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) return parsed;
-      }
-    } catch {}
-    return [];
+    const parsed = readJsonFileCached<FoodItem[] | null>(CUSTOM_FOODS_FILE, null);
+    return Array.isArray(parsed) ? [...parsed] : [];
   };
 
   const writeCustomFoods = (items: FoodItem[]) => {
     try {
-      fs.writeFileSync(CUSTOM_FOODS_FILE, JSON.stringify(items, null, 2));
+      writeJsonFileAtomic(CUSTOM_FOODS_FILE, items);
     } catch (e) {
       console.error('Failed persisting custom_foods.json:', e);
     }
@@ -1155,21 +1317,18 @@ ${
     string,
     { studentId: string; dietPlan: StudentDietPlan; updatedAt: string }
   > => {
-    try {
-      if (fs.existsSync(DIET_PLANS_FILE)) {
-        const raw = fs.readFileSync(DIET_PLANS_FILE, 'utf8');
-        const parsed = JSON.parse(raw);
-        if (parsed && typeof parsed === 'object') return parsed;
-      }
-    } catch {}
-    return {};
+    const parsed = readJsonFileCached<Record<
+      string,
+      { studentId: string; dietPlan: StudentDietPlan; updatedAt: string }
+    > | null>(DIET_PLANS_FILE, null);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? { ...parsed } : {};
   };
 
   const writeDietPlansStore = (
     data: Record<string, { studentId: string; dietPlan: StudentDietPlan; updatedAt: string }>
   ) => {
     try {
-      fs.writeFileSync(DIET_PLANS_FILE, JSON.stringify(data, null, 2));
+      writeJsonFileAtomic(DIET_PLANS_FILE, data);
     } catch (e) {
       console.error('Failed persisting diet_plans.json:', e);
     }
@@ -1292,30 +1451,7 @@ ${
         return res.status(405).json({ error: 'Método não permitido.' });
       }
       try {
-        const files = fs.readdirSync(UPLOADS_BACKUPS_DIR).filter((file) => file.endsWith('.json'));
-        const backups = files
-          .map((filename) => {
-            const filePath = path.resolve(UPLOADS_BACKUPS_DIR, filename);
-            const stat = fs.statSync(filePath);
-            let parsed: any = {};
-            try {
-              parsed = JSON.parse(fs.readFileSync(filePath, 'utf-8'));
-            } catch {}
-            const students = Array.isArray(parsed?.students) ? parsed.students : [];
-            return {
-              filename,
-              sizeBytes: stat.size,
-              mtime: stat.mtime.toISOString(),
-              studentCount: students.length,
-              totalWeeks: students.reduce(
-                (total: number, student: any) =>
-                  total + (Array.isArray(student?.weeks) ? student.weeks.length : 0),
-                0
-              ),
-            };
-          })
-          .sort((a, b) => b.mtime.localeCompare(a.mtime))
-          .slice(0, 30);
+        const backups = getBackupHistoryList(30);
         res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
         return res.json({ ok: true, backups });
       } catch (err: any) {
@@ -1402,10 +1538,11 @@ ${
           upload.filename.includes('_snapshot_')
             ? path.resolve(UPLOADS_BACKUPS_DIR, upload.filename)
             : dailyPath;
-        fs.writeFileSync(outputPath, JSON.stringify(storeData, null, 2));
+        writeJsonFileAtomic(outputPath, storeData);
         if (outputPath !== dailyPath) {
-          fs.writeFileSync(dailyPath, JSON.stringify(storeData, null, 2));
+          writeJsonFileAtomic(dailyPath, storeData);
         }
+        latestAutoBackupCache = null;
         pendingBackupUploads.delete(id);
         return res.json({
           ok: true,
@@ -1438,8 +1575,8 @@ ${
         const filename = snapshot
           ? `backup_snapshot_${backupDate}_${time}_${crypto.randomBytes(4).toString('hex')}.json`
           : `backup_auto_${backupDate}.json`;
-        const serialized = JSON.stringify(storeData, null, 2);
-        fs.writeFileSync(path.resolve(UPLOADS_BACKUPS_DIR, filename), serialized);
+        writeJsonFileAtomic(path.resolve(UPLOADS_BACKUPS_DIR, filename), storeData);
+        latestAutoBackupCache = null;
         return res.json({
           ok: true,
           date: backupDate,
@@ -1490,6 +1627,8 @@ ${
       }
       const filePath = path.resolve(UPLOADS_BACKUPS_DIR, filename);
       if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+      backupMetaCache.delete(filename);
+      if (latestAutoBackupCache?.filename === filename) latestAutoBackupCache = null;
       return res.json({ ok: true, filename });
     }
 
@@ -1521,15 +1660,15 @@ ${
           }
         } catch {}
       }
-      const serialized = JSON.stringify(storeData, null, 2);
-      fs.writeFileSync(filePath, serialized);
+      writeJsonFileAtomic(filePath, storeData);
+      latestAutoBackupCache = null;
 
       let targetFilename = `backup_auto_${todayStr}.json`;
       if (snapshot) {
         const now = new Date();
         const hhmmss = `${String(now.getHours()).padStart(2, '0')}-${String(now.getMinutes()).padStart(2, '0')}-${String(now.getSeconds()).padStart(2, '0')}`;
         targetFilename = `backup_snapshot_${todayStr}_${hhmmss}.json`;
-        fs.writeFileSync(path.resolve(UPLOADS_BACKUPS_DIR, targetFilename), serialized);
+        writeJsonFileAtomic(path.resolve(UPLOADS_BACKUPS_DIR, targetFilename), storeData);
       }
 
       try {
@@ -1555,43 +1694,10 @@ ${
     }
   });
 
-  app.get('/api/backups/history', (req, res) => {
+  app.get('/api/backups/history', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     try {
-      if (!fs.existsSync(UPLOADS_BACKUPS_DIR)) {
-        return res.json({ ok: true, backups: [] });
-      }
-      const files = fs.readdirSync(UPLOADS_BACKUPS_DIR).filter((f) => f.endsWith('.json'));
-      const list = files.map((filename) => {
-        const filePath = path.resolve(UPLOADS_BACKUPS_DIR, filename);
-        try {
-          const stat = fs.statSync(filePath);
-          let studentCount = 0;
-          let totalWeeks = 0;
-          try {
-            const raw = fs.readFileSync(filePath, 'utf-8');
-            const parsed = JSON.parse(raw);
-            if (Array.isArray(parsed?.students)) {
-              studentCount = parsed.students.length;
-              parsed.students.forEach((s: any) => {
-                if (Array.isArray(s?.weeks)) totalWeeks += s.weeks.length;
-              });
-            }
-          } catch {}
-          return {
-            filename,
-            sizeBytes: stat.size,
-            mtime: stat.mtime.toISOString(),
-            studentCount,
-            totalWeeks,
-          };
-        } catch {
-          return null;
-        }
-      }).filter(Boolean);
-
-      list.sort((a, b) => String(b!.mtime).localeCompare(String(a!.mtime)));
-      res.json({ ok: true, backups: list.slice(0, 20) });
+      res.json({ ok: true, backups: getBackupHistoryList(20) });
     } catch (err: any) {
       res.status(500).json({ ok: false, error: err?.message || 'Erro ao listar histórico de backups.' });
     }
@@ -1623,6 +1729,8 @@ ${
       if (fs.existsSync(filePath)) {
         fs.unlinkSync(filePath);
       }
+      backupMetaCache.delete(filename);
+      if (latestAutoBackupCache?.filename === filename) latestAutoBackupCache = null;
       res.json({ ok: true, filename });
     } catch (err: any) {
       res.status(500).json({ error: err?.message || 'Erro ao excluir arquivo de backup.' });
@@ -1630,95 +1738,74 @@ ${
   });
 
   const readStudentsStore = (): Record<string, { student: any; updatedAt: string }> => {
-    try {
-      if (fs.existsSync(STUDENTS_STORE_FILE)) {
-        const raw = fs.readFileSync(STUDENTS_STORE_FILE, 'utf-8');
-        return JSON.parse(raw);
-      }
-    } catch {}
-    return {};
+    const parsed = readJsonFileCached<Record<string, { student: any; updatedAt: string }> | null>(
+      STUDENTS_STORE_FILE,
+      null
+    );
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? { ...parsed } : {};
   };
 
   const writeStudentsStore = (data: Record<string, { student: any; updatedAt: string }>) => {
     try {
-      fs.writeFileSync(STUDENTS_STORE_FILE, JSON.stringify(data, null, 2));
+      writeJsonFileAtomic(STUDENTS_STORE_FILE, data);
     } catch (e) {
       console.error('Failed persisting students_cache.json:', e);
     }
   };
 
   const readPendingStudentsStore = (): Record<string, any> => {
-    try {
-      if (fs.existsSync(PENDING_STUDENTS_STORE_FILE)) {
-        const raw = fs.readFileSync(PENDING_STUDENTS_STORE_FILE, 'utf-8');
-        return JSON.parse(raw);
-      }
-    } catch {}
-    return {};
+    const parsed = readJsonFileCached<Record<string, any> | null>(
+      PENDING_STUDENTS_STORE_FILE,
+      null
+    );
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? { ...parsed } : {};
   };
 
   const writePendingStudentsStore = (data: Record<string, any>) => {
     try {
-      fs.writeFileSync(PENDING_STUDENTS_STORE_FILE, JSON.stringify(data, null, 2));
+      writeJsonFileAtomic(PENDING_STUDENTS_STORE_FILE, data);
     } catch (e) {
       console.error('Failed persisting pending_students_cache.json:', e);
     }
   };
 
   const readMainStoreCache = (): Record<string, any> | null => {
-    try {
-      if (fs.existsSync(MAIN_STORE_FILE)) {
-        const raw = fs.readFileSync(MAIN_STORE_FILE, 'utf-8');
-        const parsed = JSON.parse(raw);
-        if (parsed && typeof parsed === 'object') return parsed;
-      }
-    } catch {}
-    return null;
+    const parsed = readJsonFileCached<Record<string, any> | null>(MAIN_STORE_FILE, null);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? { ...parsed } : null;
   };
 
   const writeMainStoreCache = (data: Record<string, any>) => {
     try {
-      fs.writeFileSync(MAIN_STORE_FILE, JSON.stringify(data, null, 2));
+      writeJsonFileAtomic(MAIN_STORE_FILE, data);
     } catch (e) {
       console.error('Failed persisting main_store_cache.json:', e);
     }
   };
 
   const readChatMessagesStore = (): any[] => {
-    try {
-      if (fs.existsSync(CHAT_MESSAGES_FILE)) {
-        const raw = fs.readFileSync(CHAT_MESSAGES_FILE, 'utf-8');
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) return parsed;
-      }
-    } catch {}
-    return [];
+    const parsed = readJsonFileCached<any[] | null>(CHAT_MESSAGES_FILE, null);
+    return Array.isArray(parsed) ? [...parsed] : [];
   };
 
   const writeChatMessagesStore = (msgs: any[]) => {
     try {
-      fs.writeFileSync(CHAT_MESSAGES_FILE, JSON.stringify(msgs.slice(-2000), null, 2));
+      writeJsonFileAtomic(CHAT_MESSAGES_FILE, msgs.slice(-2000));
     } catch (e) {
       console.error('Failed persisting chat_messages.json:', e);
     }
   };
 
   const readDeletedStudentIds = (): Set<string> => {
-    try {
-      if (fs.existsSync(DELETED_STUDENTS_FILE)) {
-        const raw = fs.readFileSync(DELETED_STUDENTS_FILE, 'utf-8');
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) {
-          return new Set(parsed.map((id) => String(id || '').trim()).filter(Boolean));
-        }
-      }
-    } catch {}
+    const parsed = readJsonFileCached<string[] | null>(DELETED_STUDENTS_FILE, null);
+    if (Array.isArray(parsed)) {
+      return new Set(parsed.map((id) => String(id || '').trim()).filter(Boolean));
+    }
     return new Set();
   };
 
   const writeDeletedStudentIds = (ids: Set<string>) => {
     try {
-      fs.writeFileSync(DELETED_STUDENTS_FILE, JSON.stringify(Array.from(ids).sort(), null, 2));
+      writeJsonFileAtomic(DELETED_STUDENTS_FILE, Array.from(ids).sort());
     } catch (e) {
       console.error('Failed persisting deleted_students_cache.json:', e);
     }
@@ -1750,9 +1837,36 @@ ${
         });
       for (const file of files) {
         try {
-          const raw = fs.readFileSync(path.resolve(UPLOADS_BACKUPS_DIR, file), 'utf-8');
+          const filePath = path.resolve(UPLOADS_BACKUPS_DIR, file);
+          const stat = fs.statSync(filePath);
+          if (
+            latestAutoBackupCache &&
+            latestAutoBackupCache.filename === file &&
+            latestAutoBackupCache.mtimeMs === stat.mtimeMs &&
+            latestAutoBackupCache.size === stat.size
+          ) {
+            return latestAutoBackupCache.data;
+          }
+          const raw = fs.readFileSync(filePath, 'utf-8');
           const parsed = JSON.parse(raw);
           if (parsed && typeof parsed === 'object' && Array.isArray(parsed.students)) {
+            latestAutoBackupCache = {
+              filename: file,
+              mtimeMs: stat.mtimeMs,
+              size: stat.size,
+              data: parsed,
+            };
+            const totalWeeks = parsed.students.reduce(
+              (total: number, student: any) =>
+                total + (Array.isArray(student?.weeks) ? student.weeks.length : 0),
+              0
+            );
+            backupMetaCache.set(file, {
+              mtimeMs: stat.mtimeMs,
+              size: stat.size,
+              studentCount: parsed.students.length,
+              totalWeeks,
+            });
             return parsed;
           }
         } catch {}
@@ -2097,6 +2211,53 @@ ${
   const isSafeEntityId = (val: string) =>
     Boolean(val) && val.length <= 128 && !val.includes('..') && !val.includes('/') && !val.includes('\\');
 
+  let lastFullSyncFirestoreSucceeded = false;
+
+  app.get('/api/status', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    const action = String(_req.query.action || '').trim();
+    try {
+      if (action === 'storage') {
+        return res.json({
+          ok: true,
+          backend: hasKvConfigured() ? 'vercel-kv' : 'firestore',
+          runtime: 'express-server',
+          localCache: Boolean(readMainStoreCache()),
+        });
+      }
+
+      if (action === 'quota') {
+        return res.json({
+          ok: true,
+          quotaUsage: getServerFirestoreQuotaUsage(),
+        });
+      }
+
+      const cfg = getFirebaseRestConfig();
+      const mainCached = readMainStoreCache();
+      return res.json({
+        ok: true,
+        status: 'ok',
+        uptime: process.uptime(),
+        service: 'Team John Consultorias Server',
+        runtime: 'express-server',
+        firestoreConfigured: Boolean(cfg.projectId && cfg.apiKey),
+        databaseId: cfg.firestoreDatabaseId,
+        kvConfigured: hasKvConfigured(),
+        firestoreReachable: lastFullSyncFirestoreSucceeded,
+        cacheSource: mainCached ? 'express-cache' : 'none',
+        quotaExceeded: false,
+        quotaUsage: getServerFirestoreQuotaUsage(),
+        timestamp: new Date().toISOString(),
+      });
+    } catch (err: any) {
+      return res.status(500).json({
+        ok: false,
+        error: err?.message || 'Erro ao consultar o status do servidor.',
+      });
+    }
+  });
+
   app.get('/api/health', async (_req, res) => {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     try {
@@ -2111,7 +2272,7 @@ ${
         firestoreConfigured: Boolean(cfg.projectId && cfg.apiKey),
         databaseId: cfg.firestoreDatabaseId,
         kvConfigured: hasKvConfigured(),
-        firestoreReachable: false,
+        firestoreReachable: lastFullSyncFirestoreSucceeded,
         cacheSource: mainCached ? 'express-cache' : 'none',
         quotaExceeded: false,
         timestamp: new Date().toISOString(),
@@ -2382,6 +2543,7 @@ ${
         if (Array.isArray(out.bwLogs) && out.bwLogs.length > 120) out.bwLogs = out.bwLogs.slice(-120);
         if (out.pay && Array.isArray(out.pay.hist) && out.pay.hist.length > 24) out.pay.hist = out.pay.hist.slice(-24);
         if (Array.isArray(out.athleteNotes) && out.athleteNotes.length > 15) out.athleteNotes = out.athleteNotes.slice(0, 15);
+        if (Array.isArray(out.loadChangeLogs) && out.loadChangeLogs.length > 25) out.loadChangeLogs = out.loadChangeLogs.slice(0, 25);
       }
       for (const maxLogs of [500, 250, 100, 50]) {
         if (measureBytes() <= SAFE_UTF8_TARGET) break;
@@ -2468,6 +2630,16 @@ ${
   };
 
   let lastFullSyncFirestoreReadAt = 0;
+  const WARM_CACHE_REMOTE_SOFT_TIMEOUT_MS = 900;
+  const REMOTE_OFFLINE_BACKOFF_MS = 60_000;
+  let inFlightFullSyncRemote: Promise<
+    [
+      Awaited<ReturnType<typeof listCollectionWithCache<Record<string, any>>>>,
+      Awaited<ReturnType<typeof listCollectionWithCache<Record<string, any>>>>,
+      Awaited<ReturnType<typeof listCollectionWithCache<Record<string, any>>>>,
+      Awaited<ReturnType<typeof listCollectionWithCache<Record<string, any>>>>,
+    ]
+  > | null = null;
 
   app.get('/api/sync', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
@@ -2570,10 +2742,10 @@ ${
       }
 
       const FULL_SYNC_FIRESTORE_TTL_MS = 1_800_000;
+      const hasWarmLocalCache = Boolean(diskMainStore && Object.keys(localStore).length > 0);
       const shouldQueryFirestoreCollections =
         fresh ||
-        !diskMainStore ||
-        Object.keys(localStore).length === 0 ||
+        !hasWarmLocalCache ||
         Date.now() - lastFullSyncFirestoreReadAt > FULL_SYNC_FIRESTORE_TTL_MS;
 
       const prevFullSyncReadAt = lastFullSyncFirestoreReadAt;
@@ -2589,8 +2761,9 @@ ${
         quotaExceeded: false,
       };
 
-      const [studentsRes, pendingRes, exerciseLibRes, templatesRes] = shouldQueryFirestoreCollections
-        ? await Promise.all([
+      const startFullSyncFetch = () => {
+        if (!inFlightFullSyncRemote || fresh) {
+          const fetchPromise = Promise.all([
             listCollectionWithCache<Record<string, any>>('students', {
               bypassMemory: fresh,
             }),
@@ -2603,17 +2776,89 @@ ${
             listCollectionWithCache<Record<string, any>>('workout_templates', {
               bypassMemory: fresh,
             }),
-          ])
-        : [emptyCacheColRes, emptyCacheColRes, emptyCacheColRes, emptyCacheColRes];
+          ]);
+          inFlightFullSyncRemote = fetchPromise;
+          fetchPromise
+            .then(([stR, pR, libR, tplR]) => {
+              const anyQuota = Boolean(
+                stR.quotaExceeded || pR.quotaExceeded || libR.quotaExceeded || tplR.quotaExceeded
+              );
+              const anyFirestoreOk =
+                (stR.ok && stR.source === 'firestore') ||
+                (pR.ok && pR.source === 'firestore') ||
+                (libR.ok && libR.source === 'firestore') ||
+                (tplR.ok && tplR.source === 'firestore');
+              if (anyFirestoreOk) {
+                lastFullSyncFirestoreSucceeded = true;
+              }
+              if (anyQuota) {
+                lastFullSyncFirestoreReadAt = prevFullSyncReadAt;
+              } else if (!stR.ok && !pR.ok && !libR.ok && !tplR.ok) {
+                // Network/offline error: back off 60s before retrying automatically
+                lastFullSyncFirestoreReadAt =
+                  Date.now() - Math.max(0, FULL_SYNC_FIRESTORE_TTL_MS - REMOTE_OFFLINE_BACKOFF_MS);
+              }
+              // Hydrate newer remote student docs into Express local cache in background
+              if (Array.isArray(stR.data) && stR.data.length > 0) {
+                const delIds = readDeletedStudentIds();
+                const currentLocal = readStudentsStore();
+                let changed = false;
+                for (const remoteSt of stR.data) {
+                  if (!remoteSt?.id || remoteSt.rosterSummaryOnly) continue;
+                  const sid = String(remoteSt.id).trim();
+                  if (!sid || delIds.has(sid)) continue;
+                  const prevSt = currentLocal[sid]?.student;
+                  if (
+                    !prevSt ||
+                    String(remoteSt.updatedAt || '') > String(prevSt.updatedAt || '') ||
+                    scoreStudentRichnessServer(remoteSt) > scoreStudentRichnessServer(prevSt)
+                  ) {
+                    currentLocal[sid] = {
+                      student: remoteSt,
+                      updatedAt: remoteSt.updatedAt || new Date().toISOString(),
+                    };
+                    changed = true;
+                  }
+                }
+                if (changed) {
+                  writeStudentsStore(currentLocal);
+                }
+              }
+            })
+            .catch(() => {
+              lastFullSyncFirestoreReadAt =
+                Date.now() - Math.max(0, FULL_SYNC_FIRESTORE_TTL_MS - REMOTE_OFFLINE_BACKOFF_MS);
+            })
+            .finally(() => {
+              if (inFlightFullSyncRemote === fetchPromise) {
+                inFlightFullSyncRemote = null;
+              }
+            });
+        }
+        return inFlightFullSyncRemote;
+      };
 
-      if (
-        shouldQueryFirestoreCollections &&
-        (studentsRes.quotaExceeded ||
-          pendingRes.quotaExceeded ||
-          exerciseLibRes.quotaExceeded ||
-          templatesRes.quotaExceeded)
-      ) {
-        lastFullSyncFirestoreReadAt = prevFullSyncReadAt;
+      let usedRemoteCollections = false;
+      let [studentsRes, pendingRes, exerciseLibRes, templatesRes]: [any, any, any, any] = [
+        emptyCacheColRes,
+        emptyCacheColRes,
+        emptyCacheColRes,
+        emptyCacheColRes,
+      ];
+
+      if (shouldQueryFirestoreCollections) {
+        const remotePromise = startFullSyncFetch();
+        if (!fresh && hasWarmLocalCache) {
+          // Never stall app boot for 8-16s when Express disk cache is warm; wait briefly for fast cloud updates
+          const raced = await raceWithSoftTimeout(remotePromise, WARM_CACHE_REMOTE_SOFT_TIMEOUT_MS);
+          if (!raced.timedOut && raced.value) {
+            [studentsRes, pendingRes, exerciseLibRes, templatesRes] = raced.value;
+            usedRemoteCollections = true;
+          }
+        } else {
+          [studentsRes, pendingRes, exerciseLibRes, templatesRes] = await remotePromise;
+          usedRemoteCollections = true;
+        }
       }
 
       const latestBackup = readLatestAutoBackup();
@@ -2642,7 +2887,7 @@ ${
         return !cur || Boolean(cur.rosterSummaryOnly);
       });
 
-      if (shouldQueryFirestoreCollections && idsToHydrate.length > 0 && !remoteMainRes.quotaExceeded) {
+      if (usedRemoteCollections && idsToHydrate.length > 0 && !remoteMainRes.quotaExceeded) {
         const fetchedDocs = await runWithConcurrency(idsToHydrate, 8, async (id) => ({
           id,
           res: await readDocWithCache<Record<string, any>>('students', id, { bypassMemory: fresh }),
@@ -2779,14 +3024,40 @@ ${
       if (shouldQueryPendingRemote) {
         lastPendingFirestoreReadAt = Date.now();
       }
-      const [pendingRes, mainRes] = await Promise.all([
-        shouldQueryPendingRemote
-          ? listCollectionWithCache<Record<string, any>>('pending_students', { bypassMemory: fresh })
-          : Promise.resolve({ ok: true, data: [] as Record<string, any>[], quotaExceeded: false }),
-        diskMainStore
-          ? Promise.resolve({ ok: true, data: diskMainStore, quotaExceeded: false })
-          : readDocWithCache<Record<string, any>>('team_config', 'main_store', { bypassMemory: fresh }),
-      ]);
+      const emptyPendingRes: {
+        ok: boolean;
+        data: Record<string, any>[] | null;
+        quotaExceeded?: boolean;
+      } = { ok: true, data: [], quotaExceeded: false };
+      let pendingRes = emptyPendingRes;
+      let mainRes: { ok: boolean; data: Record<string, any> | null; quotaExceeded?: boolean } = diskMainStore
+        ? { ok: true, data: diskMainStore, quotaExceeded: false }
+        : await readDocWithCache<Record<string, any>>('team_config', 'main_store', { bypassMemory: fresh });
+
+      if (shouldQueryPendingRemote) {
+        const remotePendingPromise = listCollectionWithCache<Record<string, any>>('pending_students', {
+          bypassMemory: fresh,
+        });
+        remotePendingPromise
+          .then((resData) => {
+            if (!resData.ok && !resData.quotaExceeded) {
+              lastPendingFirestoreReadAt =
+                Date.now() - Math.max(0, PENDING_FIRESTORE_TTL_MS - REMOTE_OFFLINE_BACKOFF_MS);
+            }
+          })
+          .catch(() => {
+            lastPendingFirestoreReadAt =
+              Date.now() - Math.max(0, PENDING_FIRESTORE_TTL_MS - REMOTE_OFFLINE_BACKOFF_MS);
+          });
+        if (!fresh && diskMainStore) {
+          const raced = await raceWithSoftTimeout(remotePendingPromise, WARM_CACHE_REMOTE_SOFT_TIMEOUT_MS);
+          if (!raced.timedOut && raced.value) {
+            pendingRes = raced.value;
+          }
+        } else {
+          pendingRes = await remotePendingPromise;
+        }
+      }
       const resolvedMain = mainRes.data || diskMainStore || null;
       const localPendingMap = readPendingStudentsStore();
 
@@ -3547,12 +3818,55 @@ ${
       const shouldQueryFirestore =
         !cacheOnly && (fresh || !hasFullLocal || Date.now() - lastReadAt > STUDENT_REMOTE_READ_TTL_MS);
 
-      const remoteRes = shouldQueryFirestore
-        ? await readDocWithCache<Record<string, any>>('students', studentId, { bypassMemory: fresh })
-        : { ok: true, data: null, source: 'express-cache' as const, quotaExceeded: false };
+      let remoteRes: {
+        ok: boolean;
+        data: Record<string, any> | null;
+        source: string;
+        quotaExceeded?: boolean;
+      } = { ok: true, data: null, source: 'express-cache', quotaExceeded: false };
 
-      if (shouldQueryFirestore && remoteRes.ok && !remoteRes.quotaExceeded) {
+      if (shouldQueryFirestore) {
         studentLastRemoteReadAt.set(studentId, Date.now());
+        const remoteStudentPromise = readDocWithCache<Record<string, any>>('students', studentId, {
+          bypassMemory: fresh,
+        });
+        remoteStudentPromise
+          .then((r) => {
+            if (r.ok && r.data && !r.data.rosterSummaryOnly) {
+              const latestStore = readStudentsStore();
+              const prevLocal = latestStore[studentId]?.student;
+              if (!prevLocal || String(r.data.updatedAt || '') > String(prevLocal.updatedAt || '')) {
+                latestStore[studentId] = {
+                  student: r.data,
+                  updatedAt: r.data.updatedAt || new Date().toISOString(),
+                };
+                writeStudentsStore(latestStore);
+              }
+            } else if (!r.ok && !r.quotaExceeded) {
+              studentLastRemoteReadAt.set(
+                studentId,
+                Date.now() - Math.max(0, STUDENT_REMOTE_READ_TTL_MS - REMOTE_OFFLINE_BACKOFF_MS)
+              );
+            }
+          })
+          .catch(() => {
+            studentLastRemoteReadAt.set(
+              studentId,
+              Date.now() - Math.max(0, STUDENT_REMOTE_READ_TTL_MS - REMOTE_OFFLINE_BACKOFF_MS)
+            );
+          });
+
+        if (!fresh && hasFullLocal) {
+          const raced = await raceWithSoftTimeout(
+            remoteStudentPromise,
+            WARM_CACHE_REMOTE_SOFT_TIMEOUT_MS
+          );
+          if (!raced.timedOut && raced.value) {
+            remoteRes = raced.value;
+          }
+        } else {
+          remoteRes = await remoteStudentPromise;
+        }
       }
 
       const chosen =
@@ -3732,10 +4046,32 @@ ${
 
     const plansMap = readDietPlansStore();
     const record = plansMap[studentId] || null;
+    let resolvedPlan = record?.dietPlan || null;
+    let resolvedUpdatedAt = record?.updatedAt || null;
+
+    if (!resolvedPlan) {
+      const studentsMap = readStudentsStore();
+      const studentRec = studentsMap[studentId]?.student;
+      if (studentRec?.dietPlan) {
+        resolvedPlan = studentRec.dietPlan;
+        resolvedUpdatedAt = studentRec.dietPlan.updatedAt || studentRec.updatedAt || null;
+      } else {
+        const diskMain = readMainStoreCache();
+        const foundMain = Array.isArray(diskMain?.students)
+          ? diskMain!.students.find((s: any) => s?.id === studentId)
+          : null;
+        if (foundMain?.dietPlan) {
+          resolvedPlan = foundMain.dietPlan;
+          resolvedUpdatedAt = foundMain.dietPlan.updatedAt || foundMain.updatedAt || null;
+        }
+      }
+    }
+
     res.json({
+      ok: true,
       studentId,
-      dietPlan: record?.dietPlan || null,
-      updatedAt: record?.updatedAt || null,
+      dietPlan: resolvedPlan,
+      updatedAt: resolvedUpdatedAt,
     });
   });
 
@@ -3787,6 +4123,7 @@ ${
     writeDietPlansStore(plansMap);
 
     // Keep students_cache.json and main_store_cache.json synchronized with the saved diet plan
+    let updatedStudentForCloud: Record<string, any> | null = null;
     try {
       const studentsMap = readStudentsStore();
       if (studentsMap[studentId]?.student) {
@@ -3800,6 +4137,7 @@ ${
         };
         studentsMap[studentId] = { student: updatedSt, updatedAt: nowIso };
         writeStudentsStore(studentsMap);
+        updatedStudentForCloud = updatedSt;
       }
       const diskMain = readMainStoreCache();
       if (diskMain && Array.isArray(diskMain.students)) {
@@ -3821,6 +4159,13 @@ ${
         }
       }
     } catch {}
+
+    if (updatedStudentForCloud) {
+      const sanitizedCloud = sanitizeStudentDoc(updatedStudentForCloud, studentId);
+      if (sanitizedCloud) {
+        void writeDocWithCache('students', studentId, sanitizedCloud).catch(() => {});
+      }
+    }
 
     res.json({ ok: true, studentId, dietPlan: sanitizedPlan, updatedAt: nowIso });
   });
@@ -4019,10 +4364,20 @@ ${
     res.json({ ok: true, id: mealId });
   });
 
-  // Serve Vite in development mode
-  if (process.env.NODE_ENV !== 'production') {
+  // Never let unknown /api/* routes fall through to Vite (which would serve api/*.ts source) or index.html
+  app.all('/api/*', (req, res) => {
+    res.status(404).json({
+      ok: false,
+      error: `Endpoint de API não encontrado: ${req.method} ${req.originalUrl}`,
+    });
+  });
+
+  let viteServer: Awaited<ReturnType<typeof createViteServer>> | null = null;
+
+  // Serve Vite in development mode or built dist/ in production mode
+  if (!isProduction) {
     const isHmrDisabled = process.env.DISABLE_HMR === 'true';
-    const vite = await createViteServer({
+    viteServer = await createViteServer({
       plugins: isHmrDisabled
         ? [
             {
@@ -4040,36 +4395,122 @@ ${
         : [],
       server: {
         middlewareMode: true,
-        host: '0.0.0.0',
+        host,
         port,
+        fs: {
+          deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/uploads/**', '**/api/**'],
+        },
         ...(isHmrDisabled
           ? { hmr: false, ws: false, watch: null }
-          : { ws: { server: httpServer } }),
+          : {
+              ws: { server: httpServer },
+              watch: {
+                ignored: ['**/uploads/**', '**/dist/**', '**/api/**', '**/.git/**'],
+              },
+            }),
       },
       appType: 'spa',
     });
-    app.use(vite.middlewares);
+    app.use(viteServer.middlewares);
   } else {
-    app.use(express.static('dist'));
+    const distDir = path.resolve(process.cwd(), 'dist');
+    const distIndex = path.join(distDir, 'index.html');
+    app.use(
+      express.static(distDir, {
+        setHeaders: (res, filePath) => {
+          const normalized = filePath.replace(/\\/g, '/');
+          if (normalized.includes('/assets/')) {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          } else if (
+            normalized.endsWith('/index.html') ||
+            normalized.endsWith('/sw.js') ||
+            /\/workbox-[^/]+\.js$/.test(normalized)
+          ) {
+            res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+          } else if (normalized.endsWith('/manifest.webmanifest')) {
+            res.setHeader('Cache-Control', 'no-cache');
+          }
+        },
+      })
+    );
     app.get('*', (_req, res) => {
-      res.sendFile('dist/index.html', { root: '.' });
+      if (!fs.existsSync(distIndex)) {
+        return res.status(503).send(
+          '<h1>Build de produção não encontrado</h1><p>Execute <code>npm run build</code> antes de iniciar em modo produção.</p>'
+        );
+      }
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      res.sendFile(distIndex);
     });
   }
 
-  // Global error handler middleware
+  // Global error handler middleware (preserves HTTP 4xx errors such as invalid JSON or payload too large)
   app.use((err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
-    console.error('Unhandled server error:', err);
+    const status =
+      typeof err?.status === 'number' && err.status >= 400 && err.status < 600
+        ? err.status
+        : typeof err?.statusCode === 'number' && err.statusCode >= 400 && err.statusCode < 600
+        ? err.statusCode
+        : 500;
+    if (status >= 500) {
+      console.error('Unhandled server error:', err);
+    } else {
+      console.warn(`[server] HTTP ${status}:`, err?.message || err);
+    }
     if (!res.headersSent) {
-      res.status(500).json({ error: err?.message || 'Erro interno no servidor.' });
+      res.status(status).json({
+        ok: false,
+        error:
+          status === 413
+            ? 'Payload muito grande para envio.'
+            : status === 400 && err?.type === 'entity.parse.failed'
+            ? 'Corpo JSON inválido na requisição.'
+            : err?.message || 'Erro interno no servidor.',
+      });
     }
   });
 
   httpServer.requestTimeout = 10 * 60 * 1000;
   httpServer.headersTimeout = 120 * 1000;
 
-  httpServer.listen(port, () => {
-    console.log(`Server running on http://0.0.0.0:${port}`);
+  httpServer.on('error', (err: NodeJS.ErrnoException) => {
+    if (err.code === 'EADDRINUSE') {
+      console.error(
+        `[server] Porta ${port} já está em uso. Feche o processo anterior ou defina outra porta (ex.: PORT=${port + 1}).`
+      );
+      process.exit(1);
+    }
+    console.error('[server] Falha ao iniciar servidor HTTP:', err);
+    process.exit(1);
+  });
+
+  let shuttingDown = false;
+  const gracefulShutdown = async (signal: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`[server] Encerrando servidor (${signal})...`);
+    try {
+      if (viteServer) {
+        await viteServer.close();
+      }
+    } catch {}
+    httpServer.close(() => {
+      process.exit(0);
+    });
+    setTimeout(() => process.exit(0), 3000).unref();
+  };
+
+  process.once('SIGINT', () => void gracefulShutdown('SIGINT'));
+  process.once('SIGTERM', () => void gracefulShutdown('SIGTERM'));
+
+  httpServer.listen(port, host, () => {
+    console.log(
+      `Server running (${isProduction ? 'production' : 'development'}) on http://localhost:${port} (bind ${host}:${port})`
+    );
   });
 }
 
-startServer();
+startServer().catch((err) => {
+  console.error('[server] Fatal startup error:', err);
+  process.exit(1);
+});
