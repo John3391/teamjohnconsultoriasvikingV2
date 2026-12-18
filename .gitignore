@@ -8,3 +8,12 @@ coverage/
 !.env.example
 
 .vercel
+
+# Runtime uploads and generated media
+uploads/chat/
+uploads/ai-videos/
+uploads/chat/*
+uploads/ai-videos/*
+uploads/backups/*
+uploads/*_cache.json
+uploads/chat_messages.json
