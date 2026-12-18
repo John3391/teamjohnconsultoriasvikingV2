@@ -460,7 +460,6 @@ interface PeriodizacaoViewProps {
     viewMode?: 'semanas' | 'mapa' | 'cargas' | 'calendario';
   } | null;
   onClearWorkoutConfig?: () => void;
-  onOpenChatWithExercise?: (exerciseRef: string) => void;
   studentHomeEmbedded?: boolean;
   onRequestFullscreen?: (weekIndex: number, tabLabel: string, exerciseIndex: number) => void;
 }
@@ -478,7 +477,6 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
   onOpenImageZoom,
   initialWorkoutConfig,
   onClearWorkoutConfig,
-  onOpenChatWithExercise,
   studentHomeEmbedded = false,
   onRequestFullscreen,
 }) => {
@@ -1902,8 +1900,6 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
       },
       {
         immediate: options?.immediate,
-        // Keep coach edits local until the explicit save-and-deliver action.
-        deferRemoteSync: !readOnly && !studentHomeEmbedded,
       }
     );
     if (updatedStore) {
@@ -11338,11 +11334,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                             {/* Row 4: Clean, Uniform Action Bar */}
                             {readOnly ? (
                               isCardFullInfo ? (
-                              <div
-                                className={`grid gap-1.5 sm:flex sm:flex-wrap sm:items-center ${
-                                  onOpenChatWithExercise ? 'grid-cols-3' : 'grid-cols-2'
-                                }`}
-                              >
+                              <div className="grid grid-cols-2 gap-1.5 sm:flex sm:flex-wrap sm:items-center">
                                 <button
                                   type="button"
                                   onClick={(e) => {
@@ -11422,22 +11414,6 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                     <ChevronDown className="w-3.5 h-3.5 shrink-0" />
                                   )}
                                 </button>
-
-                                {onOpenChatWithExercise && (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      onOpenChatWithExercise(
-                                        `${x.n} · Sem ${activeWeekIndex + 1} (${activeTab})`
-                                      )
-                                    }
-                                    className="min-h-[38px] px-2.5 py-1.5 rounded-xl bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#f2e8d2] text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer truncate"
-                                    title="Enviar vídeo ou mensagem para o treinador sobre este exercício"
-                                  >
-                                    <MessageSquare className="w-3.5 h-3.5 text-[#d9ac3c] shrink-0" />
-                                    <span className="truncate">Enviar vídeo</span>
-                                  </button>
-                                )}
                               </div>
                               ) : null
                             ) : (
@@ -11524,22 +11500,6 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                     <Video className="w-3.5 h-3.5" />
                                     <span>{hasExerciseVideo ? 'Editar vídeo' : '+ Vídeo'}</span>
                                   </button>
-
-                                  {onOpenChatWithExercise && (
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        onOpenChatWithExercise(
-                                          `${x.n} · Sem ${activeWeekIndex + 1} (${activeTab})`
-                                        )
-                                      }
-                                      className="min-h-[32px] px-2.5 py-1 rounded-lg bg-[#211312] border border-[#3b1b18] hover:border-[#d9ac3c] text-[#f2e8d2] text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-                                      title="Abrir chat sobre este exercício"
-                                    >
-                                      <MessageSquare className="w-3.5 h-3.5 text-[#d9ac3c]" />
-                                      <span>Chat</span>
-                                    </button>
-                                  )}
 
                                   {!isFocus && (
                                     <button
@@ -12644,14 +12604,6 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                                     compact={true}
                                     onAddOrEditVideo={
                                       !readOnly ? () => onOpenVideoEdit(x.n) : undefined
-                                    }
-                                    onRequestVideoFromCoach={
-                                      readOnly && onOpenChatWithExercise
-                                        ? () =>
-                                            onOpenChatWithExercise(
-                                              `${x.n} · Sem ${activeWeekIndex + 1} (${activeTab})`
-                                            )
-                                        : undefined
                                     }
                                   />
                                   <div className="flex flex-wrap items-center justify-end gap-2">

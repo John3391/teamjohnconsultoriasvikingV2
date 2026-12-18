@@ -1,10 +1,13 @@
 import {
   ApiRequest,
   ApiResponse,
+  getActivePrimaryBackend,
   getFirebaseRestConfig,
   getServerFirestoreQuotaUsage,
   handlePreflight,
   hasKvConfigured,
+  hasPostgresConfigured,
+  hasSupabaseApiConfigured,
   readDocWithCache,
   sendJson,
 } from './_lib/dbSync.ts';
@@ -20,10 +23,11 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     : req.query?.action;
 
   try {
+    const primaryBackend = getActivePrimaryBackend();
     if (action === 'storage') {
       return sendJson(res, 200, {
         ok: true,
-        backend: hasKvConfigured() ? 'vercel-kv' : 'firestore',
+        backend: primaryBackend ?? (hasKvConfigured() ? 'vercel-kv' : 'firestore'),
       });
     }
 
@@ -39,6 +43,11 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     return sendJson(res, 200, {
       ok: true,
       runtime: 'vercel-serverless',
+      primaryBackend: primaryBackend ?? (hasKvConfigured() ? 'vercel-kv' : 'firestore'),
+      supabaseConfigured: hasSupabaseApiConfigured(),
+      postgresConfigured: hasPostgresConfigured(),
+      supabaseReachable:
+        mainCheck.ok && (mainCheck.source === 'supabase' || mainCheck.source === 'postgres'),
       firestoreConfigured: Boolean(cfg.projectId && cfg.apiKey),
       databaseId: cfg.firestoreDatabaseId,
       kvConfigured: hasKvConfigured(),

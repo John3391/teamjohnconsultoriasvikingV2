@@ -474,10 +474,11 @@ export const AlunosView: React.FC<AlunosViewProps> = ({
       const latest = getLatestStore();
       const res = await syncAllStudentsForTransfer(latest);
       if (res.ok) {
+        const syncedCount = res.cloudSyncedCount ?? res.firestoreCount ?? res.studentCount;
         appToast(
           res.firestoreSynced
-            ? `${res.firestoreCount || res.studentCount} de ${res.studentCount} aluno(s) salvos no Firebase (Nuvem) e Servidor! Disponível no PC e celular.`
-            : `${res.studentCount} aluno(s) salvos no servidor!`,
+            ? `${syncedCount} de ${res.studentCount} aluno(s), ${res.exerciseCount ?? 0} exercício(s) e ${res.templateCount ?? 0} template(s) salvos no Firebase e Servidor! Disponível no PC e celular.`
+            : `${syncedCount} de ${res.studentCount} aluno(s), ${res.exerciseCount ?? 0} exercício(s) e ${res.templateCount ?? 0} template(s) salvos no servidor!`,
           'success'
         );
       } else {

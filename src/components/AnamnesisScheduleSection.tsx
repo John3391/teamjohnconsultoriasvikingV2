@@ -1,16 +1,14 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
   AnamnesisStatus,
-  ChatMessage,
   Student,
   StudentAnamnesis,
   TeamStore,
 } from '../types';
-import { formatDateBR, uid } from '../utils/calc';
+import { formatDateBR } from '../utils/calc';
 import {
   buildStudentAnamnesisUrl,
   generateStudentAccessToken,
-  sendChatMessage,
   updateStudentInStore,
 } from '../utils/storage';
 import { appConfirm, appToast } from './AppDialogHost';
@@ -23,7 +21,6 @@ import {
   Edit3,
   HeartPulse,
   Link2,
-  MessageSquare,
   RefreshCw,
   Share2,
   ShieldAlert,
@@ -109,7 +106,6 @@ export const AnamnesisScheduleSection: React.FC<AnamnesisScheduleSectionProps> =
     anamnesis.coachInstructions || ''
   );
   const [showFormModal, setShowFormModal] = useState<boolean>(false);
-  const [isSendingChat, setIsSendingChat] = useState<boolean>(false);
 
   useEffect(() => {
     setScheduledDate(student.anamnesis?.scheduledDate || '');
@@ -230,40 +226,6 @@ export const AnamnesisScheduleSection: React.FC<AnamnesisScheduleSectionProps> =
       appToast('Link copiado para compartilhamento!', 'success');
     } else {
       appToast(`Link da anamnese: ${url}`, 'info');
-    }
-  };
-
-  const handleSendInChat = async () => {
-    setIsSendingChat(true);
-    try {
-      const { url } = ensureScheduleAndToken({ markAsSent: true, sentViaChat: true });
-      const scheduleLine = scheduledDate
-        ? ` Data agendada: ${formatDateBR(scheduledDate)}${scheduledTime ? ` às ${scheduledTime}` : ''}.`
-        : '';
-      const instructionsLine = coachInstructions.trim()
-        ? `\nOrientações: ${coachInstructions.trim()}`
-        : '';
-
-      const chatMsg: ChatMessage = {
-        id: 'msg_' + uid(),
-        studentId: student.id,
-        senderRole: 'c',
-        senderName: store.name || 'Treinador',
-        text: `Olá ${student.name}! Segue o link do seu Formulário de Anamnese Inicial para centralizarmos seus dados de saúde.${scheduleLine}${instructionsLine}`,
-        mediaType: 'link',
-        mediaUrl: url.slice(0, 1000),
-        mediaName: 'Formulário de Anamnese Inicial',
-        exerciseRef: 'Anamnese Inicial',
-        createdAt: new Date().toISOString(),
-        readByCoach: true,
-        readByStudent: false,
-      };
-      await sendChatMessage(chatMsg);
-      appToast(`Link da anamnese enviado no chat de ${student.name}!`, 'success');
-    } catch (err: any) {
-      appToast(err?.message || 'Não foi possível enviar no chat agora.', 'error');
-    } finally {
-      setIsSendingChat(false);
     }
   };
 
@@ -412,7 +374,7 @@ export const AnamnesisScheduleSection: React.FC<AnamnesisScheduleSectionProps> =
               </p>
             )}
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <button
                 type="button"
                 onClick={() => void handleCopyAnamnesisLink()}
@@ -420,16 +382,6 @@ export const AnamnesisScheduleSection: React.FC<AnamnesisScheduleSectionProps> =
               >
                 <Copy className="w-3.5 h-3.5 text-[#d9ac3c]" />
                 <span>Copiar Link da Anamnese</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => void handleSendInChat()}
-                disabled={isSendingChat}
-                className="min-h-[42px] px-3.5 py-2 rounded-xl bg-[#211312] border border-sky-400/50 hover:border-sky-400 text-xs font-bold text-sky-200 flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
-              >
-                <MessageSquare className="w-3.5 h-3.5 text-sky-400" />
-                <span>{isSendingChat ? 'Enviando...' : 'Enviar Link no Chat'}</span>
               </button>
 
               <button

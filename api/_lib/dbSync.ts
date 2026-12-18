@@ -2,6 +2,28 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import {
+  checkSupabaseHealth,
+  getActivePrimaryBackend,
+  hasPostgresConfigured,
+  hasSupabaseApiConfigured,
+  hasSupabaseOrPostgresConfigured,
+  pgDeleteDoc,
+  pgKvDelete,
+  pgKvGetJson,
+  pgKvSetJson,
+  pgListCollection,
+  pgReadDoc,
+  pgWriteDoc,
+} from './supabaseStorage.ts';
+
+export {
+  checkSupabaseHealth,
+  getActivePrimaryBackend,
+  hasPostgresConfigured,
+  hasSupabaseApiConfigured,
+  hasSupabaseOrPostgresConfigured,
+};
 
 export interface ApiRequest extends IncomingMessage {
   query?: Record<string, string | string[] | undefined>;
@@ -184,8 +206,15 @@ export function hasKvConfigured(): boolean {
   return Boolean(getKvCredentials());
 }
 
+export function hasDurableKvStore(): boolean {
+  return hasSupabaseOrPostgresConfigured() || hasKvConfigured();
+}
+
 const isKvTombstone = (value: unknown): boolean =>
   Boolean(value && typeof value === 'object' && (value as Record<string, unknown>).__tjKvDeleted === true);
+
+const deletedMarkerKey = (col: string, id: string): string => `deleted:${col}:${id}`;
+const collectionSeededKey = (col: string): string => `col_seeded:${col}`;
 
 const isKvBackedCollection = (collectionName: string): boolean =>
   ['students', 'pending_students', 'exercise_library', 'workout_templates', 'team_config'].includes(
@@ -207,6 +236,15 @@ async function fetchWithTimeout(
 }
 
 async function kvGetJson<T = any>(key: string): Promise<T | null> {
+  if (hasSupabaseOrPostgresConfigured()) {
+    const pgRes = await pgKvGetJson<T>(key);
+    if (pgRes.ok) {
+      if (pgRes.data !== null && pgRes.data !== undefined) {
+        return pgRes.data;
+      }
+      if (!hasKvConfigured()) return null;
+    }
+  }
   const kv = getKvCredentials();
   if (!kv) return null;
   try {
@@ -233,8 +271,16 @@ async function kvGetJson<T = any>(key: string): Promise<T | null> {
 }
 
 async function kvSetJson(key: string, value: unknown): Promise<boolean> {
+  let saved = false;
+  if (hasSupabaseOrPostgresConfigured()) {
+    const pgRes = await pgKvSetJson(key, value);
+    if (pgRes.ok) {
+      saved = true;
+      if (!hasKvConfigured()) return true;
+    }
+  }
   const kv = getKvCredentials();
-  if (!kv) return false;
+  if (!kv) return saved;
   try {
     const serialized = typeof value === 'string' ? value : JSON.stringify(value);
     const res = await fetchWithTimeout(
@@ -249,15 +295,23 @@ async function kvSetJson(key: string, value: unknown): Promise<boolean> {
       },
       5000
     );
-    return res.ok;
+    return res.ok || saved;
   } catch {
-    return false;
+    return saved;
   }
 }
 
 async function kvDelete(key: string): Promise<boolean> {
+  let deleted = false;
+  if (hasSupabaseOrPostgresConfigured()) {
+    const pgRes = await pgKvDelete(key);
+    if (pgRes.ok) {
+      deleted = true;
+      if (!hasKvConfigured()) return true;
+    }
+  }
   const kv = getKvCredentials();
-  if (!kv) return false;
+  if (!kv) return deleted;
   try {
     const res = await fetchWithTimeout(
       `${kv.url}/del/${encodeURIComponent(key)}`,
@@ -267,9 +321,9 @@ async function kvDelete(key: string): Promise<boolean> {
       },
       5000
     );
-    return res.ok;
+    return res.ok || deleted;
   } catch {
-    return false;
+    return deleted;
   }
 }
 
@@ -346,7 +400,7 @@ const negativeDocCache = new Map<string, number>();
 const lastConfirmedFirestoreDocJson = new Map<string, string>();
 const inFlightReadPromises = new Map<string, Promise<FirestoreReadResult<any>>>();
 const inFlightListPromises = new Map<string, Promise<FirestoreReadResult<any[]>>>();
-const MEMORY_TTL_MS = 600_000;
+const MEMORY_TTL_MS = 20_000;
 const NEGATIVE_DOC_TTL_MS = 5 * 60 * 1000;
 const INITIAL_SERVER_QUOTA_COOLDOWN_MS = 5 * 60 * 1000;
 const MAX_SERVER_QUOTA_COOLDOWN_MS = 30 * 60 * 1000;
@@ -452,7 +506,7 @@ function setMemory(key: string, data: any) {
 export interface FirestoreReadResult<T = any> {
   ok: boolean;
   data: T | null;
-  source: 'firestore' | 'vercel-kv' | 'memory-cache' | 'none';
+  source: 'supabase' | 'postgres' | 'firestore' | 'vercel-kv' | 'memory-cache' | 'none';
   quotaExceeded?: boolean;
   error?: string;
 }
@@ -465,7 +519,7 @@ export async function readDocWithCache<T = Record<string, any>>(
   const cacheKey = `doc:${collectionName}:${docId}`;
 
   // 1. Check warm-instance memory cache and negative 404 cache unless forced bypass
-  if (!options?.bypassMemory && !hasKvConfigured()) {
+  if (!options?.bypassMemory && !hasDurableKvStore()) {
     const mem = getFreshMemory<T>(cacheKey);
     if (mem) {
       return { ok: true, data: mem, source: 'memory-cache' };
@@ -484,6 +538,25 @@ export async function readDocWithCache<T = Record<string, any>>(
   }
 
   const job = (async (): Promise<FirestoreReadResult<T>> => {
+    // 1b. Check Supabase / PostgreSQL primary durable storage if configured
+    let pgEmptyBackend: 'supabase' | 'postgres' | null = null;
+    if (hasSupabaseOrPostgresConfigured()) {
+      const pgRes = await pgReadDoc<T>(collectionName, docId);
+      if (pgRes.ok && pgRes.backend !== 'none') {
+        if (pgRes.data) {
+          setMemory(cacheKey, pgRes.data);
+          return { ok: true, data: pgRes.data, source: pgRes.backend };
+        }
+        const tombstone = await pgKvGetJson(deletedMarkerKey(collectionName, docId));
+        if (tombstone.ok && tombstone.data) {
+          return { ok: true, data: null, source: pgRes.backend };
+        }
+        pgEmptyBackend = pgRes.backend;
+      } else if (!pgRes.ok && pgRes.error) {
+        console.warn('[dbSync] Supabase/Postgres read failed, falling back:', pgRes.error);
+      }
+    }
+
     // 2. Check Vercel KV / Upstash Redis first if configured (ultra-fast, zero Firestore quota cost)
     if (hasKvConfigured()) {
       const kvData = await kvGetJson<T>(cacheKey);
@@ -492,12 +565,18 @@ export async function readDocWithCache<T = Record<string, any>>(
       }
       if (kvData) {
         setMemory(cacheKey, kvData);
+        if (pgEmptyBackend && typeof kvData === 'object') {
+          void pgWriteDoc(collectionName, docId, kvData as Record<string, any>);
+        }
         return { ok: true, data: kvData, source: 'vercel-kv' };
       }
     }
 
     // 3. Respect active quota cooldown before hitting Firestore REST API
     if (isServerFirestoreQuotaBlocked()) {
+      if (pgEmptyBackend) {
+        return { ok: true, data: null, source: pgEmptyBackend };
+      }
       const stale = getStaleMemory<T>(cacheKey);
       return {
         ok: Boolean(stale),
@@ -511,6 +590,9 @@ export async function readDocWithCache<T = Record<string, any>>(
     // 4. Read directly from Firestore REST API
     const cfg = getFirebaseRestConfig();
     if (!cfg.projectId || !cfg.apiKey) {
+      if (pgEmptyBackend) {
+        return { ok: true, data: null, source: pgEmptyBackend };
+      }
       const fallback = getStaleMemory<T>(cacheKey);
       return {
         ok: Boolean(fallback),
@@ -535,6 +617,9 @@ export async function readDocWithCache<T = Record<string, any>>(
         const errBody = await res.text().catch(() => '');
         const isMissingDb = errBody.toLowerCase().includes('database') && errBody.toLowerCase().includes('does not exist');
         if (isMissingDb) {
+          if (pgEmptyBackend) {
+            return { ok: true, data: null, source: pgEmptyBackend };
+          }
           const stale = getStaleMemory<T>(cacheKey);
           return {
             ok: Boolean(stale),
@@ -544,10 +629,13 @@ export async function readDocWithCache<T = Record<string, any>>(
           };
         }
         negativeDocCache.set(cacheKey, Date.now());
-        return { ok: true, data: null, source: 'firestore' };
+        return { ok: true, data: null, source: pgEmptyBackend ?? 'firestore' };
       }
       if (res.status === 429) {
         markServerFirestoreQuotaBlocked();
+        if (pgEmptyBackend) {
+          return { ok: true, data: null, source: pgEmptyBackend };
+        }
         const stale = getStaleMemory<T>(cacheKey);
         return {
           ok: Boolean(stale),
@@ -562,6 +650,9 @@ export async function readDocWithCache<T = Record<string, any>>(
         const isQuota = txt.toLowerCase().includes('quota') || txt.toLowerCase().includes('resource_exhausted');
         if (isQuota) {
           markServerFirestoreQuotaBlocked();
+        }
+        if (pgEmptyBackend) {
+          return { ok: true, data: null, source: pgEmptyBackend };
         }
         const stale = getStaleMemory<T>(cacheKey);
         return {
@@ -579,12 +670,18 @@ export async function readDocWithCache<T = Record<string, any>>(
         setMemory(cacheKey, decoded);
         const sig = docDedupSignature(decoded);
         if (sig) lastConfirmedFirestoreDocJson.set(cacheKey, sig);
+        if (pgEmptyBackend && typeof decoded === 'object') {
+          void pgWriteDoc(collectionName, docId, decoded as Record<string, any>);
+        }
         if (hasKvConfigured()) {
           void kvSetJson(cacheKey, decoded);
         }
       }
-      return { ok: true, data: decoded, source: 'firestore' };
+      return { ok: true, data: decoded, source: decoded ? 'firestore' : pgEmptyBackend ?? 'firestore' };
     } catch (err: any) {
+      if (pgEmptyBackend) {
+        return { ok: true, data: null, source: pgEmptyBackend };
+      }
       const stale = getStaleMemory<T>(cacheKey);
       return {
         ok: Boolean(stale),
@@ -607,7 +704,7 @@ export async function listCollectionWithCache<T = Record<string, any>>(
 ): Promise<FirestoreReadResult<T[]>> {
   const cacheKey = `col:${collectionName}`;
 
-  if (!options?.bypassMemory && !hasKvConfigured()) {
+  if (!options?.bypassMemory && !hasDurableKvStore()) {
     const mem = getFreshMemory<T[]>(cacheKey);
     if (mem) {
       return { ok: true, data: mem, source: 'memory-cache' };
@@ -622,6 +719,26 @@ export async function listCollectionWithCache<T = Record<string, any>>(
   }
 
   const job = (async (): Promise<FirestoreReadResult<T[]>> => {
+    let pgEmptyBackend: 'supabase' | 'postgres' | null = null;
+    if (hasSupabaseOrPostgresConfigured()) {
+      const pgRes = await pgListCollection<T>(collectionName);
+      if (pgRes.ok && pgRes.backend !== 'none') {
+        const docs = Array.isArray(pgRes.data) ? pgRes.data : [];
+        if (docs.length > 0) {
+          setMemory(cacheKey, docs);
+          return { ok: true, data: docs, source: pgRes.backend };
+        }
+        const seededMarker = await pgKvGetJson(collectionSeededKey(collectionName));
+        if (seededMarker.ok && seededMarker.data) {
+          setMemory(cacheKey, []);
+          return { ok: true, data: [], source: pgRes.backend };
+        }
+        pgEmptyBackend = pgRes.backend;
+      } else if (!pgRes.ok && pgRes.error) {
+        console.warn('[dbSync] Supabase/Postgres list failed, falling back:', pgRes.error);
+      }
+    }
+
     if (hasKvConfigured()) {
       const indexedIds = await kvGetSetMembers(`colids:${collectionName}`);
       if (indexedIds && indexedIds.length > 0) {
@@ -631,49 +748,74 @@ export async function listCollectionWithCache<T = Record<string, any>>(
         const cachedDocs = records
           .map((record) => record.data)
           .filter((record): record is T => Boolean(record) && !isKvTombstone(record));
+        if (pgEmptyBackend && cachedDocs.length > 0) {
+          await runWithConcurrency(cachedDocs, 4, async (docData) => {
+            const id = String((docData as Record<string, any>)?.id || (docData as Record<string, any>)?._docId || '');
+            if (id) await pgWriteDoc(collectionName, id, docData as Record<string, any>);
+          });
+          await pgKvSetJson(collectionSeededKey(collectionName), { seededAt: Date.now() });
+        }
         setMemory(cacheKey, cachedDocs);
         return { ok: true, data: cachedDocs, source: 'vercel-kv' };
       }
 
       const kvData = await kvGetJson<unknown[]>(cacheKey);
       if (Array.isArray(kvData)) {
-        let cachedDocs: T[];
-        if (kvData.every((item) => typeof item === 'string')) {
-          await kvAddSetMembers(`colids:${collectionName}`, kvData as string[]);
-          const records = await runWithConcurrency(kvData as string[], 8, async (id) =>
-            readDocWithCache<T>(collectionName, id)
-          );
-          cachedDocs = records
-            .map((record) => record.data)
-            .filter((record): record is T => Boolean(record) && !isKvTombstone(record));
-        } else {
-          cachedDocs = kvData.filter(
-            (item): item is T =>
-              Boolean(item) &&
-              typeof item === 'object' &&
-              !isKvTombstone(item) &&
-              (item as Record<string, unknown>).__tjKvDeleted !== true
-          );
-          const legacyDocs = cachedDocs
-            .map((item) => ({
-              id: String((item as Record<string, any>)?.id || (item as Record<string, any>)?._docId || ''),
-              data: item,
-            }))
-            .filter((item) => item.id);
-          const ids = legacyDocs.map((item) => item.id);
-          const docWrites = await runWithConcurrency(legacyDocs, 8, ({ id, data }) =>
-            kvSetJson(`doc:${collectionName}:${id}`, data)
-          );
-          if (legacyDocs.length === cachedDocs.length && docWrites.every(Boolean)) {
-            await kvAddSetMembers(`colids:${collectionName}`, ids);
+        if (kvData.length === 0) {
+          const seeded = await kvGetJson(collectionSeededKey(collectionName));
+          if (seeded) {
+            setMemory(cacheKey, []);
+            return { ok: true, data: [], source: 'vercel-kv' };
           }
+        } else {
+          let cachedDocs: T[];
+          if (kvData.every((item) => typeof item === 'string')) {
+            await kvAddSetMembers(`colids:${collectionName}`, kvData as string[]);
+            const records = await runWithConcurrency(kvData as string[], 8, async (id) =>
+              readDocWithCache<T>(collectionName, id)
+            );
+            cachedDocs = records
+              .map((record) => record.data)
+              .filter((record): record is T => Boolean(record) && !isKvTombstone(record));
+          } else {
+            cachedDocs = kvData.filter(
+              (item): item is T =>
+                Boolean(item) &&
+                typeof item === 'object' &&
+                !isKvTombstone(item) &&
+                (item as Record<string, unknown>).__tjKvDeleted !== true
+            );
+            const legacyDocs = cachedDocs
+              .map((item) => ({
+                id: String((item as Record<string, any>)?.id || (item as Record<string, any>)?._docId || ''),
+                data: item,
+              }))
+              .filter((item) => item.id);
+            const ids = legacyDocs.map((item) => item.id);
+            const docWrites = await runWithConcurrency(legacyDocs, 8, ({ id, data }) =>
+              kvSetJson(`doc:${collectionName}:${id}`, data)
+            );
+            if (legacyDocs.length === cachedDocs.length && docWrites.every(Boolean)) {
+              await kvAddSetMembers(`colids:${collectionName}`, ids);
+            }
+          }
+          if (pgEmptyBackend && cachedDocs.length > 0) {
+            await runWithConcurrency(cachedDocs, 4, async (docData) => {
+              const id = String((docData as Record<string, any>)?.id || (docData as Record<string, any>)?._docId || '');
+              if (id) await pgWriteDoc(collectionName, id, docData as Record<string, any>);
+            });
+            await pgKvSetJson(collectionSeededKey(collectionName), { seededAt: Date.now() });
+          }
+          setMemory(cacheKey, cachedDocs);
+          return { ok: true, data: cachedDocs, source: 'vercel-kv' };
         }
-        setMemory(cacheKey, cachedDocs);
-        return { ok: true, data: cachedDocs, source: 'vercel-kv' };
       }
     }
 
     if (isServerFirestoreQuotaBlocked()) {
+      if (pgEmptyBackend) {
+        return { ok: true, data: [], source: pgEmptyBackend };
+      }
       const stale = getStaleMemory<T[]>(cacheKey);
       return {
         ok: Boolean(stale),
@@ -686,6 +828,9 @@ export async function listCollectionWithCache<T = Record<string, any>>(
 
     const cfg = getFirebaseRestConfig();
     if (!cfg.projectId || !cfg.apiKey) {
+      if (pgEmptyBackend) {
+        return { ok: true, data: [], source: pgEmptyBackend };
+      }
       const stale = getStaleMemory<T[]>(cacheKey);
       return {
         ok: Boolean(stale),
@@ -696,6 +841,7 @@ export async function listCollectionWithCache<T = Record<string, any>>(
 
     try {
       const docs: T[] = [];
+      const firestoreIdByDoc = new WeakMap<object, string>();
       let pageToken = '';
       for (let page = 0; page < 5; page++) {
         const pageParam = pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : '';
@@ -705,6 +851,9 @@ export async function listCollectionWithCache<T = Record<string, any>>(
         const res = await fetchWithTimeout(url, { cache: 'no-store' }, 8000);
         if (res.status === 429) {
           markServerFirestoreQuotaBlocked();
+          if (pgEmptyBackend) {
+            return { ok: true, data: [], source: pgEmptyBackend };
+          }
           const stale = getStaleMemory<T[]>(cacheKey);
           return {
             ok: Boolean(stale),
@@ -721,6 +870,9 @@ export async function listCollectionWithCache<T = Record<string, any>>(
             txt.toLowerCase().includes('resource_exhausted');
           if (isQuota) {
             markServerFirestoreQuotaBlocked();
+          }
+          if (pgEmptyBackend) {
+            return { ok: true, data: [], source: pgEmptyBackend };
           }
           const stale = getStaleMemory<T[]>(cacheKey);
           return {
@@ -741,6 +893,9 @@ export async function listCollectionWithCache<T = Record<string, any>>(
                 (parsed as Record<string, any>)?.id ||
                 (typeof d?.name === 'string' ? d.name.split('/').pop() : '');
               if (parsedId) {
+                if (typeof parsed === 'object') {
+                  firestoreIdByDoc.set(parsed as object, String(parsedId));
+                }
                 const sig = docDedupSignature(parsed);
                 if (sig) {
                   lastConfirmedFirestoreDocJson.set(`doc:${collectionName}:${parsedId}`, sig);
@@ -755,11 +910,28 @@ export async function listCollectionWithCache<T = Record<string, any>>(
       recordServerFirestoreOp('read', Math.max(1, docs.length));
       resetServerFirestoreQuota();
       setMemory(cacheKey, docs);
+      if (pgEmptyBackend) {
+        if (docs.length > 0) {
+          await runWithConcurrency(docs, 4, async (docData) => {
+            const id = String(
+              (docData as Record<string, any>)?.id ||
+                (docData as Record<string, any>)?._docId ||
+                (typeof docData === 'object' && docData ? firestoreIdByDoc.get(docData as object) : '') ||
+                ''
+            );
+            if (id) {
+              await pgWriteDoc(collectionName, id, docData as Record<string, any>);
+            }
+          });
+        }
+        await pgKvSetJson(collectionSeededKey(collectionName), { seededAt: Date.now() });
+      }
       if (hasKvConfigured()) {
         const docWrites = await runWithConcurrency(docs, 8, async (docData) => {
           const id =
             (docData as Record<string, any>)?.id ||
-            (docData as Record<string, any>)?._docId;
+            (docData as Record<string, any>)?._docId ||
+            (typeof docData === 'object' && docData ? firestoreIdByDoc.get(docData as object) : '');
           return id
             ? kvSetJson(`doc:${collectionName}:${String(id)}`, docData)
             : false;
@@ -767,15 +939,24 @@ export async function listCollectionWithCache<T = Record<string, any>>(
         if (docWrites.every(Boolean)) {
           const ids = docs
             .map((docData) =>
-              String((docData as Record<string, any>)?.id || (docData as Record<string, any>)?._docId || '')
+              String(
+                (docData as Record<string, any>)?.id ||
+                  (docData as Record<string, any>)?._docId ||
+                  (typeof docData === 'object' && docData ? firestoreIdByDoc.get(docData as object) : '') ||
+                  ''
+              )
             )
             .filter(Boolean);
           await kvSetJson(cacheKey, ids);
           await kvAddSetMembers(`colids:${collectionName}`, ids);
+          await kvSetJson(collectionSeededKey(collectionName), { seededAt: Date.now() });
         }
       }
-      return { ok: true, data: docs, source: 'firestore' };
+      return { ok: true, data: docs, source: docs.length > 0 ? 'firestore' : pgEmptyBackend ?? 'firestore' };
     } catch (err: any) {
+      if (pgEmptyBackend) {
+        return { ok: true, data: [], source: pgEmptyBackend };
+      }
       const stale = getStaleMemory<T[]>(cacheKey);
       return {
         ok: Boolean(stale),
@@ -829,6 +1010,8 @@ export interface FirestoreWriteResult {
   ok: boolean;
   firestoreSynced: boolean;
   kvSynced: boolean;
+  postgresSynced?: boolean;
+  supabaseSynced?: boolean;
   quotaExceeded?: boolean;
   error?: string;
 }
@@ -842,6 +1025,41 @@ export async function writeDocWithCache(
   const cacheKey = `doc:${collectionName}:${docId}`;
   negativeDocCache.delete(cacheKey);
   setMemory(cacheKey, data);
+
+  // Update warm memory collection cache too if present
+  if (
+    collectionName === 'students' ||
+    collectionName === 'pending_students' ||
+    collectionName === 'exercise_library' ||
+    collectionName === 'workout_templates'
+  ) {
+    const colKey = `col:${collectionName}`;
+    const staleCol = getStaleMemory<Record<string, any>[]>(colKey);
+    if (Array.isArray(staleCol)) {
+      const idx = staleCol.findIndex((s) => (s?.id || s?._docId) === docId);
+      const nextList =
+        idx >= 0 ? staleCol.map((s, i) => (i === idx ? data : s)) : [...staleCol, data];
+      setMemory(colKey, nextList);
+    }
+  }
+
+  if (hasSupabaseOrPostgresConfigured()) {
+    const pgRes = await pgWriteDoc(collectionName, docId, data);
+    if (pgRes.ok && pgRes.backend !== 'none') {
+      void pgKvDelete(deletedMarkerKey(collectionName, docId));
+      if (isKvBackedCollection(collectionName)) {
+        void pgKvSetJson(collectionSeededKey(collectionName), { seededAt: Date.now() });
+      }
+      return {
+        ok: true,
+        firestoreSynced: false,
+        kvSynced: true,
+        postgresSynced: true,
+        supabaseSynced: pgRes.backend === 'supabase',
+      };
+    }
+    console.warn('[dbSync] Supabase/Postgres write failed, falling back:', pgRes.error);
+  }
 
   let kvSynced = false;
   if (hasKvConfigured()) {
@@ -866,22 +1084,8 @@ export async function writeDocWithCache(
         kvSynced = false;
       }
     }
-  }
-
-  // Update warm memory collection cache too if present
-  if (
-    collectionName === 'students' ||
-    collectionName === 'pending_students' ||
-    collectionName === 'exercise_library' ||
-    collectionName === 'workout_templates'
-  ) {
-    const colKey = `col:${collectionName}`;
-    const staleCol = getStaleMemory<Record<string, any>[]>(colKey);
-    if (Array.isArray(staleCol)) {
-      const idx = staleCol.findIndex((s) => (s?.id || s?._docId) === docId);
-      const nextList =
-        idx >= 0 ? staleCol.map((s, i) => (i === idx ? data : s)) : [...staleCol, data];
-      setMemory(colKey, nextList);
+    if (kvSynced && isKvBackedCollection(collectionName)) {
+      void kvSetJson(collectionSeededKey(collectionName), { seededAt: Date.now() });
     }
   }
 
@@ -898,13 +1102,6 @@ export async function writeDocWithCache(
   }
 
   const incomingSig = docDedupSignature(data);
-  if (incomingSig && lastConfirmedFirestoreDocJson.get(cacheKey) === incomingSig) {
-    return {
-      ok: true,
-      firestoreSynced: true,
-      kvSynced,
-    };
-  }
 
   if (isServerFirestoreQuotaBlocked()) {
     return {
@@ -1006,6 +1203,40 @@ export async function deleteDocWithCache(
 ): Promise<FirestoreWriteResult> {
   const cacheKey = `doc:${collectionName}:${docId}`;
 
+  memoryCache.delete(cacheKey);
+  lastConfirmedFirestoreDocJson.delete(cacheKey);
+
+  if (
+    collectionName === 'students' ||
+    collectionName === 'pending_students' ||
+    collectionName === 'exercise_library' ||
+    collectionName === 'workout_templates'
+  ) {
+    const colKey = `col:${collectionName}`;
+    const staleCol = getStaleMemory<Record<string, any>[]>(colKey);
+    if (Array.isArray(staleCol)) {
+      setMemory(
+        colKey,
+        staleCol.filter((s) => (s?.id || s?._docId) !== docId)
+      );
+    }
+  }
+
+  if (hasSupabaseOrPostgresConfigured()) {
+    const pgRes = await pgDeleteDoc(collectionName, docId);
+    if (pgRes.ok && pgRes.backend !== 'none') {
+      await pgKvSetJson(deletedMarkerKey(collectionName, docId), { deletedAt: Date.now() });
+      return {
+        ok: true,
+        firestoreSynced: false,
+        kvSynced: true,
+        postgresSynced: true,
+        supabaseSynced: pgRes.backend === 'supabase',
+      };
+    }
+    console.warn('[dbSync] Supabase/Postgres delete failed, falling back:', pgRes.error);
+  }
+
   let kvSynced = false;
   if (hasKvConfigured()) {
     if (
@@ -1031,27 +1262,12 @@ export async function deleteDocWithCache(
     }
   }
 
-  memoryCache.delete(cacheKey);
-  lastConfirmedFirestoreDocJson.delete(cacheKey);
-
-  if (
-    collectionName === 'students' ||
-    collectionName === 'pending_students' ||
-    collectionName === 'exercise_library' ||
-    collectionName === 'workout_templates'
-  ) {
-    const colKey = `col:${collectionName}`;
-    const staleCol = getStaleMemory<Record<string, any>[]>(colKey);
-    if (Array.isArray(staleCol)) {
-      setMemory(
-        colKey,
-        staleCol.filter((s) => (s?.id || s?._docId) !== docId)
-      );
-    }
-  }
-
   if (options?.skipFirestore) {
-    return { ok: kvSynced, firestoreSynced: false, kvSynced };
+    return {
+      ok: kvSynced,
+      firestoreSynced: false,
+      kvSynced,
+    };
   }
 
   if (kvSynced && hasKvConfigured() && isKvBackedCollection(collectionName)) {

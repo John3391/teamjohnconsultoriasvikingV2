@@ -1,6 +1,12 @@
 import React, { useState } from 'react';
 import { TeamStore } from '../types';
-import { saveStore, createSeedData, exportBackupJSON, importBackupJSON } from '../utils/storage';
+import {
+  saveStore,
+  createSeedData,
+  exportBackupJSON,
+  importBackupJSON,
+  syncAllStudentsForTransfer,
+} from '../utils/storage';
 import { IMAGE_ACCEPT_ATTR, compressImageToDataUrl } from '../utils/imageUpload';
 import { Upload, Trash2, RefreshCw, Download, FileJson } from 'lucide-react';
 import { appConfirm, appToast } from '../components/AppDialogHost';
@@ -29,21 +35,21 @@ export const MarcaView: React.FC<MarcaViewProps> = ({ store, onUpdateStore }) =>
   const handleLogoUpload = (file: File) => {
     processImage(file, (url) => {
       const updatedStore = { ...store, logo: url };
-      saveStore(updatedStore);
-      onUpdateStore(updatedStore);
+      const committed = saveStore(updatedStore, { immediate: true });
+      onUpdateStore(committed);
     });
   };
 
   const handleRemoveLogo = () => {
     const updatedStore = { ...store, logo: null };
-    saveStore(updatedStore);
-    onUpdateStore(updatedStore);
+    const committed = saveStore(updatedStore, { immediate: true });
+    onUpdateStore(committed);
   };
 
   const handleNameChange = (name: string) => {
     const updatedStore = { ...store, name };
-    saveStore(updatedStore);
-    onUpdateStore(updatedStore);
+    const committed = saveStore(updatedStore, { immediate: true });
+    onUpdateStore(committed);
   };
 
   const handleExportBackup = () => {
@@ -63,8 +69,17 @@ export const MarcaView: React.FC<MarcaViewProps> = ({ store, onUpdateStore }) =>
       try {
         const imported = await importBackupJSON(file);
         onUpdateStore(imported);
-        setBackupMessage('✔ Backup restaurado com sucesso!');
-        appToast('Backup restaurado com sucesso!', 'success');
+        const syncRes = await syncAllStudentsForTransfer(imported);
+        if (syncRes.ok) {
+          setBackupMessage('✔ Backup restaurado e sincronizado na nuvem com sucesso!');
+          appToast('Backup restaurado e sincronizado na nuvem com sucesso!', 'success');
+        } else {
+          setBackupMessage('⚠ Backup restaurado neste navegador, mas falhou ao enviar tudo para a nuvem.');
+          appToast(
+            `Backup restaurado localmente, mas a nuvem retornou erro: ${syncRes.error || 'verifique a conexão.'}`,
+            'error'
+          );
+        }
         setTimeout(() => setBackupMessage(null), 5000);
       } catch (err: any) {
         appToast(err?.message || String(err) || 'Falha ao importar arquivo JSON.', 'error');

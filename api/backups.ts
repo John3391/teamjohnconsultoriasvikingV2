@@ -3,7 +3,7 @@ import {
   ApiRequest,
   ApiResponse,
   handlePreflight,
-  hasKvConfigured,
+  hasDurableKvStore,
   kvDelete,
   kvGetJson,
   kvSetJson,
@@ -101,10 +101,10 @@ const toHistoryItem = (manifest: BackupManifest) => ({
 export default async function handler(req: ApiRequest, res: ApiResponse) {
   if (handlePreflight(req, res)) return;
 
-  if (!hasKvConfigured()) {
+  if (!hasDurableKvStore()) {
     return sendJson(res, 503, {
       ok: false,
-      error: 'Armazenamento de backup indisponível: configure o Vercel KV/Upstash.',
+      error: 'Armazenamento de backup indisponível: configure o Supabase/PostgreSQL ou Vercel KV/Upstash.',
     });
   }
 

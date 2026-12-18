@@ -64,7 +64,7 @@ export default defineConfig(() => {
               sizes: '720x1280',
               type: 'image/png',
               form_factor: 'narrow',
-              label: 'Chat direto com envio de vídeos de execução e feedback técnico',
+              label: 'Acompanhamento de dieta, macros diários e evolução de força',
             },
             {
               src: '/screenshot-desktop.png',
@@ -90,10 +90,10 @@ export default defineConfig(() => {
               ],
             },
             {
-              name: 'Chat com Treinador',
-              short_name: 'Chat',
-              description: 'Enviar vídeos de execução e mensagens',
-              url: '/?view=chat',
+              name: 'Minha Dieta',
+              short_name: 'Dieta',
+              description: 'Acompanhar dieta prescrita, refeições e macros com IA',
+              url: '/?view=dieta',
               icons: [
                 {
                   src: '/pwa-192x192.png',

@@ -1,7 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
   AnamnesisStatus,
-  ChatMessage,
   Student,
   TeamStore,
   WorkoutCompletionNotification,
@@ -19,7 +18,6 @@ import {
 import {
   buildStudentAnamnesisUrl,
   generateStudentAccessToken,
-  sendChatMessage,
   updateStudentInStore,
 } from '../utils/storage';
 import { appConfirm, appToast } from './AppDialogHost';
@@ -32,11 +30,11 @@ import {
   ChevronDown,
   ChevronUp,
   ClipboardCheck,
+  Copy,
   DollarSign,
   Dumbbell,
   ExternalLink,
   Loader2,
-  MessageSquare,
   Send,
   X,
 } from 'lucide-react';
@@ -262,7 +260,7 @@ export const CoachPendingTasksWidget: React.FC<CoachPendingTasksWidgetProps> = (
     appToast(`Anamnese de ${student.name} aprovada e marcada como validada!`, 'success');
   };
 
-  const handleSendAnamnesisReminderChat = async (student: Student, taskId: string) => {
+  const handleSendAnamnesisReminder = async (student: Student, taskId: string) => {
     setBusyTaskId(taskId);
     try {
       const nowIso = new Date().toISOString();
@@ -286,24 +284,26 @@ export const CoachPendingTasksWidget: React.FC<CoachPendingTasksWidgetProps> = (
       onUpdateStore?.(committed);
 
       const firstName = (student.name || 'Atleta').trim().split(/\s+/)[0];
-      const msg: ChatMessage = {
-        id: 'msg_' + uid(),
-        studentId: student.id,
-        senderRole: 'c',
-        senderName: store.name || 'Treinador',
-        text: `Olá ${firstName}! Lembrete rápido para preencher seu Formulário de Anamnese Inicial para seguirmos com seu planejamento:`,
-        mediaType: 'link',
-        mediaUrl: url.slice(0, 1000),
-        mediaName: 'Formulário de Anamnese Inicial',
-        exerciseRef: 'Anamnese Inicial',
-        createdAt: nowIso,
-        readByCoach: true,
-        readByStudent: false,
-      };
-      await sendChatMessage(msg);
-      appToast(`Solicitação de anamnese enviada no chat de ${student.name}!`, 'success');
+      const msgText = `Olá ${firstName}! Lembrete rápido para preencher seu Formulário de Anamnese Inicial para seguirmos com seu planejamento: ${url}`;
+      try {
+        if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(msgText);
+        }
+      } catch {}
+
+      const phoneDigits = formatWhatsAppPhoneDigits(student.phone);
+      if (phoneDigits && typeof window !== 'undefined') {
+        window.open(
+          `https://wa.me/${phoneDigits}?text=${encodeURIComponent(msgText)}`,
+          '_blank',
+          'noopener,noreferrer'
+        );
+        appToast(`Anamnese de ${student.name} marcada como enviada e aberta no WhatsApp!`, 'success');
+      } else {
+        appToast(`Link da anamnese de ${student.name} copiado para envio!`, 'success');
+      }
     } catch (err: any) {
-      appToast(err?.message || 'Não foi possível enviar o lembrete agora.', 'error');
+      appToast(err?.message || 'Não foi possível preparar o link da anamnese agora.', 'error');
     } finally {
       setBusyTaskId(null);
     }
@@ -321,17 +321,16 @@ export const CoachPendingTasksWidget: React.FC<CoachPendingTasksWidgetProps> = (
     setPinOverdueBanner(true);
   };
 
-  const handleConfirmSendChargeChat = async (e: React.FormEvent) => {
+  const handleConfirmSendCharge = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!chargeTarget || isSendingCharge) return;
     const cleanMsg = chargeMessage.trim();
     if (!cleanMsg) {
-      appToast('Digite uma mensagem de cobrança para enviar ao aluno.', 'error');
+      appToast('Digite uma mensagem de cobrança para salvar ou copiar.', 'error');
       return;
     }
     setIsSendingCharge(true);
     try {
-      const nowIso = new Date().toISOString();
       const targetStudent = chargeTarget.student;
       if (pinOverdueBanner) {
         const committed = updateStudentInStore(
@@ -343,23 +342,20 @@ export const CoachPendingTasksWidget: React.FC<CoachPendingTasksWidgetProps> = (
         );
         onUpdateStore?.(committed);
       }
-
-      const chatMsg: ChatMessage = {
-        id: 'msg_' + uid(),
-        studentId: targetStudent.id,
-        senderRole: 'c',
-        senderName: store.name || 'Treinador',
-        text: cleanMsg,
-        exerciseRef: 'Cobrança / Mensalidade',
-        createdAt: nowIso,
-        readByCoach: true,
-        readByStudent: false,
-      };
-      await sendChatMessage(chatMsg);
-      appToast(`Cobrança enviada no chat de ${targetStudent.name}!`, 'success');
+      try {
+        if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(cleanMsg);
+        }
+      } catch {}
+      appToast(
+        pinOverdueBanner
+          ? `Aviso financeiro fixado para ${targetStudent.name} e mensagem copiada!`
+          : `Mensagem de cobrança para ${targetStudent.name} copiada!`,
+        'success'
+      );
       setChargeTarget(null);
     } catch (err: any) {
-      appToast(err?.message || 'Erro ao enviar cobrança no chat.', 'error');
+      appToast(err?.message || 'Erro ao preparar cobrança.', 'error');
     } finally {
       setIsSendingCharge(false);
     }
@@ -625,7 +621,7 @@ export const CoachPendingTasksWidget: React.FC<CoachPendingTasksWidgetProps> = (
                         const target = eligibleForNewAnamnesis.find(
                           (st) => st.id === effectiveQuickAnamnesisStudentId
                         );
-                        if (target) void handleSendAnamnesisReminderChat(target, 'quick_anam');
+                        if (target) void handleSendAnamnesisReminder(target, 'quick_anam');
                       }}
                       className="min-h-[34px] px-3 py-1 rounded-lg bg-[#d9ac3c] text-[#17130a] font-bold text-xs flex items-center gap-1.5 hover:brightness-110 cursor-pointer disabled:opacity-60"
                     >
@@ -634,7 +630,7 @@ export const CoachPendingTasksWidget: React.FC<CoachPendingTasksWidgetProps> = (
                       ) : (
                         <Send className="w-3.5 h-3.5" />
                       )}
-                      <span>Enviar Link no Chat</span>
+                      <span>Enviar Link / WhatsApp</span>
                     </button>
                   </div>
                 )}
@@ -721,15 +717,15 @@ export const CoachPendingTasksWidget: React.FC<CoachPendingTasksWidgetProps> = (
                           <button
                             type="button"
                             disabled={isBusy}
-                            onClick={() => void handleSendAnamnesisReminderChat(task.student, task.id)}
+                            onClick={() => void handleSendAnamnesisReminder(task.student, task.id)}
                             className="min-h-[34px] px-3 py-1 rounded-lg bg-[#211312] border border-sky-400/50 text-sky-300 hover:bg-sky-500/15 font-bold text-xs flex items-center gap-1 cursor-pointer disabled:opacity-60 whitespace-nowrap"
                           >
                             {isBusy ? (
                               <Loader2 className="w-3.5 h-3.5 animate-spin" />
                             ) : (
-                              <MessageSquare className="w-3.5 h-3.5" />
+                              <Send className="w-3.5 h-3.5" />
                             )}
-                            <span>Cobrar no Chat</span>
+                            <span>Cobrar / Link</span>
                           </button>
                           <button
                             type="button"
@@ -868,7 +864,7 @@ export const CoachPendingTasksWidget: React.FC<CoachPendingTasksWidgetProps> = (
               </button>
             </div>
 
-            <form onSubmit={handleConfirmSendChargeChat} className="space-y-3">
+            <form onSubmit={handleConfirmSendCharge} className="space-y-3">
               <div>
                 <label
                   htmlFor="quick-charge-message"
@@ -904,9 +900,9 @@ export const CoachPendingTasksWidget: React.FC<CoachPendingTasksWidgetProps> = (
                   {isSendingCharge ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
                   ) : (
-                    <Send className="w-3.5 h-3.5" />
+                    <Copy className="w-3.5 h-3.5" />
                   )}
-                  <span>Enviar no Chat</span>
+                  <span>Salvar Aviso &amp; Copiar</span>
                 </button>
 
                 <a

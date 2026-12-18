@@ -4,6 +4,7 @@ import {
   deleteDocWithCache,
   getQueryParam,
   handlePreflight,
+  listCollectionWithCache,
   readDocWithCache,
   readJsonBody,
   sendJson,
@@ -151,13 +152,72 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       const result = await readDocWithCache<Record<string, any>>('students', studentId, {
         bypassMemory: bypass,
       });
-      return sendJson(res, result.ok || result.data ? 200 : 503, {
-        ok: result.ok,
-        studentId,
-        student: result.data || null,
-        updatedAt: result.data?.updatedAt || null,
-        source: result.source,
-        quotaExceeded: Boolean(result.quotaExceeded),
+      let resolvedStudent = result.data || null;
+      let resolvedSource = result.source;
+      let resolvedOk = result.ok;
+      let resolvedQuota = Boolean(result.quotaExceeded);
+
+      if (!resolvedStudent || resolvedStudent.rosterSummaryOnly) {
+        const normKey = studentId.replace(/^@+/, '').toLowerCase();
+        const colRes = await listCollectionWithCache<Record<string, any>>('students', {
+          bypassMemory: bypass,
+        });
+        if (colRes.quotaExceeded) resolvedQuota = true;
+        if (colRes.ok) resolvedOk = true;
+        const matchedInCol = (colRes.data || []).find(
+          (s) =>
+            s &&
+            !s.rosterSummaryOnly &&
+            (String(s.id || '').toLowerCase() === normKey ||
+              String(s.user || '').trim().replace(/^@+/, '').toLowerCase() === normKey)
+        );
+        if (matchedInCol) {
+          resolvedStudent = matchedInCol;
+          resolvedSource = colRes.source;
+        } else {
+          const mainRes = await readDocWithCache<Record<string, any>>('team_config', 'main_store', {
+            bypassMemory: bypass,
+          });
+          if (mainRes.quotaExceeded) resolvedQuota = true;
+          if (mainRes.ok) resolvedOk = true;
+          const matchedInMain = Array.isArray(mainRes.data?.students)
+            ? mainRes.data.students.find(
+                (s: any) =>
+                  s &&
+                  (String(s.id || '').toLowerCase() === normKey ||
+                    String(s.user || '').trim().replace(/^@+/, '').toLowerCase() === normKey)
+              )
+            : null;
+          if (matchedInMain?.id) {
+            const matchedId = String(matchedInMain.id);
+            if (!matchedInMain.rosterSummaryOnly) {
+              resolvedStudent = matchedInMain;
+              resolvedSource = mainRes.source;
+            } else {
+              const fullRes = await readDocWithCache<Record<string, any>>('students', matchedId, {
+                bypassMemory: bypass,
+              });
+              if (fullRes.quotaExceeded) resolvedQuota = true;
+              if (fullRes.data && !fullRes.data.rosterSummaryOnly) {
+                resolvedStudent = fullRes.data;
+                resolvedSource = fullRes.source;
+              } else if (!resolvedStudent) {
+                resolvedStudent = matchedInMain;
+                resolvedSource = mainRes.source;
+              }
+            }
+          }
+        }
+      }
+
+      const resolvedStudentId = String(resolvedStudent?.id || studentId);
+      return sendJson(res, resolvedOk || resolvedStudent ? 200 : 503, {
+        ok: resolvedOk,
+        studentId: resolvedStudentId,
+        student: resolvedStudent,
+        updatedAt: resolvedStudent?.updatedAt || null,
+        source: resolvedSource,
+        quotaExceeded: resolvedQuota,
       });
     }
 
@@ -174,14 +234,43 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       }
 
       const payload = sanitizeStudentForFirestore(incomingStudent, studentId);
-      if (!payload.photo) {
-        try {
-          const existing = await readDocWithCache<Record<string, any>>('students', studentId);
-          if (existing.data?.photo && typeof existing.data.photo === 'string') {
+      try {
+        const existing = await readDocWithCache<Record<string, any>>('students', studentId, {
+          bypassMemory: true,
+        });
+        if (existing.data) {
+          if (!existing.data.rosterSummaryOnly) {
+            const existingTs = Date.parse(String(existing.data.updatedAt || ''));
+            const incomingTs = Date.parse(String(payload.updatedAt || ''));
+            const existingLogsLen = Array.isArray(existing.data.logs) ? existing.data.logs.length : 0;
+            const incomingLogsLen = Array.isArray(payload.logs) ? payload.logs.length : 0;
+            const existingWeeksLen = Array.isArray(existing.data.weeks) ? existing.data.weeks.length : 0;
+            const incomingWeeksLen = Array.isArray(payload.weeks) ? payload.weeks.length : 0;
+            const wouldLoseData =
+              incomingLogsLen < existingLogsLen ||
+              (incomingWeeksLen === 0 && existingWeeksLen > 0);
+            if (
+              Number.isFinite(existingTs) &&
+              Number.isFinite(incomingTs) &&
+              existingTs - incomingTs > 60_000 &&
+              wouldLoseData
+            ) {
+              return sendJson(res, 200, {
+                ok: true,
+                studentId,
+                updatedAt: existing.data.updatedAt,
+                firestoreSynced: false,
+                kvSynced: true,
+                quotaExceeded: false,
+                preservedNewer: true,
+              });
+            }
+          }
+          if (!payload.photo && typeof existing.data.photo === 'string') {
             payload.photo = existing.data.photo;
           }
-        } catch {}
-      }
+        }
+      } catch {}
 
       const skipFirestore = Boolean(body?.skipFirestore);
       const writeRes = await writeDocWithCache('students', studentId, payload, { skipFirestore });

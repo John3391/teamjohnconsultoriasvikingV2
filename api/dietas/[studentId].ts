@@ -3,7 +3,7 @@ import {
   ApiResponse,
   getQueryParam,
   handlePreflight,
-  hasKvConfigured,
+  hasDurableKvStore,
   kvGetJson,
   kvSetJson,
   readDocWithCache,
@@ -35,7 +35,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
 
       const result = await readDocWithCache<Record<string, any>>('students', studentId);
       let dietPlan = result.data?.dietPlan || null;
-      if (!dietPlan && hasKvConfigured()) {
+      if (!dietPlan && hasDurableKvStore()) {
         const cached = await kvGetJson<{ dietPlan?: any }>(dietCacheKey);
         dietPlan = cached?.dietPlan || null;
       }
@@ -87,7 +87,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       };
 
       let kvSaved = false;
-      if (hasKvConfigured()) {
+      if (hasDurableKvStore()) {
         kvSaved = await kvSetJson(dietCacheKey, {
           studentId,
           dietPlan: sanitizedPlan,

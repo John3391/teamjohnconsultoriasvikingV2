@@ -4,7 +4,7 @@
  */
 
 import React, { useState, useEffect, useRef, lazy, Suspense, startTransition, useMemo } from 'react';
-import { TeamStore, UserSession, Student, ExerciseLibraryItem, ChatMessage } from './types';
+import { TeamStore, UserSession, Student, ExerciseLibraryItem } from './types';
 import {
   genWeeks,
   getStudentNotificationPreferences,
@@ -42,13 +42,9 @@ import {
   loadSidebarCollapsed,
   saveSidebarCollapsed,
   subscribeToFirebaseStore,
-  loadCachedChatMessages,
-  subscribeToChatMessages,
-  refreshChatMessagesFromServer,
   refreshStoreFromServer,
   reconnectAndSyncNow,
   flushPendingStoreSync,
-  flushPendingChatOutbox,
   getPendingSyncCount,
   restoreIndexedDBBackupIfNeeded,
   subscribeToSyncStatus,
@@ -60,6 +56,7 @@ import {
   fetchStudentDocFromServer,
   acceptPendingStudentInStore,
   rejectPendingStudentInStore,
+  requestPersistentBrowserStorage,
 } from './utils/storage';
 import {
   subscribeToAppUpdateState,
@@ -217,10 +214,6 @@ const loadPerfilView = () =>
   retryDynamicImport(() =>
     import('./views/PerfilView').then((m) => ({ default: m.PerfilView }))
   );
-const loadChatView = () =>
-  retryDynamicImport(() =>
-    import('./views/ChatView').then((m) => ({ default: m.ChatView }))
-  );
 const VIEW_LOADERS: Record<ViewType, () => Promise<unknown>> = {
   inicio: loadInicioView,
   painel: loadPainelView,
@@ -229,7 +222,6 @@ const VIEW_LOADERS: Record<ViewType, () => Promise<unknown>> = {
   dieta: loadMealMonitor,
   evol: loadEvolucaoView,
   lib: loadBibliotecaView,
-  chat: loadChatView,
   fin: loadFinanceiroView,
   marca: loadMarcaView,
   perfil: loadPerfilView,
@@ -253,7 +245,6 @@ const FinanceiroView = lazy(loadFinanceiroView);
 const MarcaView = lazy(loadMarcaView);
 const InicioView = lazy(loadInicioView);
 const PerfilView = lazy(loadPerfilView);
-const ChatView = lazy(loadChatView);
 
 const ViewLoadingFallback = () => (
   <div className="flex flex-col items-center justify-center py-16 gap-3 text-center">
@@ -305,9 +296,6 @@ export default function App() {
     viewMode?: 'semanas' | 'mapa' | 'cargas' | 'calendario';
   } | null>(null);
 
-  // Real-time chat messages & pre-selected exercise tag
-  const [chatMessages, setChatMessages] = useState<ChatMessage[]>(loadCachedChatMessages);
-  const [chatExerciseRef, setChatExerciseRef] = useState<string | null>(null);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [syncStatus, setSyncStatus] = useState<SyncStatus>(getSyncStatus);
   const [appUpdate, setAppUpdate] = useState<AppUpdateState>(getAppUpdateState);
@@ -358,6 +346,11 @@ export default function App() {
 
   const isAuthenticatedSession = Boolean(session?.r);
 
+  // Request persistent browser storage on boot so mobile OS is less likely to evict offline caches
+  useEffect(() => {
+    void requestPersistentBrowserStorage();
+  }, []);
+
   // Subscribe to real-time Firebase Firestore database updates (only after login), PC IndexedDB recovery, sync & app update status
   useEffect(() => {
     const unsubscribeStatus = subscribeToSyncStatus(setSyncStatus);
@@ -371,6 +364,7 @@ export default function App() {
       .catch(() => {});
 
     const filterStudentId = storeFilterStudentId;
+    const localHasStudents = (getLatestStore().students || []).length > 0;
 
     const unsubscribe = isAuthenticatedSession
       ? subscribeToFirebaseStore((remoteStore) => {
@@ -382,7 +376,7 @@ export default function App() {
       (remoteStore) => {
         setStore(remoteStore);
       },
-      { force: false, filterStudentId }
+      { force: !localHasStudents || isAuthenticatedSession, filterStudentId }
     )
       .catch(() => {})
       .finally(() => {
@@ -393,48 +387,34 @@ export default function App() {
     const triggerResumeSync = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
-      const now = Date.now();
-      if (now - lastResumeSyncAt < 900_000) return;
-      lastResumeSyncAt = now;
       if (getPendingSyncCount() > 0) {
         void flushPendingStoreSync();
-        void flushPendingChatOutbox();
       }
+      const now = Date.now();
+      if (now - lastResumeSyncAt < 30_000) return;
+      lastResumeSyncAt = now;
       void refreshStoreFromServer(
         (remoteStore) => {
           setStore(remoteStore);
         },
         { filterStudentId }
-      );
-      void refreshChatMessagesFromServer(
-        (msgs) => {
-          setChatMessages(msgs);
-        },
-        filterStudentId
       );
       void checkForAppUpdate(false);
     };
 
     const triggerOnlineReconnect = () => {
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
-      const now = Date.now();
-      if (now - lastResumeSyncAt < 60_000) return;
-      lastResumeSyncAt = now;
       if (getPendingSyncCount() > 0) {
         void flushPendingStoreSync();
-        void flushPendingChatOutbox();
       }
+      const now = Date.now();
+      if (now - lastResumeSyncAt < 5_000) return;
+      lastResumeSyncAt = now;
       void refreshStoreFromServer(
         (remoteStore) => {
           setStore(remoteStore);
         },
         { filterStudentId }
-      );
-      void refreshChatMessagesFromServer(
-        (msgs) => {
-          setChatMessages(msgs);
-        },
-        filterStudentId
       );
       void checkForAppUpdate(false);
     };
@@ -444,7 +424,6 @@ export default function App() {
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
       if (getPendingSyncCount() > 0) {
         void flushPendingStoreSync();
-        void flushPendingChatOutbox();
       }
       void refreshStoreFromServer(
         (remoteStore) => {
@@ -452,13 +431,7 @@ export default function App() {
         },
         { filterStudentId }
       );
-      void refreshChatMessagesFromServer(
-        (msgs) => {
-          setChatMessages(msgs);
-        },
-        filterStudentId
-      );
-    }, 1_800_000);
+    }, 120_000);
 
     document.addEventListener('visibilitychange', triggerResumeSync);
     window.addEventListener('online', triggerOnlineReconnect);
@@ -524,7 +497,7 @@ export default function App() {
       appToast(`Login salvo! Bem-vindo(a), ${student.name}.`, 'success');
     };
 
-    void fetchStudentDocFromServer(targetId).then((fetched) => {
+    void fetchStudentDocFromServer(targetId, { fresh: true }).then((fetched) => {
       if (!active) return;
       const student =
         fetched ||
@@ -533,36 +506,7 @@ export default function App() {
 
       if (student?.accessToken?.trim() === targetToken) {
         if (fetched) {
-          setStore((current) => {
-            let found = false;
-            const students = current.students.map((currentStudent) => {
-              if (currentStudent.id !== fetched.id) return currentStudent;
-              found = true;
-              const merged = {
-                ...currentStudent,
-                ph: fetched.ph,
-                mustChangePassword: fetched.mustChangePassword,
-              };
-              if (fetched.passwordUpdatedAt) {
-                merged.passwordUpdatedAt = fetched.passwordUpdatedAt;
-              } else {
-                delete merged.passwordUpdatedAt;
-              }
-              if (fetched.mustChangePassword && fetched.tempPasswordUpdatedAt) {
-                merged.tempPasswordUpdatedAt = fetched.tempPasswordUpdatedAt;
-              } else {
-                delete merged.tempPasswordUpdatedAt;
-              }
-              if (fetched.mustChangePassword && fetched.tempPasswordPreview) {
-                merged.tempPasswordPreview = fetched.tempPasswordPreview;
-              } else {
-                delete merged.tempPasswordPreview;
-              }
-              return merged;
-            });
-            if (!found) students.push(fetched);
-            return { ...current, students };
-          });
+          setStore(getLatestStore());
         }
         finishDirectLogin(student);
         return;
@@ -584,6 +528,34 @@ export default function App() {
     };
   }, [pendingDirectAccess, store.students, hasSyncedServer]);
 
+  const studentHydrationAttemptRef = useRef<string | null>(null);
+
+  // Safeguard: if an authenticated athlete is missing locally or only has a slim roster summary, hydrate full doc immediately
+  useEffect(() => {
+    if (session?.r !== 'a' || !session.id) {
+      studentHydrationAttemptRef.current = null;
+      return;
+    }
+    const existing = store.students.find((s) => s.id === session.id);
+    if (existing && !existing.rosterSummaryOnly) {
+      return;
+    }
+    if (studentHydrationAttemptRef.current === session.id) {
+      return;
+    }
+    studentHydrationAttemptRef.current = session.id;
+    let active = true;
+    void fetchStudentDocFromServer(session.id, { fresh: true })
+      .then((fetched) => {
+        if (!active || !fetched) return;
+        setStore(getLatestStore());
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [session?.r, session?.id, store.students]);
+
   // Clear stale saved student session only after server data confirms student no longer exists
   useEffect(() => {
     if (!hasSyncedServer || pendingDirectAccess) return;
@@ -596,16 +568,6 @@ export default function App() {
       }
     }
   }, [hasSyncedServer, pendingDirectAccess, session?.r, session?.id, store.students]);
-
-  // Subscribe to real-time Chat messages only after login (scoped to athlete when logged in as student)
-  useEffect(() => {
-    if (!session?.r) return;
-    const filterStudentId = session.r === 'a' ? session.id : null;
-    const unsubscribeChat = subscribeToChatMessages((msgs) => {
-      setChatMessages(msgs);
-    }, filterStudentId);
-    return () => unsubscribeChat();
-  }, [session?.r, storeFilterStudentId]);
 
   // Automatic daily backup of IndexedDB state to Firebase Storage for coach sessions
   useEffect(() => {
@@ -646,7 +608,7 @@ export default function App() {
 
       if (session.r === 'a') {
         setReadOnlyMode(true);
-        const athleteAllowed = new Set<ViewType>(['inicio', 'dieta', 'per', 'evol', 'chat', 'perfil']);
+        const athleteAllowed = new Set<ViewType>(['inicio', 'dieta', 'per', 'evol', 'perfil']);
         const initView: ViewType =
           requestedView && athleteAllowed.has(requestedView) ? requestedView : 'inicio';
         setCurrentView(initView);
@@ -662,7 +624,6 @@ export default function App() {
           'evol',
           'perfil',
           'lib',
-          'chat',
           'fin',
           'marca',
         ]);
@@ -680,8 +641,8 @@ export default function App() {
     if (!session?.r) return;
     const viewsToPreload: ViewType[] =
       session.r === 'a'
-        ? ['inicio', 'per', 'chat', 'evol', 'perfil']
-        : ['painel', 'alunos', 'per', 'chat', 'fin'];
+        ? ['inicio', 'per', 'dieta', 'evol', 'perfil']
+        : ['painel', 'alunos', 'per', 'dieta', 'fin'];
 
     const runPreload = () => {
       viewsToPreload.forEach(preloadView);
@@ -791,14 +752,6 @@ export default function App() {
       setCurrentView(view);
     });
 
-    if (view === 'chat') {
-      void refreshChatMessagesFromServer(
-        (msgs) => {
-          setChatMessages(msgs);
-        },
-        session?.r === 'a' ? session.id : null
-      );
-    }
     window.scrollTo({ top: 0, behavior: 'auto' });
   };
 
@@ -851,18 +804,13 @@ export default function App() {
     if (isSyncing) return;
     setIsSyncing(true);
     try {
-      const filterStudentId = session?.r === 'a' ? session.id : null;
-      const [result, , , hasAppUpdate] = await Promise.all([
+      const [result, hasAppUpdate] = await Promise.all([
         reconnectAndSyncNow(
           (remoteStore) => {
             setStore(remoteStore);
           },
           { manual: true }
         ),
-        flushPendingChatOutbox(),
-        refreshChatMessagesFromServer((msgs) => {
-          setChatMessages(msgs);
-        }, filterStudentId),
         checkForAppUpdate(true),
       ]);
       if (hasAppUpdate) {
@@ -987,13 +935,8 @@ export default function App() {
       });
   };
 
-  // Unread chat count & workout completion notifications for current viewer
+  // Workout completion notifications for current viewer
   const isStudentViewer = session?.r === 'a' || readOnlyMode;
-  const unreadChatCount = isStudentViewer
-    ? chatMessages.filter(
-        (m) => m.studentId === currentStudent.id && m.senderRole === 'c' && !m.readByStudent
-      ).length
-    : chatMessages.filter((m) => m.senderRole === 'a' && !m.readByCoach).length;
 
   const unreadWorkoutNotifications = !isStudentViewer
     ? (store.students || [])
@@ -1182,24 +1125,6 @@ export default function App() {
       }
     }
 
-    if (hasPermission && prefs.chat.push) {
-      const unreadCoachMsgs = chatMessages.filter(
-        (m) => m.studentId === currentStudent.id && m.senderRole === 'c' && !m.readByStudent
-      );
-      if (unreadCoachMsgs.length > 0) {
-        const newest = unreadCoachMsgs[unreadCoachMsgs.length - 1];
-        const key = `chat:${newest.id}`;
-        if (!notifiedKeysRef.current.has(key)) {
-          notifiedKeysRef.current.add(key);
-          void sendBrowserPushNotification(
-            `Mensagem de ${newest.senderName}`,
-            newest.text || 'Você recebeu uma nova mensagem no chat.',
-            key
-          );
-        }
-      }
-    }
-
     if (hasPermission && prefs.financial.push && currentStudent.overdueMessage) {
       const key = `fin:${currentStudent.id}:${currentStudent.overdueMessage}`;
       if (!notifiedKeysRef.current.has(key)) {
@@ -1207,7 +1132,7 @@ export default function App() {
         void sendBrowserPushNotification('Aviso Financeiro', currentStudent.overdueMessage, key);
       }
     }
-  }, [session?.r, currentStudent, chatMessages]);
+  }, [session?.r, currentStudent]);
 
   // Real-time Coach notifications for new student registration requests & finished workouts
   useEffect(() => {
@@ -1410,7 +1335,6 @@ export default function App() {
     fin: 'Financeiro',
     marca: 'Marca e Logo',
     perfil: session?.r === 'c' ? 'Perfil do Aluno & Anamnese' : 'Meu Perfil',
-    chat: isStudentViewer ? 'Chat com Treinador' : 'Chat com Alunos',
   };
 
   if (pendingAnamnesisAccess) {
@@ -1533,6 +1457,23 @@ export default function App() {
     );
   }
 
+  if (session.r === 'a') {
+    const hydratedStudent = store.students.find((s) => s.id === session.id);
+    if ((!hydratedStudent || hydratedStudent.rosterSummaryOnly) && !hasSyncedServer) {
+      return (
+        <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#080505] text-[#f2e8d2] p-6 text-center space-y-3">
+          <div className="w-12 h-12 rounded-full border-2 border-[#d9ac3c] border-t-transparent animate-spin" />
+          <p className="font-cinzel text-base font-bold text-[#d9ac3c]">
+            Carregando seu treino da nuvem...
+          </p>
+          <p className="text-xs text-[#ab9a86]">
+            Recuperando semanas, cargas e histórico de treinos
+          </p>
+        </div>
+      );
+    }
+  }
+
   return (
     <div className="flex min-h-dvh bg-[#080505] text-[#f2e8d2]">
       {/* Sidebar */}
@@ -1542,7 +1483,6 @@ export default function App() {
         teamName={store.name}
         logoUrl={store.logo}
         pendingCount={store.pending.length}
-        unreadChatCount={unreadChatCount}
         collapsed={sidebarCollapsed}
         isOpenMobile={mobileOpen}
         onNavigate={navigateTo}
@@ -1569,7 +1509,6 @@ export default function App() {
           deliveryNotifications={coachDeliveryNotifications}
           studentDeliveryNotifications={studentDeliveryNotifications}
           studentOverdueMessage={isStudentViewer ? currentStudent.overdueMessage : undefined}
-          unreadChatCount={unreadChatCount}
           isSyncing={isSyncing}
           hasPendingSync={syncStatus.hasPending}
           pendingSyncCount={syncStatus.pendingCount}
@@ -1592,7 +1531,6 @@ export default function App() {
             }
           }}
           onLogout={handleLogout}
-          onOpenChat={() => navigateTo('chat')}
           onOpen1RMCalculator={() => {
             setCalculatorTab('1rm');
             setShow1RMCalculator(true);
@@ -1610,7 +1548,7 @@ export default function App() {
           onOpenSyncDiagnostics={() => setShowSyncDiagnostics(true)}
           onApplyAppUpdate={() =>
             void applyAppUpdate(async () => {
-              await Promise.all([flushPendingStoreSync(), flushPendingChatOutbox()]);
+              await flushPendingStoreSync();
             })
           }
           onAcceptPending={handleAcceptPendingStudent}
@@ -1648,13 +1586,7 @@ export default function App() {
         />
 
         {/* View Main Wrapper */}
-        <main
-          className={`w-full px-3 py-3 sm:p-5 md:p-8 max-w-6xl mx-auto ${
-            currentView === 'chat'
-              ? 'pb-[calc(4.5rem+env(safe-area-inset-bottom,0px))] md:pb-4'
-              : 'pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] md:pb-12'
-          } space-y-3 sm:space-y-4 overflow-x-clip`}
-        >
+        <main className="w-full px-3 py-3 sm:p-5 md:p-8 max-w-6xl mx-auto pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] md:pb-12 space-y-3 sm:space-y-4 overflow-x-clip">
           {isStudentViewer && currentView === 'inicio' && (
             <section
               aria-label="Atalhos de IA, Dieta e Calculadoras"
@@ -1907,10 +1839,6 @@ export default function App() {
                 onOpenImageZoom={(name) => openMediaModal(name, 'zoom')}
                 initialWorkoutConfig={workoutSheetConfig}
                 onClearWorkoutConfig={() => setWorkoutSheetConfig(null)}
-                onOpenChatWithExercise={(ref) => {
-                  setChatExerciseRef(ref);
-                  navigateTo('chat');
-                }}
               />
             )}
 
@@ -1966,10 +1894,6 @@ export default function App() {
                   primeRestTimerAudio();
                   setRestTargetTime(Date.now() + seconds * 1000);
                 }}
-                onOpenChatWithExercise={(ref) => {
-                  setChatExerciseRef(ref);
-                  navigateTo('chat');
-                }}
                 onNavigateToPeriodizacao={() => {
                   setWorkoutSheetConfig({ weekIndex: -1, tab: '', viewMode: 'mapa' });
                   navigateTo('per');
@@ -1993,19 +1917,6 @@ export default function App() {
                 onLogout={handleLogout}
               />
             )}
-
-            {currentView === 'chat' && (
-              <ChatView
-                store={store}
-                student={currentStudent}
-                messages={chatMessages}
-                viewerRole={isStudentViewer ? 'a' : 'c'}
-                onSelectStudentId={(id) => setSelectedStudentId(id)}
-                initialExerciseRef={chatExerciseRef}
-                onClearInitialExerciseRef={() => setChatExerciseRef(null)}
-                hasTopQuickBar={false}
-              />
-            )}
               </div>
             </Suspense>
           </ViewErrorBoundary>
@@ -2016,7 +1927,6 @@ export default function App() {
       <MobileNav
         currentView={currentView}
         session={session}
-        unreadChatCount={unreadChatCount}
         onNavigate={navigateTo}
         onPreloadView={preloadView}
       />

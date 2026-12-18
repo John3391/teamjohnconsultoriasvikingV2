@@ -5,6 +5,7 @@ import {
   getQueryParam,
   getServerFirestoreQuotaUsage,
   handlePreflight,
+  hasDurableKvStore,
   listCollectionWithCache,
   readDocWithCache,
   readJsonBody,
@@ -318,10 +319,21 @@ function buildCompactMainForFirestore(mainStore: Record<string, any>): Record<st
       )
     : undefined;
 
+  const safeName =
+    String(mainStore?.name || 'Team John Consultorias').trim().slice(0, 100) ||
+    'Team John Consultorias';
+  const boundedStudentIds = studentIds.slice(0, 1000);
+  const boundedStudents = slimStudents.slice(0, 1000);
+  const boundedPending = Array.isArray(mainStore?.pending)
+    ? mainStore.pending.slice(0, 500)
+    : undefined;
+
   const payload: Record<string, any> = {
     ...mainStore,
-    studentIds,
-    students: slimStudents,
+    name: safeName,
+    studentIds: boundedStudentIds,
+    students: boundedStudents,
+    ...(boundedPending !== undefined ? { pending: boundedPending } : {}),
     ...(slimTemplates ? { templates: slimTemplates } : {}),
   };
 
@@ -371,9 +383,61 @@ function buildCompactMainForFirestore(mainStore: Record<string, any>): Record<st
   return payload;
 }
 
+function mergeExerciseLibraryLists(
+  mainData: Record<string, any> | null | undefined,
+  dedicatedExercises: Record<string, any>[],
+  extraExercises: Record<string, any>[] = [],
+  deletedExIds: string[] = []
+): { lib: Record<string, any>[]; removedLibNames: string[] } {
+  const deletedExIdSet = new Set(deletedExIds.map((id) => String(id || '').trim()).filter(Boolean));
+  const extraNames = new Set(
+    extraExercises.map((ex) => String(ex?.n || '').trim()).filter(Boolean)
+  );
+  const removedLibSet = new Set<string>(
+    Array.isArray(mainData?.removedLibNames)
+      ? mainData.removedLibNames
+          .map((n: any) => String(n || '').trim())
+          .filter((n: string) => Boolean(n) && !extraNames.has(n))
+      : []
+  );
+
+  const mergedLibMap = new Map<string, Record<string, any>>();
+  const upsertLibItem = (item: any, fromDedicated = false) => {
+    if (!item?.n) return;
+    const name = String(item.n).trim();
+    if (!name) return;
+    const docId = String(item.id || getExerciseDocId(name));
+    if (deletedExIdSet.has(docId)) {
+      removedLibSet.add(name);
+      return;
+    }
+    if (removedLibSet.has(name)) return;
+    if (!fromDedicated && removedLibSet.has(name)) return;
+    const prev = mergedLibMap.get(name);
+    if (!prev) {
+      mergedLibMap.set(name, item);
+      return;
+    }
+    const merged = { ...prev, ...item };
+    if (!item.im && prev.im) merged.im = prev.im;
+    mergedLibMap.set(name, merged);
+  };
+
+  if (Array.isArray(mainData?.lib)) {
+    mainData.lib.forEach((ex: any) => upsertLibItem(ex, false));
+  }
+  dedicatedExercises.forEach((ex: any) => upsertLibItem(ex, true));
+  extraExercises.forEach((ex: any) => upsertLibItem(ex, true));
+
+  return {
+    lib: Array.from(mergedLibMap.values()),
+    removedLibNames: Array.from(removedLibSet),
+  };
+}
+
 let cachedFullSyncAt = 0;
 let cachedFullSyncBody: Record<string, any> | null = null;
-const FULL_SYNC_MEMORY_TTL_MS = 300_000;
+const FULL_SYNC_MEMORY_TTL_MS = 15_000;
 
 export default async function handler(req: ApiRequest, res: ApiResponse) {
   if (handlePreflight(req, res)) return;
@@ -384,28 +448,55 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       const fresh = getQueryParam(req, 'fresh') === '1';
 
       if (studentId) {
-        const [mainRes, stRes] = await Promise.all([
+        const [mainRes, stRes, exerciseLibRes] = await Promise.all([
           readDocWithCache<Record<string, any>>('team_config', 'main_store', {
             bypassMemory: fresh,
           }),
           readDocWithCache<Record<string, any>>('students', studentId, {
             bypassMemory: fresh,
           }),
+          listCollectionWithCache<Record<string, any>>('exercise_library', {
+            bypassMemory: fresh,
+          }),
         ]);
-        const students = stRes.data ? [stRes.data] : [];
+        let resolvedStudent = stRes.data || null;
+        if (
+          (!resolvedStudent || resolvedStudent.rosterSummaryOnly) &&
+          Array.isArray(mainRes.data?.students)
+        ) {
+          const fromMain = mainRes.data.students.find(
+            (s: any) => s && String(s.id) === studentId && !s.rosterSummaryOnly
+          );
+          if (fromMain) {
+            resolvedStudent = fromMain;
+          }
+        }
+        const students = resolvedStudent ? [resolvedStudent] : [];
+        const { lib: finalExerciseLib } = mergeExerciseLibraryLists(
+          mainRes.data,
+          exerciseLibRes.data || []
+        );
         return sendJson(res, mainRes.ok || stRes.ok ? 200 : 503, {
           ok: mainRes.ok || stRes.ok,
           mainStore: mainRes.data || null,
           students,
+          exerciseLibrary: finalExerciseLib,
           scopedStudentId: studentId,
           source: stRes.source !== 'none' ? stRes.source : mainRes.source,
-          quotaExceeded: Boolean(mainRes.quotaExceeded || stRes.quotaExceeded),
+          quotaExceeded: Boolean(
+            mainRes.quotaExceeded || stRes.quotaExceeded || exerciseLibRes.quotaExceeded
+          ),
           quotaUsage: getServerFirestoreQuotaUsage(),
           syncedAt: new Date().toISOString(),
         });
       }
 
-      if (!fresh && cachedFullSyncBody && Date.now() - cachedFullSyncAt < FULL_SYNC_MEMORY_TTL_MS) {
+      if (
+        !fresh &&
+        !hasDurableKvStore() &&
+        cachedFullSyncBody &&
+        Date.now() - cachedFullSyncAt < FULL_SYNC_MEMORY_TTL_MS
+      ) {
         return sendJson(res, 200, {
           ...cachedFullSyncBody,
           quotaUsage: getServerFirestoreQuotaUsage(),
@@ -655,7 +746,14 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         exerciseLibrary: finalExerciseLib,
         workoutTemplates: finalTemplates,
         deletedStudentIds: Array.from(duplicateIds),
-        source: finalStudents.length > 0 ? 'firestore' : mainRes.source,
+        source:
+          studentsRes.source !== 'none'
+            ? studentsRes.source
+            : mainRes.source !== 'none'
+              ? mainRes.source
+              : finalStudents.length > 0
+                ? 'firestore'
+                : 'none',
         quotaExceeded: Boolean(
           mainRes.quotaExceeded || studentsRes.quotaExceeded || pendingRes.quotaExceeded || exerciseLibRes.quotaExceeded || templatesRes.quotaExceeded
         ),
@@ -724,39 +822,230 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         quotaExceeded: false,
       };
       const skipFirestore = Boolean(body?.skipFirestore);
-      const mainStoreWithDedupe = mainStore
-        ? {
-            ...mainStore,
-            studentIds: validStudents.map((st) => String(st.id)),
-            students: validStudents.map((st) => buildSlimStudentSummary(st)),
+      const incomingDeletedStudentIds: string[] = Array.isArray(body?.deletedStudentIds)
+        ? body.deletedStudentIds.map((id: any) => String(id || '').trim()).filter(Boolean)
+        : [];
+      const deletedStudentIdSet = new Set<string>([
+        ...incomingDeletedStudentIds,
+        ...dedupedStudents.duplicateIds,
+      ]);
+
+      const shouldLoadExistingMain =
+        Boolean(mainStore) || deletedExerciseIds.length > 0 || deletedTemplateIds.length > 0;
+      const existingMainRes = shouldLoadExistingMain
+        ? await readDocWithCache<Record<string, any>>('team_config', 'main_store', {
+            bypassMemory: true,
+          })
+        : null;
+      const existingMain =
+        existingMainRes?.data && typeof existingMainRes.data === 'object'
+          ? existingMainRes.data
+          : null;
+
+      const studentWriteResults = await runWithConcurrency(validStudents, 5, async (st) => {
+        let payloadToWrite = st;
+        try {
+          const existing = await readDocWithCache<Record<string, any>>('students', String(st.id), {
+            bypassMemory: true,
+          });
+          if (existing.data) {
+            if (!existing.data.rosterSummaryOnly) {
+              const existingTs = Date.parse(String(existing.data.updatedAt || ''));
+              const incomingTs = Date.parse(String(payloadToWrite.updatedAt || ''));
+              const existingLogsLen = Array.isArray(existing.data.logs) ? existing.data.logs.length : 0;
+              const incomingLogsLen = Array.isArray(payloadToWrite.logs) ? payloadToWrite.logs.length : 0;
+              const existingWeeksLen = Array.isArray(existing.data.weeks) ? existing.data.weeks.length : 0;
+              const incomingWeeksLen = Array.isArray(payloadToWrite.weeks) ? payloadToWrite.weeks.length : 0;
+              const wouldLoseData =
+                incomingLogsLen < existingLogsLen ||
+                (incomingWeeksLen === 0 && existingWeeksLen > 0);
+              if (
+                Number.isFinite(existingTs) &&
+                Number.isFinite(incomingTs) &&
+                existingTs - incomingTs > 60_000 &&
+                wouldLoseData
+              ) {
+                return {
+                  id: String(st.id),
+                  student: existing.data,
+                  res: {
+                    ok: true,
+                    firestoreSynced: false,
+                    kvSynced: true,
+                    quotaExceeded: false,
+                  },
+                };
+              }
+            }
+            if (!payloadToWrite.photo && existing.data.photo && typeof existing.data.photo === 'string') {
+              payloadToWrite = { ...payloadToWrite, photo: existing.data.photo };
+            }
           }
-        : null;
-      const mainForFirestore = mainStoreWithDedupe
-        ? buildCompactMainForFirestore(mainStoreWithDedupe)
-        : null;
+        } catch {}
+        return {
+          id: String(st.id),
+          student: payloadToWrite,
+          res: await writeDocWithCache('students', String(st.id), payloadToWrite, { skipFirestore }),
+        };
+      });
+
+      let mainForFirestore: Record<string, any> | null = null;
+      if (mainStore) {
+        const manifestStudentsById = new Map<string, Record<string, any>>();
+        const upsertManifestStudent = (rawSt: any) => {
+          if (!rawSt || typeof rawSt !== 'object' || !rawSt.id) return;
+          const sid = String(rawSt.id).trim();
+          if (!sid || deletedStudentIdSet.has(sid)) return;
+          const slim = buildSlimStudentSummary(rawSt);
+          const prev = manifestStudentsById.get(sid);
+          if (!prev) {
+            manifestStudentsById.set(sid, slim);
+            return;
+          }
+          const prevTs = String(prev.updatedAt || '');
+          const nextTs = String(slim.updatedAt || '');
+          const preservedPhoto = slim.photo || prev.photo || null;
+          if (nextTs >= prevTs) {
+            manifestStudentsById.set(sid, { ...slim, photo: preservedPhoto });
+          } else if (!prev.photo && preservedPhoto) {
+            manifestStudentsById.set(sid, { ...prev, photo: preservedPhoto });
+          }
+        };
+
+        if (Array.isArray(existingMain?.students)) {
+          existingMain.students.forEach(upsertManifestStudent);
+        }
+        if (Array.isArray(mainStore.students)) {
+          mainStore.students.forEach(upsertManifestStudent);
+        }
+        studentWriteResults.forEach((item) => {
+          if (item.student) upsertManifestStudent(item.student);
+        });
+
+        const mergedManifestStudents = Array.from(manifestStudentsById.values());
+        const mergedStudentIds = Array.from(
+          new Set([
+            ...(Array.isArray(existingMain?.studentIds) ? existingMain.studentIds : []),
+            ...(Array.isArray(mainStore.studentIds) ? mainStore.studentIds : []),
+            ...mergedManifestStudents.map((s) => String(s.id)),
+          ])
+        )
+          .map((id) => String(id).trim())
+          .filter((id) => Boolean(id) && !deletedStudentIdSet.has(id));
+
+        const { lib: mergedLib, removedLibNames: mergedRemovedLib } = mergeExerciseLibraryLists(
+          existingMain,
+          Array.isArray(mainStore.lib) ? mainStore.lib : [],
+          validExercises,
+          deletedExerciseIds
+        );
+        const existingRemovedLib = Array.isArray(existingMain?.removedLibNames)
+          ? existingMain.removedLibNames
+          : [];
+        const incomingRemovedLib = Array.isArray(mainStore.removedLibNames)
+          ? mainStore.removedLibNames
+          : [];
+        const validExNames = new Set(validExercises.map((ex) => String(ex.n || '').trim()));
+        const finalRemovedLibNames = Array.from(
+          new Set([...existingRemovedLib, ...incomingRemovedLib, ...mergedRemovedLib])
+        ).filter((n) => Boolean(n) && !validExNames.has(String(n).trim()));
+        const finalRemovedLibSet = new Set(finalRemovedLibNames);
+        const finalMergedLib = mergedLib.filter((ex) => !finalRemovedLibSet.has(String(ex.n || '').trim()));
+
+        const validTplIdSet = new Set(validTemplates.map((t) => String(t.id)));
+        const removedTplSet = new Set<string>(
+          [
+            ...(Array.isArray(existingMain?.removedTemplateIds) ? existingMain.removedTemplateIds : []),
+            ...(Array.isArray(mainStore.removedTemplateIds) ? mainStore.removedTemplateIds : []),
+            ...deletedTemplateIds,
+          ]
+            .map((id: any) => String(id || '').trim())
+            .filter((id) => Boolean(id) && !validTplIdSet.has(id))
+        );
+        const mergedTplMap = new Map<string, Record<string, any>>();
+        const upsertManifestTpl = (tpl: any) => {
+          if (!tpl || !tpl.id || !tpl.name) return;
+          const tid = String(tpl.id).trim();
+          if (!tid || removedTplSet.has(tid)) return;
+          const prev = mergedTplMap.get(tid);
+          if (!prev) {
+            mergedTplMap.set(tid, tpl);
+            return;
+          }
+          const incomingIsSummary = Boolean(tpl.templateSummaryOnly);
+          const prevIsFull = Boolean(
+            !prev.templateSummaryOnly && Array.isArray(prev.weeks) && prev.weeks.length > 0
+          );
+          if (prevIsFull && incomingIsSummary) return;
+          if (String(tpl.updatedAt || '') >= String(prev.updatedAt || '')) {
+            mergedTplMap.set(tid, tpl);
+          }
+        };
+        if (Array.isArray(existingMain?.templates)) {
+          existingMain.templates.forEach(upsertManifestTpl);
+        }
+        if (Array.isArray(mainStore.templates)) {
+          mainStore.templates.forEach(upsertManifestTpl);
+        }
+        validTemplates.forEach(upsertManifestTpl);
+        const mergedTemplates = Array.from(mergedTplMap.values());
+
+        const incomingMainEmpty =
+          (!Array.isArray(mainStore.students) || mainStore.students.length === 0) &&
+          validStudents.length === 0 &&
+          deletedStudentIdSet.size === 0 &&
+          Boolean(existingMain?.students?.length);
+
+        const mergedMainPayload: Record<string, any> = {
+          ...(existingMain || {}),
+          ...mainStore,
+          ...(incomingMainEmpty
+            ? {
+                studentIds: existingMain!.studentIds,
+                students: existingMain!.students,
+              }
+            : {
+                studentIds: mergedStudentIds,
+                students: mergedManifestStudents,
+              }),
+          lib: finalMergedLib,
+          removedLibNames: finalRemovedLibNames,
+          ...(mergedTemplates.length > 0 ? { templates: mergedTemplates } : {}),
+          removedTemplateIds: Array.from(removedTplSet),
+        };
+        mainForFirestore = buildCompactMainForFirestore(mergedMainPayload);
+      } else if (existingMain && (deletedExerciseIds.length > 0 || deletedTemplateIds.length > 0)) {
+        const deletedExIdSet = new Set(deletedExerciseIds);
+        const deletedTplIdSet = new Set(deletedTemplateIds);
+        const filteredLib = Array.isArray(existingMain.lib)
+          ? existingMain.lib.filter((ex: any) => ex?.n && !deletedExIdSet.has(getExerciseDocId(ex.n)))
+          : [];
+        const filteredTemplates = Array.isArray(existingMain.templates)
+          ? existingMain.templates.filter((t: any) => t?.id && !deletedTplIdSet.has(String(t.id)))
+          : [];
+        const nextRemovedTplIds = Array.from(
+          new Set([
+            ...(Array.isArray(existingMain.removedTemplateIds) ? existingMain.removedTemplateIds : []),
+            ...deletedTemplateIds,
+          ])
+        );
+        mainForFirestore = buildCompactMainForFirestore({
+          ...existingMain,
+          lib: filteredLib,
+          ...(filteredTemplates.length > 0 || Array.isArray(existingMain.templates)
+            ? { templates: filteredTemplates }
+            : {}),
+          removedTemplateIds: nextRemovedTplIds,
+        });
+      }
+
       const [
-        studentWriteResults,
         mainWriteResult,
         exWriteResults,
         exDeleteResults,
         tplWriteResults,
         tplDeleteResults,
       ] = await Promise.all([
-        runWithConcurrency(validStudents, 5, async (st) => {
-          let payloadToWrite = st;
-          if (!payloadToWrite.photo) {
-            try {
-              const existing = await readDocWithCache<Record<string, any>>('students', String(st.id));
-              if (existing.data?.photo && typeof existing.data.photo === 'string') {
-                payloadToWrite = { ...payloadToWrite, photo: existing.data.photo };
-              }
-            } catch {}
-          }
-          return {
-            id: String(st.id),
-            res: await writeDocWithCache('students', String(st.id), payloadToWrite, { skipFirestore }),
-          };
-        }),
         mainForFirestore
           ? writeDocWithCache('team_config', 'main_store', mainForFirestore, { skipFirestore })
           : Promise.resolve(null),
@@ -778,33 +1067,45 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         })),
       ]);
 
+      const errorSet = new Set<string>();
+      const recordWriteError = (err?: string) => {
+        if (err && typeof err === 'string' && errorSet.size < 5) {
+          errorSet.add(err.slice(0, 200));
+        }
+      };
+
       for (const item of studentWriteResults) {
         if (item.res.ok) results.syncedStudentIds.push(item.id);
         if (item.res.firestoreSynced) results.firestoreSynced = true;
         if (item.res.kvSynced) results.kvSynced = true;
         if (item.res.quotaExceeded) results.quotaExceeded = true;
+        if (!item.res.ok) recordWriteError((item.res as { error?: string }).error);
       }
       for (const item of exWriteResults) {
         if (item.res.ok) results.syncedExerciseIds.push(item.id);
         if (item.res.firestoreSynced) results.firestoreSynced = true;
         if (item.res.kvSynced) results.kvSynced = true;
         if (item.res.quotaExceeded) results.quotaExceeded = true;
+        if (!item.res.ok) recordWriteError(item.res.error);
       }
       for (const item of exDeleteResults) {
         if (item.res.firestoreSynced) results.firestoreSynced = true;
         if (item.res.kvSynced) results.kvSynced = true;
         if (item.res.quotaExceeded) results.quotaExceeded = true;
+        if (!item.res.ok) recordWriteError(item.res.error);
       }
       for (const item of tplWriteResults) {
         if (item.res.ok) results.syncedTemplateIds.push(item.id);
         if (item.res.firestoreSynced) results.firestoreSynced = true;
         if (item.res.kvSynced) results.kvSynced = true;
         if (item.res.quotaExceeded) results.quotaExceeded = true;
+        if (!item.res.ok) recordWriteError(item.res.error);
       }
       for (const item of tplDeleteResults) {
         if (item.res.firestoreSynced) results.firestoreSynced = true;
         if (item.res.kvSynced) results.kvSynced = true;
         if (item.res.quotaExceeded) results.quotaExceeded = true;
+        if (!item.res.ok) recordWriteError(item.res.error);
       }
 
       if (mainWriteResult) {
@@ -812,6 +1113,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         if (mainWriteResult.firestoreSynced) results.firestoreSynced = true;
         if (mainWriteResult.kvSynced) results.kvSynced = true;
         if (mainWriteResult.quotaExceeded) results.quotaExceeded = true;
+        if (!mainWriteResult.ok) recordWriteError(mainWriteResult.error);
       }
 
       const overallOk =
@@ -822,9 +1124,11 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         tplDeleteResults.every((item) => item.res.ok) &&
         (!mainStore || results.mainSynced);
 
+      const errors = Array.from(errorSet);
       return sendJson(res, overallOk ? 200 : 503, {
         ok: overallOk,
         ...results,
+        ...(errors.length > 0 ? { error: errors[0], errors } : {}),
         quotaUsage: getServerFirestoreQuotaUsage(),
         syncedAt: new Date().toISOString(),
       });

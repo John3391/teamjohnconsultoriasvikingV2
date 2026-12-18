@@ -11,7 +11,6 @@ import {
   User,
   LogOut,
   X,
-  MessageSquare,
   Utensils,
 } from 'lucide-react';
 import { UserSession } from '../types';
@@ -25,7 +24,6 @@ export type ViewType =
   | 'dieta'
   | 'evol'
   | 'lib'
-  | 'chat'
   | 'fin'
   | 'marca'
   | 'perfil';
@@ -43,7 +41,6 @@ interface SidebarProps {
   teamName: string;
   logoUrl: string | null;
   pendingCount: number;
-  unreadChatCount?: number;
   collapsed: boolean;
   isOpenMobile: boolean;
   onNavigate: (view: ViewType) => void;
@@ -58,7 +55,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
   teamName,
   logoUrl,
   pendingCount,
-  unreadChatCount = 0,
   collapsed,
   isOpenMobile,
   onNavigate,
@@ -76,7 +72,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'evol', rune: 'ᛊ', label: 'Evolução', icon: <TrendingUp className="w-5 h-5 text-[#f59e0b]" /> },
     { id: 'perfil', rune: 'ᚱ', label: 'Perfil & Anamnese', icon: <User className="w-5 h-5 text-[#e2d4bc]" /> },
     { id: 'lib', rune: 'ᚹ', label: 'Biblioteca', icon: <Dumbbell className="w-5 h-5 text-[#c084fc]" /> },
-    { id: 'chat', rune: 'ᚲ', label: 'Chat Alunos', icon: <MessageSquare className="w-5 h-5 text-[#38bdf8]" /> },
     { id: 'fin', rune: 'ᛈ', label: 'Financeiro', icon: <DollarSign className="w-5 h-5 text-[#10b981]" /> },
     { id: 'marca', rune: 'ᛟ', label: 'Marca', icon: <Shield className="w-5 h-5 text-[#d9ac3c]" /> },
   ];
@@ -86,7 +81,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'per', rune: 'ᛏ', label: 'Meus treinos', icon: <CalendarRange className="w-5 h-5 text-[#e8c056]" /> },
     { id: 'dieta', rune: 'ᛖ', label: 'Dieta & Consumo IA', icon: <Utensils className="w-5 h-5 text-[#34d399]" /> },
     { id: 'evol', rune: 'ᛊ', label: 'Evolução', icon: <TrendingUp className="w-5 h-5 text-[#f59e0b]" /> },
-    { id: 'chat', rune: 'ᚲ', label: 'Chat Treinador', icon: <MessageSquare className="w-5 h-5 text-[#38bdf8]" /> },
     { id: 'perfil', rune: 'ᚱ', label: 'Perfil', icon: <User className="w-5 h-5 text-[#e2d4bc]" /> },
   ];
 
@@ -153,13 +147,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <nav className="flex-1 space-y-1.5 overflow-y-auto no-scrollbar">
           {navItems.map((item) => {
             const isActive = currentView === item.id;
-            const isChatItem = item.id === 'chat';
-            const badgeCount =
-              item.id === 'painel'
-                ? pendingCount
-                : isChatItem
-                ? unreadChatCount
-                : 0;
+            const badgeCount = item.id === 'painel' ? pendingCount : 0;
             const hasBadge = badgeCount > 0;
             const badgeLabel = badgeCount > 99 ? '99+' : String(badgeCount);
 
@@ -173,16 +161,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   onNavigate(item.id);
                   onCloseMobile();
                 }}
-                title={
-                  hasBadge && isChatItem
-                    ? `${item.label} (${badgeCount} não lida${badgeCount > 1 ? 's' : ''})`
-                    : item.label
-                }
+                title={item.label}
                 className={`relative w-full min-h-[44px] flex items-center gap-3 px-3 py-2.5 rounded-xl text-left text-sm font-medium transition-all cursor-pointer ${
                   isActive
                     ? 'bg-gradient-to-r from-[#4f120e] via-[#2b100d] to-transparent text-[#f2e8d2] ring-1 ring-[#d9ac3c]/50 shadow-inner'
-                    : hasBadge && isChatItem
-                    ? 'bg-gradient-to-r from-[#45110e]/90 to-[#1c0c0b] text-[#f2e8d2] border border-[#c0261c]/80 shadow-[0_0_12px_rgba(192,38,28,0.25)] hover:border-[#d9ac3c]'
                     : 'text-[#ab9a86] hover:bg-[#211312] hover:text-[#f2e8d2]'
                 }`}
               >

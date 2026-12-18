@@ -155,7 +155,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
         findMatchingStudent(currentStore.students, u, rawPass);
 
       if (!student && user.trim().length >= 3) {
-        const fetched = await fetchStudentDocFromServer(user.trim());
+        const fetched = await fetchStudentDocFromServer(user.trim(), { fresh: true });
         if (fetched) {
           currentStore = getLatestStore();
           student = findMatchingStudent(currentStore.students, u, rawPass);
@@ -163,12 +163,19 @@ export const LoginView: React.FC<LoginViewProps> = ({
       }
 
       if (!student) {
-        await refreshStoreFromServer(onUpdateStore, { force: false });
+        await refreshStoreFromServer(onUpdateStore, { force: true });
         currentStore = getLatestStore();
         student = findMatchingStudent(currentStore.students, u, rawPass);
       }
 
       if (student) {
+        if (student.rosterSummaryOnly) {
+          const fullStudent = await fetchStudentDocFromServer(student.id, { fresh: true });
+          if (fullStudent) {
+            student = fullStudent;
+            onUpdateStore(getLatestStore());
+          }
+        }
         saveLastLoginTab('a');
         onLoginSuccess({ r: 'a', id: student.id }, rememberMe);
         return;
@@ -218,7 +225,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
     setMessage('');
     setIsLoggingIn(true);
     try {
-      const fetched = await fetchStudentDocFromServer(saved.id);
+      const fetched = await fetchStudentDocFromServer(saved.id, { fresh: true });
       let latest = getLatestStore();
       let liveStudent =
         fetched ||
@@ -226,11 +233,19 @@ export const LoginView: React.FC<LoginViewProps> = ({
         store.students.find((s) => s.id === saved.id);
 
       if (!liveStudent) {
-        await refreshStoreFromServer(onUpdateStore, { force: false });
+        await refreshStoreFromServer(onUpdateStore, { force: true });
         latest = getLatestStore();
         liveStudent = latest.students.find((s) => s.id === saved.id);
       } else {
         onUpdateStore(latest);
+      }
+
+      if (liveStudent?.rosterSummaryOnly) {
+        const fullStudent = await fetchStudentDocFromServer(liveStudent.id, { fresh: true });
+        if (fullStudent) {
+          liveStudent = fullStudent;
+          onUpdateStore(getLatestStore());
+        }
       }
 
       if (!liveStudent) {

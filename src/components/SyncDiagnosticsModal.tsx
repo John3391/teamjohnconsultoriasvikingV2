@@ -1,6 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { SyncLogEntry } from '../types';
-import { getSyncLogs, clearSyncLogs, refreshStoreFromServer } from '../utils/storage';
+import {
+  getSyncLogs,
+  clearSyncLogs,
+  refreshStoreFromServer,
+  getSyncStatus,
+  SyncStatus,
+} from '../utils/storage';
 import { appToast } from './AppDialogHost';
 import { AlertCircle, CheckCircle2, Clock, Info, Loader2, RefreshCw, Trash2, X } from 'lucide-react';
 
@@ -16,10 +22,12 @@ export const SyncDiagnosticsModal: React.FC<SyncDiagnosticsModalProps> = ({
   onRefreshStore,
 }) => {
   const [logs, setLogs] = useState<SyncLogEntry[]>([]);
+  const [status, setStatus] = useState<SyncStatus>(getSyncStatus);
   const [refreshing, setRefreshing] = useState(false);
 
   const loadLogs = () => {
     setLogs(getSyncLogs());
+    setStatus(getSyncStatus());
   };
 
   useEffect(() => {
@@ -34,10 +42,16 @@ export const SyncDiagnosticsModal: React.FC<SyncDiagnosticsModalProps> = ({
     if (refreshing) return;
     setRefreshing(true);
     try {
-      await refreshStoreFromServer(undefined, { force: true });
+      const res = await refreshStoreFromServer(undefined, { force: true });
       onRefreshStore();
       loadLogs();
-      appToast('Sincronização forçada concluída!', 'success');
+      if (res.ok) {
+        appToast('Sincronização forçada concluída!', 'success');
+      } else if (res.reason === 'quota') {
+        appToast('Cota diária do Firebase atingida; usando servidor de reserva.', 'info');
+      } else {
+        appToast('Sem resposta da nuvem no momento. Dados seguem salvos localmente.', 'error');
+      }
     } catch (err: any) {
       appToast(err?.message || 'Erro ao sincronizar com o servidor.', 'error');
       loadLogs();
@@ -81,20 +95,42 @@ export const SyncDiagnosticsModal: React.FC<SyncDiagnosticsModalProps> = ({
         </div>
 
         {/* Actions bar */}
-        <div className="px-5 py-3 bg-[#1a0f0e] border-b border-[#3b1b18] flex items-center justify-between gap-3">
-          <button
-            type="button"
-            disabled={refreshing}
-            onClick={() => void handleManualRefresh()}
-            className="min-h-[38px] px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-xs hover:brightness-110 disabled:opacity-60 cursor-pointer flex items-center gap-1.5 shadow-md transition-all"
-          >
-            {refreshing ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
-            ) : (
-              <RefreshCw className="w-4 h-4" />
-            )}
-            <span>Forçar Sincronização Agora</span>
-          </button>
+        <div className="px-5 py-3 bg-[#1a0f0e] border-b border-[#3b1b18] flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={refreshing}
+              onClick={() => void handleManualRefresh()}
+              className="min-h-[38px] px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#e8c056] to-[#b88a22] text-[#17130a] font-bold text-xs hover:brightness-110 disabled:opacity-60 cursor-pointer flex items-center gap-1.5 shadow-md transition-all"
+            >
+              {refreshing ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <RefreshCw className="w-4 h-4" />
+              )}
+              <span>Forçar Sincronização Agora</span>
+            </button>
+
+            <span
+              className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold ${
+                status.phase === 'offline' || status.phase === 'quota'
+                  ? 'bg-amber-500/15 border-amber-500/50 text-amber-300'
+                  : status.hasPending
+                  ? 'bg-[#d9ac3c]/15 border-[#d9ac3c]/50 text-[#d9ac3c]'
+                  : 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+              }`}
+            >
+              {status.phase === 'offline'
+                ? `Offline${status.pendingCount > 0 ? ` · ${status.pendingCount} pendente(s)` : ''}`
+                : status.phase === 'quota'
+                ? 'Modo econômico'
+                : status.hasPending
+                ? `Pendente (${status.pendingCount})`
+                : status.connectionSource === 'server-fallback'
+                ? 'Sincronizado (Servidor)'
+                : 'Sincronizado'}
+            </span>
+          </div>
 
           {logs.length > 0 && (
             <button

@@ -5,7 +5,6 @@ import {
   subscribeToSyncStatus,
   reconnectAndSyncNow,
   flushPendingStoreSync,
-  flushPendingChatOutbox,
   SyncStatus,
 } from '../utils/storage';
 import {
@@ -81,10 +80,7 @@ export const OfflineIndicator: React.FC<OfflineIndicatorProps> = ({ restTargetTi
     if (reconnecting) return;
     setReconnecting(true);
     try {
-      const [res] = await Promise.all([
-        reconnectAndSyncNow(undefined, { manual: true }),
-        flushPendingChatOutbox(),
-      ]);
+      const res = await reconnectAndSyncNow(undefined, { manual: true });
       if (res.ok) {
         appToast('Conexão restabelecida e dados sincronizados!', 'success');
       } else {
@@ -97,7 +93,7 @@ export const OfflineIndicator: React.FC<OfflineIndicatorProps> = ({ restTargetTi
 
   const handleApplyUpdate = () => {
     void applyAppUpdate(async () => {
-      await Promise.all([flushPendingStoreSync(), flushPendingChatOutbox()]);
+      await flushPendingStoreSync();
     });
   };
 

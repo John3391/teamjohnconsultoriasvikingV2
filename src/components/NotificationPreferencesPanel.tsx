@@ -14,7 +14,6 @@ import {
   Smartphone,
   Dumbbell,
   Utensils,
-  MessageSquare,
   Wallet,
   Check,
   ShieldCheck,
@@ -25,7 +24,7 @@ interface NotificationPreferencesPanelProps {
   onUpdateStore: (newStore: TeamStore) => void;
 }
 
-type CategoryKey = 'workout' | 'diet' | 'chat' | 'financial';
+type CategoryKey = 'workout' | 'diet' | 'financial';
 
 interface CategoryConfig {
   key: CategoryKey;
@@ -46,12 +45,6 @@ const NOTIFICATION_CATEGORIES: CategoryConfig[] = [
     title: 'Dieta e Prazos Alimentares',
     description: 'Novos planos alimentares publicados, prazos de vigência da dieta e avisos de revisão.',
     Icon: Utensils,
-  },
-  {
-    key: 'chat',
-    title: 'Chat e Feedback Técnico',
-    description: 'Mensagens do treinador, respostas de dúvidas e análises de vídeo.',
-    Icon: MessageSquare,
   },
   {
     key: 'financial',
@@ -88,15 +81,13 @@ export const NotificationPreferencesPanel: React.FC<NotificationPreferencesPanel
     (prefs.workout.email ? 1 : 0) +
     (dietPrefs.push ? 1 : 0) +
     (dietPrefs.email ? 1 : 0) +
-    (prefs.chat.push ? 1 : 0) +
-    (prefs.chat.email ? 1 : 0) +
     (prefs.financial.push ? 1 : 0) +
     (prefs.financial.email ? 1 : 0);
 
   const anyEmailEnabled =
-    prefs.workout.email || dietPrefs.email || prefs.chat.email || prefs.financial.email;
+    prefs.workout.email || dietPrefs.email || prefs.financial.email;
   const anyPushEnabled =
-    prefs.workout.push || dietPrefs.push || prefs.chat.push || prefs.financial.push;
+    prefs.workout.push || dietPrefs.push || prefs.financial.push;
 
   const persistPrefs = (
     nextPrefs: StudentNotificationPreferences,
@@ -256,7 +247,7 @@ export const NotificationPreferencesPanel: React.FC<NotificationPreferencesPanel
               Preferências de Notificação
             </h3>
             <p className="text-xs text-[#ab9a86]">
-              Escolha quais avisos receber via Push ou E-mail, como novos treinos publicados, prazos de dieta, chat e financeiro.
+              Escolha quais avisos receber via Push ou E-mail, como novos treinos publicados, prazos de dieta e financeiro.
             </p>
           </div>
         </div>
@@ -267,7 +258,7 @@ export const NotificationPreferencesPanel: React.FC<NotificationPreferencesPanel
               : 'bg-[#150c0c] border-[#3b1b18] text-[#ab9a86]'
           }`}
         >
-          {activeChannelsCount}/8 canais ativos
+          {activeChannelsCount}/6 canais ativos
         </span>
       </div>
 
@@ -288,7 +279,7 @@ export const NotificationPreferencesPanel: React.FC<NotificationPreferencesPanel
                     ? 'Permissão bloqueada no navegador. Libere nas configurações do site para receber Push.'
                     : pushPermission === 'unsupported'
                     ? 'Este navegador não suporta notificações Push nativas.'
-                    : 'Autorize o navegador para receber alertas instantâneos de treino, chat e vencimentos.'}
+                    : 'Autorize o navegador para receber alertas instantâneos de treino, dieta e vencimentos.'}
                 </span>
               </div>
             </div>
@@ -348,7 +339,7 @@ export const NotificationPreferencesPanel: React.FC<NotificationPreferencesPanel
         </form>
       </div>
 
-      {/* Category Matrix: Workout, Chat, Financial x Push, Email */}
+      {/* Category Matrix: Workout, Diet, Financial x Push, Email */}
       <div className="space-y-2.5">
         <div className="hidden sm:grid grid-cols-12 px-3 text-[10px] uppercase tracking-wider font-bold text-[#ab9a86]">
           <div className="col-span-7">Categoria de Alerta</div>

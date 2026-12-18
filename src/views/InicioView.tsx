@@ -70,7 +70,6 @@ interface InicioViewProps {
   onOpenVideoPlayer: (exerciseName: string, fallbackVideoUrl?: string) => void;
   onOpenImageZoom?: (exerciseName: string) => void;
   onTriggerRestTimer?: (seconds: number) => void;
-  onOpenChatWithExercise?: (exerciseRef: string) => void;
   onNavigateToPeriodizacao?: () => void;
   onOpenDiet?: () => void;
 }
@@ -83,7 +82,6 @@ export const InicioView: React.FC<InicioViewProps> = ({
   onOpenVideoPlayer,
   onOpenImageZoom,
   onTriggerRestTimer,
-  onOpenChatWithExercise,
   onNavigateToPeriodizacao,
   onOpenDiet,
 }) => {

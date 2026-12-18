@@ -19,9 +19,12 @@ import {
 import { DietaryRestrictionTag, FoodItem, MealEntry, MealPeriod, StudentDietPlan } from './src/types';
 import {
   deleteDocWithCache,
+  getActivePrimaryBackend,
   getFirebaseRestConfig,
   getServerFirestoreQuotaUsage,
   hasKvConfigured,
+  hasPostgresConfigured,
+  hasSupabaseApiConfigured,
   listCollectionWithCache,
   readDocWithCache,
   runWithConcurrency,
@@ -2217,10 +2220,12 @@ ${
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     const action = String(_req.query.action || '').trim();
     try {
+      const primaryBackend = getActivePrimaryBackend();
+      const resolvedBackend = primaryBackend ?? (hasKvConfigured() ? 'vercel-kv' : 'firestore');
       if (action === 'storage') {
         return res.json({
           ok: true,
-          backend: hasKvConfigured() ? 'vercel-kv' : 'firestore',
+          backend: resolvedBackend,
           runtime: 'express-server',
           localCache: Boolean(readMainStoreCache()),
         });
@@ -2241,6 +2246,9 @@ ${
         uptime: process.uptime(),
         service: 'Team John Consultorias Server',
         runtime: 'express-server',
+        primaryBackend: resolvedBackend,
+        supabaseConfigured: hasSupabaseApiConfigured(),
+        postgresConfigured: hasPostgresConfigured(),
         firestoreConfigured: Boolean(cfg.projectId && cfg.apiKey),
         databaseId: cfg.firestoreDatabaseId,
         kvConfigured: hasKvConfigured(),
@@ -2263,12 +2271,16 @@ ${
     try {
       const cfg = getFirebaseRestConfig();
       const mainCached = readMainStoreCache();
+      const primaryBackend = getActivePrimaryBackend();
       res.json({
         ok: true,
         status: 'ok',
         uptime: process.uptime(),
         service: 'Team John Consultorias Server',
         runtime: 'express-server',
+        primaryBackend: primaryBackend ?? (hasKvConfigured() ? 'vercel-kv' : 'firestore'),
+        supabaseConfigured: hasSupabaseApiConfigured(),
+        postgresConfigured: hasPostgresConfigured(),
         firestoreConfigured: Boolean(cfg.projectId && cfg.apiKey),
         databaseId: cfg.firestoreDatabaseId,
         kvConfigured: hasKvConfigured(),
@@ -2728,10 +2740,21 @@ ${
               ? stRes.data
               : basePicked
             : basePicked || stRes.data;
+        const scopedRemovedLib = Array.from(
+          new Set([
+            ...(Array.isArray(diskMainStore?.removedLibNames) ? diskMainStore!.removedLibNames : []),
+            ...(Array.isArray(remoteMainData?.removedLibNames) ? remoteMainData!.removedLibNames : []),
+          ])
+        );
+        const scopedExerciseLib = mergeLibArrays(
+          [remoteMainData?.lib, diskMainStore?.lib],
+          scopedRemovedLib
+        );
         return res.json({
           ok: Boolean(mainRes.ok || stRes.ok || picked || resolvedMainRaw),
           mainStore: resolvedMainRaw,
           students: picked ? [picked] : [],
+          exerciseLibrary: scopedExerciseLib,
           deletedStudentIds: Array.from(deletedSet),
           scopedStudentId: studentId,
           source: picked ? 'express-cache' : mainRes.source,
@@ -3601,38 +3624,45 @@ ${
         ),
       ]);
 
+      let writeError: string | undefined;
       for (const w of studentWriteResults) {
         if (w.firestoreSynced) firestoreSynced = true;
         if (w.kvSynced) kvSynced = true;
         if (w.quotaExceeded) quotaExceeded = true;
+        if (!w.ok && !writeError && w.error) writeError = w.error;
       }
       for (const item of exWriteResults) {
         if (item.res.ok) syncedExerciseIds.push(item.id);
         if (item.res.firestoreSynced) firestoreSynced = true;
         if (item.res.kvSynced) kvSynced = true;
         if (item.res.quotaExceeded) quotaExceeded = true;
+        if (!item.res.ok && !writeError && item.res.error) writeError = item.res.error;
       }
       for (const item of exDeleteResults) {
         if (item.firestoreSynced) firestoreSynced = true;
         if (item.kvSynced) kvSynced = true;
         if (item.quotaExceeded) quotaExceeded = true;
+        if (!item.ok && !writeError && item.error) writeError = item.error;
       }
       for (const item of tplWriteResults) {
         if (item.res.ok) syncedTemplateIds.push(item.id);
         if (item.res.firestoreSynced) firestoreSynced = true;
         if (item.res.kvSynced) kvSynced = true;
         if (item.res.quotaExceeded) quotaExceeded = true;
+        if (!item.res.ok && !writeError && item.res.error) writeError = item.res.error;
       }
       for (const item of tplDeleteResults) {
         if (item.firestoreSynced) firestoreSynced = true;
         if (item.kvSynced) kvSynced = true;
         if (item.quotaExceeded) quotaExceeded = true;
+        if (!item.ok && !writeError && item.error) writeError = item.error;
       }
       if (wMain) {
-        mainSynced = true;
+        mainSynced = Boolean(wMain.ok);
         if (wMain.firestoreSynced) firestoreSynced = true;
         if (wMain.kvSynced) kvSynced = true;
         if (wMain.quotaExceeded) quotaExceeded = true;
+        if (!wMain.ok && !writeError && wMain.error) writeError = wMain.error;
       }
 
       if (deletedChanged) {
@@ -3642,8 +3672,10 @@ ${
         writeStudentsStore(localStore);
       }
 
+      const cloudSynced = Boolean(firestoreSynced || kvSynced);
       res.json({
         ok: true,
+        cloudSynced,
         syncedStudentIds,
         syncedExerciseIds,
         syncedTemplateIds,
@@ -3656,6 +3688,7 @@ ${
           syncedTemplateIds.length > 0 ||
           mainSynced,
         quotaExceeded,
+        ...(writeError ? { error: writeError } : {}),
         quotaUsage: getServerFirestoreQuotaUsage(),
         syncedAt: new Date().toISOString(),
       });

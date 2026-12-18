@@ -3,6 +3,7 @@ import { TeamStore } from '../types';
 import { iso } from '../utils/calc';
 import {
   exportBackupJSON,
+  getLatestStore,
   importBackupJSON,
   syncAllStudentsForTransfer,
 } from '../utils/storage';
@@ -38,7 +39,10 @@ export const MobileTransferModal: React.FC<MobileTransferModalProps> = ({
   const [isSyncingCloud, setIsSyncingCloud] = useState(false);
   const [cloudResult, setCloudResult] = useState<{
     studentCount: number;
+    cloudSyncedCount: number;
     firestoreCount: number;
+    exerciseCount: number;
+    templateCount: number;
     firestoreSynced: boolean;
     kvSynced: boolean;
     syncedAt: string;
@@ -50,6 +54,12 @@ export const MobileTransferModal: React.FC<MobileTransferModalProps> = ({
   const appUrl = useMemo(() => {
     if (typeof window === 'undefined') return '';
     return window.location.origin;
+  }, []);
+
+  const isLocalhostOrigin = useMemo(() => {
+    if (typeof window === 'undefined') return false;
+    const h = window.location.hostname.toLowerCase();
+    return h === 'localhost' || h === '127.0.0.1' || h === '[::1]';
   }, []);
 
   const totalWeeks = useMemo(
@@ -74,11 +84,16 @@ export const MobileTransferModal: React.FC<MobileTransferModalProps> = ({
     if (isSyncingCloud) return;
     setIsSyncingCloud(true);
     try {
-      const res = await syncAllStudentsForTransfer(store);
+      const latest = getLatestStore();
+      const res = await syncAllStudentsForTransfer(latest);
       if (res.ok) {
+        const syncedCount = res.cloudSyncedCount ?? res.studentCount;
         setCloudResult({
           studentCount: res.studentCount,
+          cloudSyncedCount: syncedCount,
           firestoreCount: res.firestoreCount,
+          exerciseCount: res.exerciseCount ?? 0,
+          templateCount: res.templateCount ?? 0,
           firestoreSynced: res.firestoreSynced,
           kvSynced: res.kvSynced,
           syncedAt: new Date().toLocaleTimeString('pt-BR', {
@@ -89,8 +104,8 @@ export const MobileTransferModal: React.FC<MobileTransferModalProps> = ({
         onBackupCreated?.();
         appToast(
           res.firestoreSynced
-            ? `${res.firestoreCount || res.studentCount} de ${res.studentCount} aluno(s) salvos no Firebase (Nuvem) e Servidor! Já pode acessar no PC e no celular.`
-            : `${res.studentCount} aluno(s) salvo(s) no servidor! Já pode abrir o app no navegador do celular.`,
+            ? `${res.firestoreCount || syncedCount} de ${res.studentCount} aluno(s), ${res.exerciseCount} exercício(s) e ${res.templateCount} template(s) salvos na nuvem (Firebase + Servidor)!`
+            : `${syncedCount} de ${res.studentCount} aluno(s), ${res.exerciseCount} exercício(s) e ${res.templateCount} template(s) salvos na nuvem (Servidor)! Já pode abrir o app no navegador do celular.`,
           'success'
         );
       } else {
@@ -172,12 +187,17 @@ export const MobileTransferModal: React.FC<MobileTransferModalProps> = ({
       onUpdateStore(imported);
       const syncRes = await syncAllStudentsForTransfer(imported);
       onBackupCreated?.();
-      appToast(
-        syncRes.ok
-          ? `${imported.students.length} aluno(s) restaurado(s) e sincronizado(s) neste navegador!`
-          : `${imported.students.length} aluno(s) restaurado(s) neste navegador!`,
-        'success'
-      );
+      if (syncRes.ok) {
+        appToast(
+          `${imported.students.length} aluno(s) restaurado(s) e sincronizado(s) na nuvem!`,
+          'success'
+        );
+      } else {
+        appToast(
+          `${imported.students.length} aluno(s) carregado(s) neste navegador, mas o envio à nuvem falhou parcialmente: ${syncRes.error || 'verifique a conexão.'}`,
+          'error'
+        );
+      }
       onClose();
     } catch (err: any) {
       appToast(err?.message || 'Arquivo .json inválido ou incompatível.', 'error');
@@ -251,8 +271,8 @@ export const MobileTransferModal: React.FC<MobileTransferModalProps> = ({
                 <Check className="w-4 h-4 text-emerald-400 shrink-0" />
                 <span>
                   {cloudResult.firestoreSynced
-                    ? `${cloudResult.firestoreCount || cloudResult.studentCount} de ${cloudResult.studentCount} aluno(s) salvos no Firebase + Servidor às ${cloudResult.syncedAt}.`
-                    : `${cloudResult.studentCount} aluno(s) salvos no Servidor às ${cloudResult.syncedAt}.`}
+                    ? `${cloudResult.firestoreCount || cloudResult.cloudSyncedCount} de ${cloudResult.studentCount} aluno(s), ${cloudResult.exerciseCount} exercício(s) e ${cloudResult.templateCount} template(s) salvos no Firebase + Servidor às ${cloudResult.syncedAt}.`
+                    : `${cloudResult.cloudSyncedCount} de ${cloudResult.studentCount} aluno(s), ${cloudResult.exerciseCount} exercício(s) e ${cloudResult.templateCount} template(s) salvos no Servidor às ${cloudResult.syncedAt}.`}
                 </span>
               </div>
             )}
@@ -261,6 +281,11 @@ export const MobileTransferModal: React.FC<MobileTransferModalProps> = ({
               <span className="text-[11px] font-semibold text-[#ab9a86] block">
                 Link para abrir no navegador do celular:
               </span>
+              {isLocalhostOrigin && (
+                <div className="p-2.5 rounded-lg bg-amber-950/50 border border-amber-500/50 text-[11px] text-amber-200 leading-relaxed">
+                  <strong>Aviso:</strong> você está acessando via <code className="font-mono">localhost</code>, que só abre neste mesmo PC. Para abrir no celular, acesse pelo link publicado (Vercel) ou envie o arquivo <strong className="text-[#f2e8d2]">.json</strong> abaixo.
+                </div>
+              )}
               <div className="flex flex-col sm:flex-row gap-2">
                 <input
                   type="text"

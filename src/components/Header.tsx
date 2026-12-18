@@ -10,7 +10,6 @@ import {
   Check,
   X,
   UserPlus,
-  MessageSquare,
   Calculator,
   RefreshCw,
   Utensils,
@@ -44,7 +43,6 @@ interface HeaderProps {
   deliveryNotifications?: WorkoutDeliveryNotice[];
   studentDeliveryNotifications?: WorkoutDeliveryNotice[];
   studentOverdueMessage?: string;
-  unreadChatCount?: number;
   isSyncing?: boolean;
   hasPendingSync?: boolean;
   pendingSyncCount?: number;
@@ -59,7 +57,6 @@ interface HeaderProps {
   onNavigateForward: () => void;
   onToggleReadOnly: () => void;
   onLogout: () => void;
-  onOpenChat: () => void;
   onOpen1RMCalculator: () => void;
   onOpenMacroDiet?: () => void;
   onOpenCoachDiet?: () => void;
@@ -97,7 +94,6 @@ export const Header: React.FC<HeaderProps> = ({
   deliveryNotifications = [],
   studentDeliveryNotifications = [],
   studentOverdueMessage,
-  unreadChatCount = 0,
   isSyncing = false,
   hasPendingSync = false,
   pendingSyncCount = 0,
@@ -112,7 +108,6 @@ export const Header: React.FC<HeaderProps> = ({
   onNavigateForward,
   onToggleReadOnly,
   onLogout,
-  onOpenChat,
   onOpen1RMCalculator,
   onOpenMacroDiet,
   onOpenCoachDiet,
@@ -609,32 +604,36 @@ export const Header: React.FC<HeaderProps> = ({
         )}
       </div>
 
-      {/* Chat Quick Button (always visible) */}
-      <button
-        type="button"
-        onClick={onOpenChat}
-        className={`relative flex items-center justify-center gap-1.5 px-2.5 sm:px-3 min-h-[40px] rounded-xl border transition-all text-xs md:text-sm font-semibold cursor-pointer shrink-0 ${
-          unreadChatCount > 0
-            ? 'bg-gradient-to-r from-[#4b130f] to-[#211312] border-[#c0261c] text-[#f2e8d2] shadow-[0_0_12px_rgba(192,38,28,0.35)] hover:border-[#d9ac3c]'
-            : 'bg-[#211312] border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c]'
-        }`}
-        title={
-          unreadChatCount > 0
-            ? `${unreadChatCount} mensagem(ns) não lida(s) no chat`
-            : isStudent
-            ? 'Chat com o Treinador (mensagens e vídeos)'
-            : 'Mensagens dos Alunos'
-        }
-        aria-label="Abrir chat"
-      >
-        <MessageSquare className="w-4 h-4 text-[#d9ac3c]" />
-        <span className="hidden 2xl:inline">Chat</span>
-        {unreadChatCount > 0 && (
-          <span className="absolute -top-1.5 -right-1.5 min-w-[20px] h-5 px-1 rounded-full bg-[#c0261c] text-white font-bold text-[10px] flex items-center justify-center border border-[#d9ac3c] shadow-md leading-none">
-            {unreadChatCount > 99 ? '99+' : unreadChatCount}
-          </span>
-        )}
-      </button>
+      {/* Mobile / Tablet 1-Tap Cloud Sync Quick Button (< xl) */}
+      {onRefreshSync && (
+        <button
+          type="button"
+          onClick={onRefreshSync}
+          disabled={isSyncing}
+          className={`xl:hidden relative flex items-center justify-center gap-1.5 px-2.5 min-h-[40px] rounded-xl bg-[#211312] border transition-colors text-xs font-semibold cursor-pointer shrink-0 disabled:opacity-60 ${
+            syncPhase === 'offline' || syncPhase === 'quota'
+              ? 'border-amber-500/80 text-amber-200'
+              : hasPendingSync
+              ? 'border-amber-400/70 text-[#f2e8d2]'
+              : 'border-[#3b1b18] text-[#f2e8d2] hover:border-[#d9ac3c]'
+          }`}
+          title={
+            syncPhase === 'offline'
+              ? `Conexão instável — toque para reconectar e salvar/sincronizar${lastSyncedAt ? ` (Última sinc.: ${formatShortDateTime(lastSyncedAt)})` : ''}`
+              : hasPendingSync
+              ? `${pendingSyncCount || 1} alteração(ões) aguardando envio — toque para sincronizar`
+              : `Sincronizar dados com a nuvem${lastSyncedAt ? ` · Última sinc.: ${formatShortDateTime(lastSyncedAt)}` : ''}`
+          }
+          aria-label="Sincronizar dados com a nuvem"
+        >
+          <RefreshCw className={`w-4 h-4 text-[#d9ac3c] ${isSyncing ? 'animate-spin' : ''}`} />
+          {(hasPendingSync || syncPhase === 'offline') && !isSyncing ? (
+            <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
+          ) : syncPhase === 'synced' && !isSyncing ? (
+            <span className="w-2 h-2 rounded-full bg-emerald-400" />
+          ) : null}
+        </button>
+      )}
 
       {/* Desktop Inline Toolbar */}
       <div className="hidden xl:flex items-center gap-1.5 2xl:gap-2 shrink-0">
