@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   checkSupabaseHealth,
-  getActivePrimaryBackend,
+  getActivePrimaryBackend as getSupabasePrimaryBackend,
   hasPostgresConfigured,
   hasSupabaseApiConfigured,
   hasSupabaseOrPostgresConfigured,
@@ -16,14 +16,37 @@ import {
   pgReadDoc,
   pgWriteDoc,
 } from './supabaseStorage.ts';
+import {
+  checkTursoHealth,
+  ensureTursoSchema,
+  hasTursoConfigured,
+  tursoDeleteDoc,
+  tursoKvDelete,
+  tursoKvGetJson,
+  tursoKvSetJson,
+  tursoListCollection,
+  tursoReadDoc,
+  tursoWriteDoc,
+} from './tursoStorage.ts';
 
 export {
   checkSupabaseHealth,
-  getActivePrimaryBackend,
+  checkTursoHealth,
+  ensureTursoSchema,
   hasPostgresConfigured,
   hasSupabaseApiConfigured,
   hasSupabaseOrPostgresConfigured,
+  hasTursoConfigured,
+  tursoListCollection,
+  tursoReadDoc,
+  tursoWriteDoc,
+  tursoKvSetJson,
 };
+
+export function getActivePrimaryBackend(): 'turso' | 'supabase' | 'postgres' | null {
+  if (hasTursoConfigured()) return 'turso';
+  return getSupabasePrimaryBackend();
+}
 
 export interface ApiRequest extends IncomingMessage {
   query?: Record<string, string | string[] | undefined>;
@@ -207,7 +230,7 @@ export function hasKvConfigured(): boolean {
 }
 
 export function hasDurableKvStore(): boolean {
-  return hasSupabaseOrPostgresConfigured() || hasKvConfigured();
+  return hasTursoConfigured() || hasSupabaseOrPostgresConfigured() || hasKvConfigured();
 }
 
 const isKvTombstone = (value: unknown): boolean =>
@@ -236,6 +259,15 @@ async function fetchWithTimeout(
 }
 
 async function kvGetJson<T = any>(key: string): Promise<T | null> {
+  if (hasTursoConfigured()) {
+    const tursoRes = await tursoKvGetJson<T>(key);
+    if (tursoRes.ok) {
+      if (tursoRes.data !== null && tursoRes.data !== undefined) {
+        return tursoRes.data;
+      }
+      if (!hasSupabaseOrPostgresConfigured() && !hasKvConfigured()) return null;
+    }
+  }
   if (hasSupabaseOrPostgresConfigured()) {
     const pgRes = await pgKvGetJson<T>(key);
     if (pgRes.ok) {
@@ -272,6 +304,13 @@ async function kvGetJson<T = any>(key: string): Promise<T | null> {
 
 async function kvSetJson(key: string, value: unknown): Promise<boolean> {
   let saved = false;
+  if (hasTursoConfigured()) {
+    const tursoRes = await tursoKvSetJson(key, value);
+    if (tursoRes.ok) {
+      saved = true;
+      if (!hasSupabaseOrPostgresConfigured() && !hasKvConfigured()) return true;
+    }
+  }
   if (hasSupabaseOrPostgresConfigured()) {
     const pgRes = await pgKvSetJson(key, value);
     if (pgRes.ok) {
@@ -303,6 +342,13 @@ async function kvSetJson(key: string, value: unknown): Promise<boolean> {
 
 async function kvDelete(key: string): Promise<boolean> {
   let deleted = false;
+  if (hasTursoConfigured()) {
+    const tursoRes = await tursoKvDelete(key);
+    if (tursoRes.ok) {
+      deleted = true;
+      if (!hasSupabaseOrPostgresConfigured() && !hasKvConfigured()) return true;
+    }
+  }
   if (hasSupabaseOrPostgresConfigured()) {
     const pgRes = await pgKvDelete(key);
     if (pgRes.ok) {
@@ -506,7 +552,7 @@ function setMemory(key: string, data: any) {
 export interface FirestoreReadResult<T = any> {
   ok: boolean;
   data: T | null;
-  source: 'supabase' | 'postgres' | 'firestore' | 'vercel-kv' | 'memory-cache' | 'none';
+  source: 'turso' | 'supabase' | 'postgres' | 'firestore' | 'vercel-kv' | 'memory-cache' | 'none';
   quotaExceeded?: boolean;
   error?: string;
 }
@@ -538,6 +584,25 @@ export async function readDocWithCache<T = Record<string, any>>(
   }
 
   const job = (async (): Promise<FirestoreReadResult<T>> => {
+    // 1a. Check Turso primary durable storage if configured
+    let tursoEmpty = false;
+    if (hasTursoConfigured()) {
+      const tursoRes = await tursoReadDoc<T>(collectionName, docId);
+      if (tursoRes.ok) {
+        if (tursoRes.data) {
+          setMemory(cacheKey, tursoRes.data);
+          return { ok: true, data: tursoRes.data, source: 'turso' };
+        }
+        const tombstone = await tursoKvGetJson(deletedMarkerKey(collectionName, docId));
+        if (tombstone.ok && tombstone.data) {
+          return { ok: true, data: null, source: 'turso' };
+        }
+        tursoEmpty = true;
+      } else if (tursoRes.error) {
+        console.warn('[dbSync] Turso read failed, falling back:', tursoRes.error);
+      }
+    }
+
     // 1b. Check Supabase / PostgreSQL primary durable storage if configured
     let pgEmptyBackend: 'supabase' | 'postgres' | null = null;
     if (hasSupabaseOrPostgresConfigured()) {
@@ -545,6 +610,9 @@ export async function readDocWithCache<T = Record<string, any>>(
       if (pgRes.ok && pgRes.backend !== 'none') {
         if (pgRes.data) {
           setMemory(cacheKey, pgRes.data);
+          if (tursoEmpty && typeof pgRes.data === 'object') {
+            void tursoWriteDoc(collectionName, docId, pgRes.data as Record<string, any>);
+          }
           return { ok: true, data: pgRes.data, source: pgRes.backend };
         }
         const tombstone = await pgKvGetJson(deletedMarkerKey(collectionName, docId));
@@ -557,6 +625,8 @@ export async function readDocWithCache<T = Record<string, any>>(
       }
     }
 
+    const emptyPrimarySource = tursoEmpty ? 'turso' : pgEmptyBackend;
+
     // 2. Check Vercel KV / Upstash Redis first if configured (ultra-fast, zero Firestore quota cost)
     if (hasKvConfigured()) {
       const kvData = await kvGetJson<T>(cacheKey);
@@ -565,6 +635,9 @@ export async function readDocWithCache<T = Record<string, any>>(
       }
       if (kvData) {
         setMemory(cacheKey, kvData);
+        if (tursoEmpty && typeof kvData === 'object') {
+          void tursoWriteDoc(collectionName, docId, kvData as Record<string, any>);
+        }
         if (pgEmptyBackend && typeof kvData === 'object') {
           void pgWriteDoc(collectionName, docId, kvData as Record<string, any>);
         }
@@ -574,8 +647,8 @@ export async function readDocWithCache<T = Record<string, any>>(
 
     // 3. Respect active quota cooldown before hitting Firestore REST API
     if (isServerFirestoreQuotaBlocked()) {
-      if (pgEmptyBackend) {
-        return { ok: true, data: null, source: pgEmptyBackend };
+      if (emptyPrimarySource) {
+        return { ok: true, data: null, source: emptyPrimarySource };
       }
       const stale = getStaleMemory<T>(cacheKey);
       return {
@@ -670,6 +743,9 @@ export async function readDocWithCache<T = Record<string, any>>(
         setMemory(cacheKey, decoded);
         const sig = docDedupSignature(decoded);
         if (sig) lastConfirmedFirestoreDocJson.set(cacheKey, sig);
+        if (tursoEmpty && typeof decoded === 'object') {
+          void tursoWriteDoc(collectionName, docId, decoded as Record<string, any>);
+        }
         if (pgEmptyBackend && typeof decoded === 'object') {
           void pgWriteDoc(collectionName, docId, decoded as Record<string, any>);
         }
@@ -677,7 +753,7 @@ export async function readDocWithCache<T = Record<string, any>>(
           void kvSetJson(cacheKey, decoded);
         }
       }
-      return { ok: true, data: decoded, source: decoded ? 'firestore' : pgEmptyBackend ?? 'firestore' };
+      return { ok: true, data: decoded, source: decoded ? 'firestore' : emptyPrimarySource ?? 'firestore' };
     } catch (err: any) {
       if (pgEmptyBackend) {
         return { ok: true, data: null, source: pgEmptyBackend };
@@ -719,6 +795,26 @@ export async function listCollectionWithCache<T = Record<string, any>>(
   }
 
   const job = (async (): Promise<FirestoreReadResult<T[]>> => {
+    let tursoEmpty = false;
+    if (hasTursoConfigured()) {
+      const tursoRes = await tursoListCollection<T>(collectionName);
+      if (tursoRes.ok) {
+        const docs = Array.isArray(tursoRes.data) ? tursoRes.data : [];
+        if (docs.length > 0) {
+          setMemory(cacheKey, docs);
+          return { ok: true, data: docs, source: 'turso' };
+        }
+        const seededMarker = await tursoKvGetJson(collectionSeededKey(collectionName));
+        if (seededMarker.ok && seededMarker.data) {
+          setMemory(cacheKey, []);
+          return { ok: true, data: [], source: 'turso' };
+        }
+        tursoEmpty = true;
+      } else if (tursoRes.error) {
+        console.warn('[dbSync] Turso list failed, falling back:', tursoRes.error);
+      }
+    }
+
     let pgEmptyBackend: 'supabase' | 'postgres' | null = null;
     if (hasSupabaseOrPostgresConfigured()) {
       const pgRes = await pgListCollection<T>(collectionName);
@@ -726,6 +822,13 @@ export async function listCollectionWithCache<T = Record<string, any>>(
         const docs = Array.isArray(pgRes.data) ? pgRes.data : [];
         if (docs.length > 0) {
           setMemory(cacheKey, docs);
+          if (tursoEmpty) {
+            await runWithConcurrency(docs, 4, async (docData) => {
+              const id = String((docData as Record<string, any>)?.id || (docData as Record<string, any>)?._docId || '');
+              if (id) await tursoWriteDoc(collectionName, id, docData as Record<string, any>);
+            });
+            await tursoKvSetJson(collectionSeededKey(collectionName), { seededAt: Date.now() });
+          }
           return { ok: true, data: docs, source: pgRes.backend };
         }
         const seededMarker = await pgKvGetJson(collectionSeededKey(collectionName));
@@ -910,6 +1013,22 @@ export async function listCollectionWithCache<T = Record<string, any>>(
       recordServerFirestoreOp('read', Math.max(1, docs.length));
       resetServerFirestoreQuota();
       setMemory(cacheKey, docs);
+      if (tursoEmpty) {
+        if (docs.length > 0) {
+          await runWithConcurrency(docs, 4, async (docData) => {
+            const id = String(
+              (docData as Record<string, any>)?.id ||
+                (docData as Record<string, any>)?._docId ||
+                (typeof docData === 'object' && docData ? firestoreIdByDoc.get(docData as object) : '') ||
+                ''
+            );
+            if (id) {
+              await tursoWriteDoc(collectionName, id, docData as Record<string, any>);
+            }
+          });
+        }
+        await tursoKvSetJson(collectionSeededKey(collectionName), { seededAt: Date.now() });
+      }
       if (pgEmptyBackend) {
         if (docs.length > 0) {
           await runWithConcurrency(docs, 4, async (docData) => {
@@ -1010,6 +1129,7 @@ export interface FirestoreWriteResult {
   ok: boolean;
   firestoreSynced: boolean;
   kvSynced: boolean;
+  tursoSynced?: boolean;
   postgresSynced?: boolean;
   supabaseSynced?: boolean;
   quotaExceeded?: boolean;
@@ -1041,6 +1161,23 @@ export async function writeDocWithCache(
         idx >= 0 ? staleCol.map((s, i) => (i === idx ? data : s)) : [...staleCol, data];
       setMemory(colKey, nextList);
     }
+  }
+
+  if (hasTursoConfigured()) {
+    const tursoRes = await tursoWriteDoc(collectionName, docId, data);
+    if (tursoRes.ok) {
+      void tursoKvDelete(deletedMarkerKey(collectionName, docId));
+      if (isKvBackedCollection(collectionName)) {
+        void tursoKvSetJson(collectionSeededKey(collectionName), { seededAt: Date.now() });
+      }
+      return {
+        ok: true,
+        firestoreSynced: false,
+        kvSynced: true,
+        tursoSynced: true,
+      };
+    }
+    console.warn('[dbSync] Turso write failed, falling back:', tursoRes.error);
   }
 
   if (hasSupabaseOrPostgresConfigured()) {
@@ -1220,6 +1357,20 @@ export async function deleteDocWithCache(
         staleCol.filter((s) => (s?.id || s?._docId) !== docId)
       );
     }
+  }
+
+  if (hasTursoConfigured()) {
+    const tursoRes = await tursoDeleteDoc(collectionName, docId);
+    if (tursoRes.ok) {
+      await tursoKvSetJson(deletedMarkerKey(collectionName, docId), { deletedAt: Date.now() });
+      return {
+        ok: true,
+        firestoreSynced: false,
+        kvSynced: true,
+        tursoSynced: true,
+      };
+    }
+    console.warn('[dbSync] Turso delete failed, falling back:', tursoRes.error);
   }
 
   if (hasSupabaseOrPostgresConfigured()) {

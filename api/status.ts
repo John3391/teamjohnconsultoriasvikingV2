@@ -8,6 +8,7 @@ import {
   hasKvConfigured,
   hasPostgresConfigured,
   hasSupabaseApiConfigured,
+  hasTursoConfigured,
   readDocWithCache,
   sendJson,
 } from './_lib/dbSync.ts';
@@ -44,6 +45,8 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       ok: true,
       runtime: 'vercel-serverless',
       primaryBackend: primaryBackend ?? (hasKvConfigured() ? 'vercel-kv' : 'firestore'),
+      tursoConfigured: hasTursoConfigured(),
+      tursoReachable: mainCheck.ok && mainCheck.source === 'turso',
       supabaseConfigured: hasSupabaseApiConfigured(),
       postgresConfigured: hasPostgresConfigured(),
       supabaseReachable:

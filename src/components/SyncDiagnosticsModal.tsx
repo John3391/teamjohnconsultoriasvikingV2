@@ -9,6 +9,7 @@ import {
 } from '../utils/storage';
 import { appToast } from './AppDialogHost';
 import { AlertCircle, CheckCircle2, Clock, Info, Loader2, RefreshCw, Trash2, X } from 'lucide-react';
+import { TursoMigrationCard } from './TursoMigrationCard';
 
 interface SyncDiagnosticsModalProps {
   isOpen: boolean;
@@ -146,6 +147,9 @@ export const SyncDiagnosticsModal: React.FC<SyncDiagnosticsModalProps> = ({
 
         {/* Logs list */}
         <div className="flex-1 overflow-y-auto p-5 space-y-2.5 divide-y divide-[#3b1b18]/40">
+          <div className="pb-3">
+            <TursoMigrationCard onMigrated={loadLogs} />
+          </div>
           {logs.length === 0 ? (
             <div className="py-12 text-center text-[#ab9a86] space-y-2">
               <Info className="w-8 h-8 mx-auto text-[#d9ac3c]/50" />

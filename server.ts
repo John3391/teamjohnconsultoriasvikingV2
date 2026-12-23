@@ -25,6 +25,7 @@ import {
   hasKvConfigured,
   hasPostgresConfigured,
   hasSupabaseApiConfigured,
+  hasTursoConfigured,
   listCollectionWithCache,
   readDocWithCache,
   runWithConcurrency,
@@ -2216,6 +2217,12 @@ ${
 
   let lastFullSyncFirestoreSucceeded = false;
 
+  // Migrate all Firebase Firestore + local data into Turso
+  app.all('/api/migrate-to-turso', async (req, res) => {
+    const { default: migrateHandler } = await import('./api/migrate-to-turso.ts');
+    return migrateHandler(req as any, res as any);
+  });
+
   app.get('/api/status', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     const action = String(_req.query.action || '').trim();
@@ -2247,6 +2254,7 @@ ${
         service: 'Team John Consultorias Server',
         runtime: 'express-server',
         primaryBackend: resolvedBackend,
+        tursoConfigured: hasTursoConfigured(),
         supabaseConfigured: hasSupabaseApiConfigured(),
         postgresConfigured: hasPostgresConfigured(),
         firestoreConfigured: Boolean(cfg.projectId && cfg.apiKey),

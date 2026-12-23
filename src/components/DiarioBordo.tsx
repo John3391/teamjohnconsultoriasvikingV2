@@ -150,8 +150,8 @@ export const DiarioBordo: React.FC<DiarioBordoProps> = ({
     });
 
     const updatedStore = { ...store, students: updatedStudents };
-    saveStore(updatedStore);
-    onUpdateStore(updatedStore);
+    const committed = saveStore(updatedStore);
+    onUpdateStore(committed);
     appToast(
       existingForSelectedDate
         ? 'Diário de Bordo atualizado nos seus registros!'
@@ -178,8 +178,8 @@ export const DiarioBordo: React.FC<DiarioBordoProps> = ({
     });
 
     const updatedStore = { ...store, students: updatedStudents };
-    saveStore(updatedStore);
-    onUpdateStore(updatedStore);
+    const committed = saveStore(updatedStore);
+    onUpdateStore(committed);
     appToast('Registro do Diário de Bordo removido.', 'info');
   };
 

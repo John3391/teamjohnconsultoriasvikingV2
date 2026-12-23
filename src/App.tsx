@@ -46,6 +46,7 @@ import {
   reconnectAndSyncNow,
   flushPendingStoreSync,
   getPendingSyncCount,
+  isLocalSyncBusy,
   restoreIndexedDBBackupIfNeeded,
   subscribeToSyncStatus,
   getSyncStatus,
@@ -422,6 +423,7 @@ export default function App() {
     const heartbeatTimer = window.setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      if (isLocalSyncBusy()) return;
       if (getPendingSyncCount() > 0) {
         void flushPendingStoreSync();
       }

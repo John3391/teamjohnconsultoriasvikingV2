@@ -213,13 +213,13 @@ const PctInput: React.FC<PctInputProps> = ({
     const normalized = raw.replace(',', '.').replace(/[^0-9.]/g, '');
     if (!normalized) {
       setDraft('');
-      onChange(0);
+      if (value !== 0) onChange(0);
       return;
     }
     const parsed = parseFloat(normalized);
     if (!isNaN(parsed)) {
       const clamped = Math.min(120, Math.max(0, Math.round(parsed * 10) / 10));
-      onChange(clamped);
+      if (clamped !== value) onChange(clamped);
     }
   };
 
@@ -2418,7 +2418,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
     if (!wasFinished && weekIndex >= student.weeks.length - 1) {
       appToast('Última semana do ciclo concluída! Seu treinador foi notificado.', 'success');
     }
-    void handleSaveStudentLoadsToCloud({ silent: true });
+    void flushPendingStoreSync();
   };
 
   const handleFinishWorkoutTab = (weekIndex: number, tabLabel: string) => {
@@ -2506,7 +2506,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
       triggerWorkoutConfetti(`${student.id}:${weekIndex}:${tabLabel}`);
       appToast(`Treino ${tabLabel} concluído! Cargas salvas na nuvem e treinador notificado.`, 'success');
     }
-    void handleSaveStudentLoadsToCloud({ silent: true });
+    void flushPendingStoreSync();
   };
 
   const handleResetWeekExecution = async (weekIndex: number) => {
@@ -3430,7 +3430,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
         delete x.wl;
         delete x.wlCustom;
       }
-    }, { immediate: readOnly });
+    });
   };
 
   const handleAdjustStudentPercentLiftLoad = (
@@ -3485,7 +3485,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
         notes: x.studentNotes,
         updatedAt: nowIso,
       });
-    }, { immediate: true });
+    });
   };
 
   const handleApplyProgressionSuggestion = async (
@@ -3573,7 +3573,12 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
       }
     }, { immediate: true });
 
-    await handleSaveStudentLoadsToCloud();
+    const synced = await flushPendingStoreSync();
+    if (synced) {
+      appToast('Sugestão aplicada e salva na nuvem!', 'success');
+    } else {
+      appToast('Sugestão aplicada neste dispositivo. Será enviada à nuvem assim que reconectar.', 'info');
+    }
   };
 
   const handleUpdateAccessoryDetails = (
@@ -3625,7 +3630,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
           updatedAt: nowIso,
         });
       }
-    }, { immediate: readOnly });
+    });
   };
 
   const handleUpdateTargetLoadGoal = (
@@ -3642,7 +3647,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
         delete x.targetLoadGoal;
       }
       x.ku = new Date().toISOString();
-    }, { immediate: readOnly });
+    });
   };
 
   const handleUpdateExerciseTrainingNotes = (
@@ -6931,9 +6936,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
                           onClick={() => {
                             if (isRefreshingStatus) return;
                             setIsRefreshingStatus(true);
-                            void reconnectAndSyncNow((remoteStore) => {
-                              onUpdateStore(remoteStore);
-                            }, { manual: true })
+                            void reconnectAndSyncNow(undefined, { manual: true })
                               .then((res) => {
                                 if (res.ok) {
                                   const activeStore = res.store || store;

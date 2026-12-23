@@ -2164,7 +2164,7 @@ if (typeof window !== 'undefined') {
     localStorage.removeItem(LEGACY_CHAT_OUTBOX_KEY);
   } catch {}
 }
-const REMOTE_SYNC_DEBOUNCE_MS = 1800; // Coalesces rapid workout/water taps during active sessions
+const REMOTE_SYNC_DEBOUNCE_MS = 2500; // Coalesces rapid prescription & workout load taps into 1 write
 const IMMEDIATE_SYNC_COALESCE_MS = 1200; // Coalesces rapid back-to-back immediate edits into 1 write
 const FOLLOWUP_FLUSH_DELAY_MS = 2500; // Prevents 250ms chained write storms during active editing
 const HYDRATION_NEGATIVE_TTL_MS = 10 * 60 * 1000; // 10 min negative cache for missing/ghost student docs
@@ -2344,6 +2344,7 @@ const isVercelKvPrimaryStorage = (): Promise<boolean> => {
     .then(({ ok, data }) => {
       if (ok && data?.ok) {
         vercelKvPrimaryStorage =
+          data.backend === 'turso' ||
           data.backend === 'supabase' ||
           data.backend === 'postgres' ||
           data.backend === 'vercel-kv';
@@ -2490,6 +2491,12 @@ export const getPendingSyncCount = (): number => {
   if (count > 0) return count;
   return pendingRemoteStore ? 1 : 0;
 };
+
+export const isLocalSyncBusy = (): boolean =>
+  remoteSyncTimer !== null ||
+  followupFlushTimer !== null ||
+  Boolean(inFlightSyncPromise) ||
+  remoteSyncInFlight;
 
 const hasPendingSyncWork = (): boolean => getPendingSyncCount() > 0;
 
@@ -3123,15 +3130,20 @@ export const recordWeekActivity = (
     }
     week.lastDeliveredAt = ts;
   } else if (action === 'edited') {
-    week.lastEditedAt = ts;
     const latestEdit = week.activityLog[0];
     if (latestEdit && latestEdit.action === 'edited') {
       const elapsed = Math.abs(Date.parse(ts) - Date.parse(latestEdit.timestamp));
+      if (Number.isFinite(elapsed) && elapsed < 10_000 && latestEdit.label === label) {
+        return;
+      }
+      week.lastEditedAt = ts;
       if (Number.isFinite(elapsed) && elapsed < 120_000) {
         latestEdit.timestamp = ts;
         latestEdit.label = label;
         return;
       }
+    } else {
+      week.lastEditedAt = ts;
     }
   }
 
@@ -4659,10 +4671,13 @@ const applySyncedStudentToLocalState = (
             }
           : {}),
       };
-      persistLocalStoreSnapshot(
-        { ...latestAuthoritativeStore, students: nextStudents },
-        pendingMainConfigSync
-      );
+      const nextStore: TeamStore = { ...latestAuthoritativeStore, students: nextStudents };
+      persistLocalStoreSnapshot(nextStore, pendingMainConfigSync);
+      if (activeStoreListenerCallback) {
+        try {
+          activeStoreListenerCallback(nextStore);
+        } catch {}
+      }
     }
   }
 };
@@ -5062,7 +5077,7 @@ const syncPendingToExpressCacheOnly = async (): Promise<boolean> => {
       retrySyncTimer = null;
     }
     updateSyncStatus({
-      phase: stillPending ? 'syncing' : 'synced',
+      phase: stillPending ? 'idle' : 'synced',
       lastSyncedAt: new Date().toISOString(),
       hasPending: stillPending,
       connectionSource: 'server-fallback',
@@ -5884,7 +5899,7 @@ export const syncStoreToFirebase = async (_store: TeamStore): Promise<boolean> =
       retrySyncTimer = null;
     }
     updateSyncStatus({
-      phase: stillPending ? 'syncing' : 'synced',
+      phase: stillPending ? 'idle' : 'synced',
       lastSyncedAt: new Date().toISOString(),
       hasPending: stillPending,
       connectionSource: shouldBypassSdkWrites() || usedRelayFallback ? 'server-fallback' : 'firestore',
@@ -5947,18 +5962,23 @@ const scheduleRetryBackoffIfOnline = () => {
   }, delay);
 };
 
-const flushPendingStoreSyncInternal = async (allowFollowup: boolean): Promise<boolean> => {
+const flushPendingStoreSyncInternal = async (): Promise<boolean> => {
   if (inFlightSyncPromise) {
-    const activeFlush = inFlightSyncPromise;
-    if (storeMutationSeq <= activeFlushStartSeq || !hasPendingStoreWork()) {
-      return activeFlush;
+    if (storeMutationSeq > activeFlushStartSeq && hasPendingStoreWork()) {
+      followupFlushNeeded = true;
     }
+    return inFlightSyncPromise;
+  }
 
-    followupFlushNeeded = true;
-    return activeFlush.then((ok) => {
-      if (!ok || !hasPendingStoreWork()) return ok;
-      return flushPendingStoreSyncInternal(allowFollowup);
-    });
+  if (typeof window !== 'undefined') {
+    if (remoteSyncTimer !== null) {
+      window.clearTimeout(remoteSyncTimer);
+      remoteSyncTimer = null;
+    }
+    if (followupFlushTimer !== null) {
+      window.clearTimeout(followupFlushTimer);
+      followupFlushTimer = null;
+    }
   }
 
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
@@ -5968,6 +5988,7 @@ const flushPendingStoreSyncInternal = async (allowFollowup: boolean): Promise<bo
 
   activeFlushStartSeq = storeMutationSeq;
   followupFlushNeeded = false;
+  let lastFlushOk = false;
 
   const runFlush = async (): Promise<boolean> => {
     const latest = getLatestStore();
@@ -6007,36 +6028,47 @@ const flushPendingStoreSyncInternal = async (allowFollowup: boolean): Promise<bo
     return ok;
   };
 
-  inFlightSyncPromise = runFlush().finally(() => {
-    const hadNewMutations = followupFlushNeeded && storeMutationSeq > activeFlushStartSeq;
-    followupFlushNeeded = false;
-    inFlightSyncPromise = null;
-    if (
-      allowFollowup &&
-      hadNewMutations &&
-      hasPendingStoreWork() &&
-      (typeof navigator === 'undefined' || navigator.onLine !== false)
-    ) {
-      if (typeof window === 'undefined') {
-        void flushPendingStoreSyncInternal(false);
-      } else {
-        if (followupFlushTimer !== null) {
-          window.clearTimeout(followupFlushTimer);
-        }
-        const delayMs = isAnyDocInWriteLoopCooldown() ? WRITE_LOOP_COOLDOWN_MS : FOLLOWUP_FLUSH_DELAY_MS;
-        followupFlushTimer = window.setTimeout(() => {
-          followupFlushTimer = null;
-          if (!inFlightSyncPromise && hasPendingStoreWork()) {
-            void flushPendingStoreSyncInternal(false);
-          }
-        }, delayMs);
+  inFlightSyncPromise = runFlush()
+    .then((ok) => {
+      lastFlushOk = ok;
+      return ok;
+    })
+    .finally(() => {
+      const hadNewMutations = followupFlushNeeded || storeMutationSeq > activeFlushStartSeq;
+      followupFlushNeeded = false;
+      inFlightSyncPromise = null;
+      const stillHasStoreWork = hasPendingStoreWork();
+      if (!stillHasStoreWork && currentSyncStatus.phase === 'syncing') {
+        updateSyncStatus({
+          phase: 'synced',
+          hasPending: hasPendingSyncWork(),
+        });
       }
-    }
-  });
+      if (
+        lastFlushOk &&
+        hadNewMutations &&
+        stillHasStoreWork &&
+        (typeof navigator === 'undefined' || navigator.onLine !== false)
+      ) {
+        if (typeof window === 'undefined') {
+          void flushPendingStoreSyncInternal();
+        } else if (followupFlushTimer === null) {
+          const delayMs = isAnyDocInWriteLoopCooldown()
+            ? WRITE_LOOP_COOLDOWN_MS
+            : FOLLOWUP_FLUSH_DELAY_MS;
+          followupFlushTimer = window.setTimeout(() => {
+            followupFlushTimer = null;
+            if (!inFlightSyncPromise && hasPendingStoreWork()) {
+              void flushPendingStoreSyncInternal();
+            }
+          }, delayMs);
+        }
+      }
+    });
   return inFlightSyncPromise;
 };
 
-export const flushPendingStoreSync = async (): Promise<boolean> => flushPendingStoreSyncInternal(true);
+export const flushPendingStoreSync = async (): Promise<boolean> => flushPendingStoreSyncInternal();
 
 export const reconnectAndSyncNow = async (
   onUpdate?: (store: TeamStore) => void,
@@ -6396,7 +6428,7 @@ export const refreshStoreFromServer = async (
 
     const stillPending = hasPendingSyncWork();
     updateSyncStatus({
-      phase: stillPending ? 'syncing' : 'synced',
+      phase: stillPending ? (remoteSyncInFlight ? 'syncing' : 'idle') : 'synced',
       lastSyncedAt: res.data.syncedAt || new Date().toISOString(),
       hasPending: stillPending,
       connectionSource: 'server-fallback',
@@ -6522,6 +6554,7 @@ const startStoreRestFallbackPolling = (
   storeFallbackPollTimer = window.setInterval(() => {
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+    if (isLocalSyncBusy()) return;
     void refreshStoreFromServer(onUpdate, { force: false, filterStudentId });
   }, vercelKvPrimaryStorage === true
     ? filterStudentId
@@ -6553,13 +6586,15 @@ const attachStoreListeners = (
     markFirestoreSnapshotReceived();
     lastSnapshotSuccessAt = Date.now();
     const merged = buildMergedRemoteStore(lastRemoteMainStoreRaw, remoteStudentDocsMap);
-    const stillPending = hasPendingSyncWork() || remoteSyncTimer !== null;
+    const stillPending = hasPendingSyncWork();
 
     updateSyncStatus({
-      phase: stillPending
+      phase: remoteSyncInFlight
+        ? 'syncing'
+        : stillPending
         ? currentSyncStatus.phase === 'offline'
           ? 'offline'
-          : 'syncing'
+          : 'idle'
         : 'synced',
       lastSyncedAt: new Date().toISOString(),
       hasPending: stillPending,
@@ -7276,31 +7311,56 @@ export const saveStudentWorkoutLoadsToCloud = async (
     return { ok: false, store: currentStore };
   }
 
+  const needsKuStamp = (targetStudent.weeks || []).some((w) =>
+    (w.ex || []).some((ex) => Boolean(ex.ku) && !ex.studentLoadUpdatedAt)
+  );
+  const hasUnsyncedLoadChanges =
+    needsKuStamp ||
+    (Array.isArray(targetStudent.loadChangeLogs) &&
+      targetStudent.loadChangeLogs.some((entry) => entry && !entry.cloudSyncedAt)) ||
+    (targetStudent.weeks || []).some((w) =>
+      (w.ex || []).some(
+        (ex) =>
+          Boolean(ex.studentLoadUpdatedAt) &&
+          (!ex.studentLoadSyncedAt || (ex.studentLoadUpdatedAt || '') > ex.studentLoadSyncedAt)
+      )
+    );
+  const isAlreadyQueued = pendingStudentMap.has(studentId);
+
+  if (!isAlreadyQueued && !hasUnsyncedLoadChanges && !hasPendingStoreWork()) {
+    return {
+      ok: true,
+      cloudConfirmedAt: targetStudent.lastStudentLoadSyncAt || new Date().toISOString(),
+      store: currentStore,
+    };
+  }
+
+  let activeStore = currentStore;
+  if (needsKuStamp || (!isAlreadyQueued && hasUnsyncedLoadChanges)) {
+    activeStore = updateStudentInStore(
+      studentId,
+      (draft) => {
+        const nowIso = new Date().toISOString();
+        draft.updatedAt = nowIso;
+        (draft.weeks || []).forEach((w) => {
+          (w.ex || []).forEach((ex) => {
+            if (ex.ku && !ex.studentLoadUpdatedAt) {
+              ex.studentLoadUpdatedAt = ex.ku;
+            }
+          });
+        });
+      },
+      { immediate: false, force: !isAlreadyQueued }
+    );
+  }
+
   if (remoteSyncTimer !== null && typeof window !== 'undefined') {
     window.clearTimeout(remoteSyncTimer);
     remoteSyncTimer = null;
   }
 
-  // Ensure student is queued in pendingStudentMap with fresh timestamp so flush pushes immediately
-  const stampedStore = updateStudentInStore(
-    studentId,
-    (draft) => {
-      const nowIso = new Date().toISOString();
-      draft.updatedAt = nowIso;
-      // Mark any load-edited exercises that haven't been cloud-confirmed yet
-      (draft.weeks || []).forEach((w) => {
-        (w.ex || []).forEach((ex) => {
-          if (ex.ku && !ex.studentLoadUpdatedAt) {
-            ex.studentLoadUpdatedAt = ex.ku;
-          }
-        });
-      });
-    },
-    { immediate: true, force: true }
-  );
-
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-    return { ok: false, offline: true, store: stampedStore };
+    return { ok: false, offline: true, store: activeStore };
   }
 
   const flushed = await flushPendingStoreSync();

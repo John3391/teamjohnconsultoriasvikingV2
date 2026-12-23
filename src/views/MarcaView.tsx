@@ -10,6 +10,7 @@ import {
 import { IMAGE_ACCEPT_ATTR, compressImageToDataUrl } from '../utils/imageUpload';
 import { Upload, Trash2, RefreshCw, Download, FileJson } from 'lucide-react';
 import { appConfirm, appToast } from '../components/AppDialogHost';
+import { TursoMigrationCard } from '../components/TursoMigrationCard';
 
 interface MarcaViewProps {
   store: TeamStore;
@@ -211,6 +212,11 @@ export const MarcaView: React.FC<MarcaViewProps> = ({ store, onUpdateStore }) =>
             {backupMessage}
           </div>
         )}
+      </div>
+
+      {/* Turso Cloud Migration Card */}
+      <div className="card-viking p-6 space-y-3">
+        <TursoMigrationCard />
       </div>
 
       {/* Demo Reset Card */}
