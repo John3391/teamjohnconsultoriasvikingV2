@@ -27,7 +27,11 @@ function ensureLocalEnvLoaded(): void {
   envFilesAttempted = true;
   try {
     const cwd = process.cwd();
-    const candidates = [path.resolve(cwd, '.env.local'), path.resolve(cwd, '.env')];
+    const candidates = [
+      path.resolve(cwd, '.env.local'),
+      path.resolve(cwd, '.env.development.local'),
+      path.resolve(cwd, '.env'),
+    ];
     for (const filePath of candidates) {
       if (fs.existsSync(filePath)) {
         dotenv.config({ path: filePath, override: false });
@@ -63,9 +67,31 @@ export function normalizeTursoUrl(rawUrl: string): string {
 
 export function getTursoConfig(override?: Partial<TursoConfig>): TursoConfig {
   ensureLocalEnvLoaded();
-  const rawUrl = override?.url ?? process.env.TURSO_DATABASE_URL ?? process.env.LIBSQL_URL ?? '';
-  const rawToken =
+  let rawUrl = override?.url ?? process.env.TURSO_DATABASE_URL ?? process.env.LIBSQL_URL ?? '';
+  let rawToken =
     override?.authToken ?? process.env.TURSO_AUTH_TOKEN ?? process.env.LIBSQL_AUTH_TOKEN ?? '';
+
+  if (!cleanEnvValue(rawUrl) || !cleanEnvValue(rawToken)) {
+    const entries = Object.entries(process.env);
+    const prefixed = entries
+      .filter(([key, val]) => key.endsWith('_TURSO_DATABASE_URL') && Boolean(cleanEnvValue(val)))
+      .map(([urlKey, urlVal]) => {
+        const prefix = urlKey.slice(0, -'_TURSO_DATABASE_URL'.length);
+        const tokenVal = process.env[`${prefix}_TURSO_AUTH_TOKEN`] || '';
+        return cleanEnvValue(tokenVal)
+          ? { prefix, url: cleanEnvValue(urlVal), authToken: cleanEnvValue(tokenVal) }
+          : null;
+      })
+      .filter((item): item is { prefix: string; url: string; authToken: string } => Boolean(item));
+
+    if (prefixed.length > 0) {
+      const preferred =
+        prefixed.find((p) => p.prefix.toUpperCase().includes('JOHNCONSULTORIAS')) || prefixed[0];
+      rawUrl = preferred.url;
+      rawToken = preferred.authToken;
+    }
+  }
+
   return {
     url: normalizeTursoUrl(cleanEnvValue(rawUrl)),
     authToken: cleanEnvValue(rawToken),
