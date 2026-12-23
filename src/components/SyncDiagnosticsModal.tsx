@@ -127,6 +127,8 @@ export const SyncDiagnosticsModal: React.FC<SyncDiagnosticsModalProps> = ({
                 ? 'Modo econômico'
                 : status.hasPending
                 ? `Pendente (${status.pendingCount})`
+                : status.primaryBackend === 'turso'
+                ? 'Sincronizado (Turso)'
                 : status.connectionSource === 'server-fallback'
                 ? 'Sincronizado (Servidor)'
                 : 'Sincronizado'}
@@ -148,7 +150,12 @@ export const SyncDiagnosticsModal: React.FC<SyncDiagnosticsModalProps> = ({
         {/* Logs list */}
         <div className="flex-1 overflow-y-auto p-5 space-y-2.5 divide-y divide-[#3b1b18]/40">
           <div className="pb-3">
-            <TursoMigrationCard onMigrated={loadLogs} />
+            <TursoMigrationCard
+              onMigrated={() => {
+                onRefreshStore();
+                loadLogs();
+              }}
+            />
           </div>
           {logs.length === 0 ? (
             <div className="py-12 text-center text-[#ab9a86] space-y-2">

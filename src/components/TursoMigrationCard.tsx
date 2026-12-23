@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { getLatestStore } from '../utils/storage';
+import { getLatestStore, refreshStoreFromServer } from '../utils/storage';
 import { appConfirm, appToast } from './AppDialogHost';
 import { CheckCircle2, Database, Loader2, RefreshCw, AlertTriangle } from 'lucide-react';
 
@@ -89,6 +89,7 @@ export const TursoMigrationCard: React.FC<{ onMigrated?: () => void }> = ({ onMi
       setResult(data);
 
       if (res.ok && data.ok) {
+        await refreshStoreFromServer(undefined, { force: true });
         appToast(
           `Migração concluída! ${data.studentsMigrated} alunos, ${data.totalWeeksMigrated} semanas de treino e ${data.contactsMigrated} contatos salvos no Turso.`,
           'success'

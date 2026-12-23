@@ -4,6 +4,7 @@ import {
   saveStore,
   createSeedData,
   exportBackupJSON,
+  getLatestStore,
   importBackupJSON,
   syncAllStudentsForTransfer,
 } from '../utils/storage';
@@ -216,7 +217,11 @@ export const MarcaView: React.FC<MarcaViewProps> = ({ store, onUpdateStore }) =>
 
       {/* Turso Cloud Migration Card */}
       <div className="card-viking p-6 space-y-3">
-        <TursoMigrationCard />
+        <TursoMigrationCard
+          onMigrated={() => {
+            onUpdateStore(getLatestStore());
+          }}
+        />
       </div>
 
       {/* Demo Reset Card */}

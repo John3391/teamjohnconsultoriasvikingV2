@@ -2334,7 +2334,10 @@ let quotaProbeTimer: number | null = null;
 const SDK_WRITE_DEGRADED_COOLDOWN_MS = 60_000;
 let sdkWriteDegradedUntil = 0;
 let vercelKvPrimaryStorage: boolean | null = null;
+let detectedPrimaryBackend: string | null = null;
 let storageModeCheck: Promise<boolean> | null = null;
+
+export const getDetectedPrimaryBackend = (): string | null => detectedPrimaryBackend;
 
 const isVercelKvPrimaryStorage = (): Promise<boolean> => {
   if (vercelKvPrimaryStorage !== null) return Promise.resolve(vercelKvPrimaryStorage);
@@ -2343,11 +2346,20 @@ const isVercelKvPrimaryStorage = (): Promise<boolean> => {
   storageModeCheck = safeFetchApiJson<{ ok?: boolean; backend?: string }>('/api/status?action=storage')
     .then(({ ok, data }) => {
       if (ok && data?.ok) {
+        detectedPrimaryBackend = data.backend || null;
         vercelKvPrimaryStorage =
           data.backend === 'turso' ||
           data.backend === 'supabase' ||
           data.backend === 'postgres' ||
           data.backend === 'vercel-kv';
+        if (vercelKvPrimaryStorage) {
+          updateSyncStatus({
+            connectionSource: 'server-fallback',
+            primaryBackend: data.backend,
+          });
+        } else if (data.backend) {
+          updateSyncStatus({ primaryBackend: data.backend });
+        }
       }
       return vercelKvPrimaryStorage === true;
     })
@@ -2367,6 +2379,7 @@ export interface SyncStatus {
   hasPending: boolean;
   pendingCount: number;
   connectionSource?: 'firestore' | 'server-fallback' | 'local';
+  primaryBackend?: string;
 }
 
 let latestAuthoritativeStore: TeamStore | null = null;
@@ -2505,7 +2518,13 @@ const updateSyncStatus = (patch: Partial<SyncStatus>) => {
     typeof patch.pendingCount === 'number' ? patch.pendingCount : getPendingSyncCount();
   const hasPending =
     typeof patch.hasPending === 'boolean' ? patch.hasPending : pendingCount > 0;
-  currentSyncStatus = { ...currentSyncStatus, ...patch, pendingCount, hasPending };
+  currentSyncStatus = {
+    ...currentSyncStatus,
+    ...patch,
+    ...(detectedPrimaryBackend && !patch.primaryBackend ? { primaryBackend: detectedPrimaryBackend } : {}),
+    pendingCount,
+    hasPending,
+  };
   syncStatusListeners.forEach((cb) => {
     try {
       cb(currentSyncStatus);
