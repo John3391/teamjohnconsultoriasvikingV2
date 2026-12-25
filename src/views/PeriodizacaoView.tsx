@@ -2543,6 +2543,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
 
   // Competition handlers
   const openNewCompModal = () => {
+    if (readOnly) return;
     setEditingCompId(null);
     setCompName('');
     setCompDate(iso(new Date()));
@@ -2552,6 +2553,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
   };
 
   const openEditCompModal = (comp: Competition) => {
+    if (readOnly) return;
     setEditingCompId(comp.id);
     setCompName(comp.n || '');
     setCompDate(comp.d || iso(new Date()));
@@ -2562,6 +2564,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
 
   const handleSaveCompetition = (e: React.FormEvent) => {
     e.preventDefault();
+    if (readOnly) return;
     const cleanName = compName.trim();
     if (!cleanName || !compDate) return;
     const isEditing = Boolean(editingCompId);
@@ -2612,6 +2615,7 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
   };
 
   const handleDeleteCompetition = async (compId: string) => {
+    if (readOnly) return;
     if (
       await appConfirm('Remover este evento?', {
         title: 'Remover Evento',
@@ -5908,9 +5912,12 @@ export const PeriodizacaoView: React.FC<PeriodizacaoViewProps> = ({
               value={student.ps || iso(new Date())}
               onChange={(e) => {
                 const val = e.target.value;
-                updateStudent((st) => {
-                  st.ps = val || iso(new Date());
-                });
+                updateStudent(
+                  (st) => {
+                    st.ps = val || iso(new Date());
+                  },
+                  { immediate: true }
+                );
               }}
               className="bg-[#211312] border border-[#3b1b18] rounded-lg px-2 py-1 text-xs text-[#f2e8d2]"
             />
