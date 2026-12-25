@@ -7622,6 +7622,59 @@ export const markCoachDeliveryNotificationRead = (
   );
 };
 
+// Batch-mark all unread notifications as read after viewing (low memory & single debounced sync)
+export const markAllNotificationsRead = (
+  isStudentViewer: boolean,
+  targetStudentId?: string
+): TeamStore => {
+  const current = getLatestStore();
+  const nowIso = new Date().toISOString();
+  const targets: { studentId: string; mutator: (draft: Student) => void }[] = [];
+
+  for (const s of current.students || []) {
+    if (isStudentViewer && targetStudentId && s.id !== targetStudentId) continue;
+
+    const hasUnreadWorkout =
+      !isStudentViewer && (s.workoutNotifications || []).some((n) => !n.readByCoach);
+    const hasUnreadDelivery = (s.workoutDeliveryNotifications || []).some((n) =>
+      isStudentViewer ? !n.readByStudent : !n.readByCoach
+    );
+
+    if (!hasUnreadWorkout && !hasUnreadDelivery) continue;
+
+    targets.push({
+      studentId: s.id,
+      mutator: (st) => {
+        if (!isStudentViewer && st.workoutNotifications?.length) {
+          st.workoutNotifications = st.workoutNotifications
+            .slice(-8)
+            .map((n) => (n.readByCoach ? n : { ...n, readByCoach: true }));
+        }
+        if (st.workoutDeliveryNotifications?.length) {
+          st.workoutDeliveryNotifications = st.workoutDeliveryNotifications
+            .slice(-8)
+            .map((n) => {
+              if (isStudentViewer) {
+                return n.readByStudent
+                  ? n
+                  : {
+                      ...n,
+                      readByStudent: true,
+                      studentReceivedAt: n.studentReceivedAt || nowIso,
+                      studentSeenAt: n.studentSeenAt || nowIso,
+                    };
+              }
+              return n.readByCoach ? n : { ...n, readByCoach: true };
+            });
+        }
+      },
+    });
+  }
+
+  if (targets.length === 0) return current;
+  return updateStudentsBatchInStore(targets, { immediate: false });
+};
+
 // Batch release & deliver unpublished weeks for multiple students with server confirmation + Notificações notice
 export const deliverBatchStudentWorkoutsToServer = async (
   studentIds?: string[]

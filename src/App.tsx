@@ -54,6 +54,7 @@ import {
   acknowledgeStudentWorkoutDelivery,
   markStudentWorkoutDeliverySeen,
   markCoachDeliveryNotificationRead,
+  markAllNotificationsRead,
   fetchStudentDocFromServer,
   acceptPendingStudentInStore,
   rejectPendingStudentInStore,
@@ -940,27 +941,43 @@ export default function App() {
   // Workout completion notifications for current viewer
   const isStudentViewer = session?.r === 'a' || readOnlyMode;
 
-  const unreadWorkoutNotifications = !isStudentViewer
-    ? (store.students || [])
-        .flatMap((s) =>
-          (s.workoutNotifications || [])
-            .filter((n) => !n.readByCoach)
-            .map((n) => ({ ...n, studentId: s.id, studentName: s.name }))
-        )
-        .sort((a, b) => (a.completedAt < b.completedAt ? 1 : -1))
-    : [];
+  const unreadWorkoutNotifications = useMemo(
+    () =>
+      !isStudentViewer
+        ? (store.students || [])
+            .flatMap((s) =>
+              (s.workoutNotifications || [])
+                .filter((n) => !n.readByCoach)
+                .map((n) => ({ ...n, studentId: s.id, studentName: s.name }))
+            )
+            .sort((a, b) => (a.completedAt < b.completedAt ? 1 : -1))
+            .slice(0, 8)
+        : [],
+    [isStudentViewer, store.students]
+  );
 
-  const coachDeliveryNotifications = !isStudentViewer
-    ? (store.students || [])
-        .flatMap((s) => s.workoutDeliveryNotifications || [])
-        .sort((a, b) => (a.deliveredAt < b.deliveredAt ? 1 : -1))
-    : [];
+  const coachDeliveryNotifications = useMemo(
+    () =>
+      !isStudentViewer
+        ? (store.students || [])
+            .flatMap((s) =>
+              (s.workoutDeliveryNotifications || []).filter((n) => !n.readByCoach)
+            )
+            .sort((a, b) => (a.deliveredAt < b.deliveredAt ? 1 : -1))
+            .slice(0, 8)
+        : [],
+    [isStudentViewer, store.students]
+  );
 
-  const studentDeliveryNotifications = isStudentViewer
-    ? [...(currentStudent.workoutDeliveryNotifications || [])].sort((a, b) =>
-        a.deliveredAt < b.deliveredAt ? 1 : -1
-      )
-    : [];
+  const studentDeliveryNotifications = useMemo(
+    () =>
+      isStudentViewer
+        ? [...(currentStudent.workoutDeliveryNotifications || [])]
+            .sort((a, b) => (a.deliveredAt < b.deliveredAt ? 1 : -1))
+            .slice(0, 6)
+        : [],
+    [isStudentViewer, currentStudent.workoutDeliveryNotifications]
+  );
 
   // Automatic receipt acknowledgement when student device receives a newly delivered workout
   const ackedDeliveryIdsRef = useRef<Set<string>>(
@@ -1572,6 +1589,10 @@ export default function App() {
             const committed = isStudentViewer
               ? markStudentWorkoutDeliverySeen(studentId, noticeId)
               : markCoachDeliveryNotificationRead(studentId, noticeId);
+            setStore(committed);
+          }}
+          onMarkAllNotificationsRead={() => {
+            const committed = markAllNotificationsRead(isStudentViewer, currentStudent?.id);
             setStore(committed);
           }}
           onOpenStudentWorkout={(studentId, weekIdx, tab) => {

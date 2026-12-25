@@ -68,6 +68,7 @@ interface HeaderProps {
   onRejectPending: (id: string) => void;
   onMarkWorkoutNotificationRead?: (studentId: string, notifId: string) => void;
   onMarkDeliveryNotificationRead?: (studentId: string, noticeId: string) => void;
+  onMarkAllNotificationsRead?: () => void;
   onOpenStudentWorkout?: (studentId: string, weekIndex: number, tab: string) => void;
   onGoToPanel: () => void;
 }
@@ -120,6 +121,7 @@ export const Header: React.FC<HeaderProps> = ({
   onRejectPending,
   onMarkWorkoutNotificationRead,
   onMarkDeliveryNotificationRead,
+  onMarkAllNotificationsRead,
   onOpenStudentWorkout,
   onGoToPanel,
 }) => {
@@ -165,6 +167,28 @@ export const Header: React.FC<HeaderProps> = ({
   const totalBellCount = isStudent
     ? unreadStudentDeliveryCount + (studentOverdueMessage ? 1 : 0)
     : pendingCount + unreadWorkoutCount + unreadDeliveryCount;
+
+  const hasClearableNotifications = isStudent
+    ? unreadStudentDeliveryCount > 0
+    : unreadWorkoutCount + unreadDeliveryCount > 0;
+
+  // Auto-clear unread notifications after viewing so the badge zeroes out without extra reads
+  const wasOpenRef = useRef(false);
+  useEffect(() => {
+    if (showNotifications) {
+      wasOpenRef.current = true;
+      if (!hasClearableNotifications || !onMarkAllNotificationsRead) return;
+      const timer = window.setTimeout(() => {
+        onMarkAllNotificationsRead();
+      }, 800);
+      return () => window.clearTimeout(timer);
+    } else if (wasOpenRef.current) {
+      wasOpenRef.current = false;
+      if (hasClearableNotifications && onMarkAllNotificationsRead) {
+        onMarkAllNotificationsRead();
+      }
+    }
+  }, [showNotifications, hasClearableNotifications, onMarkAllNotificationsRead]);
 
   const handleConfirmLogout = async () => {
     setShowToolsMenu(false);
