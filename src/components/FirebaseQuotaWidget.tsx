@@ -19,6 +19,9 @@ import {
   FirebaseQuotaSnapshot,
   QuotaSeverity,
   StoreSyncFootprint,
+  TURSO_MONTHLY_READ_LIMIT,
+  TURSO_MONTHLY_WRITE_LIMIT,
+  TURSO_STORAGE_BYTE_LIMIT,
   formatBytesCompact,
   getFirebaseQuotaSnapshot,
   markSmartQuotaAlertEmitted,
@@ -39,6 +42,7 @@ interface FirebaseQuotaWidgetProps {
   onOpenChange: (open: boolean) => void;
   footprint: StoreSyncFootprint;
   connectionSource?: 'firestore' | 'server-fallback' | 'local';
+  primaryBackend?: string;
   isSyncing?: boolean;
   pendingSyncCount?: number;
   lastSyncedAt?: string | null;
@@ -106,6 +110,7 @@ export const FirebaseQuotaWidget: React.FC<FirebaseQuotaWidgetProps> = ({
   onOpenChange,
   footprint,
   connectionSource = 'firestore',
+  primaryBackend,
   isSyncing = false,
   pendingSyncCount = 0,
   lastSyncedAt,
@@ -129,8 +134,12 @@ export const FirebaseQuotaWidget: React.FC<FirebaseQuotaWidgetProps> = ({
     };
   }, []);
 
-  // Emit smart one-time daily toast alert when crossing warning/critical thresholds
+  const isTursoActive =
+    primaryBackend === 'turso' || (!primaryBackend && connectionSource === 'server-fallback');
+
+  // Emit smart one-time daily toast alert when crossing warning/critical thresholds (Firebase only)
   useEffect(() => {
+    if (isTursoActive) return;
     if (snapshot.severity === 'warning' && shouldEmitSmartQuotaAlert('warning')) {
       markSmartQuotaAlertEmitted('warning');
       appToast(
@@ -144,7 +153,7 @@ export const FirebaseQuotaWidget: React.FC<FirebaseQuotaWidgetProps> = ({
         'error'
       );
     }
-  }, [snapshot.severity, snapshot.maxPct]);
+  }, [isTursoActive, snapshot.severity, snapshot.maxPct]);
 
   // Pull fresh server counters when popover opens (0 Firestore reads)
   useEffect(() => {
@@ -178,10 +187,36 @@ export const FirebaseQuotaWidget: React.FC<FirebaseQuotaWidgetProps> = ({
     [open, pendingSyncCount, lastSyncedAt, snapshot.lastOpAt]
   );
 
-  const meta = severityMeta[snapshot.severity];
-  const displayPct = Math.min(100, Math.round(snapshot.maxPct));
+  const tursoStoragePct = Math.min(
+    100,
+    Number(((footprint.totalEstimatedBytes / TURSO_STORAGE_BYTE_LIMIT) * 100).toFixed(2))
+  );
+  const tursoReadPct = Math.min(
+    100,
+    Number(((snapshot.reads / TURSO_MONTHLY_READ_LIMIT) * 100).toFixed(3))
+  );
+  const tursoWritePct = Math.min(
+    100,
+    Number(((snapshot.writes / TURSO_MONTHLY_WRITE_LIMIT) * 100).toFixed(3))
+  );
+  const tursoMaxPct = Math.max(tursoStoragePct, tursoReadPct, tursoWritePct);
+  const effectiveSeverity: QuotaSeverity = isTursoActive
+    ? tursoMaxPct >= 90
+      ? 'exceeded'
+      : tursoMaxPct >= 85
+      ? 'critical'
+      : tursoMaxPct >= 65
+      ? 'warning'
+      : 'normal'
+    : snapshot.severity;
+
+  const meta = severityMeta[effectiveSeverity];
+  const displayPct = isTursoActive
+    ? Math.min(100, Math.round(tursoMaxPct))
+    : Math.min(100, Math.round(snapshot.maxPct));
 
   const documentSizeAlert = useMemo(() => {
+    if (isTursoActive) return null;
     if (footprint.largestStudentPct >= 75) {
       return {
         id: 'student-doc-heavy',
@@ -203,13 +238,13 @@ export const FirebaseQuotaWidget: React.FC<FirebaseQuotaWidgetProps> = ({
       };
     }
     return null;
-  }, [footprint]);
+  }, [isTursoActive, footprint]);
 
   const combinedAlerts = useMemo(() => {
-    const list = [...snapshot.alerts];
+    const list = isTursoActive ? [] : [...snapshot.alerts];
     if (documentSizeAlert) list.push(documentSizeAlert);
     return list;
-  }, [snapshot.alerts, documentSizeAlert]);
+  }, [isTursoActive, snapshot.alerts, documentSizeAlert]);
 
   const handleToggleSaver = () => {
     const next = !snapshot.quotaSaverMode;
@@ -258,56 +293,93 @@ export const FirebaseQuotaWidget: React.FC<FirebaseQuotaWidgetProps> = ({
   };
 
   const TriggerIcon =
-    snapshot.severity === 'exceeded'
+    effectiveSeverity === 'exceeded'
       ? ShieldAlert
-      : snapshot.severity === 'critical' || snapshot.severity === 'warning'
+      : effectiveSeverity === 'critical' || effectiveSeverity === 'warning'
       ? AlertTriangle
-      : snapshot.quotaSaverMode
+      : !isTursoActive && snapshot.quotaSaverMode
       ? Leaf
       : Database;
 
   const iconColorClass =
-    snapshot.severity === 'exceeded'
+    effectiveSeverity === 'exceeded'
       ? 'text-red-400'
-      : snapshot.severity === 'critical'
+      : effectiveSeverity === 'critical'
       ? 'text-orange-400'
-      : snapshot.severity === 'warning'
+      : effectiveSeverity === 'warning'
       ? 'text-amber-300'
-      : snapshot.quotaSaverMode
+      : !isTursoActive && snapshot.quotaSaverMode
       ? 'text-emerald-400'
       : 'text-[#d9ac3c]';
 
-  const metrics = [
-    {
-      key: 'reads',
-      label: 'Leituras',
-      used: snapshot.reads,
-      limit: snapshot.readLimit,
-      pct: snapshot.readPct,
-      client: snapshot.clientReads,
-      server: snapshot.serverReads,
-    },
-    {
-      key: 'writes',
-      label: 'Gravações',
-      used: snapshot.writes,
-      limit: snapshot.writeLimit,
-      pct: snapshot.writePct,
-      client: snapshot.clientWrites,
-      server: snapshot.serverWrites,
-    },
-    {
-      key: 'deletes',
-      label: 'Exclusões',
-      used: snapshot.deletes,
-      limit: snapshot.deleteLimit,
-      pct: snapshot.deletePct,
-      client: snapshot.clientDeletes,
-      server: snapshot.serverDeletes,
-    },
-  ];
+  const metrics = isTursoActive
+    ? [
+        {
+          key: 'reads',
+          label: 'Leituras (Turso)',
+          used: snapshot.reads,
+          limit: TURSO_MONTHLY_READ_LIMIT,
+          pct: tursoReadPct,
+          client: snapshot.clientReads,
+          server: snapshot.serverReads,
+        },
+        {
+          key: 'writes',
+          label: 'Gravações (Turso)',
+          used: snapshot.writes,
+          limit: TURSO_MONTHLY_WRITE_LIMIT,
+          pct: tursoWritePct,
+          client: snapshot.clientWrites,
+          server: snapshot.serverWrites,
+        },
+        {
+          key: 'deletes',
+          label: 'Exclusões (Hoje)',
+          used: snapshot.deletes,
+          limit: TURSO_MONTHLY_WRITE_LIMIT,
+          pct: Math.min(
+            100,
+            Number(((snapshot.deletes / TURSO_MONTHLY_WRITE_LIMIT) * 100).toFixed(3))
+          ),
+          client: snapshot.clientDeletes,
+          server: snapshot.serverDeletes,
+        },
+      ]
+    : [
+        {
+          key: 'reads',
+          label: 'Leituras',
+          used: snapshot.reads,
+          limit: snapshot.readLimit,
+          pct: snapshot.readPct,
+          client: snapshot.clientReads,
+          server: snapshot.serverReads,
+        },
+        {
+          key: 'writes',
+          label: 'Gravações',
+          used: snapshot.writes,
+          limit: snapshot.writeLimit,
+          pct: snapshot.writePct,
+          client: snapshot.clientWrites,
+          server: snapshot.serverWrites,
+        },
+        {
+          key: 'deletes',
+          label: 'Exclusões',
+          used: snapshot.deletes,
+          limit: snapshot.deleteLimit,
+          pct: snapshot.deletePct,
+          client: snapshot.clientDeletes,
+          server: snapshot.serverDeletes,
+        },
+      ];
 
-  const routeLabel = snapshot.quotaBlocked
+  const routeLabel = isTursoActive
+    ? connectionSource === 'local'
+      ? 'Offline (Fila local)'
+      : 'Turso (libSQL em nuvem)'
+    : snapshot.quotaBlocked
     ? 'Servidor em nuvem (Fallback ativo)'
     : snapshot.quotaSaverMode || connectionSource === 'server-fallback'
     ? 'Servidor em nuvem (Economia)'
@@ -326,18 +398,26 @@ export const FirebaseQuotaWidget: React.FC<FirebaseQuotaWidgetProps> = ({
         onClick={() => onOpenChange(!open)}
         aria-expanded={open}
         aria-haspopup="dialog"
-        aria-label={`Status da cota diária do Firebase: ${meta.fullLabel}, ${displayPct}%`}
-        title={`Cota Firebase: ${meta.fullLabel} (${displayPct}%) · Renova em ${snapshot.resetInLabel}`}
+        aria-label={`Status da cota diária do ${isTursoActive ? 'Turso' : 'Firebase'}: ${meta.fullLabel}, ${displayPct}%`}
+        title={
+          isTursoActive
+            ? `Turso libSQL: ${meta.fullLabel} (${formatBytesCompact(footprint.totalEstimatedBytes)} / 5 GB)`
+            : `Cota Firebase: ${meta.fullLabel} (${displayPct}%) · Renova em ${snapshot.resetInLabel}`
+        }
         className={`relative flex items-center gap-2 min-h-[40px] px-2.5 sm:px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${meta.triggerClass} ${
           open ? 'ring-1 ring-[#d9ac3c]/60' : ''
         }`}
       >
         <TriggerIcon className={`w-4 h-4 shrink-0 ${iconColorClass}`} />
         <span className="hidden md:inline tracking-wide">
-          {snapshot.quotaSaverMode && snapshot.severity === 'normal' ? 'Economia' : meta.shortLabel}
+          {isTursoActive
+            ? 'Turso'
+            : snapshot.quotaSaverMode && snapshot.severity === 'normal'
+            ? 'Economia'
+            : meta.shortLabel}
         </span>
         <span className="font-mono tabular-nums text-[11px] sm:text-xs font-bold">
-          {snapshot.quotaBlocked ? '100%' : `${displayPct}%`}
+          {!isTursoActive && snapshot.quotaBlocked ? '100%' : `${displayPct}%`}
         </span>
         <span
           aria-hidden="true"
@@ -348,15 +428,15 @@ export const FirebaseQuotaWidget: React.FC<FirebaseQuotaWidgetProps> = ({
             style={{ width: `${Math.max(displayPct > 0 ? 8 : 0, Math.min(100, displayPct))}%` }}
           />
         </span>
-        {(snapshot.severity === 'warning' ||
-          snapshot.severity === 'critical' ||
-          snapshot.severity === 'exceeded') && (
+        {(effectiveSeverity === 'warning' ||
+          effectiveSeverity === 'critical' ||
+          effectiveSeverity === 'exceeded') && (
           <span
             aria-hidden="true"
             className={`w-2 h-2 rounded-full shrink-0 ${
-              snapshot.severity === 'exceeded'
+              effectiveSeverity === 'exceeded'
                 ? 'bg-red-400 animate-pulse'
-                : snapshot.severity === 'critical'
+                : effectiveSeverity === 'critical'
                 ? 'bg-orange-400 animate-pulse'
                 : 'bg-amber-400'
             }`}
@@ -367,7 +447,7 @@ export const FirebaseQuotaWidget: React.FC<FirebaseQuotaWidgetProps> = ({
       {open && (
         <div
           role="dialog"
-          aria-label="Painel de Cota Diária do Firebase"
+          aria-label={`Painel de Cota Diária do ${isTursoActive ? 'Turso' : 'Firebase'}`}
           className="fixed sm:absolute right-3 sm:right-0 top-[72px] sm:top-[calc(100%+10px)] w-[calc(100vw-24px)] sm:w-[396px] max-h-[calc(100vh-92px)] overflow-y-auto rounded-xl bg-[#130a0a] border border-[#3b1b18] shadow-[0_24px_60px_rgba(0,0,0,0.88)] z-50 text-[#f2e8d2]"
         >
           {/* Top Header */}
@@ -375,12 +455,12 @@ export const FirebaseQuotaWidget: React.FC<FirebaseQuotaWidgetProps> = ({
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
                 <h3 className="font-cinzel text-xs font-bold tracking-wider text-[#f2e8d2] uppercase">
-                  Cota Diária Firebase
+                  {isTursoActive ? 'Cota Diária Turso' : 'Cota Diária Firebase'}
                 </h3>
                 <span
                   className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-bold uppercase tracking-wide ${meta.badgeClass}`}
                 >
-                  {snapshot.severity === 'normal' ? (
+                  {effectiveSeverity === 'normal' ? (
                     <CheckCircle2 className="w-3 h-3" />
                   ) : (
                     <AlertTriangle className="w-3 h-3" />
@@ -390,13 +470,23 @@ export const FirebaseQuotaWidget: React.FC<FirebaseQuotaWidgetProps> = ({
               </div>
               <p className="mt-1 text-[11px] text-[#ab9a86] flex items-center gap-1.5">
                 <Clock className="w-3 h-3 text-[#d9ac3c]/80 shrink-0" />
-                <span>
-                  Plano Spark · Renova em{' '}
-                  <strong className="font-mono tabular-nums text-[#e7dcc7]">
-                    {snapshot.resetInLabel}
-                  </strong>{' '}
-                  (00h PT)
-                </span>
+                {isTursoActive ? (
+                  <span>
+                    Turso Starter · Armazenamento{' '}
+                    <strong className="font-mono tabular-nums text-[#e7dcc7]">
+                      {formatBytesCompact(footprint.totalEstimatedBytes)}
+                    </strong>{' '}
+                    / 5 GB
+                  </span>
+                ) : (
+                  <span>
+                    Plano Spark · Renova em{' '}
+                    <strong className="font-mono tabular-nums text-[#e7dcc7]">
+                      {snapshot.resetInLabel}
+                    </strong>{' '}
+                    (00h PT)
+                  </span>
+                )}
               </p>
             </div>
             <div className="flex items-center gap-1 shrink-0">
@@ -542,7 +632,7 @@ export const FirebaseQuotaWidget: React.FC<FirebaseQuotaWidgetProps> = ({
                     {formatBytesCompact(footprint.manifestBytes)}
                   </p>
                   <p className="text-[10px] text-[#ab9a86] font-mono tabular-nums">
-                    {footprint.manifestPct}% de 1 MB
+                    {isTursoActive ? 'Turso SQL' : `${footprint.manifestPct}% de 1 MB`}
                   </p>
                 </div>
 
@@ -550,13 +640,17 @@ export const FirebaseQuotaWidget: React.FC<FirebaseQuotaWidgetProps> = ({
                   <p className="text-[10px] text-[#8d7d6b] uppercase tracking-wide">Maior Doc</p>
                   <p
                     className={`mt-0.5 text-sm font-bold font-mono tabular-nums ${
-                      footprint.largestStudentPct >= 75 ? 'text-amber-300' : 'text-[#f2e8d2]'
+                      !isTursoActive && footprint.largestStudentPct >= 75
+                        ? 'text-amber-300'
+                        : 'text-[#f2e8d2]'
                     }`}
                   >
                     {formatBytesCompact(footprint.largestStudentBytes)}
                   </p>
                   <p className="text-[10px] text-[#ab9a86] truncate" title={footprint.largestStudentName}>
-                    {largestFirstName} ({footprint.largestStudentPct}%)
+                    {isTursoActive
+                      ? largestFirstName
+                      : `${largestFirstName} (${footprint.largestStudentPct}%)`}
                   </p>
                 </div>
               </div>
@@ -566,54 +660,56 @@ export const FirebaseQuotaWidget: React.FC<FirebaseQuotaWidgetProps> = ({
                   <Cloud className="w-3.5 h-3.5 text-[#d9ac3c] shrink-0" />
                   <span className="truncate">{routeLabel}</span>
                 </span>
-                {(pendingSyncCount > 0 || backfill.total > 0) && (
+                {(pendingSyncCount > 0 || (!isTursoActive && backfill.total > 0)) && (
                   <span className="font-mono tabular-nums text-[10px] text-amber-300 shrink-0 ml-2">
-                    Fila: {pendingSyncCount + backfill.total}
+                    Fila: {pendingSyncCount + (isTursoActive ? 0 : backfill.total)}
                   </span>
                 )}
               </div>
             </div>
 
-            {/* Interactive Quota Saver Mode Toggle */}
-            <div className="pt-3 border-t border-[#3b1b18]/80 flex items-center justify-between gap-3">
-              <div className="min-w-0">
-                <p className="text-xs font-semibold text-[#f2e8d2] flex items-center gap-1.5">
-                  <Leaf
-                    className={`w-3.5 h-3.5 shrink-0 ${
-                      snapshot.quotaSaverMode ? 'text-emerald-400' : 'text-[#ab9a86]'
+            {/* Interactive Quota Saver Mode Toggle (Firebase only) */}
+            {!isTursoActive && (
+              <div className="pt-3 border-t border-[#3b1b18]/80 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-[#f2e8d2] flex items-center gap-1.5">
+                    <Leaf
+                      className={`w-3.5 h-3.5 shrink-0 ${
+                        snapshot.quotaSaverMode ? 'text-emerald-400' : 'text-[#ab9a86]'
+                      }`}
+                    />
+                    Modo Economia de Cota
+                  </p>
+                  <p className="text-[11px] text-[#9b8a77] leading-snug mt-0.5">
+                    Pausa listeners contínuos e agrupa gravações via servidor.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={snapshot.quotaSaverMode}
+                  aria-label="Alternar Modo Economia de Cota"
+                  onClick={handleToggleSaver}
+                  className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border transition-colors ${
+                    snapshot.quotaSaverMode
+                      ? 'bg-emerald-600 border-emerald-400/70'
+                      : 'bg-[#2a1716] border-[#4e2724]'
+                  }`}
+                >
+                  <span
+                    aria-hidden="true"
+                    className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-[#f2e8d2] shadow transition-transform ${
+                      snapshot.quotaSaverMode ? 'translate-x-5' : 'translate-x-0'
                     }`}
                   />
-                  Modo Economia de Cota
-                </p>
-                <p className="text-[11px] text-[#9b8a77] leading-snug mt-0.5">
-                  Pausa listeners contínuos e agrupa gravações via servidor.
-                </p>
+                </button>
               </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={snapshot.quotaSaverMode}
-                aria-label="Alternar Modo Economia de Cota"
-                onClick={handleToggleSaver}
-                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border transition-colors ${
-                  snapshot.quotaSaverMode
-                    ? 'bg-emerald-600 border-emerald-400/70'
-                    : 'bg-[#2a1716] border-[#4e2724]'
-                }`}
-              >
-                <span
-                  aria-hidden="true"
-                  className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-[#f2e8d2] shadow transition-transform ${
-                    snapshot.quotaSaverMode ? 'translate-x-5' : 'translate-x-0'
-                  }`}
-                />
-              </button>
-            </div>
+            )}
 
             {/* Footer Controls */}
             <div className="pt-3 border-t border-[#3b1b18]/80 flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                {snapshot.quotaBlocked ? (
+                {!isTursoActive && snapshot.quotaBlocked ? (
                   <button
                     type="button"
                     onClick={() => void handleProbeRecovery()}
@@ -666,16 +762,28 @@ export const FirebaseQuotaWidget: React.FC<FirebaseQuotaWidgetProps> = ({
                   Zerar local
                 </button>
 
-                {snapshot.severity !== 'normal' && (
+                {isTursoActive ? (
                   <a
-                    href={FIREBASE_QUOTA_CONSOLE_URL}
+                    href="https://app.turso.tech/"
                     target="_blank"
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#2a1615] hover:bg-[#3a1f1d] border border-[#d9ac3c]/40 text-[#d9ac3c] text-[11px] font-semibold transition-colors whitespace-nowrap"
                   >
-                    Firebase
+                    Turso
                     <ExternalLink className="w-3 h-3" />
                   </a>
+                ) : (
+                  snapshot.severity !== 'normal' && (
+                    <a
+                      href={FIREBASE_QUOTA_CONSOLE_URL}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#2a1615] hover:bg-[#3a1f1d] border border-[#d9ac3c]/40 text-[#d9ac3c] text-[11px] font-semibold transition-colors whitespace-nowrap"
+                    >
+                      Firebase
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  )
                 )}
               </div>
             </div>

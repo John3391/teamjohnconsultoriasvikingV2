@@ -2353,6 +2353,9 @@ const isVercelKvPrimaryStorage = (): Promise<boolean> => {
           data.backend === 'postgres' ||
           data.backend === 'vercel-kv';
         if (vercelKvPrimaryStorage) {
+          clearQuotaStorageFlag();
+          clearPersistedQuotaBackoffMs();
+          quotaToastShown = false;
           updateSyncStatus({
             connectionSource: 'server-fallback',
             primaryBackend: data.backend,
@@ -2593,7 +2596,10 @@ export const isConnectionError = (err: unknown): boolean => {
   );
 };
 
-export const isRemoteSyncQuotaBlocked = (): boolean => isQuotaStorageFlagActive();
+export const isRemoteSyncQuotaBlocked = (): boolean => {
+  if (vercelKvPrimaryStorage === true) return false;
+  return isQuotaStorageFlagActive();
+};
 
 export const clearQuotaCircuitBreaker = () => {
   quotaCooldownMs = INITIAL_QUOTA_COOLDOWN_MS;

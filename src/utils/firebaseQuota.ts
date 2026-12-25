@@ -7,6 +7,10 @@ export const FIREBASE_DAILY_WRITE_LIMIT = 20_000;
 export const FIREBASE_DAILY_DELETE_LIMIT = 20_000;
 export const FIRESTORE_DOC_BYTE_LIMIT = 1_048_576; // 1 MiB
 
+export const TURSO_MONTHLY_READ_LIMIT = 500_000_000; // 500M row reads / month (Starter)
+export const TURSO_MONTHLY_WRITE_LIMIT = 10_000_000; // 10M row writes / month (Starter)
+export const TURSO_STORAGE_BYTE_LIMIT = 5 * 1024 * 1024 * 1024; // 5 GB (Starter)
+
 export const FIREBASE_QUOTA_WARNING_PCT = 65;
 export const FIREBASE_QUOTA_CRITICAL_PCT = 85;
 

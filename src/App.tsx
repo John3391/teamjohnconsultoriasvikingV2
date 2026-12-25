@@ -1517,6 +1517,7 @@ export default function App() {
           lastSyncedAt={syncStatus.lastSyncedAt}
           syncPhase={syncStatus.phase}
           syncConnectionSource={syncStatus.connectionSource}
+          syncPrimaryBackend={syncStatus.primaryBackend}
           quotaFootprint={quotaFootprint}
           updateAvailable={appUpdate.updateAvailable}
           applyingUpdate={appUpdate.applyingUpdate}

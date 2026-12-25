@@ -49,6 +49,7 @@ interface HeaderProps {
   lastSyncedAt?: string | null;
   syncPhase?: SyncStatusPhase;
   syncConnectionSource?: 'firestore' | 'server-fallback' | 'local';
+  syncPrimaryBackend?: string;
   quotaFootprint?: StoreSyncFootprint;
   updateAvailable?: boolean;
   applyingUpdate?: boolean;
@@ -100,6 +101,7 @@ export const Header: React.FC<HeaderProps> = ({
   lastSyncedAt = null,
   syncPhase = 'synced',
   syncConnectionSource = 'firestore',
+  syncPrimaryBackend,
   quotaFootprint,
   updateAvailable = false,
   applyingUpdate = false,
@@ -230,6 +232,7 @@ export const Header: React.FC<HeaderProps> = ({
           }}
           footprint={quotaFootprint}
           connectionSource={syncConnectionSource}
+          primaryBackend={syncPrimaryBackend}
           isSyncing={isSyncing}
           pendingSyncCount={pendingSyncCount}
           lastSyncedAt={lastSyncedAt}
