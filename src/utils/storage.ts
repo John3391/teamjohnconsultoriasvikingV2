@@ -1729,10 +1729,17 @@ export const scoreStudentRichness = (st: Partial<Student> | null | undefined): n
   const pubWeeksCount = Array.isArray(st.weeks) ? st.weeks.filter((w) => w?.pub).length : 0;
   const payHistCount = Array.isArray(st.pay?.hist) ? Math.min(st.pay!.hist.length, 500) : 0;
   const notesCount = Array.isArray(st.athleteNotes) ? Math.min(st.athleteNotes.length, 100) : 0;
+  const compsCount = Array.isArray(st.comps) ? Math.min(st.comps.length, 100) : 0;
+  const schedCount =
+    st.scheduledWorkouts && typeof st.scheduledWorkouts === 'object'
+      ? Math.min(Object.keys(st.scheduledWorkouts).length, 400)
+      : 0;
   score += logsCount * 100;
   score += pubWeeksCount * 20;
+  score += compsCount * 12;
   score += weeksCount * 10;
   score += payHistCount * 8;
+  score += schedCount * 5;
   score += notesCount * 4;
   if (st.anamnesis?.status) score += 6;
   if (st.dietPlan) score += 6;
@@ -1754,11 +1761,19 @@ export const pickCanonicalStudent = (a: Student, b: Student): Student => {
     loser = a;
   }
   const cleanUser = normalizeStudentUsername(winner.user) || normalizeStudentUsername(loser.user);
-  if (cleanUser !== winner.user || (!winner.photo && loser.photo)) {
+  const preserveComps =
+    (!Array.isArray(winner.comps) || winner.comps.length === 0) &&
+    Array.isArray(loser.comps) &&
+    loser.comps.length > 0 &&
+    (winner.updatedAt || '') <= (loser.updatedAt || '');
+  const preservePs = !winner.ps && Boolean(loser.ps);
+  if (cleanUser !== winner.user || (!winner.photo && loser.photo) || preserveComps || preservePs) {
     return {
       ...winner,
       user: cleanUser || winner.user,
       ...(!winner.photo && loser.photo ? { photo: loser.photo } : {}),
+      ...(preserveComps ? { comps: loser.comps } : {}),
+      ...(preservePs ? { ps: loser.ps } : {}),
     };
   }
   return winner;
